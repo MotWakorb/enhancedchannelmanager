@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1224
+    assert len(manifest["files"]) == 1225
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -505,6 +505,61 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+LEGACY_FULL_RESTORE_ROUND_TRIP_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/database.py",
+        "frontend/src/components/settings/BackupRestoreSection.test.tsx",
+        "frontend/src/components/settings/BackupRestoreSection.tsx",
+        "frontend/src/services/api.ts",
+    }
+)
+LEGACY_FULL_RESTORE_ROUND_TRIP_ADDED_FILES = frozenset(
+    {"frontend/src/services/api.legacyRestoreError.test.ts"}
+)
+
+
+def _before_legacy_full_restore_round_trip(manifest):
+    key = "legacy_full_restore_round_trip"
+    update = manifest[key]
+    assert update["base_commit"] == "cff0d30697fa05382c3ba11dd35f48055b2cdb26"
+    assert update["beads"] == ["enhancedchannelmanager-lqfds.1"]
+    assert update["version"] == "0.18.2-0224"
+    assert update["previous_manifest_sha256"] == (
+        "24e49f887773e617c666f3616e3c6e6d5f407288e59663f479fb94a158a0d067"
+    )
+    assert set(update["added_files"]) == LEGACY_FULL_RESTORE_ROUND_TRIP_ADDED_FILES
+    assert set(update["changed_files"]) == LEGACY_FULL_RESTORE_ROUND_TRIP_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1224
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_legacy_full_restore_round_trip_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_legacy_full_restore_round_trip(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["legacy_full_restore_round_trip"]
+        == manifest["legacy_full_restore_round_trip"]
+    )
+
+
 OUTBOUND_REDIRECT_REFUSAL_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -518,6 +573,7 @@ OUTBOUND_REDIRECT_REFUSAL_CHANGED_FILES = frozenset(
 
 
 def _before_outbound_redirect_refusal(manifest):
+    manifest = _before_legacy_full_restore_round_trip(manifest)
     key = "outbound_redirect_refusal"
     update = manifest[key]
     assert update["base_commit"] == "bb5de42a43956e6834796c7cafadfa9c4a19d2b8"

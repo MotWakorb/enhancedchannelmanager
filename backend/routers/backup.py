@@ -49,6 +49,7 @@ from config import (
     CONFIG_FILE,
     DispatcharrSettings,
     MCPApiKeyStorageError,
+    SettingsWriteTimeout,
     get_settings,
     prepare_settings_data,
     save_settings,
@@ -156,7 +157,7 @@ LEGACY_RESTORE_DIRS = ["uploads/logos", "tls", "m3u_uploads"]
 # scripts/check_version_consistency.py that used to fail the PR on divergence
 # were removed. Do NOT rename it, change its shape, or repurpose it. It is an INFORMATIONAL human-readable string ("which
 # ECM build produced this artifact") — it is NOT a compatibility gate.
-APP_VERSION = "0.18.2-0223"
+APP_VERSION = "0.18.2-0224"
 
 # DBAS backup-artifact schema version (ADR-008 D1 / ADR-012 D1). This is a
 # DEDICATED, MONOTONIC INTEGER that is DISTINCT from the human-readable
@@ -5049,6 +5050,89 @@ def _remove_restore_path(path: Path) -> None:
         path.unlink()
 
 
+class LegacyRestoreRecoveryError(RuntimeError):
+    """A failed legacy restore could not put the prior state back.
+
+    Raised when the rollback could not be verified, or when the prior database
+    would not reinitialize afterwards. Every other exception out of
+    :func:`_restore_from_zip` means the prior state is in place: either the
+    failure came before anything live was touched, or the rollback ran and
+    was verified. The endpoints tell the operator which of the two happened
+    (bead enhancedchannelmanager-lqfds.1).
+    """
+
+
+# Operator-facing 500 details for a legacy restore that failed. Fixed text: the
+# exception itself goes to the log, scrubbed, never into the response.
+LEGACY_RESTORE_FAILED_DETAIL = (
+    "The backup could not be restored. Nothing was changed: ECM is still running "
+    "on your previous configuration. The ECM log gives the reason on the lines "
+    "that start with [BACKUP] or [DATABASE]."
+)
+LEGACY_RESTORE_RECOVERY_FAILED_DETAIL = (
+    "The backup could not be restored, and ECM could not confirm that your "
+    "previous configuration was put back. Restart the ECM container, then read "
+    "the ECM log lines that start with [BACKUP] or [DATABASE] before you try "
+    "again."
+)
+
+
+class LegacyRestoreFailed(Exception):
+    """A legacy restore failed; ``detail`` is the fixed operator-facing text.
+
+    ``main.py`` answers it with HTTP 500 and this ``detail`` as JSON. It is not
+    an ``HTTPException`` because the app-wide handler replaces every 500
+    ``HTTPException`` detail with "Internal server error", to keep internal
+    text out of responses. That is the right default and is kept: ``detail``
+    here can only be one of the two fixed constants above, never exception
+    text.
+    """
+
+    def __init__(self, detail: str) -> None:
+        if detail not in (
+            LEGACY_RESTORE_FAILED_DETAIL,
+            LEGACY_RESTORE_RECOVERY_FAILED_DETAIL,
+        ):
+            raise ValueError("LegacyRestoreFailed takes only a fixed detail constant")
+        super().__init__(detail)
+        self.detail = detail
+
+
+def _apply_legacy_restore(zf: zipfile.ZipFile, manifest) -> list[str]:
+    """Run :func:`_restore_from_zip` and turn a failure into an operator 500.
+
+    Without this, an exception escaping the restore reached the client as
+    Starlette's plain-text "Internal Server Error", which the UI cannot read a
+    reason out of (bead enhancedchannelmanager-lqfds.1). ``HTTPException``
+    passes through unchanged: those are deliberate refusals with their own
+    detail. ``BaseException`` (an interrupt) is not caught.
+
+    Two settings-save errors also pass through unchanged, because ``main.py``
+    already answers each with its own 503: ``SettingsWriteTimeout`` (retry
+    shortly, with ``Retry-After``) and ``MCPApiKeyStorageError`` (repair
+    MCP_SECRETS_DIR). ``save_settings`` raises them after the journal swap, and
+    :func:`_restore_from_zip` has already rolled back before they reach here;
+    if that rollback could not be confirmed it raises
+    :class:`LegacyRestoreRecoveryError` instead, which is handled below.
+    """
+    try:
+        return _restore_from_zip(zf, manifest)
+    except (HTTPException, SettingsWriteTimeout, MCPApiKeyStorageError):
+        raise
+    except LegacyRestoreRecoveryError as exc:
+        logger.error(
+            "[BACKUP] Restore failed and the prior state could not be confirmed: %s",
+            redact_exception(exc),
+        )
+        raise LegacyRestoreFailed(LEGACY_RESTORE_RECOVERY_FAILED_DETAIL) from exc
+    except Exception as exc:
+        logger.error(
+            "[BACKUP] Restore failed; the prior configuration is in place: %s",
+            redact_exception(exc),
+        )
+        raise LegacyRestoreFailed(LEGACY_RESTORE_FAILED_DETAIL) from exc
+
+
 def _rollback_restore_swaps(records: list[dict]) -> None:
     """Compensate completed same-filesystem swaps and verify prior inodes."""
     errors: list[str] = []
@@ -5090,7 +5174,9 @@ def _rollback_restore_swaps(records: list[dict]) -> None:
                     )
             _fsync_directory_best_effort(target.parent)
     if errors:
-        raise RuntimeError("Restore rollback could not be verified: " + "; ".join(errors))
+        raise LegacyRestoreRecoveryError(
+            "Restore rollback could not be verified: " + "; ".join(errors)
+        )
 
 
 def _swap_staged_restore(staged_items: list[tuple[Path, Path]]) -> list[dict]:
@@ -5267,7 +5353,7 @@ def _restore_from_zip(zf: zipfile.ZipFile, manifest: dict) -> list[str]:
             try:
                 init_db()
             except BaseException as init_exc:
-                raise RuntimeError(
+                raise LegacyRestoreRecoveryError(
                     "Restore failed and the prior database could not be reinitialized"
                 ) from init_exc
         raise
@@ -5365,7 +5451,7 @@ async def restore_backup(file: UploadFile = File(...), _admin=RequireHumanAdminI
         with zf:
             manifest = _validate_backup_zip(zf)
             try:
-                restored = _restore_from_zip(zf, manifest)
+                restored = _apply_legacy_restore(zf, manifest)
             finally:
                 manifest.close()
     finally:
@@ -5537,7 +5623,7 @@ async def restore_backup_initial(
         with zf:
             manifest = _validate_backup_zip(zf)
             try:
-                restored = _restore_from_zip(zf, manifest)
+                restored = _apply_legacy_restore(zf, manifest)
             finally:
                 manifest.close()
     finally:
@@ -8288,7 +8374,7 @@ async def restore_saved_backup(req: RestoreSavedRequest, _admin=RequireHumanAdmi
     with archive, zf:
         manifest = _validate_backup_zip(zf)
         try:
-            restored = _restore_from_zip(zf, manifest)
+            restored = _apply_legacy_restore(zf, manifest)
         finally:
             manifest.close()
 

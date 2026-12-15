@@ -843,7 +843,7 @@
     {
       "executable": false,
       "path": "backend/database.py",
-      "sha256": "37e79ab111f8d9952b0a1b8cf3c8b84e72bf2a7507dc48f6eb033a68f5095ecc",
+      "sha256": "15cd513bae2b85418061bddbd0cb937558f36cc62ed71a58db4806e827995ff8",
       "type": "file"
     },
     {
@@ -1110,7 +1110,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "20b33dd4b1982284590b1301c20b2c2e4c6921421b240d2f891596c785b000c2",
+      "sha256": "cc61944f797d398972ee458e6d4554842d0cfca1d21dd8fa6b2a7ab30b2683f7",
       "type": "file"
     },
     {
@@ -1278,7 +1278,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "7cc74028f0fc3a7652c4380c752b1b8fa944c0914d6bbf89104b055dd51f0627",
+      "sha256": "4b934e26a1fa369f3e336b9878429149fb01104dccfb696e98e87739109ab04b",
       "type": "file"
     },
     {
@@ -1998,7 +1998,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "5159c8b00e2a39891b2ee4d38381e06e0919e565a02c890deb5c0c0af0edeab4",
+      "sha256": "c0adde5892b573dd3ca4e1a0a3069e6bfae6499e2ecb9fde6cecc6f9509dc3de",
       "type": "file"
     },
     {
@@ -4530,13 +4530,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/BackupRestoreSection.test.tsx",
-      "sha256": "9b236c6936c485c2de5d14e06f6a2403ce094823dd04f03f182cf03f5e4c9eaa",
+      "sha256": "0bdf42f1dffa779bb1153882f1272decc31744d439ca7621f62a1982ba2fee53",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/BackupRestoreSection.tsx",
-      "sha256": "2d5abd6bccdfa9db6c617d521a39216ea0f733e1278175bc6114b7721dc87990",
+      "sha256": "6291836743fc9be7c2e979f324945ab27881461a67677fd8203b02046cbace51",
       "type": "file"
     },
     {
@@ -5939,6 +5939,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/services/api.legacyRestoreError.test.ts",
+      "sha256": "e2a54398a3ffddec94d0df886c85f2b6cbdea4948bbccf1afbbb77bbd2722afd",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/services/api.test.ts",
       "sha256": "3d33623a7178bb65796b000e7389d71d01e7f36602c5e1b35ea54d0ca5f01e22",
       "type": "file"
@@ -5946,7 +5952,7 @@
     {
       "executable": false,
       "path": "frontend/src/services/api.ts",
-      "sha256": "b02b8596f4ee0ed2d8be0f09009879f9b376205cc2241c09bd18bea7e9a63eb4",
+      "sha256": "a3680921289a6f2dd3463c56c1ff7f405cbc3e3441f84e9394cb771566d2599c",
       "type": "file"
     },
     {
@@ -11253,5 +11259,26 @@
     "previous_manifest_sha256": "025bc4e55d91704babe5419270ad9dc17b26a6d58c9cf2f31bbcc49960951ed4",
     "scope": "Discord and Telegram requests no longer follow HTTP redirects: backend/routers/settings.py (the Discord and Telegram test routes), backend/alert_methods_discord.py, backend/alert_methods_telegram.py (message send and the bot check) and backend/tasks/m3u_digest.py (the digest test message and digest posts) pass allow_redirects=False and report a 3xx as a failed send, and backend/notification_validation.py adds the shared redirect status check and operator message. The other changes in this release are backend tests (adversarial Discord and Telegram destination tests and scrub timing tests) and the changelog, which are not inventoried. Inventoried source changes are backend/alert_methods_discord.py, backend/alert_methods_telegram.py, backend/main.py, backend/notification_validation.py, backend/routers/backup.py, backend/routers/settings.py, backend/tasks/m3u_digest.py, frontend/package.json (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json); no files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0223"
+  },
+  "legacy_full_restore_round_trip": {
+    "added_files": [
+      "frontend/src/services/api.legacyRestoreError.test.ts"
+    ],
+    "base_commit": "cff0d30697fa05382c3ba11dd35f48055b2cdb26",
+    "beads": [
+      "enhancedchannelmanager-lqfds.1"
+    ],
+    "changed_files": {
+      "backend/database.py": "37e79ab111f8d9952b0a1b8cf3c8b84e72bf2a7507dc48f6eb033a68f5095ecc",
+      "backend/main.py": "20b33dd4b1982284590b1301c20b2c2e4c6921421b240d2f891596c785b000c2",
+      "backend/routers/backup.py": "7cc74028f0fc3a7652c4380c752b1b8fa944c0914d6bbf89104b055dd51f0627",
+      "frontend/package.json": "5159c8b00e2a39891b2ee4d38381e06e0919e565a02c890deb5c0c0af0edeab4",
+      "frontend/src/components/settings/BackupRestoreSection.test.tsx": "9b236c6936c485c2de5d14e06f6a2403ce094823dd04f03f182cf03f5e4c9eaa",
+      "frontend/src/components/settings/BackupRestoreSection.tsx": "2d5abd6bccdfa9db6c617d521a39216ea0f733e1278175bc6114b7721dc87990",
+      "frontend/src/services/api.ts": "b02b8596f4ee0ed2d8be0f09009879f9b376205cc2241c09bd18bea7e9a63eb4"
+    },
+    "previous_manifest_sha256": "24e49f887773e617c666f3616e3c6e6d5f407288e59663f479fb94a158a0d067",
+    "scope": "A same-build legacy full backup restores, and a failed legacy restore reaches the operator: backend/database.py makes the bootstrap self-heal canary skip a canary whose table is absent (the standard artifact drops journal_entries while keeping alembic_version at head, which reset the version to the baseline and replayed every migration), and both that check and _assert_schema_matches_models compare table names case-insensitively; backend/routers/backup.py routes the three legacy restore endpoints through _apply_legacy_restore, which logs the scrubbed cause and raises LegacyRestoreFailed with one of two fixed operator details while letting HTTPException, SettingsWriteTimeout and MCPApiKeyStorageError through to their own handlers, and raises LegacyRestoreRecoveryError from the unverifiable-rollback and reinit-failed paths; backend/main.py answers LegacyRestoreFailed with HTTP 500 and its detail only when it is one of the two constants, otherwise Internal server error; frontend/src/components/settings/BackupRestoreSection.tsx keeps a role=alert failure message on the Restore Full Backup and Saved Backups cards; frontend/src/services/api.ts names the HTTP status when a legacy restore error body is not JSON. The other changes in this release are backend tests, documentation (user guide, API reference) and the changelog, which are not inventoried. Inventoried source changes are backend/database.py, backend/main.py, backend/routers/backup.py, frontend/package.json, frontend/src/components/settings/BackupRestoreSection.test.tsx, frontend/src/components/settings/BackupRestoreSection.tsx, frontend/src/services/api.ts (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json); frontend/src/services/api.legacyRestoreError.test.ts is added. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0224"
   }
 }
