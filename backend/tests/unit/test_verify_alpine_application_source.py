@@ -505,6 +505,54 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+OUTBOUND_REDIRECT_REFUSAL_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/alert_methods_discord.py",
+        "backend/alert_methods_telegram.py",
+        "backend/notification_validation.py",
+        "backend/routers/settings.py",
+        "backend/tasks/m3u_digest.py",
+    }
+)
+
+
+def _before_outbound_redirect_refusal(manifest):
+    key = "outbound_redirect_refusal"
+    update = manifest[key]
+    assert update["base_commit"] == "bb5de42a43956e6834796c7cafadfa9c4a19d2b8"
+    assert update["beads"] == ["enhancedchannelmanager-04c0u.18"]
+    assert update["version"] == "0.18.2-0223"
+    assert update["previous_manifest_sha256"] == (
+        "025bc4e55d91704babe5419270ad9dc17b26a6d58c9cf2f31bbcc49960951ed4"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == OUTBOUND_REDIRECT_REFUSAL_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1224
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_outbound_redirect_refusal_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_outbound_redirect_refusal(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["outbound_redirect_refusal"] == manifest["outbound_redirect_refusal"]
+
+
 SIDECAR_ALLOW_LIST_SCOPE_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -516,6 +564,7 @@ SIDECAR_ALLOW_LIST_SCOPE_CHANGED_FILES = frozenset(
 
 
 def _before_sidecar_allow_list_scope(manifest):
+    manifest = _before_outbound_redirect_refusal(manifest)
     key = "sidecar_allow_list_scope"
     update = manifest[key]
     assert update["base_commit"] == "1d52ab4bdf1e01ef728f0c24617dfc8dd800c794"

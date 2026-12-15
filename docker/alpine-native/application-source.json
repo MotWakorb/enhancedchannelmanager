@@ -531,7 +531,7 @@
     {
       "executable": false,
       "path": "backend/alert_methods_discord.py",
-      "sha256": "514dd403d4979354512a8d022d18912268addbf747e8a048fba14cb03b7d9e86",
+      "sha256": "49c4a44d87991346fa82c3a795e7769e012d1c6a27eb05007353fbdd98f835c8",
       "type": "file"
     },
     {
@@ -549,7 +549,7 @@
     {
       "executable": false,
       "path": "backend/alert_methods_telegram.py",
-      "sha256": "fb23deeeef8f734dfdea1c1a17db5816fc1ae7cfb445847a0e6d9ade5243803b",
+      "sha256": "39185b4d874d4346a371b8799f3dc404f391491208767ffda6d0000e7f266a62",
       "type": "file"
     },
     {
@@ -1110,7 +1110,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "9711f1a3696b928990a36cdff1b4d4ca59c049ddd1a1b0b8d7d984219478236a",
+      "sha256": "20b33dd4b1982284590b1301c20b2c2e4c6921421b240d2f891596c785b000c2",
       "type": "file"
     },
     {
@@ -1158,7 +1158,7 @@
     {
       "executable": false,
       "path": "backend/notification_validation.py",
-      "sha256": "a0508a7ea57c342a37da362e854d77a3568753afafc9cdf38f305f5ad90b273e",
+      "sha256": "ddbcb2e2268ed496221b3378b8b4465d1ca0eba7cbdfc235473e483d093982be",
       "type": "file"
     },
     {
@@ -1278,7 +1278,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "c5e0109a40354e15f3a8fa0bbb5258dc9deb98036690009da30f8165a1672fc2",
+      "sha256": "7cc74028f0fc3a7652c4380c752b1b8fa944c0914d6bbf89104b055dd51f0627",
       "type": "file"
     },
     {
@@ -1410,7 +1410,7 @@
     {
       "executable": false,
       "path": "backend/routers/settings.py",
-      "sha256": "69e74f05cb0888a0f548814541b6e87a4df81e5ceccb6ce50aa759a1f245ddde",
+      "sha256": "1ab623c31c81a260b6b8de78530a17168e2962730d3b927fc69b6d06d6e83a3d",
       "type": "file"
     },
     {
@@ -1812,7 +1812,7 @@
     {
       "executable": false,
       "path": "backend/tasks/m3u_digest.py",
-      "sha256": "12bfa45104248bd82619b978866f738cff3dec4449f767b5d93e9f1fa4b2ad66",
+      "sha256": "f5306b452a2d32d0f4bfb815f5193d7908535248a2087947fe9dc96e3b66469a",
       "type": "file"
     },
     {
@@ -1998,7 +1998,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "fb5908d4101ec446d251cfd7de6281efdfc06bbc6ba8b00ef7c7bf01573a0418",
+      "sha256": "5159c8b00e2a39891b2ee4d38381e06e0919e565a02c890deb5c0c0af0edeab4",
       "type": "file"
     },
     {
@@ -11233,5 +11233,25 @@
     "previous_manifest_sha256": "c60b5a3c326dcc8c3c66236b866e67a026d6e8399740a3eae7a772928dc9f04c",
     "scope": "The MCP server's backend principal is default-deny: backend/auth/mcp_capabilities.py replaces the human-only list with an explicit allow-list of the routes the MCP server calls, plus a record of the routes an MCP tool calls that stay refused; backend/main.py refuses the principal on every other /api/ route in every mode (authentication on or off, first-run setup, and paths the middleware exempts), ahead of the exemption check; backend/auth/dependencies.py checks the allow-list again before building the principal and gives a refusal the route gate's own MCP message where it has one; backend/route_resolution.py returns the matched route for that lookup. The other changes in this release are documentation (MCP integration guide, auth middleware doc, architecture), backend tests and the changelog, which are not inventoried. Inventoried source changes are backend/auth/dependencies.py, backend/auth/mcp_capabilities.py, backend/main.py, backend/route_resolution.py, backend/routers/backup.py, frontend/package.json (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json); no files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0222"
+  },
+  "outbound_redirect_refusal": {
+    "added_files": [],
+    "base_commit": "bb5de42a43956e6834796c7cafadfa9c4a19d2b8",
+    "beads": [
+      "enhancedchannelmanager-04c0u.18"
+    ],
+    "changed_files": {
+      "backend/alert_methods_discord.py": "514dd403d4979354512a8d022d18912268addbf747e8a048fba14cb03b7d9e86",
+      "backend/alert_methods_telegram.py": "fb23deeeef8f734dfdea1c1a17db5816fc1ae7cfb445847a0e6d9ade5243803b",
+      "backend/main.py": "9711f1a3696b928990a36cdff1b4d4ca59c049ddd1a1b0b8d7d984219478236a",
+      "backend/notification_validation.py": "a0508a7ea57c342a37da362e854d77a3568753afafc9cdf38f305f5ad90b273e",
+      "backend/routers/backup.py": "c5e0109a40354e15f3a8fa0bbb5258dc9deb98036690009da30f8165a1672fc2",
+      "backend/routers/settings.py": "69e74f05cb0888a0f548814541b6e87a4df81e5ceccb6ce50aa759a1f245ddde",
+      "backend/tasks/m3u_digest.py": "12bfa45104248bd82619b978866f738cff3dec4449f767b5d93e9f1fa4b2ad66",
+      "frontend/package.json": "fb5908d4101ec446d251cfd7de6281efdfc06bbc6ba8b00ef7c7bf01573a0418"
+    },
+    "previous_manifest_sha256": "025bc4e55d91704babe5419270ad9dc17b26a6d58c9cf2f31bbcc49960951ed4",
+    "scope": "Discord and Telegram requests no longer follow HTTP redirects: backend/routers/settings.py (the Discord and Telegram test routes), backend/alert_methods_discord.py, backend/alert_methods_telegram.py (message send and the bot check) and backend/tasks/m3u_digest.py (the digest test message and digest posts) pass allow_redirects=False and report a 3xx as a failed send, and backend/notification_validation.py adds the shared redirect status check and operator message. The other changes in this release are backend tests (adversarial Discord and Telegram destination tests and scrub timing tests) and the changelog, which are not inventoried. Inventoried source changes are backend/alert_methods_discord.py, backend/alert_methods_telegram.py, backend/main.py, backend/notification_validation.py, backend/routers/backup.py, backend/routers/settings.py, backend/tasks/m3u_digest.py, frontend/package.json (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json); no files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0223"
   }
 }

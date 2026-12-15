@@ -64,3 +64,19 @@ def is_valid_telegram_bot_token(token: Any) -> bool:
         and len(token) <= _TELEGRAM_BOT_TOKEN_MAX_LEN
         and bool(TELEGRAM_BOT_TOKEN_RE.fullmatch(token))
     )
+
+
+def is_redirect_status(status: int) -> bool:
+    """Whether an HTTP status is a 3xx redirect.
+
+    Every Discord and Telegram request is made with ``allow_redirects=False``
+    (aiohttp follows redirects by default), so a 3xx reaches the caller. It is
+    a failed send: following it would re-send the payload, and for Telegram
+    the bot-token URL, to whatever host the ``Location`` header names.
+    """
+    return 300 <= status < 400
+
+
+def redirect_refusal_message(service: str, status: int) -> str:
+    """Operator-facing text for a refused redirect; names no URL or token."""
+    return f"{service} answered with a redirect (HTTP {status}); redirects are not followed"

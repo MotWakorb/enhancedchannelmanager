@@ -11,7 +11,12 @@ from alert_methods import AlertMethod, AlertMessage, register_method
 from credential_sentinel import credential_is_present
 from discord_markdown import discord_body_for_log, escape_to_fit, no_mentions
 from log_utils import redact_exception, redact_exception_text
-from notification_validation import DISCORD_WEBHOOK_ERROR, is_valid_discord_webhook
+from notification_validation import (
+    DISCORD_WEBHOOK_ERROR,
+    is_redirect_status,
+    is_valid_discord_webhook,
+    redirect_refusal_message,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -162,10 +167,19 @@ class DiscordWebhookMethod(AlertMethod):
                     webhook_url,
                     json=payload,
                     timeout=aiohttp.ClientTimeout(total=10),
+                    allow_redirects=False,
                 ) as response:
                     if response.status == 204:
                         logger.debug("[ALERTS-DISCORD] Message sent successfully to %s", self.name)
                         return True
+                    if is_redirect_status(response.status):
+                        # Neither the body nor Location is logged: either can
+                        # name the redirect target or echo the webhook URL.
+                        logger.error(
+                            "[ALERTS-DISCORD] Discord method %s: %s",
+                            self.name, redirect_refusal_message("Discord", response.status),
+                        )
+                        return False
                     elif response.status == 429:
                         # Rate limited
                         retry_after = response.headers.get("Retry-After", "unknown")

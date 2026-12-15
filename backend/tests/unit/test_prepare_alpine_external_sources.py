@@ -78,6 +78,44 @@ def test_current_krb5_route_is_exact_official_original_source_not_a_version_subs
     }
 
 
+def test_current_krb5_1_22_4_route_is_the_recipe_declared_release_not_a_version_substitution(producer):
+    # Alpine distfiles v3.24 and edge lack 1.22.4, so the URL is the APKBUILD
+    # source= URL and the digest is the aports 3.24-stable main/krb5
+    # 1.22.4-r0 sha512sums row. The krb5 routes are exactly these two.
+    route = producer.UPSTREAM_ROUTES[("krb5", "krb5-1.22.4.tar.gz")]
+    assert route == {
+        "sha512": "969021454c4bf0c0498dfe39741df95162df00245bffb60e48686f3ff49df63456639071b61e87fa8880aff706d63f21826cd71e51070b885152e985afce00e5",
+        "url": "https://web.mit.edu/kerberos/dist/krb5/1.22/krb5-1.22.4.tar.gz",
+    }
+    assert [key for key in producer.UPSTREAM_ROUTES if key[0] == "krb5"] == [
+        ("krb5", "krb5-1.22.3.tar.gz"),
+        ("krb5", "krb5-1.22.4.tar.gz"),
+    ]
+
+
+def test_krb5_1_22_4_route_is_not_taken_for_a_different_recipe_digest(
+    producer, tmp_path, monkeypatch
+):
+    # The route is bound to the recipe's sha512sums row: a 404 for the same
+    # file name under any other recorded digest never contacts the pinned
+    # URL. Only the checksum-bound edge distfiles fallback is tried.
+    calls = []
+
+    def download(url, path):
+        calls.append(url)
+        raise HTTPError(url, 404, "Not Found", {}, None)
+
+    monkeypatch.setattr(producer, "download_url", download)
+    with pytest.raises(producer.SourceFetchError):
+        producer.fetch_source(
+            "krb5", "krb5-1.22.4.tar.gz", "b" * 128, tmp_path / "source"
+        )
+    assert calls == [
+        producer.DISTFILES + "krb5-1.22.4.tar.gz",
+        producer.EDGE_DISTFILES + "krb5-1.22.4.tar.gz",
+    ]
+
+
 def test_current_dbus_route_is_the_recipe_declared_release_not_a_version_substitution(producer):
     # Alpine distfiles v3.24 lacks 1.16.6, so the URL is the APKBUILD source=
     # URL and the digest is the aports 3.24-stable main/dbus 1.16.6-r0

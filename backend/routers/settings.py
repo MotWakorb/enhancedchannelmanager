@@ -75,8 +75,10 @@ from operator_time import is_accepted_timezone_name
 from profile_recovery import recovery_destination
 from notification_validation import (
     TELEGRAM_BOT_TOKEN_ERROR,
+    is_redirect_status,
     is_valid_discord_webhook,
     is_valid_telegram_bot_token,
+    redirect_refusal_message,
 )
 from stream_prober import StreamProber, get_prober, set_prober
 from stream_user_agent import StreamUserAgent
@@ -2016,10 +2018,15 @@ async def test_discord_webhook(
                 webhook_url,
                 json=payload,
                 timeout=aiohttp.ClientTimeout(total=10),
+                allow_redirects=False,
             ) as response:
                 if response.status == 204:
                     logger.info("[SETTINGS-TEST] Discord webhook test successful")
                     return {"success": True, "message": "Test message sent successfully"}
+                if is_redirect_status(response.status):
+                    refusal = redirect_refusal_message("Discord", response.status)
+                    logger.warning("[SETTINGS-TEST] Discord test failed: %s", refusal)
+                    return {"success": False, "message": refusal}
                 elif response.status == 401:
                     return {"success": False, "message": "Invalid webhook - unauthorized"}
                 elif response.status == 404:
@@ -2087,7 +2094,13 @@ async def test_telegram_bot(
                 url,
                 json=payload,
                 timeout=aiohttp.ClientTimeout(total=10),
+                allow_redirects=False,
             ) as response:
+                # Before the body is parsed: a decode error names the token URL.
+                if is_redirect_status(response.status):
+                    refusal = redirect_refusal_message("Telegram", response.status)
+                    logger.warning("[SETTINGS-TEST] Telegram test failed: %s", refusal)
+                    return {"success": False, "message": refusal}
                 data = await response.json()
 
                 if response.status == 200 and data.get("ok"):
