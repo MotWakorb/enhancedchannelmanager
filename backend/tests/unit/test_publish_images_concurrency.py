@@ -419,7 +419,19 @@ TRIGGERS_SHA256 = "ef2ba0aca9d2b8589ea4d01812edbc8dc131b8f0f1b739a1f0f14ffdc1aee
 # `with: driver-opts: image=moby/buildkit:<version>@<digest>` (removing that
 # `with` restores the previous hash, 2728962d...b75f). The pin itself is
 # checked in test_buildkit_daemon_pin.py.
-JOBS_SHA256 = "d5025eafd3610d66ee418d4db25917cb9d6e449bdc836a9fac11963782ca89cb"
+# Re-pinned for bead wf6dq.32: a stale candidate skips instead of failing.
+# The parsed-YAML diff is exactly: the authorize job gains output
+# `publishable`; the authorize step's script gains the `skip_stale` exit (both
+# stale branches) and `publishable=true` on the success path; publish-amd64,
+# publish-arm64 and publish-manifests gain
+# `if: needs.authorize.outputs.publishable == 'true'`. Behaviour is pinned in
+# test_publish_authorization_wait.py.
+JOBS_SHA256 = "dc8ed96bed41c51e0277fcf2187d81a3d688517dc6c716a0ac025d62524a3d0b"
+
+
+# Set to `true` only after every authorization check passed; `false` only for
+# a stale candidate (enhancedchannelmanager-wf6dq.32).
+PUBLISHABLE = "needs.authorize.outputs.publishable == 'true'"
 
 
 def _canonical_sha256(value) -> str:
@@ -460,11 +472,13 @@ def test_exact_sha_attestation_and_digest_gates_remain_required(workflow):
     for arch in ("amd64", "arm64"):
         job = jobs[f"publish-{arch}"]
         assert job["needs"] == ["authorize"]
-        assert "if" not in job and not job.get("continue-on-error")
+        # No status function in the `if`, so GitHub's implicit success() still
+        # applies: a failed authorization skips publication.
+        assert job["if"] == PUBLISHABLE and not job.get("continue-on-error")
         promote = "\n".join(step.get("run", "") for step in job["steps"])
         assert promote.count("python scripts/candidate_image.py verify-archive") == 2
         assert promote.count("assert_published ") == 2
         assert promote.count("skopeo copy --preserve-digests") == 2
     manifests = jobs["publish-manifests"]
     assert manifests["needs"] == ["authorize", "publish-amd64", "publish-arm64"]
-    assert "if" not in manifests and not manifests.get("continue-on-error")
+    assert manifests["if"] == PUBLISHABLE and not manifests.get("continue-on-error")

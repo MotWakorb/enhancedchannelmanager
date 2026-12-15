@@ -461,6 +461,33 @@
       "value": "(inputs.tests_attested && inputs.candidate_branch == 'dev') || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main')"
     },
     {
+      "file": "publish-images.yml",
+      "path": [
+        "jobs",
+        "publish-amd64",
+        "if"
+      ],
+      "value": "needs.authorize.outputs.publishable == 'true'"
+    },
+    {
+      "file": "publish-images.yml",
+      "path": [
+        "jobs",
+        "publish-arm64",
+        "if"
+      ],
+      "value": "needs.authorize.outputs.publishable == 'true'"
+    },
+    {
+      "file": "publish-images.yml",
+      "path": [
+        "jobs",
+        "publish-manifests",
+        "if"
+      ],
+      "value": "needs.authorize.outputs.publishable == 'true'"
+    },
+    {
       "file": "release-cut-gate.yml",
       "path": [
         "jobs",

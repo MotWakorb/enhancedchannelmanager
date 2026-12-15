@@ -271,6 +271,7 @@ def _authorize(tmp_path, polls, *, branch="dev", trigger=None, failures=None) ->
 
 def _assert_published(result: Result, branch="dev"):
     assert result.process.returncode == 0, result.log
+    assert result.outputs["publishable"] == "true"
     assert result.outputs["sha"] == SHA
     assert result.outputs["branch"] == branch
     assert result.outputs["build_run_id"] == str(BUILD_RUN_ID)
@@ -560,21 +561,64 @@ def test_a_persistent_api_error_refuses(tmp_path, kind):
     assert result.count("download") == 0
 
 
-# ─── Fail-closed: the candidate is superseded ──────────────────────────────
+# ─── The candidate is superseded: skip, never publish, never fail ──────────
+# Two merges landing close together make the older candidate stale. That is
+# not a failure (enhancedchannelmanager-wf6dq.32): the step ends green with a
+# notice and `publishable=false`, emits no publication outputs, and the
+# publish jobs are gated on `publishable == 'true'`.
 
 
-def test_candidate_superseded_while_waiting_refuses(tmp_path):
+def _assert_skipped_stale(result: Result):
+    assert result.process.returncode == 0, result.log
+    assert f"::notice title=Publication skipped: stale candidate::Candidate {SHA} is stale; refs/heads/dev is {OTHER_SHA}" in result.log
+    assert "::error::" not in result.log
+    assert result.outputs == {"publishable": "false"}, "a stale candidate emits nothing to publish"
+    assert result.count("download") == 0
+
+
+def test_candidate_superseded_while_waiting_skips(tmp_path):
     polls = [_build_poll("in_progress") for _ in range(5)]
     polls.append(_build_poll(branch_sha=OTHER_SHA))
     result = _authorize(tmp_path, polls)
-    _assert_refused(result, "Candidate became stale while awaiting verification")
+    _assert_skipped_stale(result)
+    assert "Candidate became stale while awaiting verification" in result.log
     assert result.polls == 5
 
 
-def test_stale_candidate_refuses_before_polling(tmp_path):
+def test_stale_candidate_skips_before_polling(tmp_path):
     result = _authorize(tmp_path, [_build_poll(branch_sha=OTHER_SHA)])
-    _assert_refused(result, f"Candidate {SHA} is stale")
+    _assert_skipped_stale(result)
     assert result.polls == 0
+
+
+def test_stale_main_candidate_skips_too(tmp_path):
+    trigger = _run("Tests", head_branch="main")
+    result = _authorize(
+        tmp_path, [_build_poll(branch_sha=OTHER_SHA)], branch="main", trigger=trigger
+    )
+    assert result.process.returncode == 0, result.log
+    assert result.outputs == {"publishable": "false"}
+
+
+def test_publish_jobs_run_only_on_a_publishable_authorization():
+    jobs = yaml.safe_load(PUBLISH.read_text(encoding="utf-8"))["jobs"]
+    assert (
+        jobs["authorize"]["outputs"]["publishable"]
+        == "${{ steps.authorize.outputs.publishable }}"
+    )
+    for job in ("publish-amd64", "publish-arm64", "publish-manifests"):
+        assert "authorize" in str(jobs[job]["needs"])
+        # No status function, so GitHub's implicit success() also applies:
+        # a failed authorization still stops publication.
+        assert jobs[job]["if"] == "needs.authorize.outputs.publishable == 'true'", job
+    script = _authorize_script()
+    # Exactly one place sets publishable=true: after every check passed.
+    assert script.count('echo "publishable=true"') == 1
+    assert script.index('echo "publishable=true"') > script.index("done")
+    # The skip is reserved for staleness: the helper is called only where the
+    # branch ref differs from the candidate.
+    calls = [line.strip() for line in script.splitlines() if "skip_stale \"" in line]
+    assert calls == ['skip_stale "$branch_sha"'] * 2
 
 
 # ─── Static bounds ─────────────────────────────────────────────────────────
