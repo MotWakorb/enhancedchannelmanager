@@ -65,6 +65,12 @@ UPSTREAM_ROUTES = {
         "sha512": "0276d83dee90e76d50a506d22901e658212094c1191fc09b8510273b4bfc56195ab1dd1c80b5fd8288b4aa9323c62f0b60ab3f6227ea113b4712bc54cb144abb",
         "url": "https://web.mit.edu/kerberos/dist/krb5/1.22/krb5-1.22.3.tar.gz",
     },
+    # The APKBUILD source= URL; distfiles v3.24 and edge lack 1.22.4 (aports
+    # 3.24-stable main/krb5 1.22.4-r0).
+    ("krb5", "krb5-1.22.4.tar.gz"): {
+        "sha512": "969021454c4bf0c0498dfe39741df95162df00245bffb60e48686f3ff49df63456639071b61e87fa8880aff706d63f21826cd71e51070b885152e985afce00e5",
+        "url": "https://web.mit.edu/kerberos/dist/krb5/1.22/krb5-1.22.4.tar.gz",
+    },
     # The APKBUILD source= URL; distfiles v3.24 and edge lack 3.8.3
     # (aports 3.24-stable 45a0d26f security upgrade).
     ("libffi", "libffi-3.8.3.tar.gz"): {
