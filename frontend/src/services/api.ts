@@ -4440,6 +4440,20 @@ export interface RestoreResult {
   notices?: string[];
 }
 
+/**
+ * The operator-facing reason for a failed legacy restore (bead
+ * enhancedchannelmanager-lqfds.1). The backend's JSON `detail` when there is
+ * one; otherwise the status and where the reason is, never a bare
+ * "Restore failed".
+ */
+async function legacyRestoreErrorMessage(response: Response): Promise<string> {
+  const body = await response.json().catch(() => null);
+  if (body && typeof body.detail === 'string' && body.detail) {
+    return body.detail;
+  }
+  return `The backup could not be restored (HTTP ${response.status}). The ECM log gives the reason on the lines that start with [BACKUP].`;
+}
+
 export async function restoreBackup(file: File): Promise<RestoreResult> {
   const formData = new FormData();
   formData.append('file', file);
@@ -4450,8 +4464,7 @@ export async function restoreBackup(file: File): Promise<RestoreResult> {
   });
 
   if (!response.ok) {
-    const error = await response.json().catch(() => ({ detail: 'Restore failed' }));
-    throw new Error(error.detail || 'Restore failed');
+    throw new Error(await legacyRestoreErrorMessage(response));
   }
 
   return response.json();
@@ -4467,8 +4480,7 @@ export async function restoreBackupInitial(file: File): Promise<RestoreResult> {
   });
 
   if (!response.ok) {
-    const error = await response.json().catch(() => ({ detail: 'Restore failed' }));
-    throw new Error(error.detail || 'Restore failed');
+    throw new Error(await legacyRestoreErrorMessage(response));
   }
 
   return response.json();

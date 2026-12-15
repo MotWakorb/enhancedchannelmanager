@@ -2295,6 +2295,17 @@ Two notice types, both derived from the **live post-restore database** rather th
 
 `notices` is absent from a response served by a build predating it, and is an empty list in the ordinary case. Clients must tolerate both.
 
+#### Restore failure
+
+If one of the three legacy-ZIP restore endpoints fails after validation, it returns HTTP 500 with a fixed JSON `detail`. The detail says which state the instance is in; it never includes the exception text, which goes to the log scrubbed.
+
+| `detail` begins with | Meaning |
+|-|-|
+| `The backup could not be restored. Nothing was changed` | The failure came before anything live was touched, or the restore was rolled back and the rollback was verified. The instance runs on its previous configuration. |
+| `The backup could not be restored, and ECM could not confirm` | The rollback could not be verified, or the previous database would not reopen. Restart the container before retrying. |
+
+Validation refusals (a bad archive, a missing manifest, an incompatible `journal.db`) still return 400 with their own detail.
+
 Restoring a legacy ZIP no longer replaces the destination's own ECM accounts: `users`, `user_sessions`, `user_identities` and `password_reset_tokens` are snapshotted before `journal.db` is written and reinstated afterwards, including recreating a table the artifact did not ship. An instance that genuinely has no accounts reinstates nothing, which preserves the disaster-recovery path.
 
 The `POST /api/backup/restore-dbas` and `/restore-dbas-saved` endpoints do **not** return `notices` and do not write `journal.db` at all: they restore the YAML categories and ECM's settings blob, so a DBAS restore never touches ECM accounts in either direction.

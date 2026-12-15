@@ -187,10 +187,33 @@ _BOOTSTRAP_CANARIES = (
 
 
 def _missing_canaries(engine) -> list[dict]:
-    """Return canaries from ``_BOOTSTRAP_CANARIES`` not present in ``engine``."""
+    """Return canaries from ``_BOOTSTRAP_CANARIES`` not present in ``engine``.
+
+    A canary whose TABLE is absent is not missing (bead
+    enhancedchannelmanager-lqfds.1). The canary detects one state: a table that
+    exists at the baseline shape under a version row claiming head. An absent
+    table cannot be in that state, and ``Base.metadata.create_all`` in
+    ``init_db`` creates it whole, at the model shape, right after this bootstrap.
+    ``_assert_schema_matches_models`` then checks the result.
+
+    The absent case is real: the standard backup artifact drops
+    ``journal_entries`` (audit history is not configuration) and keeps
+    ``alembic_version`` at head. Counting the absent table as a missing index
+    reset the version to the baseline and replayed every migration over a
+    head-shaped schema. Migration 0002's ``batch_alter_table`` then failed with
+    a ``CircularDependencyError``, so a same-build legacy restore returned 500.
+    """
     missing: list[dict] = []
     with engine.connect() as conn:
+        present_tables = {
+            row[0]
+            for row in conn.execute(text(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )).fetchall()
+        }
         for canary in _BOOTSTRAP_CANARIES:
+            if canary["table"] not in present_tables:
+                continue
             if canary["kind"] == "column":
                 rows = conn.execute(text(
                     f"PRAGMA table_info({canary['table']})"

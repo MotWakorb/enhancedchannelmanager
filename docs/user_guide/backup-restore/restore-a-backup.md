@@ -138,6 +138,17 @@ There are three. The first two are read from your instance *after* the restore r
 
 If you restore onto an instance that already has ECM accounts, those accounts are preserved across the restore and you will not see the first notice. The restore does not sign you out.
 
+### If a Full Backup restore fails
+
+A Full Backup restore that cannot finish puts back what it replaced. The **Restore Full Backup** card, or the **Saved Backups** card if you restored from that list, then shows a red **Restore of *file name* failed** message. It stays there until you try again. Two messages are possible:
+
+- **"Nothing was changed: ECM is still running on your previous configuration."** The restore was undone. Your instance is as it was before you started.
+- **"ECM could not confirm that your previous configuration was put back."** The undo itself could not be verified. Restart the ECM container before doing anything else.
+
+In both cases the reason is in the ECM log, on the lines that start with `[BACKUP]` or `[DATABASE]`.
+
+A Full Backup taken with **Download Full Backup**, or saved with `POST /api/backup/save`, on v0.18.1 or later could not be restored until v0.18.2-0224. ECM misread the missing Journal history (a Full Backup leaves it out on purpose) as a damaged database, undid the restore, and reported HTTP 500. Those backups are not damaged, and they restore on v0.18.2-0224 or later.
+
 ---
 
 ## Rollback and partial-state recovery

@@ -587,6 +587,57 @@ describe('BackupRestoreSection', () => {
       });
     });
 
+    // Bead enhancedchannelmanager-lqfds.1. A failed restore used to reach
+    // the operator only as an 8-second toast; QA's screenshot taken after it
+    // had gone showed no error anywhere on the page. The reason now stays in
+    // the Restore Full Backup card until the next attempt.
+    it('keeps a failed restore visible in the Restore Full Backup card', async () => {
+      const detail =
+        'The backup could not be restored. Nothing was changed: ECM is still running on your previous configuration.';
+      vi.mocked(api.restoreBackup).mockRejectedValue(new Error(detail));
+
+      render(<BackupRestoreSection isAdmin={true} />);
+
+      const file = new File(['zip-content'], 'ecm-backup-2026-12-13_201421.zip', { type: 'application/zip' });
+      const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+      Object.defineProperty(input, 'files', { value: [file] });
+
+      fireEvent.click(screen.getByText('Restore'));
+      confirmFullRestoreOf('ecm-backup-2026-12-13_201421.zip');
+
+      const alert = await screen.findByRole('alert');
+      const card = alert.closest('.backup-card') as HTMLElement;
+      expect(within(card).getByRole('heading', { name: 'Restore Full Backup' })).toBeInTheDocument();
+      expect(alert).toHaveTextContent('Restore of ecm-backup-2026-12-13_201421.zip failed');
+      expect(alert).toHaveTextContent(detail);
+      expect(within(card).queryByText('Restore Complete')).not.toBeInTheDocument();
+    });
+
+    it('clears the failure once a later restore succeeds', async () => {
+      vi.mocked(api.restoreBackup)
+        .mockRejectedValueOnce(new Error('The backup could not be restored.'))
+        .mockResolvedValueOnce({
+          status: 'ok',
+          backup_version: '0.18.2-0224',
+          backup_date: '2026-12-15T00:00:00Z',
+          restored_files: ['journal.db', 'settings.json'],
+        });
+
+      render(<BackupRestoreSection isAdmin={true} />);
+      const file = new File(['zip-content'], 'backup.zip', { type: 'application/zip' });
+      const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+      Object.defineProperty(input, 'files', { value: [file] });
+
+      fireEvent.click(screen.getByText('Restore'));
+      confirmFullRestoreOf('backup.zip');
+      await screen.findByRole('alert');
+
+      fireEvent.click(screen.getByText('Restore'));
+      confirmFullRestoreOf('backup.zip');
+      await screen.findByText('Restore Complete');
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
     // Bead enhancedchannelmanager-gi4zn. A standard artifact carries no ECM
     // account credentials, so a restore can report success and still leave
     // nobody able to log in until first-run setup runs. The success toast
@@ -695,6 +746,25 @@ describe('BackupRestoreSection', () => {
       await waitFor(() => {
         expect(api.restoreSavedBackup).toHaveBeenCalledWith(savedZip.filename);
       });
+    });
+
+    it('keeps a failed legacy restore of a saved backup visible, naming the file (bead lqfds.1)', async () => {
+      vi.mocked(api.listSavedBackups).mockResolvedValue([savedZip]);
+      const detail = 'The backup could not be restored. Nothing was changed.';
+      vi.mocked(api.restoreSavedBackup).mockRejectedValue(new Error(detail));
+
+      render(<BackupRestoreSection isAdmin={true} />);
+      await waitFor(() => screen.getByLabelText(`Restore as legacy full backup ${savedZip.filename}`));
+      fireEvent.click(screen.getByLabelText(`Restore as legacy full backup ${savedZip.filename}`));
+      fireEvent.change(screen.getByLabelText(/type/i), { target: { value: savedZip.filename } });
+      fireEvent.click(screen.getByRole('button', { name: 'Restore this backup' }));
+
+      const card = screen.getByRole('heading', { name: 'Saved Backups' }).closest('.backup-card') as HTMLElement;
+      const alert = await within(card).findByRole('alert');
+      expect(alert).toHaveTextContent(`Restore of ${savedZip.filename} failed`);
+      expect(alert).toHaveTextContent(detail);
+      // The dialog closes so the reason is not hidden behind it.
+      expect(screen.queryByRole('button', { name: 'Restore this backup' })).not.toBeInTheDocument();
     });
 
     it('cancelling the legacy restore dialog does not call the API', async () => {

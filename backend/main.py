@@ -930,6 +930,7 @@ app.include_router(tls_router)
 
 # Include domain routers
 from routers import all_routers
+from routers.backup import LegacyRestoreFailed
 for _router in all_routers:
     app.include_router(_router)
 
@@ -1274,6 +1275,17 @@ async def mcp_api_key_storage_error_handler(
         status_code=503,
         content={"detail": mcp_api_key_storage_error_detail("settings save")},
     )
+
+
+@app.exception_handler(LegacyRestoreFailed)
+async def legacy_restore_failed_handler(request: Request, exc: LegacyRestoreFailed):
+    """Answer a failed legacy restore with its fixed operator text (bead lqfds.1).
+
+    ``exc.detail`` is one of two constants in ``routers.backup``; the exception
+    refuses any other value, so no internal text can reach the response. The
+    restore path has already logged the scrubbed cause.
+    """
+    return JSONResponse(status_code=500, content={"detail": exc.detail})
 
 
 @app.exception_handler(HTTPException)

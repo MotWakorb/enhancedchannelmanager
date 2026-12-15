@@ -19,6 +19,18 @@ interface Props {
   isAdmin: boolean;
 }
 
+/** The persistent inline error for a failed legacy restore (bead lqfds.1). */
+function RestoreFailureMessage({ failure }: { failure: { filename: string; message: string } }) {
+  return (
+    <div className="error-message restore-failure" role="alert">
+      <span className="material-icons" aria-hidden="true">error</span>
+      <div>
+        <strong>Restore of {failure.filename} failed.</strong> {failure.message}
+      </div>
+    </div>
+  );
+}
+
 export function BackupRestoreSection({ isAdmin }: Props) {
   const notifications = useNotifications();
   const [downloading, setDownloading] = useState(false);
@@ -52,6 +64,16 @@ export function BackupRestoreSection({ isAdmin }: Props) {
   const [restoringLegacySaved, setRestoringLegacySaved] = useState<string | null>(null);
   const [legacySavedBusy, setLegacySavedBusy] = useState(false);
   const [dbasSavedTarget, setDbasSavedTarget] = useState<string | null>(null);
+
+  // A failed legacy restore, kept on the card it was started from until the
+  // next attempt (bead enhancedchannelmanager-lqfds.1). The toast alone was
+  // gone a few seconds later, so an operator who looked away saw no error at
+  // all. `source` says which card shows it; `filename` names the artifact.
+  const [restoreFailure, setRestoreFailure] = useState<{
+    source: 'upload' | 'saved';
+    filename: string;
+    message: string;
+  } | null>(null);
 
   /**
    * Surface what the artifact could NOT carry (bead
@@ -190,6 +212,7 @@ export function BackupRestoreSection({ isAdmin }: Props) {
 
     setRestoring(true);
     setRestoreResult(null);
+    setRestoreFailure(null);
 
     try {
       const result = await api.restoreBackup(file);
@@ -201,7 +224,9 @@ export function BackupRestoreSection({ isAdmin }: Props) {
         window.location.reload();
       }, 3000);
     } catch (err) {
-      notifications.error(err instanceof Error ? err.message : 'Restore failed', 'Restore Failed');
+      const message = err instanceof Error ? err.message : 'Restore failed';
+      setRestoreFailure({ source: 'upload', filename: file.name, message });
+      notifications.error(message, 'Restore Failed');
     } finally {
       setRestoring(false);
       setConfirmFullRestore(null);
@@ -211,6 +236,7 @@ export function BackupRestoreSection({ isAdmin }: Props) {
   const handleConfirmLegacyRestore = async () => {
     if (!restoringLegacySaved) return;
     setLegacySavedBusy(true);
+    setRestoreFailure(null);
     try {
       const result = await api.restoreSavedBackup(restoringLegacySaved);
       notifications.success(`Restored ${result.restored_files.length} files from ${restoringLegacySaved}`);
@@ -220,7 +246,11 @@ export function BackupRestoreSection({ isAdmin }: Props) {
         window.location.reload();
       }, 3000);
     } catch (err) {
-      notifications.error(err instanceof Error ? err.message : 'Restore failed', 'Restore Failed');
+      const message = err instanceof Error ? err.message : 'Restore failed';
+      setRestoreFailure({ source: 'saved', filename: restoringLegacySaved, message });
+      // Close the dialog so the reason on the Saved Backups card is in view.
+      setRestoringLegacySaved(null);
+      notifications.error(message, 'Restore Failed');
     } finally {
       setLegacySavedBusy(false);
     }
@@ -403,6 +433,9 @@ export function BackupRestoreSection({ isAdmin }: Props) {
           backup, and a full backup taken before v0.18.0 also carries TLS certificates and
           uploaded files.
         </p>
+        {restoreFailure?.source === 'saved' && (
+          <RestoreFailureMessage failure={restoreFailure} />
+        )}
         {loadingSaved ? (
           <div className="backup-loading">
             <span className="material-icons spinning">sync</span>
@@ -608,6 +641,10 @@ export function BackupRestoreSection({ isAdmin }: Props) {
             </button>
           )}
         </div>
+
+        {restoreFailure?.source === 'upload' && (
+          <RestoreFailureMessage failure={restoreFailure} />
+        )}
 
         {restoreResult && (
           <div className="restore-result">
