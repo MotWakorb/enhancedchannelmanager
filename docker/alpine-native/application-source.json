@@ -1110,7 +1110,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "e5b10a37b746a42c069597f1b62482e90c37432d927b5dcdf9502ff5644c3f5e",
+      "sha256": "d74486dd79caed87efdf973a748a9f927d2accab70770d31f84e7d62b77c79c7",
       "type": "file"
     },
     {
@@ -1278,7 +1278,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "e5054c12a019ff78926763ca9cbe0ef599c72a4a013f17fa7de0564f48a7a041",
+      "sha256": "8cd654add028cc0aff6d4796212dd2f9a3bd102c897956bd352b0b70ab0a56c1",
       "type": "file"
     },
     {
@@ -1998,7 +1998,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "6d5a83cc5b3e777768fca7f2db07d369a2423bcddad093a3e465fa2bc2e8f15f",
+      "sha256": "585bbb65be274b8be7f1bf4335cf9f5710cd1c2f47900b19ecb7182cdbb242e8",
       "type": "file"
     },
     {
@@ -11315,5 +11315,21 @@
     "previous_manifest_sha256": "0474d7b72698be5ffa2dd8ff23432a98f4b71a222a050eb8392261a0065a5253",
     "scope": "Startup schema checks fold name case the way SQLite does, a database from before v0.16.0 is refused by name, and the backup wording matches what each format is: backend/database.py compares table, column and index names folded for ASCII A-Z only (_sqlite_fold_name and COLLATE NOCASE) in the bootstrap canaries, the stamped-past-drop heal, the selected-outcomes shape check, _assert_schema_matches_models, _schema_matches_head and the remaining _run_migrations steps, removes the legacy column-add steps that _assert_schema_matches_models made unreachable, and raises UnsupportedUpgradePath before stamping an unstamped database that lacks a column the baseline revision creates, naming v0.16.0 as the release to upgrade through, while the drift message adds that cause when a missing column is a baseline column; backend/routers/backup.py answers UnsupportedUpgradePath from a legacy restore with a third fixed detail, LEGACY_RESTORE_UNSUPPORTED_VERSION_DETAIL, accepted by LegacyRestoreFailed, and describes the saved-backup list by what writes each file; backend/main.py adds that constant to the LegacyRestoreFailed handler's allow-list; frontend/src/components/settings/BackupRestoreSection.tsx describes the Full Backup as a current format and its test resets mocks between tests; frontend/src/components/settings/mcpToolCategories.ts, frontend/src/services/api.ts and mcp-server/tools/system.py describe the saved-backup list and its tools by what writes each file. The other changes in this release are backend tests, documentation (user guide, troubleshooting, runbook, API reference, migrations guide) and the changelog, which are not inventoried. Inventoried source changes are backend/database.py, backend/main.py, backend/routers/backup.py, frontend/package.json, frontend/src/components/settings/BackupRestoreSection.test.tsx, frontend/src/components/settings/BackupRestoreSection.tsx, frontend/src/components/settings/mcpToolCategories.test.ts, frontend/src/components/settings/mcpToolCategories.ts, frontend/src/services/api.ts, mcp-server/tools/system.py (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json); mcp-server/tests/test_lqfds5_saved_backup_tool_docs.py is added. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0225"
+  },
+  "upstream_fallback_and_stale_publish_skip": {
+    "added_files": [],
+    "base_commit": "104969ab940a8f73ae5e80248be268bd6e1f0a47",
+    "beads": [
+      "enhancedchannelmanager-wf6dq.32",
+      "enhancedchannelmanager-zazmk.8"
+    ],
+    "changed_files": {
+      "backend/main.py": "e5b10a37b746a42c069597f1b62482e90c37432d927b5dcdf9502ff5644c3f5e",
+      "backend/routers/backup.py": "e5054c12a019ff78926763ca9cbe0ef599c72a4a013f17fa7de0564f48a7a041",
+      "frontend/package.json": "6d5a83cc5b3e777768fca7f2db07d369a2423bcddad093a3e465fa2bc2e8f15f"
+    },
+    "previous_manifest_sha256": "ddb6d9dcfc1d414bdb5e33755e4b5138d2b7d50bbc4f3aad8dcbf88fe0e354f6",
+    "scope": "scripts/prepare_alpine_external_sources.py fetches an APKBUILD source from the URL the signed recipe's own source= names, after distfiles/v3.24 and distfiles/edge both answer HTTP 404 and no checksum-matching hand-pinned route exists, accepting it only if its SHA512 matches the same recipe's sha512sums row and recording the route upstream-fallback in the external-source receipt; the URL is read from the APKBUILD text without executing it (top-level assignments and single-assignment case arms only), must be plain https without credentials or a port, and every download follows redirects only to https. .github/workflows/publish-images.yml ends Authorize Exact-SHA Publication green with a notice and publishable=false for a stale candidate, and the publish jobs run only on publishable == 'true'. Build-script and CI only: only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; scripts, .github, docs, backend/tests and the changelog are not inventoried.",
+    "version": "0.18.2-0226"
   }
 }
