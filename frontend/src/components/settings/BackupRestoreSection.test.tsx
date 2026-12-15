@@ -90,7 +90,13 @@ function confirmFullRestoreOf(filename: string) {
 
 describe('BackupRestoreSection', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    // resetAllMocks, not clearAllMocks (bead lqfds.4). Clearing keeps queued
+    // mockResolvedValueOnce values and any mockResolvedValue a test set, so a
+    // test that fails before consuming its queue hands those responses to the
+    // next test. Reset drains both and puts each vi.fn(impl) in the api mock
+    // factory back to its default implementation. Every beforeEach in this
+    // file resets for the same reason.
+    vi.resetAllMocks();
     globalThis.fetch = vi.fn();
   });
 
@@ -862,7 +868,7 @@ describe('BackupRestoreSection — scoped destructive confirmations (04c0u.12)',
   };
 
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
     vi.mocked(api.listSavedBackups).mockResolvedValue([savedZip]);
     vi.mocked(api.deleteSavedBackup).mockResolvedValue(undefined as never);
   });
@@ -932,7 +938,7 @@ describe('BackupRestoreSection — saved-backup row actions name their file', ()
   };
 
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
     vi.mocked(api.listSavedBackups).mockResolvedValue([first, second]);
   });
 
