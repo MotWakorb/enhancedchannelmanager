@@ -79,3 +79,13 @@ describe('MCP tool grid inventory', () => {
     expect(MCP_TOOL_TOTAL).toBe(registered.length);
   });
 });
+
+// Bead lqfds.5: delete_saved_backup deletes a saved .zip as well as a .yaml,
+// so the grid must not describe it as YAML-only.
+describe('MCP tool grid backup wording', () => {
+  it('does not call delete_saved_backup YAML-only', () => {
+    const tool = MCP_TOOL_CATEGORIES.flatMap(c => c.tools).find(t => t.name === 'delete_saved_backup');
+    expect(tool?.desc).not.toMatch(/YAML backup file/);
+    expect(tool?.desc).toMatch(/\.zip/);
+  });
+});

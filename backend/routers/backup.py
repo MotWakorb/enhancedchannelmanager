@@ -8199,8 +8199,10 @@ _DISPATCHARR_RESTORERS = {
 # ---------------------------------------------------------------------------
 
 BACKUPS_DIR = CONFIG_DIR / "backups"
-# Strict allowlist for the on-disk filename shape. ``.yaml`` = scheduled YAML
-# export; ``.zip`` = on-demand full backup persisted by POST /save (bd-0hjrk.5).
+# Strict allowlist for the on-disk filename shape. ``.yaml`` = YAML Backup task
+# export; ``.zip`` = either a DBAS artifact from the dbas_backup task or a full
+# backup persisted by POST /save (bd-0hjrk.5). Both zips are named by
+# _get_backup_filename, so nothing here can tell them apart (lqfds.5).
 # Both download_saved_backup and delete_saved_backup accept either extension;
 # restore-saved further restricts to ``.zip`` (the full-archive restore path).
 # ZIPs: canonical timestamp, timestamp + 8 lowercase hex collision suffix, or
@@ -8231,9 +8233,13 @@ _BACKUP_ZIP_FILENAME_RE = re.compile(
 
 @router.get("/saved")
 async def list_saved_backups(_admin=RequireAdminIfEnabled):
-    """List saved backup files on disk (YAML exports + on-demand ZIP archives),
-    newest first. Each entry carries a ``type`` field: "yaml" (scheduled YAML
-    export) or "zip" (full on-demand backup persisted by POST /save)."""
+    """List saved backup files on disk, newest first.
+
+    Each entry carries a ``type`` field: "yaml" (a YAML Backup task export) or
+    "zip". A "zip" is either a DBAS artifact written by the dbas_backup task or
+    a full backup persisted by POST /save. Both use the same filename pattern,
+    so the type cannot say which; the caller picks the matching restore.
+    """
     if not BACKUPS_DIR.exists():
         return []
     files = sorted(

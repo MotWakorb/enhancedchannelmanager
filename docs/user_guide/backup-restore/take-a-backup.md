@@ -79,7 +79,7 @@ ecm-backup-YYYY-MM-DD_HHMMSS.zip
 
 All timestamps are UTC.
 
-A `.sha256` sidecar file is written alongside each `.zip`, containing the artifact's SHA-256 hash. ECM verifies this hash before any restore, so do not rename or move the sidecar separately from its `.zip`.
+The DBAS Backup task writes a `.sha256` sidecar file alongside each DBAS `.zip`, containing the artifact's SHA-256 hash. ECM verifies this hash before a DBAS restore, so do not rename or move the sidecar separately from its `.zip`. A full backup saved with `POST /api/backup/save` uses the same filename pattern but has no sidecar, and the YAML Backup task's files end in `.yaml`.
 
 ECM creates locally persisted ZIP, YAML, and checksum files with owner-only
 permissions (`0600`). Preserve equivalent access controls when copying an
@@ -87,9 +87,15 @@ artifact to another filesystem or backup service.
 
 ### Listing saved backups
 
-The **Saved Backups** card on **Settings → Backup & Restore** lists the DBAS `.zip` artifacts that Option A and Option B above produce, each with **restore**, **download**, and **delete** actions. Take a DBAS backup and open Saved Backups right after, and the new artifact appears in the list (for example, `ecm-backup-2026-08-03_000043.zip · 995.4 KB`).
+The **Saved Backups** card on **Settings → Backup & Restore** lists every backup file in `/config/backups/`, newest first. Three things write there:
 
-The card's own caption still reads "YAML backups saved on the server by the scheduled backup task." That caption is stale and describes an older behavior; the card lists DBAS `.zip` artifacts, not YAML exports. This is a known issue; treat the caption as leftover copy, not a description of what the card actually shows.
+| File | Written by |
+|-|-|
+| DBAS `.zip` (with a `.sha256` sidecar) | The **DBAS Backup** task: Option A and Option B above, the **Encrypted Backup (Migration)** card, and the `create_dbas_backup` MCP tool. |
+| Full backup `.zip` (no sidecar) | `POST /api/backup/save`, which the `create_backup` MCP tool calls. **Download Full Backup** does not save a copy here; it only downloads one. |
+| `.yaml` export | The **YAML Backup** task, when it is scheduled or run. |
+
+Both kinds of `.zip` share the `ecm-backup-<date>_<time>.zip` filename, so the list cannot tell them apart. Each `.zip` row has two restore actions: **Restore as DBAS backup** for a DBAS artifact, and **Restore as legacy full backup** for a full backup. Pick the one that matches how the file was made. Every row has **download** and **delete**; a `.yaml` row has no restore action, so download it and use **Restore from YAML…**. Take a DBAS backup and open Saved Backups right after, and the new artifact appears in the list (for example, `ecm-backup-2026-08-03_000043.zip · 995.4 KB`).
 
 To download an artifact directly from the card, or to verify one before you need it, see [Verify a backup](verify-a-backup.md#verifying-a-scheduled-backup-proactively).
 
@@ -141,7 +147,7 @@ ECM writes every category with a safe YAML writer. Earlier builds used a writer 
 
 - **Notifications panel**: a success or failure notification is emitted after each backup run.
 - **Scheduled Tasks → DBAS Backup → History**: shows the last run time, duration, and outcome for the task. There is no separate "Task History" destination in Settings.
-- **Settings → Backup & Restore → Saved Backups**: lists the DBAS `.zip` artifacts themselves, with restore, download, and delete actions; see [Listing saved backups](#listing-saved-backups) above.
+- **Settings → Backup & Restore → Saved Backups**: lists the saved files themselves (DBAS artifacts, full backups and YAML exports), with download and delete actions and, on each `.zip`, restore actions; see [Listing saved backups](#listing-saved-backups) above.
 
 ---
 
