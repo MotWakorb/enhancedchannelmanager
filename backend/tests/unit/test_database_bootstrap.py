@@ -29,6 +29,8 @@ against ``:memory:`` engines created independently).
 """
 from __future__ import annotations
 
+import ast
+import re
 from pathlib import Path
 from unittest.mock import patch
 
@@ -675,6 +677,41 @@ class TestSchemaChecksFoldTableNameCase:
 
 KELVIN_SIGN = "K"
 
+_NAME_COMPARISON = re.compile(
+    r"\bname\s*(?:==|=|!=|<>|\bIN\b)\s*"
+    r"(?:'[^']*'|\"[^\"]*\"|:\w+|\?|\{[^}]*\}|\([^)]*\))"
+    r"(?!\s*COLLATE\s+NOCASE)",
+    re.IGNORECASE,
+)
+
+
+def _exact_case_sqlite_master_probes(source: str) -> list[str]:
+    """``sqlite_master`` queries in ``source`` that compare ``name`` exactly.
+
+    Reads every string literal that mentions ``sqlite_master`` (adjacent
+    literals are one constant in the AST; an f-string is joined from its
+    literal parts, each placeholder read as ``{x}``) and returns each
+    ``name =``, ``==``, ``!=``, ``<>`` or ``IN (...)`` comparison that is not
+    followed by ``COLLATE NOCASE``. The right-hand side can be any quoted
+    literal, a bound parameter (``:x`` or ``?``), an f-string placeholder or a
+    parenthesised list. ``LIKE`` is not flagged: SQLite's LIKE already folds
+    ASCII case.
+    """
+    found: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.JoinedStr):
+            literal = "".join(
+                part.value if isinstance(part, ast.Constant) else "{x}"
+                for part in node.values
+            )
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            literal = node.value
+        else:
+            continue
+        if "sqlite_master" in literal:
+            found.extend(m.group(0) for m in _NAME_COMPARISON.finditer(literal))
+    return found
+
 
 def _rename_table(conn, old: str, new: str) -> None:
     """Rename through a temporary name: SQLite refuses a case-only rename."""
@@ -1048,16 +1085,71 @@ class TestRunMigrationsFoldNameCaseLikeSqlite:
 
     def test_no_exact_case_sqlite_master_probe_is_left(self):
         """Every ``sqlite_master`` name probe in database.py folds ASCII case."""
-        import re
+        assert _exact_case_sqlite_master_probes(Path(database.__file__).read_text()) == []
 
-        source = Path(database.__file__).read_text()
-        exact = [
-            line.strip()
-            for line in source.splitlines()
-            if re.search(r"\bname\s*=\s*(?:'[a-z_]+'|:t)", line)
-            and "COLLATE NOCASE" not in line
-        ]
-        assert exact == []
+    def test_the_probe_scan_catches_every_comparison_shape(self):
+        """The scan above must see every shape a probe can take (lqfds.6 review).
+
+        Names with digits (``m3u_snapshots``), ``IN (...)`` lists, ``!=``,
+        any bound parameter and f-string placeholders, in one literal or
+        split across adjacent literals.
+        """
+        planted = """
+a = text("SELECT name FROM sqlite_master WHERE type='table' AND name='m3u_snapshots'")
+b = text("SELECT name FROM sqlite_master WHERE type='table' "
+         "AND name = 'm3u_digest_settings'")
+c = text("SELECT name FROM sqlite_master WHERE name IN ('users', 'user_identities')")
+d = text("SELECT name FROM sqlite_master WHERE type='table' AND name=:table")
+e = text("SELECT name FROM sqlite_master WHERE type='table' AND name = ?")
+f = text("SELECT name FROM sqlite_master WHERE type='table' AND name != 'alembic_version'")
+g = text(f"SELECT name FROM sqlite_master WHERE type='table' AND name='{table}'")
+"""
+        assert len(_exact_case_sqlite_master_probes(planted)) == 7
+
+        folded = """
+a = text("SELECT name FROM sqlite_master WHERE type='table' AND name = 'm3u_snapshots' COLLATE NOCASE")
+b = text("SELECT name FROM sqlite_master WHERE name IN ('a', 'b') COLLATE NOCASE")
+c = text("SELECT name FROM sqlite_master WHERE type='table' AND name = :n COLLATE NOCASE")
+d = text("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
+e = text("SELECT name FROM sqlite_master WHERE type='view'")
+"""
+        assert _exact_case_sqlite_master_probes(folded) == []
+
+    def test_init_db_stops_at_schema_drift_before_run_migrations(
+        self, tmp_path, monkeypatch,
+    ):
+        """Behavioural pin for the removal (lqfds.6 review).
+
+        The source-order test below would still pass if the parity check were
+        wrapped in ``if flag:`` or a swallowing ``try/except``. This one runs
+        the real ``init_db`` on a database missing a model column: it must
+        raise schema drift, and ``_run_migrations`` must never be called.
+        """
+        from unittest.mock import MagicMock
+
+        from alembic import command
+
+        db_file = tmp_path / "journal.db"
+        command.upgrade(_alembic_config(db_file), "head")
+        engine = _make_engine(db_file)
+        try:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE task_schedules DROP COLUMN timezone"))
+        finally:
+            engine.dispose()
+
+        monkeypatch.setattr(database, "JOURNAL_DB_FILE", db_file)
+        monkeypatch.setattr(database, "_engine", None)
+        monkeypatch.setattr(database, "_SessionLocal", None)
+        run_migrations = MagicMock()
+        monkeypatch.setattr(database, "_run_migrations", run_migrations)
+        try:
+            with pytest.raises(RuntimeError, match=r"schema drift detected.*task_schedules\.timezone"):
+                database.init_db()
+        finally:
+            if database._engine is not None:
+                database._engine.dispose()
+        run_migrations.assert_not_called()
 
     def test_run_migrations_runs_only_after_create_all_and_the_parity_check(self):
         """Why the model-column ADD helpers could be removed (bead lqfds.6).
@@ -1067,7 +1159,6 @@ class TestRunMigrationsFoldNameCaseLikeSqlite:
         Reordering these would bring back the need for those helpers.
         """
         import inspect as pyinspect
-        import re
 
         backend = Path(database.__file__).parent
         callers = [
