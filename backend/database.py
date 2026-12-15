@@ -947,6 +947,104 @@ def _heal_stamped_past_drops(
         )
 
 
+# The release to upgrade a pre-Alembic database through (bead
+# enhancedchannelmanager-lqfds.8). v0.16.0 introduced the baseline revision
+# 0001 and the stamp-at-baseline bootstrap, and it is the only release that
+# does both and then runs the legacy column helpers (``_run_migrations``)
+# before any schema check: v0.17.0 added ``_assert_schema_matches_models``
+# ahead of them, so from v0.17.0 on a database missing a baseline column fails
+# to boot. Those helpers were removed in lqfds.6.
+# Policy: upgrading straight from a release older than v0.16.0 is not supported.
+PRE_BASELINE_UPGRADE_THROUGH_RELEASE = "v0.16.0"
+
+
+class UnsupportedUpgradePath(RuntimeError):
+    """``journal.db`` comes from a release too old to upgrade from directly.
+
+    Raised by :func:`_bootstrap_alembic` before it stamps anything, so the
+    database is left exactly as it was and can still be started on
+    :data:`PRE_BASELINE_UPGRADE_THROUGH_RELEASE`. The restore endpoints answer
+    it with their own fixed detail (``routers.backup``).
+    """
+
+
+_baseline_columns_cache: dict[str, set[str]] | None = None
+
+
+def _baseline_columns(script_dir, baseline_revision: str) -> dict[str, set[str]]:
+    """Folded table name to folded column names, as the baseline creates them.
+
+    Runs the baseline revision's ``upgrade()`` against a private in-memory
+    database rather than through ``alembic/env.py``, which would let
+    ``ALEMBIC_DATABASE_URL`` point it at a real database. The result is cached:
+    the baseline revision never changes within a process.
+    """
+    global _baseline_columns_cache
+    if _baseline_columns_cache is not None:
+        return _baseline_columns_cache
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from sqlalchemy import inspect as sa_inspect
+
+    revision = script_dir.get_revision(baseline_revision)
+    scratch = create_engine("sqlite://", poolclass=StaticPool)
+    try:
+        with scratch.begin() as conn:
+            with Operations.context(MigrationContext.configure(conn)):
+                revision.module.upgrade()
+        inspector = sa_inspect(scratch)
+        _baseline_columns_cache = {
+            _sqlite_fold_name(table): {
+                _sqlite_fold_name(column["name"])
+                for column in inspector.get_columns(table)
+            }
+            for table in inspector.get_table_names()
+        }
+    finally:
+        scratch.dispose()
+    return _baseline_columns_cache
+
+
+def _missing_baseline_columns(
+    engine, script_dir, baseline_revision: str | None
+) -> list[str]:
+    """``table.column`` pairs the baseline creates that ``engine`` lacks.
+
+    Only tables present in ``engine`` are read: a missing table is
+    ``create_all``'s job. Names are folded the way SQLite folds them.
+    """
+    if baseline_revision is None:
+        return []
+    from sqlalchemy import inspect as sa_inspect
+
+    baseline = _baseline_columns(script_dir, baseline_revision)
+    inspector = sa_inspect(engine)
+    missing: list[str] = []
+    for live_table in inspector.get_table_names():
+        expected = baseline.get(_sqlite_fold_name(live_table))
+        if expected is None:
+            continue
+        live_columns = {
+            _sqlite_fold_name(column["name"])
+            for column in inspector.get_columns(live_table)
+        }
+        missing.extend(
+            f"{live_table}.{column}" for column in sorted(expected - live_columns)
+        )
+    return sorted(missing)
+
+
+def _pre_baseline_explanation() -> str:
+    """The operator text shared by the refusal and the drift message."""
+    release = PRE_BASELINE_UPGRADE_THROUGH_RELEASE
+    return (
+        f"Upgrading straight from an ECM release older than {release} is not "
+        f"supported. To upgrade, start ECM {release} once on this database "
+        f"so it brings the database up to date, then start this release again."
+    )
+
+
 def _bootstrap_alembic(engine) -> None:
     """Ensure ``alembic_version`` tracks the deployed schema state.
 
@@ -996,6 +1094,29 @@ def _bootstrap_alembic(engine) -> None:
         )).fetchone() is not None
 
     if not has_alembic_version and has_any_user_table:
+        # A database no Alembic release has started. Every release from
+        # v0.16.0 on stamps one, so this database was last used by an older
+        # release. Stamping it at the baseline asserts it has every baseline
+        # column; no migration adds one, so refuse first if any is missing
+        # (bead enhancedchannelmanager-lqfds.8). Nothing has been written yet.
+        missing_baseline = _missing_baseline_columns(
+            engine, script_dir, baseline_revision
+        )
+        if missing_baseline:
+            logger.error(
+                "[DATABASE] Unsupported upgrade path: database predates %s "
+                "and lacks baseline columns %s",
+                PRE_BASELINE_UPGRADE_THROUGH_RELEASE, missing_baseline,
+            )
+            raise UnsupportedUpgradePath(
+                "unsupported upgrade path: this database was last used by an "
+                "ECM release older than "
+                f"{PRE_BASELINE_UPGRADE_THROUGH_RELEASE}. It is missing columns "
+                "that every database from "
+                f"{PRE_BASELINE_UPGRADE_THROUGH_RELEASE} on has: "
+                f"{missing_baseline}. {_pre_baseline_explanation()} "
+                "Nothing in the database was changed."
+            )
         if baseline_revision is None:
             logger.error(
                 "[DATABASE] Pre-Alembic install detected but no baseline revision found in script directory — skipping stamp"
@@ -1155,6 +1276,31 @@ def _selected_outcomes_shape_error(engine) -> str | None:
     return None
 
 
+def _missing_baseline_columns_for_drift(engine) -> list[str]:
+    """:func:`_missing_baseline_columns`, resolving the baseline itself.
+
+    The drift message is already an error path: a failure here must not hide
+    it, so it is logged and reads as "no baseline column missing".
+    """
+    try:
+        from alembic.config import Config
+        from alembic.script import ScriptDirectory
+
+        if not ALEMBIC_INI_PATH.exists():
+            return []
+        script_dir = ScriptDirectory.from_config(Config(str(ALEMBIC_INI_PATH)))
+        bases = script_dir.get_bases()
+        return _missing_baseline_columns(
+            engine, script_dir, bases[0] if bases else None
+        )
+    except Exception as exc:
+        logger.warning(
+            "[DATABASE] Could not compare the database with the baseline: %s",
+            redact_exception(exc),
+        )
+        return []
+
+
 def _assert_schema_matches_models(engine) -> None:
     """Verify every SQLAlchemy model column exists on the live DB.
 
@@ -1225,7 +1371,7 @@ def _assert_schema_matches_models(engine) -> None:
         # Sorted so the diagnostic is stable across runs — operators
         # reporting "we got error X" should see the same list every time.
         drift.sort()
-        raise RuntimeError(
+        message = (
             "schema drift detected — model declares columns not present in "
             "the live database (likely an un-applied Alembic migration): "
             f"{drift}. The container's journal.db is in an inconsistent "
@@ -1233,6 +1379,25 @@ def _assert_schema_matches_models(engine) -> None:
             "/config/journal.db, run `alembic upgrade head` against the "
             "DB (or restore the DB from a known-good backup), then restart."
         )
+        # bead enhancedchannelmanager-lqfds.8: a baseline column is never
+        # added by a migration, so ``alembic upgrade head`` cannot help when
+        # one is missing. An unstamped database like that is refused in
+        # ``_bootstrap_alembic``; this one is already stamped (a release from
+        # before that refusal stamped it), so it is either a database from
+        # before v0.16.0 or a damaged modern one. Say both.
+        baseline_missing = _missing_baseline_columns_for_drift(engine)
+        if baseline_missing:
+            release = PRE_BASELINE_UPGRADE_THROUGH_RELEASE
+            message += (
+                " Some of these columns are in every database from "
+                f"{release} on, and `alembic upgrade head` will not add them: "
+                f"{baseline_missing}. If this database was last used by an ECM "
+                f"release older than {release}, that is the cause: upgrading "
+                f"straight from a release that old is not supported. Restore "
+                "/config/journal.db from a backup taken before this upgrade, "
+                f"start ECM {release} once on it, then start this release again."
+            )
+        raise RuntimeError(message)
 
 
 def _schema_matches_head(engine) -> bool:

@@ -41,7 +41,8 @@ Run `alembic` commands from `/app` inside `ecm-ecm-1`. Deploying a new revision 
 | Situation | Action |
 |-|-|
 | Fresh install, empty DB | `alembic upgrade head` creates every table |
-| Pre-Alembic install (existing DB, no `alembic_version` row) | `alembic stamp head` records the revision without re-running DDL |
+| Pre-Alembic install (existing DB, no `alembic_version` row) with every baseline column | stamp at the baseline revision `0001`, then `upgrade head` applies the later revisions |
+| Pre-Alembic install missing a baseline column (last used by a release older than v0.16.0) | refused with `UnsupportedUpgradePath` before anything is written: upgrade through v0.16.0 first (bead lqfds.8) |
 | Existing Alembic install at head | `upgrade head` is a no-op |
 | Existing Alembic install behind head | `upgrade head` applies pending revisions in order |
 

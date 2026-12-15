@@ -23,6 +23,12 @@ Each check prints a `✓` when it passes. A `✗` line is a failure, and the con
 | `! Port 6100 (HTTP) is already in use` | Something else holds the port. | [Port conflicts](#port-conflicts) |
 | `! This container's environment was carried over from an older ECM container.` | An update copied old settings onto the new image. The container still starts. | [Common Issues](common-issues.md#carried-over-from-an-older-ecm-container) |
 
+The preflight checks can all pass and ECM can still stop while it opens its database. Look further down the log for a line that starts with `[DATABASE]`:
+
+| You see | What it means | Go to |
+|-|-|-|
+| `[DATABASE] Unsupported upgrade path: database predates v0.16.0 …` | Your database was last used by a release older than v0.16.0. | [Upgrading from before v0.16.0](#upgrading-from-before-v0160) |
+
 ## Python packages missing
 
 ECM's Python packages live in the image's own virtualenv at `/opt/venv`. This failure means the container ran a different Python, one with none of ECM's packages. Under the `✗` line, preflight prints what it found: the Python it resolved, its `sys.prefix` (ECM's own reports `/opt/venv`), the container's `PATH`, and whether `/opt/venv/bin/python` exists.
@@ -54,6 +60,21 @@ Startup creates `/config`, gives it to the account set by `PUID` and `PGID`, the
 - **`✗ CONFIG_DIR refuses …`, `✗ CONFIG_DIR must be an absolute path …`, `✗ CONFIG_DIR must not contain …` or `✗ Config directory … is a symbolic link`**: you set `CONFIG_DIR` to a system directory, a relative path, a path with `.`, `..` or `//` in it, or a symbolic link. Most installs should not set `CONFIG_DIR` at all. If you do, use a dedicated path such as `/data` or `/srv/ecm`, and mount your volume at that same path.
 
 **Result:** the log shows `✓ Config directory is writable`.
+
+## Upgrading from before v0.16.0
+
+Upgrading straight from an ECM release older than v0.16.0 is not supported. v0.16.0 is the release that brings a database that old up to date, so an older installation has to go through it first. ECM refuses the database before it changes anything, so nothing is lost.
+
+1. Stop the container.
+2. Change the image to ECM v0.16.0 (the `0.16.0` image tag), keeping the same `/config` mount.
+3. Start the container and wait until the ECM web interface loads. That first start updates the database.
+4. Stop the container, change the image back to the release you want, and start it again.
+
+Restoring a Full Backup taken before v0.16.0 is refused the same way, and the undo leaves your instance as it was. Restore that backup on ECM v0.16.0 first, then upgrade.
+
+If the log line reads `schema drift detected` and says some missing columns are in every database from v0.16.0 on, an earlier release has already started this database once without bringing it up to date. Restore `/config/journal.db` from a backup taken before that upgrade, then follow the steps above.
+
+**Result:** the log shows `[DATABASE] Initializing journal database` with no `[DATABASE]` error after it, and the web interface loads.
 
 ## Port conflicts
 
