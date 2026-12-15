@@ -677,3 +677,334 @@ def test_acquisition_never_overwrites_or_mixes_input_and_evidence_paths(
         receipt = out / "receipt.json"
     with pytest.raises(producer.InputError):
         producer.validate_destinations(out, work, receipt)
+
+
+# enhancedchannelmanager-zazmk.8: verified upstream fallback. When distfiles
+# v3.24 and edge both answer 404 and no checksum-matching pin exists, the
+# source is fetched from the URL the signed recipe's own source= names, and
+# accepted only if its SHA512 matches that recipe's sha512sums row. The
+# APKBUILD fixtures are recorded verbatim from aports 3.24-stable at
+# e8fbe7cf23fb8c0d5d6dd2253ae13a659464fbc9 (2026-12-15).
+APKBUILDS = ROOT / "backend/tests/fixtures/alpine"
+KRB5_URL = "https://web.mit.edu/kerberos/dist/krb5/1.22/krb5-1.22.4.tar.gz"
+
+
+def _apkbuild(name):
+    return (APKBUILDS / (name + "-APKBUILD")).read_text()
+
+
+def _recipe(source, *, prelude="", pkgver="2.0"):
+    return (
+        "pkgname=component\n"
+        f"pkgver={pkgver}\npkgrel=0\n{prelude}"
+        f'source="{source}"\n'
+        'sha512sums="\n' + "a" * 128 + "  source-2.0.tar.gz\n\"\n"
+    )
+
+
+def test_recipe_url_expands_the_real_krb5_case_selected_major_minor(producer):
+    # krb5 assigns _maj_min twice: $pkgver, then ${pkgver%.*} inside a case
+    # arm. Reading only the first assignment would build .../1.22.4/...
+    url = producer.recipe_source_url(
+        _apkbuild("krb5-1.22.4-r0"),
+        "krb5-1.22.4.tar.gz",
+        origin="krb5",
+        version="1.22.4-r0",
+    )
+    assert url == KRB5_URL
+
+
+def test_recipe_url_expands_the_real_libffi_release_url(producer):
+    url = producer.recipe_source_url(
+        _apkbuild("libffi-3.8.3-r0"),
+        "libffi-3.8.3.tar.gz",
+        origin="libffi",
+        version="3.8.3-r0",
+    )
+    assert url == (
+        "https://github.com/libffi/libffi/releases/download/v3.8.3/libffi-3.8.3.tar.gz"
+    )
+
+
+def test_recipe_url_refuses_the_real_sqlite_conditional_assignments(producer):
+    # sqlite builds _ver through `[ $_b -lt 10 ] && _b=0$_b`: a conditional
+    # this reader does not evaluate, so it refuses rather than guess.
+    with pytest.raises(producer.RecipeSourceRefused, match="_b"):
+        producer.recipe_source_url(
+            _apkbuild("sqlite-3.54.1-r0"),
+            "sqlite-autoconf-3540100.tar.gz",
+            origin="sqlite",
+            version="3.54.1-r0",
+        )
+
+
+@pytest.mark.parametrize(
+    ("prelude", "source", "url"),
+    [
+        ("", "https://h.example/d/source-$pkgver.tar.gz", "https://h.example/d/source-2.0.tar.gz"),
+        ("", "https://h.example/${pkgname}/source-${pkgver}.tar.gz", "https://h.example/component/source-2.0.tar.gz"),
+        ("_v=${pkgver%.*}\n", "https://h.example/$_v/source-$pkgver.tar.gz", "https://h.example/2/source-2.0.tar.gz"),
+        ("_v=${pkgver//./_}\n", "source-2.0.tar.gz::https://h.example/v$_v.tgz", "https://h.example/v2_0.tgz"),
+        ("_v=${pkgver:0:1}\n", "https://h.example/$_v/source-$pkgver.tar.gz", "https://h.example/2/source-2.0.tar.gz"),
+        ("_a=${pkgver%%.*}\n_b=${pkgver#\"$_a\".}\n", "https://h.example/$_a/$_b/source-2.0.tar.gz", "https://h.example/2/0/source-2.0.tar.gz"),
+        ("", "local.patch\n\thttps://h.example/source-$pkgver.tar.gz\n\t$pkgname.initd", "https://h.example/source-2.0.tar.gz"),
+    ],
+)
+def test_recipe_url_expands_supported_parameter_forms(producer, prelude, source, url):
+    recipe = _recipe(source, prelude=prelude)
+    assert (
+        producer.recipe_source_url(
+            recipe, "source-2.0.tar.gz", origin="component", version="2.0-r0"
+        )
+        == url
+    )
+
+
+@pytest.mark.parametrize(
+    ("prelude", "source", "reason"),
+    [
+        ("", "http://h.example/source-2.0.tar.gz", "https"),
+        ("", "ftp://h.example/source-2.0.tar.gz", "https"),
+        ("", "file:///srv/source-2.0.tar.gz", "https"),
+        ("", "source-2.0.tar.gz", "plain URL"),
+        ("", "source-2.0.tar.gz::/srv/source-2.0.tar.gz", "plain URL"),
+        ("", "https://user:pw@h.example/source-2.0.tar.gz", "credentials"),
+        ("", "https://h.example:8443/source-2.0.tar.gz", "port"),
+        ("", "https://h.example/$(id)/source-2.0.tar.gz", "command"),
+        ("", "https://h.example/`id`/source-2.0.tar.gz", "command"),
+        ("", "https://h.example/$_unset/source-2.0.tar.gz", "_unset"),
+        ("", "https://h.example/$CARCH/source-2.0.tar.gz", "CARCH"),
+        ("", "https://h.example/${pkgver:-1}/source-2.0.tar.gz", "unsupported"),
+        ("[ -n x ] && _d=1\n_d=2\n", "https://h.example/$_d/source-2.0.tar.gz", "_d"),
+        ("eval \"_e=1\"\n", "https://h.example/source-2.0.tar.gz", "eval"),
+        ("", "https://h.example/other-2.0.tar.gz", "no source= entry"),
+    ],
+)
+def test_recipe_url_refuses_what_it_cannot_resolve_safely(producer, prelude, source, reason):
+    recipe = _recipe(source, prelude=prelude)
+    with pytest.raises(producer.RecipeSourceRefused, match=reason):
+        producer.recipe_source_url(
+            recipe, "source-2.0.tar.gz", origin="component", version="2.0-r0"
+        )
+
+
+def test_recipe_url_refuses_a_recipe_whose_pkgver_is_not_the_signed_version(producer):
+    # pkgver is the root of every expansion; it must be the signed-index
+    # package version, not whatever the text says.
+    with pytest.raises(producer.RecipeSourceRefused, match="pkgver"):
+        producer.recipe_source_url(
+            _recipe("https://h.example/source-$pkgver.tar.gz"),
+            "source-2.0.tar.gz",
+            origin="component",
+            version="2.1-r0",
+        )
+
+
+def test_recipe_url_refuses_a_second_source_assignment(producer):
+    recipe = _recipe("https://h.example/source-2.0.tar.gz") + (
+        'case "$CARCH" in x86_64) source="$source extra.patch" ;; esac\n'
+    )
+    with pytest.raises(producer.RecipeSourceRefused, match="source="):
+        producer.recipe_source_url(
+            recipe, "source-2.0.tar.gz", origin="component", version="2.0-r0"
+        )
+
+
+def _krb5_fetch(producer, monkeypatch, responses, *, routes=None):
+    name = "krb5-1.22.4.tar.gz"
+    primary = producer.DISTFILES + name
+    edge = producer.EDGE_DISTFILES + name
+    monkeypatch.setattr(producer, "UPSTREAM_ROUTES", routes or {})
+    calls = []
+    monkeypatch.setattr(
+        producer,
+        "download_url",
+        _serving(calls, {primary: 404, edge: 404, **responses}),
+    )
+    return name, primary, edge, calls
+
+
+def test_upstream_fallback_is_taken_after_both_distfiles_404_and_hash_verified(
+    producer, tmp_path, monkeypatch
+):
+    data = b"MIT krb5 1.22.4 release tarball"
+    expected = hashlib.sha512(data).hexdigest()
+    name, primary, edge, calls = _krb5_fetch(producer, monkeypatch, {KRB5_URL: data})
+    result = producer.fetch_source(
+        "krb5",
+        name,
+        expected,
+        tmp_path / "s",
+        recipe=_apkbuild("krb5-1.22.4-r0"),
+        version="1.22.4-r0",
+    )
+    assert calls == [primary, edge, KRB5_URL]
+    # This dict is what prepare() appends to the receipt's "acquisition".
+    assert result["route"] == "upstream-fallback" and result["sha512"] == expected
+    assert [(a["url"], a["route"]) for a in result["attempts"]] == [
+        (primary, "primary"),
+        (edge, "edge-fallback"),
+        (KRB5_URL, "upstream-fallback"),
+    ]
+    assert (tmp_path / "s").read_bytes() == data
+
+
+def test_upstream_fallback_hash_mismatch_fails_naming_every_url_tried(
+    producer, tmp_path, monkeypatch
+):
+    name, primary, edge, calls = _krb5_fetch(
+        producer, monkeypatch, {KRB5_URL: b"re-rolled upstream tarball"}
+    )
+    with pytest.raises(producer.SourceFetchError) as failure:
+        producer.fetch_source(
+            "krb5",
+            name,
+            "9" * 128,
+            tmp_path / "s",
+            recipe=_apkbuild("krb5-1.22.4-r0"),
+            version="1.22.4-r0",
+        )
+    message = str(failure.value)
+    assert "upstream-fallback" in message and "SHA512 mismatch" in message
+    assert primary + " (status 404)" in message
+    assert edge + " (status 404)" in message
+    assert KRB5_URL + " (status 200)" in message
+    assert calls == [primary, edge, KRB5_URL]  # wrong bytes are never retried
+    assert [a["route"] for a in failure.value.attempts] == [
+        "primary",
+        "edge-fallback",
+        "upstream-fallback",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("url", "reason"),
+    [
+        ("http://web.mit.edu/source-2.0.tar.gz", "https"),
+        ("file:///srv/source-2.0.tar.gz", "https"),
+        ("https://user@evil.example/source-2.0.tar.gz", "credentials"),
+    ],
+)
+def test_upstream_fallback_refused_for_disallowed_scheme_or_host(
+    producer, tmp_path, monkeypatch, url, reason
+):
+    name = "source-2.0.tar.gz"
+    primary = producer.DISTFILES + name
+    edge = producer.EDGE_DISTFILES + name
+    monkeypatch.setattr(producer, "UPSTREAM_ROUTES", {})
+    calls = []
+    monkeypatch.setattr(
+        producer, "download_url", _serving(calls, {primary: 404, edge: 404})
+    )
+    with pytest.raises(producer.SourceFetchError) as failure:
+        producer.fetch_source(
+            "component",
+            name,
+            "a" * 128,
+            tmp_path / "s",
+            recipe=_recipe(url),
+            version="2.0-r0",
+        )
+    message = str(failure.value)
+    assert "upstream-fallback refused" in message and reason in message
+    assert primary + " (status 404)" in message and edge + " (status 404)" in message
+    assert calls == [primary, edge]  # the refused URL is never requested
+
+
+def test_pin_still_wins_over_the_upstream_fallback(producer, tmp_path, monkeypatch):
+    data = b"pinned krb5 bytes"
+    expected = hashlib.sha512(data).hexdigest()
+    pinned = "https://pinned.example/krb5-1.22.4.tar.gz"
+    name, primary, edge, calls = _krb5_fetch(
+        producer,
+        monkeypatch,
+        {pinned: data, KRB5_URL: data},
+        routes={("krb5", "krb5-1.22.4.tar.gz"): {"sha512": expected, "url": pinned}},
+    )
+    result = producer.fetch_source(
+        "krb5",
+        name,
+        expected,
+        tmp_path / "s",
+        recipe=_apkbuild("krb5-1.22.4-r0"),
+        version="1.22.4-r0",
+    )
+    assert calls == [primary, pinned]
+    assert result["route"] == "pinned"
+
+
+@pytest.mark.parametrize("status", [403, 503])
+def test_edge_non404_does_not_reach_the_upstream_fallback(
+    producer, tmp_path, monkeypatch, status
+):
+    name, primary, edge, calls = _krb5_fetch(
+        producer, monkeypatch, {KRB5_URL: b"x"}
+    )
+    monkeypatch.setattr(
+        producer,
+        "download_url",
+        _serving(calls, {primary: 404, edge: status, KRB5_URL: b"x"}),
+    )
+    with pytest.raises(producer.SourceFetchError, match="edge-fallback"):
+        producer.fetch_source(
+            "krb5",
+            name,
+            "a" * 128,
+            tmp_path / "s",
+            recipe=_apkbuild("krb5-1.22.4-r0"),
+            version="1.22.4-r0",
+        )
+    assert calls == [primary, edge]
+
+
+def test_unparseable_recipe_is_never_read_unless_the_fallback_is_needed(
+    producer, tmp_path, monkeypatch
+):
+    # Resolution is lazy: a recipe this reader refuses cannot break a build
+    # that distfiles serves.
+    data = b"v3.24 distfiles bytes"
+    primary = producer.DISTFILES + "source.tar.gz"
+    calls = []
+    monkeypatch.setattr(producer, "download_url", _serving(calls, {primary: data}))
+    result = producer.fetch_source(
+        "component",
+        "source.tar.gz",
+        hashlib.sha512(data).hexdigest(),
+        tmp_path / "s",
+        recipe="source=\"$(curl evil)\"\n",
+        version="1-r0",
+    )
+    assert result["route"] == "primary"
+
+
+def test_redirect_to_plain_http_is_refused_and_not_retried(producer):
+    from urllib.error import URLError
+    from urllib.request import Request
+
+    handler = producer.HttpsOnlyRedirectHandler()
+    request = Request("https://github.com/x/y/releases/download/v1/y-1.tar.gz")
+    with pytest.raises(URLError, match="non-HTTPS redirect"):
+        handler.redirect_request(
+            request, None, 302, "Found", {}, "http://objects.example/y-1.tar.gz"
+        )
+    import build_native_runtime
+
+    try:
+        handler.redirect_request(
+            request, None, 302, "Found", {}, "http://objects.example/y-1.tar.gz"
+        )
+    except URLError as refused:
+        assert not build_native_runtime.is_transient_fetch_error(refused)
+
+
+def test_https_cross_host_redirect_is_followed(producer):
+    # GitHub release downloads redirect to a githubusercontent.com host; the
+    # bytes are bound by SHA512, so the host change is allowed, HTTPS only.
+    from urllib.request import Request
+
+    handler = producer.HttpsOnlyRedirectHandler()
+    request = Request("https://github.com/x/y/releases/download/v1/y-1.tar.gz")
+    followed = handler.redirect_request(
+        request, None, 302, "Found", {}, "https://release-assets.example/y-1.tar.gz"
+    )
+    assert followed.full_url == "https://release-assets.example/y-1.tar.gz"

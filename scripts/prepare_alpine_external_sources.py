@@ -12,12 +12,13 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote
-from urllib.request import Request, urlopen
+from urllib.parse import quote, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from alpine_repository_policy import REPOSITORIES, validate_repositories
 from alpine_source_inputs import (
@@ -51,9 +52,16 @@ DISTFILES = "https://distfiles.alpinelinux.org/distfiles/v3.24/"
 # block or authentication change rather than "not mirrored yet".
 EDGE_DISTFILES = "https://distfiles.alpinelinux.org/distfiles/edge/"
 FALLBACK_STATUS = 404
+# enhancedchannelmanager-zazmk.8 (Policy: reverses the "no general fallback
+# to APKBUILD source URLs" choice recorded with the dbus pin, d9c6eb83c): when distfiles/v3.24 AND distfiles/edge both answer 404 and no
+# checksum-matching pin exists, the URL that the signed recipe's own source=
+# names for that exact filename is fetched (``recipe_source_url``). The host
+# is therefore the one Alpine's recipe names, read from the APKBUILD bytes
+# bound to the signed-index commit; HTTPS only, no credentials, default port.
+# Accepted only if its SHA512 equals the same recipe's sha512sums row.
 # Hand-pinned upstream-project routes, for sources no Alpine distfiles branch
-# carries. A pin whose sha512 matches the recipe row takes precedence over the
-# edge fallback; pins for distfiles/edge are redundant with it and not kept.
+# carries. A pin whose sha512 matches the recipe row takes precedence over
+# both fallbacks; pins for distfiles/edge are redundant with it and not kept.
 UPSTREAM_ROUTES = {
     # The APKBUILD source= URL; distfiles v3.24 lacks 1.16.6 (aports
     # 3.24-stable main/dbus 1.16.6-r0).
@@ -130,6 +138,337 @@ class SourceFetchError(InputError):
         self.attempts = attempts
 
 
+class HttpsOnlyRedirectHandler(HTTPRedirectHandler):
+    """Follow a redirect only to another HTTPS URL, at most five hops.
+
+    Cross-host HTTPS redirects are followed: GitHub release downloads (four
+    current pins) redirect to a githubusercontent.com host, and every route's
+    bytes are bound by the recipe SHA512 regardless of host. A plain-HTTP or
+    other-scheme hop is refused before it is requested. The refusal is a
+    URLError whose reason is a string, which ``is_transient_fetch_error``
+    treats as fatal, so it is never retried.
+    """
+
+    max_redirections = 5
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.startswith("https://"):
+            raise URLError("refused non-HTTPS redirect to " + newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = build_opener(HttpsOnlyRedirectHandler)
+
+
+def urlopen(request: Request, *, timeout: float):
+    return _OPENER.open(request, timeout=timeout)
+
+
+class RecipeSourceRefused(InputError):
+    """The recipe's source= URL for a file cannot be resolved safely."""
+
+
+def _refuse(condition: bool, message: str) -> None:
+    if not condition:
+        raise RecipeSourceRefused(message)
+
+
+_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
+_ASSIGNMENT = re.compile(r"(" + _NAME + r")=")
+_PARAMETER = re.compile(r"(" + _NAME + r")(%%|%|##|#|//|/|:)?")
+
+
+def _read_word(text: str, i: int) -> int:
+    """Return the end of the shell word starting at ``i`` (quote-aware)."""
+    while i < len(text) and text[i] not in " \t\n;":
+        char = text[i]
+        if char == "'":
+            end = text.find("'", i + 1)
+            _refuse(end >= 0, "unterminated single quote")
+            i = end + 1
+        elif char == '"':
+            i += 1
+            while i < len(text) and text[i] != '"':
+                i = _skip_braces(text, i + 2) if text.startswith("${", i) else i + 1
+            _refuse(i < len(text), "unterminated double quote")
+            i += 1
+        elif text.startswith("${", i):
+            i = _skip_braces(text, i + 2)
+        else:
+            i += 1
+    return i
+
+
+def _skip_braces(text: str, i: int) -> int:
+    """Return the index after the ``}`` closing a ``${`` that ends at ``i``."""
+    depth, quote_char = 1, None
+    while i < len(text):
+        char = text[i]
+        if quote_char:
+            if char == quote_char:
+                quote_char = None
+        elif char in "'\"":
+            quote_char = char
+        elif text.startswith("${", i):
+            depth += 1
+            i += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    raise RecipeSourceRefused("unterminated ${ expansion")
+
+
+def _expand(word: str, env: dict, *, pattern: bool = False) -> str:
+    """Expand a recipe word from known variables only; never run shell.
+
+    With ``pattern``, return a regular expression in which only unquoted
+    ``*`` and ``?`` are wildcards. Anything outside $name, ${name} and the
+    ${name%...}, %%, #, ##, /, //, :offset[:length] forms is refused.
+    """
+    out, i, quoted = [], 0, False
+    while i < len(word):
+        char = word[i]
+        _refuse(char not in "\\`", "command substitution or escape in recipe word")
+        if char == '"':
+            quoted = not quoted
+            i += 1
+        elif char == "'" and not quoted:
+            end = word.find("'", i + 1)
+            _refuse(end > i, "unterminated single quote")
+            literal = word[i + 1 : end]
+            out.append(re.escape(literal) if pattern else literal)
+            i = end + 1
+        elif char == "$":
+            _refuse(not word.startswith("$(", i), "command substitution in recipe word")
+            if word.startswith("${", i):
+                end = _skip_braces(word, i + 2)
+                value = _parameter(word[i + 2 : end - 1], env)
+                i = end
+            else:
+                match = re.match(_NAME, word[i + 1 :])
+                _refuse(match is not None, "unsupported $ expansion in recipe word")
+                value = _variable(match.group(), env)
+                i += 1 + match.end()
+            if pattern:
+                _refuse(
+                    quoted or not set(value) & set("*?["),
+                    "glob characters in an unquoted pattern variable",
+                )
+                value = re.escape(value)
+            out.append(value)
+        else:
+            if pattern and not quoted and char in "*?[":
+                _refuse(char != "[", "bracket glob in recipe pattern")
+                out.append(".*" if char == "*" else ".")
+            else:
+                out.append(re.escape(char) if pattern else char)
+            i += 1
+    _refuse(not quoted, "unterminated double quote")
+    return "".join(out)
+
+
+def _variable(name: str, env: dict) -> str:
+    value = env.get(name)
+    _refuse(value is not None, "recipe variable " + name + " is not resolvable")
+    if isinstance(value, RecipeSourceRefused):
+        raise RecipeSourceRefused("recipe variable " + name + ": " + str(value))
+    return value
+
+
+def _parameter(body: str, env: dict) -> str:
+    match = _PARAMETER.match(body)
+    _refuse(match is not None, "unsupported ${" + body + "} expansion")
+    value = _variable(match.group(1), env)
+    operator, rest = match.group(2), body[match.end() :]
+    if operator is None:
+        _refuse(rest == "", "unsupported ${" + body + "} expansion")
+        return value
+    if operator == ":":
+        offsets = re.fullmatch(r"([0-9]+)(?::([0-9]+))?", rest)
+        _refuse(offsets is not None, "unsupported ${" + body + "} expansion")
+        start = int(offsets.group(1))
+        length = offsets.group(2)
+        return value[start:] if length is None else value[start : start + int(length)]
+    if operator in {"/", "//"}:
+        pieces = rest.split("/", 1)
+        _refuse(
+            len(pieces) == 2 and not set(pieces[0]) & set("*?[#%"),
+            "unsupported ${" + body + "} substitution",
+        )
+        old, new = _expand(pieces[0], env), _expand(pieces[1], env)
+        _refuse(old != "", "empty substitution pattern")
+        return value.replace(old, new) if operator == "//" else value.replace(old, new, 1)
+    regex = re.compile(_expand(rest, env, pattern=True), re.DOTALL)
+    cuts = range(len(value) + 1)
+    if operator in {"#", "##"}:
+        hits = [n for n in cuts if regex.fullmatch(value[:n])]
+        return value[(min(hits) if operator == "#" else max(hits)) :] if hits else value
+    hits = [n for n in cuts if regex.fullmatch(value[n:])]
+    return value[: (max(hits) if operator == "%" else min(hits))] if hits else value
+
+
+def _assignment(text: str, i: int):
+    """Parse ``NAME=WORD`` at ``i``; return (name, word, end) or None."""
+    match = _ASSIGNMENT.match(text, i)
+    if match is None:
+        return None
+    end = _read_word(text, match.end())
+    return match.group(1), text[match.end() : end], end
+
+
+def _rest_of_line(text: str, i: int, *, allow: str = "") -> int | None:
+    """Return the next line start if only blanks/comment/``allow`` follow."""
+    match = re.compile(r"[ \t]*" + allow + r"[ \t]*(?:#[^\n]*)?(?:\n|$)").match(text, i)
+    return match.end() if match else None
+
+
+def _case_block(text: str, i: int, env: dict, opaque: set):
+    """Evaluate ``case WORD in`` arms of the form ``PAT|PAT) NAME=WORD ;;``.
+
+    Return (end, consumed): ``consumed`` is False when the block holds
+    anything else, so its lines are treated as opaque by the caller.
+    """
+    end = re.compile(r"(?m)^esac[ \t]*(?:#[^\n]*)?(?:\n|$)").search(text, i)
+    if end is None:
+        return None
+    header = re.compile(r"case[ \t]+(\S+)[ \t]+in[ \t]*\n").match(text, i)
+    if header is None:
+        return end.end(), False
+    try:
+        subject = _expand(header.group(1), env)
+    except RecipeSourceRefused:
+        return end.end(), False
+    arms = []
+    for line in text[header.end() : end.start()].splitlines():
+        if not line.strip() or line.strip().startswith("#"):
+            continue
+        arm = re.fullmatch(r"[ \t]*\(?([^)]*)\)[ \t]*(.*)", line)
+        if arm is None:
+            return end.end(), False
+        body, action = arm.group(2), None
+        if body.strip() != ";;":
+            parsed = _assignment(body, 0)
+            if parsed is None or _rest_of_line(body, parsed[2], allow=";;") is None:
+                return end.end(), False
+            action = parsed[:2]
+        arms.append((arm.group(1).split("|"), action))
+    for patterns, action in arms:
+        try:
+            matched = any(
+                re.fullmatch(_expand(p.strip(), env, pattern=True), subject, re.DOTALL)
+                for p in patterns
+            )
+        except RecipeSourceRefused:
+            return end.end(), False
+        if matched:
+            if action is not None and action[0] not in opaque:
+                env[action[0]] = _safe_expand(action[1], env)
+            break
+    return end.end(), True
+
+
+def _safe_expand(word: str, env: dict):
+    try:
+        return _expand(word, env)
+    except RecipeSourceRefused as refused:
+        return refused
+
+
+def recipe_source_url(recipe: str, filename: str, *, origin: str, version: str) -> str:
+    """Return the signed recipe's own source= URL for ``filename``.
+
+    A deliberately small reader for APKBUILD text, which is shell: it never
+    executes it. Top-level statements before ``source=`` are walked in order.
+    ``NAME=WORD`` assignments and ``case $VAR in PAT) NAME=WORD ;; esac``
+    blocks are evaluated; every other statement is opaque, and each name it
+    mentions becomes unresolvable (so ``[ ... ] && _b=0$_b`` refuses _b, and
+    an ``eval`` or ``.`` refuses the whole recipe). ``pkgname`` must be the
+    signed origin and ``pkgver`` the signed index version. Exactly one source=
+    assignment is allowed. The matching entry is ``filename::URL`` or a URL
+    whose last path segment is ``filename``; it must be a plain https URL
+    without credentials or a non-default port, and every source entry must
+    resolve so no unresolved entry could also name ``filename``. Anything
+    else raises RecipeSourceRefused, and no request is made.
+    """
+    _refuse(
+        len(re.findall(r"(?m)^[^#\n]*(?<![A-Za-z0-9_$])source\+?=", recipe)) == 1,
+        "recipe must assign source= exactly once",
+    )
+    env: dict = {}
+    opaque: set = set()  # names an unevaluated statement mentions: sticky
+    i = 0
+    source_word = None
+    while i < len(recipe):
+        blank = _rest_of_line(recipe, i)
+        if blank is not None and blank > i:
+            i = blank
+            continue
+        parsed = _assignment(recipe, i)
+        if parsed is not None:
+            name, word, end = parsed
+            line_end = _rest_of_line(recipe, end)
+            if line_end is not None:
+                if name == "source":
+                    source_word = word
+                    break
+                if name not in opaque:
+                    env[name] = _safe_expand(word, env)
+                i = line_end
+                continue
+        if recipe.startswith("case", i):
+            block = _case_block(recipe, i, env, opaque)
+            if block is not None and block[1]:
+                i = block[0]
+                continue
+        line_end = recipe.find("\n", i)
+        line_end = len(recipe) if line_end < 0 else line_end + 1
+        line = recipe[i:line_end]
+        _refuse(
+            re.match(r"\s*(?:eval|\.|source)\s", line) is None,
+            "recipe runs eval or sources a file before source=",
+        )
+        for word in re.findall(_NAME, line):
+            opaque.add(word)
+            env[word] = RecipeSourceRefused("assigned or used by an unevaluated statement")
+        i = line_end
+    _refuse(source_word is not None, "no top-level source= assignment")
+    _refuse(env.get("pkgname") == origin, "recipe pkgname is not the signed origin")
+    signed = re.sub(r"-r[0-9]+$", "", version)
+    _refuse(env.get("pkgver") == signed, "recipe pkgver is not the signed version " + signed)
+    raw = source_word[1:-1] if source_word[:1] == source_word[-1:] == '"' else source_word
+    _refuse('"' not in raw and "'" not in raw, "nested quotes in source=")
+    url = None
+    for entry in raw.split():
+        expanded = _expand(entry, env)
+        _refuse(
+            not re.search(r"\s", expanded),
+            "a recipe variable adds whitespace to source entry " + entry,
+        )
+        name, _, link = expanded.rpartition("::")
+        if not name:
+            name = link.rsplit("/", 1)[-1]
+        if name != filename:
+            continue
+        _refuse(url is None, "more than one source= entry names " + filename)
+        url = link
+    _refuse(url is not None, "no source= entry names " + filename)
+    _refuse("://" in url, "source= entry for " + filename + " is not a plain URL")
+    parts = urlsplit(url)
+    _refuse(parts.scheme == "https", "upstream source must be https: " + url)
+    _refuse(
+        parts.username is None and parts.password is None,
+        "upstream source URL carries credentials",
+    )
+    _refuse(parts.port is None, "upstream source URL names a port")
+    _refuse(
+        bool(parts.hostname) and not parts.fragment and not re.search(r"\s", url),
+        "upstream source URL is not a plain https URL",
+    )
+    return url
+
+
 def validate_destinations(output: Path, work: Path, receipt: Path) -> None:
     for path in [output, work, receipt]:
         require(
@@ -203,14 +542,25 @@ def _failed_attempt(url: str, error: BaseException, **fields) -> dict:
     }
 
 
-def fetch_source(origin: str, filename: str, expected: str, target: Path) -> dict:
+def fetch_source(
+    origin: str,
+    filename: str,
+    expected: str,
+    target: Path,
+    *,
+    recipe: str | None = None,
+    version: str | None = None,
+) -> dict:
     """Fetch one APKBUILD source; ``expected`` is its signed-recipe SHA512.
 
     Routes, recorded per attempt and on the result as ``route``:
     ``primary`` (distfiles/v3.24); after a primary 404 only, ``pinned`` (an
     UPSTREAM_ROUTES entry whose sha512 is ``expected``) or else
-    ``edge-fallback`` (distfiles/edge, same filename). At most one alternate;
-    every route must yield bytes whose SHA512 is ``expected``.
+    ``edge-fallback`` (distfiles/edge, same filename); after an edge 404
+    only, ``upstream-fallback``: the URL that ``recipe`` (the signed APKBUILD
+    text, at signed package ``version``) names for ``filename``, resolved
+    only then. A failed pin is final. Every route must yield bytes whose
+    SHA512 is ``expected``; wrong bytes are never retried or rerouted.
     """
     attempts = []
     name = quote(filename, safe="")
@@ -244,12 +594,44 @@ def fetch_source(origin: str, filename: str, expected: str, target: Path) -> dic
                     url, failed, route=route, status=getattr(failed, "code", None)
                 )
             )
-            raise SourceFetchError(
-                route + " source retrieval failed after primary 404",
-                attempts,
-                origin=origin,
-                filename=filename,
-            ) from failed
+            if route != "edge-fallback" or getattr(failed, "code", None) != FALLBACK_STATUS:
+                raise SourceFetchError(
+                    route + " source retrieval failed after primary 404",
+                    attempts,
+                    origin=origin,
+                    filename=filename,
+                ) from failed
+            try:
+                _refuse(recipe is not None and version is not None, "no signed recipe")
+                url = recipe_source_url(
+                    recipe, filename, origin=origin, version=version
+                )
+            except RecipeSourceRefused as refused:
+                raise SourceFetchError(
+                    "edge-fallback source retrieval failed after primary 404;"
+                    " upstream-fallback refused: " + str(refused),
+                    attempts,
+                    origin=origin,
+                    filename=filename,
+                ) from failed
+            route = "upstream-fallback"
+            try:
+                attempts.append({**download_url(url, target), "route": route})
+            except (HTTPError, URLError, OSError) as upstream:
+                attempts.append(
+                    _failed_attempt(
+                        url,
+                        upstream,
+                        route=route,
+                        status=getattr(upstream, "code", None),
+                    )
+                )
+                raise SourceFetchError(
+                    route + " source retrieval failed after primary and edge 404",
+                    attempts,
+                    origin=origin,
+                    filename=filename,
+                ) from upstream
     except (URLError, OSError) as exc:
         attempts.append(_failed_attempt(url, exc, route=route))
         raise SourceFetchError(
@@ -542,7 +924,16 @@ def prepare(
                 if filename in tree["entries"]:
                     continue
                 source = work / (origin + "-" + commit_id + "-" + filename)
-                fetched.append(fetch_source(origin, filename, expected, source))
+                fetched.append(
+                    fetch_source(
+                        origin,
+                        filename,
+                        expected,
+                        source,
+                        recipe=tree["entries"]["APKBUILD"]["bytes"].decode(),
+                        version=group["package_version"],
+                    )
+                )
                 sources[filename] = copy_record(
                     source,
                     output,
