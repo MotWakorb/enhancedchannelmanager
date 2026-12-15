@@ -8,7 +8,12 @@ import logging
 from typing import Any, Dict, List, Tuple
 
 from alert_methods import AlertMethod, AlertMessage, register_method
-from notification_validation import TELEGRAM_BOT_TOKEN_ERROR, is_valid_telegram_bot_token
+from notification_validation import (
+    TELEGRAM_BOT_TOKEN_ERROR,
+    is_redirect_status,
+    is_valid_telegram_bot_token,
+    redirect_refusal_message,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -256,7 +261,16 @@ class TelegramBotMethod(AlertMethod):
                     url,
                     json=payload,
                     timeout=aiohttp.ClientTimeout(total=10),
+                    allow_redirects=False,
                 ) as response:
+                    # Checked before the body is parsed: a redirect body is
+                    # rarely JSON, and a decode error names the token URL.
+                    if is_redirect_status(response.status):
+                        logger.error(
+                            "[ALERTS-TELEGRAM] Telegram method %s: %s",
+                            self.name, redirect_refusal_message("Telegram", response.status),
+                        )
+                        return False
                     result = await response.json()
 
                     if response.status == 200 and result.get("ok"):
@@ -311,7 +325,12 @@ class TelegramBotMethod(AlertMethod):
                 async with session.get(
                     url,
                     timeout=aiohttp.ClientTimeout(total=10),
+                    allow_redirects=False,
                 ) as response:
+                    if is_redirect_status(response.status):
+                        refusal = redirect_refusal_message("Telegram", response.status)
+                        logger.warning("[ALERTS-TELEGRAM] Connection test for %s: %s", self.name, refusal)
+                        return False, refusal
                     result = await response.json()
 
                     if response.status != 200 or not result.get("ok"):

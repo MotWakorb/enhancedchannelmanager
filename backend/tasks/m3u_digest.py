@@ -1256,7 +1256,11 @@ This is a test email from Enhanced Channel Manager.
     ) -> bool:
         """Post the digest (or the test message) to one Discord webhook."""
         import aiohttp
-        from notification_validation import is_valid_discord_webhook
+        from notification_validation import (
+            is_redirect_status,
+            is_valid_discord_webhook,
+            redirect_refusal_message,
+        )
 
         # The shared Discord host allowlist: the URL is POSTed verbatim.
         if not is_valid_discord_webhook(webhook_url):
@@ -1281,10 +1285,17 @@ This is a test email from Enhanced Channel Manager.
                         webhook_url,
                         json=payload,
                         timeout=aiohttp.ClientTimeout(total=10),
+                        allow_redirects=False,
                     ) as response:
                         if response.status == 204:
                             logger.info("[%s] Discord test message sent successfully", self.task_id)
                             return True
+                        if is_redirect_status(response.status):
+                            logger.error(
+                                "[%s] Discord method '%s': %s", self.task_id, name,
+                                redirect_refusal_message("Discord", response.status),
+                            )
+                            return False
                         else:
                             text = await response.text()
                             logger.error("[%s] Discord webhook failed: %s - %s", self.task_id, response.status, text)
@@ -1322,10 +1333,17 @@ This is a test email from Enhanced Channel Manager.
                             webhook_url,
                             json=payload,
                             timeout=aiohttp.ClientTimeout(total=10),
+                            allow_redirects=False,
                         ) as response:
                             if response.status == 204:
                                 logger.debug("[%s] Discord message %s/%s sent", self.task_id, i + 1, len(messages))
                                 break
+                            if is_redirect_status(response.status):
+                                logger.error(
+                                    "[%s] Discord method '%s': %s", self.task_id, name,
+                                    redirect_refusal_message("Discord", response.status),
+                                )
+                                return False
                             if response.status != 429:
                                 text = await response.text()
                                 logger.error("[%s] Discord webhook failed: %s - %s", self.task_id, response.status, text)
