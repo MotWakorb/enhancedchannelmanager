@@ -3,7 +3,7 @@
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
   "name": "ecm-0.18.2-0227",
-  "documentNamespace": "https://github.com/motwakorb/enhancedchannelmanager/sbom/v0.18.2-0227/ecm-3afe640adf754ceb1014e6d30955d67d2f2652b809a7a4be445b88a540c0928d",
+  "documentNamespace": "https://github.com/motwakorb/enhancedchannelmanager/sbom/v0.18.2-0227/ecm-ebfcf84fbc6a6ea42902709fd7085f07ec6d5cfc8bc792a168262ff922d4d057",
   "creationInfo": {
     "created": "2026-11-18T20:52:32Z",
     "creators": [
@@ -537,6 +537,44 @@
         }
       ],
       "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-.emnapi.core-2.0.0-beta.2",
+      "name": "@emnapi/core",
+      "versionInfo": "2.0.0-beta.2",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40emnapi/core@2.0.0-beta.2"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-.emnapi.runtime-2.0.0-beta.2",
+      "name": "@emnapi/runtime",
+      "versionInfo": "2.0.0-beta.2",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40emnapi/runtime@2.0.0-beta.2"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
     },
     {
       "SPDXID": "SPDXRef-Package-npm-.emnapi.wasi-threads-2.2.0",
@@ -8616,6 +8654,16 @@
     },
     {
       "spdxElementId": "SPDXRef-Package-npm-.cacheable.utils-2.5.0",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-.emnapi.core-2.0.0-beta.2",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-.emnapi.runtime-2.0.0-beta.2",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
