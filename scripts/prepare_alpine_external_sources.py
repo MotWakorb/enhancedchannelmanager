@@ -183,11 +183,63 @@ def _recorded_headers(headers) -> dict:
     }
 
 
+# The upstream-fallback route follows a redirect only along these hops:
+# from the key host to one of its listed hosts, and never onward. These are
+# the hosts the hand-pinned routes were measured to redirect to on 2026-12-16
+# (GitHub release assets and GitHub archive tarballs); every other pinned
+# host serves directly. Trade-off: a project that moves its downloads behind
+# a redirect to a new host needs this list (or a pin) updated.
+UPSTREAM_FALLBACK_REDIRECTS = {
+    "github.com": frozenset(
+        {"release-assets.githubusercontent.com", "codeload.github.com"}
+    ),
+}
+
+
+def _ascii_netloc(url: str) -> str | None:
+    """Lower-cased netloc, or None when it is not pure ASCII (no casefold)."""
+    netloc = urlsplit(url).netloc
+    return netloc.lower() if netloc.isascii() else None
+
+
+def _shown_host(url: str) -> str:
+    """The host to name in an error: no userinfo, query or fragment."""
+    return urlsplit(url).netloc.rpartition("@")[2] or "(none)"
+
+
+class UpstreamFallbackRedirectHandler(HttpsOnlyRedirectHandler):
+    """HttpsOnlyRedirectHandler plus the UPSTREAM_FALLBACK_REDIRECTS allowlist.
+
+    The hop's source and target netlocs must match the allowlist exactly
+    after ASCII lower-casing, so a port, userinfo, trailing dot, non-ASCII
+    letter or look-alike suffix is refused. A refused redirect is closed and
+    named by host only.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        source, target = _ascii_netloc(req.full_url), _ascii_netloc(newurl)
+        if newurl.startswith("https://") and target not in UPSTREAM_FALLBACK_REDIRECTS.get(
+            source, ()
+        ):
+            if fp is not None:
+                fp.close()
+            raise URLError(
+                "refused redirect from "
+                + _shown_host(req.full_url)
+                + " to "
+                + _shown_host(newurl)
+                + ": not on the upstream-fallback redirect allowlist"
+            )
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 _OPENER = build_opener(HttpsOnlyRedirectHandler)
+_FALLBACK_OPENER = build_opener(UpstreamFallbackRedirectHandler)
 
 
-def urlopen(request: Request, *, timeout: float):
-    return _OPENER.open(request, timeout=timeout)
+def urlopen(request: Request, *, timeout: float, allowlisted_redirects: bool = False):
+    opener = _FALLBACK_OPENER if allowlisted_redirects else _OPENER
+    return opener.open(request, timeout=timeout)
 
 
 class RecipeSourceRefused(InputError):
@@ -714,7 +766,7 @@ def validate_destinations(output: Path, work: Path, receipt: Path) -> None:
     )
 
 
-def download_url(url: str, path: Path) -> dict:
+def download_url(url: str, path: Path, *, allowlisted_redirects: bool = False) -> dict:
     require(
         url.startswith("https://") and not path.exists() and not path.is_symlink(),
         "HTTPS and fresh download destination required",
@@ -725,7 +777,9 @@ def download_url(url: str, path: Path) -> dict:
         request = Request(
             url, headers={"User-Agent": "ECM-exact-Alpine-source-builder/1.0"}
         )
-        with urlopen(request, timeout=120) as response:
+        with urlopen(
+            request, timeout=120, allowlisted_redirects=allowlisted_redirects
+        ) as response:
             require(
                 response.status == 200 and response.url.startswith("https://"),
                 "successful HTTPS source response required",
@@ -848,7 +902,12 @@ def fetch_source(
                 ) from failed
             route = "upstream-fallback"
             try:
-                attempts.append({**download_url(url, target), "route": route})
+                attempts.append(
+                    {
+                        **download_url(url, target, allowlisted_redirects=True),
+                        "route": route,
+                    }
+                )
             except (HTTPError, URLError, OSError) as upstream:
                 attempts.append(
                     _failed_attempt(

@@ -397,9 +397,20 @@ reason, and the URL is never requested. Redirects on every route are followed
 only to `https` URLs, at most five hops; a refused redirect is closed. The
 receipt records each URL without its query or fragment (a GitHub release
 redirect carries a signed token there) and only the `Content-Length`,
-`Content-Type`, `ETag` and `Last-Modified` response headers. Cross-host hops are allowed because GitHub release downloads
-redirect to a githubusercontent.com host and the bytes are SHA512-bound. The
-recipe is parsed only when this route is needed, so a recipe the reader refuses
+`Content-Type`, `ETag` and `Last-Modified` response headers. On the
+`upstream-fallback` route, redirects are also limited to an allowlist,
+`UPSTREAM_FALLBACK_REDIRECTS`: a hop is followed only from `github.com` to
+`release-assets.githubusercontent.com` (GitHub release downloads) or
+`codeload.github.com` (GitHub archive tarballs), and never onward from those.
+These are the only redirect hosts the hand-pinned routes reached when measured
+on 2026-12-16; every other pinned host serves the file directly. Host names are
+compared exactly after ASCII lower-casing, so a port, user name, trailing dot,
+non-ASCII letter or look-alike name is refused, and the error names both hosts
+and the reason without the query string. A direct download with no redirect
+still works from any host that passes the checks above. Trade-off: a project
+that moves its downloads behind a redirect to a new host fails this route
+until the list is updated or a pin is added. The other routes keep the
+https-only redirect rule without the allowlist. The recipe is parsed only when this route is needed, so a recipe the reader refuses
 cannot fail a build that distfiles serves. A 2026-12-15 offline survey of every
 aports 3.24-stable APKBUILD (commit e8fbe7cf) resolved 9,694 remote sources.
 About 408 real refusals remained, after setting aside the survey harness's own

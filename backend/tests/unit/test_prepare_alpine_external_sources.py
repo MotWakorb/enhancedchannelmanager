@@ -298,11 +298,13 @@ def test_primary_transport_failure_has_no_fallback(producer, tmp_path, monkeypat
     assert calls == [producer.DISTFILES + "source.tar.gz"]
 
 
-def _serving(calls, responses):
+def _serving(calls, responses, options_seen=None):
     """download_url stand-in: per-URL HTTP status or the bytes to serve."""
+    options_seen = [] if options_seen is None else options_seen
 
-    def download(url, path):
+    def download(url, path, **options):
         calls.append(url)
+        options_seen.append((url, options))
         response = responses[url]
         if isinstance(response, int):
             raise HTTPError(url, response, "recorded", {}, None)
@@ -1253,3 +1255,204 @@ def test_comment_lines_inside_an_opaque_block_do_not_poison_names(producer):
     assert producer.recipe_source_url(
         recipe, "source-2.0.tar.gz", origin="component", version="2.0-r0"
     ) == "https://h.example/component/source-2.0.tar.gz"
+
+
+# ─── Upstream-fallback redirect allowlist (PO decision, zazmk.8) ──────────
+# On the upstream-fallback route a redirect is followed only from github.com
+# to the hosts in UPSTREAM_FALLBACK_REDIRECTS; every other hop is refused.
+GITHUB_RELEASE = "https://github.com/libffi/libffi/releases/download/v3.8.3/libffi-3.8.3.tar.gz"
+
+
+def _allowlisted_redirect(producer, source, target, fp=None):
+    from urllib.request import Request
+
+    return producer.UpstreamFallbackRedirectHandler().redirect_request(
+        Request(source), fp, 302, "Found", {}, target
+    )
+
+
+def test_upstream_fallback_redirect_allowlist_is_one_named_constant(producer):
+    assert producer.UPSTREAM_FALLBACK_REDIRECTS == {
+        "github.com": frozenset(
+            {"release-assets.githubusercontent.com", "codeload.github.com"}
+        )
+    }
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "https://release-assets.githubusercontent.com/github-production-release-asset/1?sig=x",
+        "https://codeload.github.com/tukaani-project/xz/tar.gz/refs/tags/v5.8.5",
+    ],
+)
+def test_allowlisted_github_redirect_is_followed(producer, target):
+    followed = _allowlisted_redirect(producer, GITHUB_RELEASE, target)
+    assert followed.full_url == target
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "https://objects.githubusercontent.com/x",
+        "https://evil.example/libffi-3.8.3.tar.gz",
+        "https://github.com/libffi/libffi/archive/v3.8.3.tar.gz",
+    ],
+)
+def test_redirect_to_an_unlisted_host_is_refused(producer, target):
+    from urllib.error import URLError
+
+    with pytest.raises(URLError, match="not on the upstream-fallback redirect allowlist"):
+        _allowlisted_redirect(producer, GITHUB_RELEASE, target)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "https://web.mit.edu/kerberos/dist/krb5/1.22/krb5-1.22.4.tar.gz",
+        "https://gitlab.com/x/y.tar.gz",
+        "https://github.com.evil.example/x.tar.gz",
+        "https://evilgithub.com/x.tar.gz",
+    ],
+)
+def test_allowlisted_target_from_a_non_github_origin_is_refused(producer, source):
+    from urllib.error import URLError
+
+    with pytest.raises(URLError, match="not on the upstream-fallback redirect allowlist"):
+        _allowlisted_redirect(
+            producer, source, "https://release-assets.githubusercontent.com/x"
+        )
+
+
+@pytest.mark.parametrize(
+    "source", ["https://release-assets.githubusercontent.com/a", "https://codeload.github.com/a"]
+)
+def test_redirect_onward_from_an_allowlisted_cdn_is_refused(producer, source):
+    from urllib.error import URLError
+
+    with pytest.raises(URLError, match="not on the upstream-fallback redirect allowlist"):
+        _allowlisted_redirect(producer, source, "https://codeload.github.com/b")
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "https://release-assets.githubusercontent.com.evil.example/x",
+        "https://evilgithub.com/x",
+        "https://codeload.github.com.evil.example/x",
+        "https://release-assets.githubusercontent.com./x",
+        "https://release-assets.githubusercontent.com:8443/x",
+        "https://user:pw@release-assets.githubusercontent.com/x",
+        "https://xn--release-assets-githubusercontent-9oc.com/x",
+        "https://release-a\u017f\u017fets.githubusercontent.com/x",
+    ],
+)
+def test_lookalike_redirect_targets_are_refused(producer, target):
+    from urllib.error import URLError
+
+    with pytest.raises(URLError, match="not on the upstream-fallback redirect allowlist") as refused:
+        _allowlisted_redirect(producer, GITHUB_RELEASE, target)
+    assert "pw" not in str(refused.value)
+
+
+def test_redirect_host_case_folds_ascii_only(producer):
+    from urllib.error import URLError
+
+    followed = _allowlisted_redirect(
+        producer,
+        "https://GitHub.COM/libffi/libffi/releases/download/v3.8.3/x.tar.gz",
+        "https://Release-Assets.GitHubUserContent.com/x",
+    )
+    assert followed.full_url == "https://Release-Assets.GitHubUserContent.com/x"
+    # Non-ASCII letters that fold to ASCII must not pass as it: U+017F LONG S
+    # casefolds to "s", and U+0131 DOTLESS I upper-cases to "I".
+    assert "release-a\u017f\u017fets".casefold() == "release-assets"
+    assert "g\u0131thub.com".upper().lower() == "github.com"
+    with pytest.raises(URLError, match="not on the upstream-fallback redirect allowlist"):
+        _allowlisted_redirect(
+            producer, GITHUB_RELEASE, "https://release-a\u017f\u017fets.githubusercontent.com/x"
+        )
+    with pytest.raises(URLError, match="not on the upstream-fallback redirect allowlist"):
+        _allowlisted_redirect(
+            producer, "https://g\u0131thub.com/x", "https://codeload.github.com/x"
+        )
+
+
+def test_allowlist_refusal_names_host_and_reason_without_query_or_credentials(producer):
+    from urllib.error import URLError
+
+    class Response:
+        closed = False
+
+        def close(self):
+            self.closed = True
+
+    response = Response()
+    with pytest.raises(URLError) as refused:
+        _allowlisted_redirect(
+            producer,
+            "https://user:secret@github.com/x?token=SECRETQ",
+            "https://evil.example/y?sig=SECRETSIG#frag",
+            fp=response,
+        )
+    message = str(refused.value)
+    assert "evil.example" in message and "github.com" in message
+    assert "not on the upstream-fallback redirect allowlist" in message
+    assert "SECRET" not in message and "secret" not in message and "frag" not in message
+    assert response.closed
+
+
+def test_allowlist_handler_keeps_the_https_only_and_hop_limit_rules(producer):
+    from urllib.error import URLError
+
+    assert producer.UpstreamFallbackRedirectHandler.max_redirections == 5
+    with pytest.raises(URLError, match="non-HTTPS"):
+        _allowlisted_redirect(
+            producer, GITHUB_RELEASE, "http://release-assets.githubusercontent.com/x"
+        )
+
+
+def test_only_the_upstream_fallback_route_restricts_redirects(producer, tmp_path, monkeypatch):
+    data = b"MIT krb5 1.22.4 release tarball"
+    expected = hashlib.sha512(data).hexdigest()
+    name = "krb5-1.22.4.tar.gz"
+    primary, edge = producer.DISTFILES + name, producer.EDGE_DISTFILES + name
+    monkeypatch.setattr(producer, "UPSTREAM_ROUTES", {})
+    calls, seen = [], []
+    monkeypatch.setattr(
+        producer,
+        "download_url",
+        _serving(calls, {primary: 404, edge: 404, KRB5_URL: data}, seen),
+    )
+    producer.fetch_source(
+        "krb5", name, expected, tmp_path / "s",
+        recipe=_apkbuild("krb5-1.22.4-r0"), version="1.22.4-r0",
+    )
+    assert seen == [
+        (primary, {}),
+        (edge, {}),
+        (KRB5_URL, {"allowlisted_redirects": True}),
+    ]
+
+
+def test_download_url_routes_allowlisted_redirects_through_the_allowlist_opener(
+    producer, tmp_path, monkeypatch
+):
+    used = []
+    monkeypatch.setattr(
+        producer,
+        "urlopen",
+        lambda request, **options: used.append(options) or _Source(request.full_url, [b"x"]),
+    )
+    producer.download_url("https://github.com/a/b.tar.gz", tmp_path / "a", allowlisted_redirects=True)
+    producer.download_url("https://github.com/a/c.tar.gz", tmp_path / "b")
+    assert used == [
+        {"timeout": 120, "allowlisted_redirects": True},
+        {"timeout": 120, "allowlisted_redirects": False},
+    ]
+    handlers = [type(h) for h in producer._FALLBACK_OPENER.handlers]
+    assert producer.UpstreamFallbackRedirectHandler in handlers
+    assert producer.HttpsOnlyRedirectHandler in [type(h) for h in producer._OPENER.handlers]
+    assert producer.UpstreamFallbackRedirectHandler not in [
+        type(h) for h in producer._OPENER.handlers
+    ]
