@@ -505,10 +505,57 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+VITE_DEV_SERVER_ADVISORY_CHANGED_FILES = frozenset(
+    {*VERSION_TOUCHPOINTS, "frontend/package-lock.json"}
+)
+
+
+def _before_vite_dev_server_advisory(manifest):
+    key = "vite_dev_server_advisory_update"
+    update = manifest[key]
+    assert update["base_commit"] == "0bb0d40b3818637fe8402dfeb0a116df660834ca"
+    assert update["beads"] == ["enhancedchannelmanager-tm9uc"]
+    assert update["version"] == "0.18.2-0227"
+    assert update["previous_manifest_sha256"] == (
+        "4da778a32652c509c1eefcad2a1699cbb8eb9802c29bffee30f3c4baca3aac19"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == VITE_DEV_SERVER_ADVISORY_CHANGED_FILES
+    # The record names the advisory it clears.
+    assert "GHSA-p4f5-76q4-ffq7" in update["scope"]
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1226
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_vite_dev_server_advisory_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_vite_dev_server_advisory(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["vite_dev_server_advisory_update"]
+        == manifest["vite_dev_server_advisory_update"]
+    )
+
+
 UPSTREAM_FALLBACK_AND_STALE_PUBLISH_SKIP_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
 
 
 def _before_upstream_fallback_and_stale_publish_skip(manifest):
+    manifest = _before_vite_dev_server_advisory(manifest)
     key = "upstream_fallback_and_stale_publish_skip"
     update = manifest[key]
     assert update["base_commit"] == "104969ab940a8f73ae5e80248be268bd6e1f0a47"
