@@ -505,6 +505,58 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+UPSTREAM_FALLBACK_AND_STALE_PUBLISH_SKIP_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
+
+
+def _before_upstream_fallback_and_stale_publish_skip(manifest):
+    key = "upstream_fallback_and_stale_publish_skip"
+    update = manifest[key]
+    assert update["base_commit"] == "104969ab940a8f73ae5e80248be268bd6e1f0a47"
+    assert update["beads"] == [
+        "enhancedchannelmanager-wf6dq.32",
+        "enhancedchannelmanager-zazmk.8",
+    ]
+    assert update["version"] == "0.18.2-0226"
+    assert update["previous_manifest_sha256"] == (
+        "ddb6d9dcfc1d414bdb5e33755e4b5138d2b7d50bbc4f3aad8dcbf88fe0e354f6"
+    )
+    assert update["added_files"] == []
+    assert (
+        set(update["changed_files"])
+        == UPSTREAM_FALLBACK_AND_STALE_PUBLISH_SKIP_CHANGED_FILES
+    )
+    # The record describes the shipped redirect policy, allowlist included.
+    assert "UPSTREAM_FALLBACK_REDIRECTS" in update["scope"]
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1226
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_upstream_fallback_and_stale_publish_skip_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_upstream_fallback_and_stale_publish_skip(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["upstream_fallback_and_stale_publish_skip"]
+        == manifest["upstream_fallback_and_stale_publish_skip"]
+    )
+
+
 SCHEMA_CASE_AND_BACKUP_WORDING_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -523,6 +575,7 @@ SCHEMA_CASE_AND_BACKUP_WORDING_ADDED_FILES = frozenset(
 
 
 def _before_schema_case_and_backup_wording(manifest):
+    manifest = _before_upstream_fallback_and_stale_publish_skip(manifest)
     key = "schema_case_and_backup_wording"
     update = manifest[key]
     assert update["base_commit"] == "889cb6380a04c145112a1be35daf53c33f77ed9b"

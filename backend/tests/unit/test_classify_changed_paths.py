@@ -688,6 +688,7 @@ EXPECTED_JOB_OUTPUTS = {
         for job in ("build-amd64", "build-arm64", "build-mcp-amd64", "build-mcp-arm64")
     },
     ("publish-images.yml", "authorize"): {
+        "publishable": "${{ steps.authorize.outputs.publishable }}",
         "sha": "${{ steps.authorize.outputs.sha }}",
         "branch": "${{ steps.authorize.outputs.branch }}",
         "build_run_id": "${{ steps.authorize.outputs.build_run_id }}",
@@ -1806,3 +1807,70 @@ class TestDocsSiteWorkflowContract:
                 f"{relative} is in DOCS_SITE_FILES but is not in the tree. "
                 f"A stale entry means a real site input is no longer tracked."
             )
+
+
+# ─── A red "...Tests" check means a test failed (wf6dq.32) ──────────────────
+# An Alpine source-fetch failure inside an image build used to surface as a
+# red `MCP Server Tests` (its isolation gate built the images; bead bt3p3 moved
+# that to build.yml). Image builds belong in jobs named for building, such as
+# `Build Docker Image (AMD64)`, never in a job whose name says it tests.
+IMAGE_BUILD_MARKERS = re.compile(
+    r"docker\s+(?:image\s+)?build\b|docker\s+buildx\b|docker\s+compose\b[^\n]*\bbuild\b"
+    r"|docker/build-push-action|test_mcp_container_hardening"
+    r"|prepare_alpine_[a-z_]*\.py|compose_alpine_dockerfile"
+)
+
+
+def _image_building_test_jobs(workflows_dir: Path) -> list[str]:
+    import yaml
+
+    found = []
+    for path in sorted(workflows_dir.glob("*.y*ml")):
+        jobs = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("jobs") or {}
+        for job_id, job in jobs.items():
+            name = str(job.get("name", job_id))
+            if not re.search(r"\bTests?\b", name):
+                continue
+            for step in job.get("steps") or []:
+                text = "\n".join(
+                    str(step.get(key, "")) for key in ("run", "uses", "with", "name")
+                )
+                if IMAGE_BUILD_MARKERS.search(text):
+                    found.append(f"{path.name}:{job_id} ({name}): {step.get('name')}")
+    return found
+
+
+def test_no_job_named_tests_builds_an_image():
+    assert _image_building_test_jobs(REPO_ROOT / ".github/workflows") == []
+
+
+def test_image_build_guard_flags_a_build_step_in_a_tests_job(tmp_path):
+    # The guard must be able to fail: the pre-bt3p3 MCP Server Tests shape.
+    import yaml
+
+    (tmp_path / "test.yml").write_text(
+        yaml.safe_dump(
+            {
+                "jobs": {
+                    "mcp-server": {
+                        "name": "MCP Server Tests",
+                        "steps": [
+                            {
+                                "name": "Build the ECM and MCP images for the isolation gate",
+                                "run": "scripts/test_mcp_container_hardening.sh --build-only",
+                            }
+                        ],
+                    },
+                    "build-amd64": {
+                        "name": "Build Docker Image (AMD64)",
+                        "steps": [{"uses": "docker/build-push-action@v6"}],
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert _image_building_test_jobs(tmp_path) == [
+        "test.yml:mcp-server (MCP Server Tests): "
+        "Build the ECM and MCP images for the isolation gate"
+    ]

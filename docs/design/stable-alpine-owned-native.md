@@ -366,10 +366,60 @@ filename under Alpine's `distfiles/edge`. Every route's bytes must match that
 APKBUILD row; a mismatch is a hard failure, never another version or filename.
 Any other status (410 included), transport error or failed alternate fails with
 the origin, filename and every URL tried with its status. The receipt records
-the serving route (`primary`, `pinned` or `edge-fallback`) per source and per
-attempt. Pins are kept only for upstream hosts no Alpine distfiles branch
-carries; former `distfiles/edge` pins (apk-tools, sqlite) were removed as
-identical to the fallback.
+the serving route (`primary`, `pinned`, `edge-fallback` or `upstream-fallback`)
+per source and per attempt. Pins are kept only for upstream hosts no Alpine
+distfiles branch carries; former `distfiles/edge` pins (apk-tools, sqlite) were
+removed as identical to the fallback.
+
+Upstream fallback (enhancedchannelmanager-zazmk.8, PO decision 2026-12-15,
+reversing the "no general fallback to APKBUILD source URLs" choice recorded with
+the dbus pin): when `distfiles/edge` also answers 404 and no matching pin
+exists, the URL that the recipe's own `source=` names for that filename is
+fetched as `upstream-fallback`, accepted only if its SHA512 equals the same
+recipe's `sha512sums` row. The recipe is the APKBUILD whose bytes are bound to
+the signed-index commit, so the host is the one Alpine's recipe names; it is
+never chosen here. `recipe_source_url` reads that text without executing it:
+it evaluates top-level `NAME=WORD` assignments and `case $VAR in PAT) NAME=WORD
+;; esac` blocks before `source=`, expands only `$name`, `${name}`, `%`, `%%`,
+`#`, `##`, `/`, `//` and `:offset[:length]`, and requires `pkgname` to be the
+signed origin and `pkgver` the signed package version. Any other statement is
+read to the end of its whole block (a conditional, a loop, a function, a
+subshell, a here-document), and every name it mentions outside a comment line
+is unresolvable, so an assignment inside an `if` cannot override one outside
+it. `eval` or sourcing a file refuses the recipe. Every expanded value is
+capped at 4096 characters, patterns are matched in linear time, and reading
+one recipe is limited to two seconds. The URL must be plain `https` with no
+credentials, no port and no fragment, and its host must be a plain DNS name:
+ASCII, at least one dot, a top-level label starting with a letter, and not an
+IP literal (dotted, decimal, octal, hex or IPv6), punycode or `localhost`.
+`source=` must be assigned exactly once. Anything else is refused with the
+reason, and the URL is never requested. Redirects on every route are followed
+only to `https` URLs, at most five hops; a refused redirect is closed. The
+receipt records each URL without its query or fragment (a GitHub release
+redirect carries a signed token there) and only the `Content-Length`,
+`Content-Type`, `ETag` and `Last-Modified` response headers. On the
+`upstream-fallback` route, redirects are also limited to an allowlist,
+`UPSTREAM_FALLBACK_REDIRECTS`: a hop is followed only from `github.com` to
+`release-assets.githubusercontent.com` (GitHub release downloads) or
+`codeload.github.com` (GitHub archive tarballs), and never onward from those.
+These are the only redirect hosts the hand-pinned routes reached when measured
+on 2026-12-16; every other pinned host serves the file directly. Host names are
+compared exactly after ASCII lower-casing, so a port, user name, trailing dot,
+non-ASCII letter or look-alike name is refused, and the error names both hosts
+and the reason without the query string. A direct download with no redirect
+still works from any host that passes the checks above. Trade-off: a project
+that moves its downloads behind a redirect to a new host fails this route
+until the list is updated or a pin is added. The other routes keep the
+https-only redirect rule without the allowlist. The recipe is parsed only when this route is needed, so a recipe the reader refuses
+cannot fail a build that distfiles serves. A 2026-12-15 offline survey of every
+aports 3.24-stable APKBUILD (commit e8fbe7cf) resolved 9,694 remote sources.
+About 408 real refusals remained, after setting aside the survey harness's own
+artifacts (local-file entries, and origin and version taken from the directory
+name). Of those, 249 were a `source=` not assigned exactly once at top level,
+usually an arch-conditional append. 119 were plain `http`/`ftp`. About 40 were a
+variable the reader cannot resolve, as with sqlite, whose version string comes
+from conditional statements. Those sources still need a pin when distfiles
+lacks them. The recipe of every current pin resolves to exactly the pinned URL.
 
 `prepare_alpine_external_sources.py` now automates exact acquisition and requires
 the standalone offline consumer to pass before reporting success. Actual AMD64

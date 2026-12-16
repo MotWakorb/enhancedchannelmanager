@@ -302,14 +302,20 @@ Build runs reach a terminal state, up to a 120-minute ceiling (job timeout
 135 minutes). It replaced a fixed 30-minute poll that dev Builds (median 59,
 maximum 76 minutes) regularly outlasted (bead `enhancedchannelmanager-xw7xh`).
 The wait stays fail-closed: a Build or Tests run that ends in anything but
-`success` refuses at once, as do a missing Build run, mismatched evidence and
-a `dev` head that moves on. After a refusal for a failed Build, rerun the
+`success` refuses at once, as do a missing Build run and mismatched evidence.
+A `dev` head that has moved on is the one exception: it does not publish, but
+it is not a failure either. When two merges land close together, the older
+candidate is stale and the newer commit's own run publishes. The step then
+ends green with a `Publication skipped: stale candidate` notice ("Candidate X
+is stale; refs/heads/dev is Y") and output `publishable=false`, and the
+**Publish Images** and manifest jobs skip, because they run only on
+`publishable == 'true'` (bead `enhancedchannelmanager-wf6dq.32`). After a refusal for a failed Build, rerun the
 Build first, then `gh run rerun <tests-run-id> --failed` once it is green,
 **but only while that SHA is still `dev`'s head** (`git ls-remote origin
 refs/heads/dev`). Rerunning Tests for a superseded SHA re-enters the
 `publish-images-dev:reusable` lane and, through `cancel-in-progress`, cancels
-the current head's in-flight authorization. The stale rerun then refuses too,
-so neither SHA publishes. Only this repository's `push` runs on the branch
+the current head's in-flight authorization. The stale rerun then skips as
+stale, so neither SHA publishes. Only this repository's `push` runs on the branch
 count as the latest Tests or Build run, so a fork PR's run of the same commit
 cannot block publication. Read-only API calls inside the wait are retried 3
 times, and a persistent error still refuses.

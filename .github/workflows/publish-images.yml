@@ -59,6 +59,10 @@ jobs:
       actions: read
       contents: read
     outputs:
+      # `true` only when every check passed. A stale candidate (the branch
+      # has moved on) ends this job green with `false` and a notice, and the
+      # publish jobs below skip on it; every other refusal fails this job.
+      publishable: ${{ steps.authorize.outputs.publishable }}
       sha: ${{ steps.authorize.outputs.sha }}
       branch: ${{ steps.authorize.outputs.branch }}
       build_run_id: ${{ steps.authorize.outputs.build_run_id }}
@@ -102,10 +106,19 @@ jobs:
             echo "::error::Refusing publication of $SHA: gh $* failed 3 times" >&2
             return 1
           }
+          # A stale candidate is not a failure: two merges landed close
+          # together, and the newer commit's own run publishes. Skip with a
+          # notice and `publishable=false`, so the publish jobs do not run and
+          # this check is not painted red. Nothing else takes this exit.
+          skip_stale() {
+            echo "::notice title=Publication skipped: stale candidate::Candidate $SHA is stale; refs/heads/$BRANCH is $1. The newer commit's own run publishes it."
+            echo "**Publication skipped**: candidate \`$SHA\` is stale; \`refs/heads/$BRANCH\` is \`$1\`." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            echo "publishable=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
           branch_sha=$(gh_read api "repos/$REPO/git/ref/heads/$BRANCH" --jq '.object.sha')
           if test "$branch_sha" != "$SHA"; then
-            echo "::error::Candidate $SHA is stale; refs/heads/$BRANCH is $branch_sha"
-            exit 1
+            skip_stale "$branch_sha"
           fi
           # On dev, this reusable workflow is called only after every Tests job
           # succeeds. The Tests run itself is still in progress until this call
@@ -123,7 +136,8 @@ jobs:
           #   - completed, successful runs whose evidence the policy still
           #     denies (wrong SHA, wrong attestation) refuse after 3 checks;
           #   - a run still in progress past the ceiling refuses;
-          #   - the branch moving off the SHA refuses on the next poll.
+          #   - the branch moving off the SHA skips (not fails) on the next
+          #     poll, as the stale check above does.
           # The job's timeout-minutes sits above the ceiling, so the ceiling's
           # named error, not a job timeout, is what an overrun reports.
           ceiling_minutes=120
@@ -136,8 +150,8 @@ jobs:
             attempt=$((attempt + 1))
             branch_sha=$(gh_read api "repos/$REPO/git/ref/heads/$BRANCH" --jq '.object.sha')
             if test "$branch_sha" != "$SHA"; then
-              echo "::error::Candidate became stale while awaiting verification"
-              exit 1
+              echo "Candidate became stale while awaiting verification"
+              skip_stale "$branch_sha"
             fi
             pages=$(gh_read api --paginate "repos/$REPO/actions/runs?head_sha=$SHA&per_page=100" \
               --jq '.workflow_runs')
@@ -218,6 +232,7 @@ jobs:
           done
           test "$(jq -r '.sha' <<<"$decision")" = "$SHA"
           test "$(jq -r '.branch' <<<"$decision")" = "$BRANCH"
+          echo "publishable=true" >> "$GITHUB_OUTPUT"
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
           echo "build_run_id=$(jq -r '.build_run_id' <<<"$decision")" >> "$GITHUB_OUTPUT"
@@ -228,6 +243,7 @@ jobs:
   publish-amd64:
     name: Publish Images (AMD64)
     needs: [authorize]
+    if: needs.authorize.outputs.publishable == 'true'
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -282,6 +298,7 @@ jobs:
   publish-arm64:
     name: Publish Images (ARM64)
     needs: [authorize]
+    if: needs.authorize.outputs.publishable == 'true'
     runs-on: ubuntu-24.04-arm
     permissions:
       actions: read
@@ -336,6 +353,7 @@ jobs:
   publish-manifests:
     name: Publish Verified Multi-Arch Manifests
     needs: [authorize, publish-amd64, publish-arm64]
+    if: needs.authorize.outputs.publishable == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
