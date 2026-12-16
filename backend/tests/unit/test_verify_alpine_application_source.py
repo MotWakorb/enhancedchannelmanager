@@ -525,6 +525,8 @@ def _before_upstream_fallback_and_stale_publish_skip(manifest):
         set(update["changed_files"])
         == UPSTREAM_FALLBACK_AND_STALE_PUBLISH_SKIP_CHANGED_FILES
     )
+    # The record describes the shipped redirect policy, allowlist included.
+    assert "UPSTREAM_FALLBACK_REDIRECTS" in update["scope"]
     previous = {name: value for name, value in manifest.items() if name != key}
     previous["files"] = []
     for row in manifest["files"]:
