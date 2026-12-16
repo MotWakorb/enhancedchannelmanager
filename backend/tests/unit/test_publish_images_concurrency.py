@@ -426,7 +426,13 @@ TRIGGERS_SHA256 = "ef2ba0aca9d2b8589ea4d01812edbc8dc131b8f0f1b739a1f0f14ffdc1aee
 # publish-arm64 and publish-manifests gain
 # `if: needs.authorize.outputs.publishable == 'true'`. Behaviour is pinned in
 # test_publish_authorization_wait.py.
-JOBS_SHA256 = "dc8ed96bed41c51e0277fcf2187d81a3d688517dc6c716a0ac025d62524a3d0b"
+# Re-pinned for bead tm9uc: the parsed-YAML diff is exactly the
+# publish-manifests setup-buildx-action step's `with`: driver-opts moves to
+# image=mirror.gcr.io/moby/buildkit:<same version>@<same digest> and gains
+# buildkitd-config-inline mirroring docker.io to mirror.gcr.io (previous hash
+# dc8ed96b...3d0b). Both are checked in test_buildkit_daemon_pin.py and
+# test_ci_registry_mirror.py.
+JOBS_SHA256 = "508ad7bfc7adeab857b2bf30f403107d55e9362d0ab4de72db5a9815af2a9353"
 
 
 # Set to `true` only after every authorization check passed; `false` only for
