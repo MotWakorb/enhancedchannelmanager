@@ -15,9 +15,10 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from alpine_repository_policy import REPOSITORIES, validate_repositories
@@ -144,17 +145,42 @@ class HttpsOnlyRedirectHandler(HTTPRedirectHandler):
     Cross-host HTTPS redirects are followed: GitHub release downloads (four
     current pins) redirect to a githubusercontent.com host, and every route's
     bytes are bound by the recipe SHA512 regardless of host. A plain-HTTP or
-    other-scheme hop is refused before it is requested. The refusal is a
-    URLError whose reason is a string, which ``is_transient_fetch_error``
-    treats as fatal, so it is never retried.
+    other-scheme hop is refused before it is requested, and the redirect
+    response is closed. The refusal is a URLError whose reason is a string,
+    which ``is_transient_fetch_error`` treats as fatal, so it is never
+    retried; it names the target without query, fragment or userinfo.
     """
 
     max_redirections = 5
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if not newurl.startswith("https://"):
-            raise URLError("refused non-HTTPS redirect to " + newurl)
+            if fp is not None:
+                fp.close()
+            raise URLError("refused non-HTTPS redirect to " + _redact_url(newurl))
         return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+# The receipt ships in the image. A redirect target can carry a signed token
+# in its query (GitHub release assets do), and response headers can carry
+# cookies or internal ids, so a recorded URL keeps scheme, host and path only,
+# and recorded headers are this allowlist only.
+RECORDED_HEADERS = frozenset({"content-length", "content-type", "etag", "last-modified"})
+
+
+def _redact_url(url: str | None) -> str | None:
+    if url is None:
+        return None
+    parts = urlsplit(url)
+    return urlunsplit((parts.scheme, parts.netloc.rpartition("@")[2], parts.path, "", ""))
+
+
+def _recorded_headers(headers) -> dict:
+    return {
+        name: value
+        for name, value in (headers or {}).items()
+        if name.lower() in RECORDED_HEADERS
+    }
 
 
 _OPENER = build_opener(HttpsOnlyRedirectHandler)
@@ -171,6 +197,56 @@ class RecipeSourceRefused(InputError):
 def _refuse(condition: bool, message: str) -> None:
     if not condition:
         raise RecipeSourceRefused(message)
+
+
+# Bounds on reading a recipe: no expanded value may exceed MAX_EXPANSION
+# characters, and one recipe_source_url call may take at most
+# RECIPE_BUDGET_SECONDS. Patterns are matched by a linear-time NFA
+# (``_glob_ends``), never by backtracking. Exceeding a bound refuses.
+MAX_EXPANSION = 4096
+RECIPE_BUDGET_SECONDS = 2.0
+_DEADLINE = [float("inf")]
+_STAR, _ONE = 0, 1  # pattern tokens; every other token is a 1-character str
+
+
+def _tick() -> None:
+    _refuse(time.monotonic() < _DEADLINE[0], "recipe reading exceeded its time budget")
+
+
+def _glob_ends(tokens: list, text: str) -> list[int]:
+    """Return every k for which the glob ``tokens`` matches ``text[:k]``."""
+    final = len(tokens)
+
+    def closure(states):
+        out, stack = set(), list(states)
+        while stack:
+            state = stack.pop()
+            if state not in out:
+                out.add(state)
+                if state < final and tokens[state] == _STAR:
+                    stack.append(state + 1)
+        return out
+
+    current, ends = closure({0}), []
+    for k, char in enumerate(text):
+        if final in current:
+            ends.append(k)
+        following = set()
+        for state in current:
+            if state < final:
+                token = tokens[state]
+                if token == _STAR:
+                    following.add(state)
+                elif token == _ONE or token == char:
+                    following.add(state + 1)
+        if not following:
+            return ends
+        current = closure(following)
+        if k % 256 == 0:
+            _tick()
+    if final in current:
+        ends.append(len(text))
+    return ends
 
 
 _NAME = r"[A-Za-z_][A-Za-z0-9_]*"
@@ -220,15 +296,18 @@ def _skip_braces(text: str, i: int) -> int:
     raise RecipeSourceRefused("unterminated ${ expansion")
 
 
-def _expand(word: str, env: dict, *, pattern: bool = False) -> str:
+def _expand(word: str, env: dict, *, pattern: bool = False):
     """Expand a recipe word from known variables only; never run shell.
 
-    With ``pattern``, return a regular expression in which only unquoted
-    ``*`` and ``?`` are wildcards. Anything outside $name, ${name} and the
-    ${name%...}, %%, #, ##, /, //, :offset[:length] forms is refused.
+    With ``pattern``, return a token list for ``_glob_ends`` in which only
+    unquoted ``*`` and ``?`` are wildcards. Anything outside $name, ${name}
+    and the ${name%...}, %%, #, ##, /, //, :offset[:length] forms is refused,
+    as is a result longer than MAX_EXPANSION.
     """
     out, i, quoted = [], 0, False
     while i < len(word):
+        _tick()
+        _refuse(len(out) <= MAX_EXPANSION, "recipe word expands past the length cap")
         char = word[i]
         _refuse(char not in "\\`", "command substitution or escape in recipe word")
         if char == '"':
@@ -237,8 +316,7 @@ def _expand(word: str, env: dict, *, pattern: bool = False) -> str:
         elif char == "'" and not quoted:
             end = word.find("'", i + 1)
             _refuse(end > i, "unterminated single quote")
-            literal = word[i + 1 : end]
-            out.append(re.escape(literal) if pattern else literal)
+            out.extend(word[i + 1 : end])
             i = end + 1
         elif char == "$":
             _refuse(not word.startswith("$(", i), "command substitution in recipe word")
@@ -256,17 +334,17 @@ def _expand(word: str, env: dict, *, pattern: bool = False) -> str:
                     quoted or not set(value) & set("*?["),
                     "glob characters in an unquoted pattern variable",
                 )
-                value = re.escape(value)
-            out.append(value)
+            out.extend(value)
         else:
             if pattern and not quoted and char in "*?[":
                 _refuse(char != "[", "bracket glob in recipe pattern")
-                out.append(".*" if char == "*" else ".")
+                out.append(_STAR if char == "*" else _ONE)
             else:
-                out.append(re.escape(char) if pattern else char)
+                out.append(char)
             i += 1
     _refuse(not quoted, "unterminated double quote")
-    return "".join(out)
+    _refuse(len(out) <= MAX_EXPANSION, "recipe word expands past the length cap")
+    return out if pattern else "".join(out)
 
 
 def _variable(name: str, env: dict) -> str:
@@ -299,14 +377,18 @@ def _parameter(body: str, env: dict) -> str:
         )
         old, new = _expand(pieces[0], env), _expand(pieces[1], env)
         _refuse(old != "", "empty substitution pattern")
+        count = value.count(old) if operator == "//" else min(1, value.count(old))
+        _refuse(
+            len(value) + count * (len(new) - len(old)) <= MAX_EXPANSION,
+            "recipe substitution expands past the length cap",
+        )
         return value.replace(old, new) if operator == "//" else value.replace(old, new, 1)
-    regex = re.compile(_expand(rest, env, pattern=True), re.DOTALL)
-    cuts = range(len(value) + 1)
+    tokens = _expand(rest, env, pattern=True)
     if operator in {"#", "##"}:
-        hits = [n for n in cuts if regex.fullmatch(value[:n])]
-        return value[(min(hits) if operator == "#" else max(hits)) :] if hits else value
-    hits = [n for n in cuts if regex.fullmatch(value[n:])]
-    return value[: (max(hits) if operator == "%" else min(hits))] if hits else value
+        ends = _glob_ends(tokens, value)
+        return value[(min(ends) if operator == "#" else max(ends)) :] if ends else value
+    ends = _glob_ends(tokens[::-1], value[::-1])  # suffix lengths
+    return value[: len(value) - (min(ends) if operator == "%" else max(ends))] if ends else value
 
 
 def _assignment(text: str, i: int):
@@ -357,7 +439,7 @@ def _case_block(text: str, i: int, env: dict, opaque: set):
     for patterns, action in arms:
         try:
             matched = any(
-                re.fullmatch(_expand(p.strip(), env, pattern=True), subject, re.DOTALL)
+                len(subject) in _glob_ends(_expand(p.strip(), env, pattern=True), subject)
                 for p in patterns
             )
         except RecipeSourceRefused:
@@ -367,6 +449,101 @@ def _case_block(text: str, i: int, env: dict, opaque: set):
                 env[action[0]] = _safe_expand(action[1], env)
             break
     return end.end(), True
+
+
+_OPENERS = frozenset({"if", "for", "while", "until", "case", "select", "{"})
+_CLOSERS = frozenset({"fi", "done", "esac", "}"})
+_HEREDOC = re.compile(r"<<(-?)[ \t]*(['\"]?)(" + r"[A-Za-z0-9_.-]+" + r")\2")
+
+
+def _opaque_statement_end(text: str, i: int) -> int:
+    """Return the end of the unevaluated statement that starts at ``i``.
+
+    The statement runs to the first unquoted newline at which every quote,
+    ``$(``/``${``/backtick, line continuation, here-document, compound
+    keyword block (if/for/while/until/case/select/{ to fi/done/esac/}) and,
+    outside a case block, parenthesis has closed. Over-reading is safe: it
+    only makes more names opaque, or leaves no top-level source=.
+    """
+    stack: list[str] = []
+    parens = 0
+    heredocs: list[tuple[bool, str]] = []
+    token: list[str] = []
+
+    def finish_token():
+        word = "".join(token)
+        token.clear()
+        if word in _OPENERS:
+            stack.append(word)
+        elif word in _CLOSERS and stack:
+            stack.pop()
+
+    while i < len(text):
+        _tick()
+        char = text[i]
+        if char == "\\":
+            i += 2  # escaped character, including a line continuation
+            continue
+        if char == "'":
+            end = text.find("'", i + 1)
+            i = len(text) if end < 0 else end + 1
+            token.append("'")
+            continue
+        if char == '"':
+            i += 1
+            while i < len(text) and text[i] != '"':
+                if text[i] == "\\":
+                    i += 2
+                elif text.startswith("${", i):
+                    i = _skip_braces(text, i + 2)
+                else:
+                    i += 1
+            i += 1
+            token.append('"')
+            continue
+        if char == "`":
+            end = text.find("`", i + 1)
+            i = len(text) if end < 0 else end + 1
+            continue
+        if text.startswith("${", i):
+            i = _skip_braces(text, i + 2)
+            token.append("$")
+            continue
+        if text.startswith("$(", i):
+            depth, i = 1, i + 2
+            while i < len(text) and depth:
+                depth += {"(": 1, ")": -1}.get(text[i], 0)
+                i += 1
+            continue
+        if char == "#" and not token:
+            end = text.find("\n", i)
+            i = len(text) if end < 0 else end
+            continue
+        heredoc = _HEREDOC.match(text, i) if text.startswith("<<", i) else None
+        if heredoc is not None and not text.startswith("<<<", i):
+            heredocs.append((heredoc.group(1) == "-", heredoc.group(3)))
+            i = heredoc.end()
+            continue
+        if char in "()" and not (stack and stack[-1] == "case"):
+            parens += 1 if char == "(" else -1
+        if char in " \t\n;&|<>()":
+            finish_token()
+        else:
+            token.append(char)
+        i += 1
+        if char == "\n":
+            for strip_tabs, delimiter in heredocs:
+                while i < len(text):
+                    line_end = text.find("\n", i)
+                    line_end = len(text) if line_end < 0 else line_end + 1
+                    line = text[i:line_end].rstrip("\n")
+                    i = line_end
+                    if (line.lstrip("\t") if strip_tabs else line) == delimiter:
+                        break
+            heredocs.clear()
+            if not stack and parens <= 0:
+                return i
+    return len(text)
 
 
 def _safe_expand(word: str, env: dict):
@@ -382,16 +559,52 @@ def recipe_source_url(recipe: str, filename: str, *, origin: str, version: str) 
     A deliberately small reader for APKBUILD text, which is shell: it never
     executes it. Top-level statements before ``source=`` are walked in order.
     ``NAME=WORD`` assignments and ``case $VAR in PAT) NAME=WORD ;; esac``
-    blocks are evaluated; every other statement is opaque, and each name it
-    mentions becomes unresolvable (so ``[ ... ] && _b=0$_b`` refuses _b, and
-    an ``eval`` or ``.`` refuses the whole recipe). ``pkgname`` must be the
-    signed origin and ``pkgver`` the signed index version. Exactly one source=
-    assignment is allowed. The matching entry is ``filename::URL`` or a URL
-    whose last path segment is ``filename``; it must be a plain https URL
-    without credentials or a non-default port, and every source entry must
-    resolve so no unresolved entry could also name ``filename``. Anything
-    else raises RecipeSourceRefused, and no request is made.
+    blocks are evaluated; every other statement is opaque. An opaque
+    statement runs to the end of its whole block (if/for/while/until/case/
+    select/{ }/( ), here-document, continuation or multi-line quote), and each
+    name it mentions outside full-line comments becomes unresolvable for good
+    (so an assignment inside ``if ... fi`` or ``[ ... ] && _b=0$_b`` refuses
+    that name, and an ``eval`` or ``.`` refuses the whole recipe). Every
+    expanded value is capped at MAX_EXPANSION characters, patterns match in
+    linear time, and the call is bounded by RECIPE_BUDGET_SECONDS. ``pkgname``
+    must be the signed origin and ``pkgver`` the signed index version. Exactly
+    one source= assignment is allowed. The matching entry is ``filename::URL``
+    (split at the first ``::``, as abuild does) or a URL whose last path
+    segment is ``filename``; it must be a plain https URL without credentials
+    or a port whose host is a plain DNS name (ASCII, at least one dot, a
+    top-level label starting with a letter, no IP literal, no punycode, not
+    localhost), and every source entry must resolve so no unresolved entry
+    could also name ``filename``. Anything else raises RecipeSourceRefused,
+    and no request is made.
     """
+    _DEADLINE[0] = time.monotonic() + RECIPE_BUDGET_SECONDS
+    try:
+        return _recipe_source_url(recipe, filename, origin=origin, version=version)
+    finally:
+        _DEADLINE[0] = float("inf")
+
+
+# A plain DNS name: ASCII letters, digits and hyphens, at least one dot, and a
+# top-level label that starts with a letter, so no IPv4 form (dotted, decimal,
+# octal or hex) passes; no brackets, so no IPv6 literal passes.
+_DNS_LABEL = r"(?!-)[a-z0-9-]{1,63}(?<!-)"
+_DNS_NAME = re.compile(
+    "(?:" + _DNS_LABEL + r"\.)+(?!-)[a-z][a-z0-9-]{0,62}(?<!-)"
+)
+
+
+def _plain_dns_host(netloc: str) -> bool:
+    host = netloc.lower()
+    return (
+        netloc.isascii()
+        and _DNS_NAME.fullmatch(host) is not None
+        and not any(label.startswith("xn--") for label in host.split("."))
+        and host != "localhost"
+        and not host.endswith(".localhost")
+    )
+
+
+def _recipe_source_url(recipe: str, filename: str, *, origin: str, version: str) -> str:
     _refuse(
         len(re.findall(r"(?m)^[^#\n]*(?<![A-Za-z0-9_$])source\+?=", recipe)) == 1,
         "recipe must assign source= exactly once",
@@ -401,6 +614,7 @@ def recipe_source_url(recipe: str, filename: str, *, origin: str, version: str) 
     i = 0
     source_word = None
     while i < len(recipe):
+        _tick()
         blank = _rest_of_line(recipe, i)
         if blank is not None and blank > i:
             i = blank
@@ -422,14 +636,17 @@ def recipe_source_url(recipe: str, filename: str, *, origin: str, version: str) 
             if block is not None and block[1]:
                 i = block[0]
                 continue
-        line_end = recipe.find("\n", i)
-        line_end = len(recipe) if line_end < 0 else line_end + 1
+        line_end = _opaque_statement_end(recipe, i)
         line = recipe[i:line_end]
         _refuse(
-            re.match(r"\s*(?:eval|\.|source)\s", line) is None,
+            re.search(r"(?m)(?:^|[;&|(]|\bthen|\bdo|\belse)\s*(?:eval|\.|source)\s", line)
+            is None
+            and re.search(r"(?<![A-Za-z0-9_$])eval(?![A-Za-z0-9_])", line) is None,
             "recipe runs eval or sources a file before source=",
         )
-        for word in re.findall(_NAME, line):
+        # Full-line comments never run, so their words stay resolvable.
+        code = re.sub(r"(?m)^[ \t]*#[^\n]*", "", line)
+        for word in re.findall(_NAME, code):
             opaque.add(word)
             env[word] = RecipeSourceRefused("assigned or used by an unevaluated statement")
         i = line_end
@@ -446,9 +663,16 @@ def recipe_source_url(recipe: str, filename: str, *, origin: str, version: str) 
             not re.search(r"\s", expanded),
             "a recipe variable adds whitespace to source entry " + entry,
         )
-        name, _, link = expanded.rpartition("::")
-        if not name:
-            name = link.rsplit("/", 1)[-1]
+        _refuse(
+            "[" not in expanded and "]" not in expanded,
+            "upstream source host is not a plain DNS name (bracketed literal) in "
+            + entry,
+        )
+        # abuild's own split: the name is before the first "::" (${f%%::*}),
+        # the URL after it (${f#*::}).
+        name, separator, link = expanded.partition("::")
+        if not separator:
+            name, link = expanded.rsplit("/", 1)[-1], expanded
         if name != filename:
             continue
         _refuse(url is None, "more than one source= entry names " + filename)
@@ -465,6 +689,10 @@ def recipe_source_url(recipe: str, filename: str, *, origin: str, version: str) 
     _refuse(
         bool(parts.hostname) and not parts.fragment and not re.search(r"\s", url),
         "upstream source URL is not a plain https URL",
+    )
+    _refuse(
+        _plain_dns_host(parts.netloc),
+        "upstream source host is not a plain DNS name: " + parts.netloc,
     )
     return url
 
@@ -509,10 +737,10 @@ def download_url(url: str, path: Path) -> dict:
                     require(size <= 512 * 1024**2, "oversized source/APK download")
                     target.write(data)
             return {
-                "url": url,
-                "final_url": response.url,
+                "url": _redact_url(url),
+                "final_url": _redact_url(response.url),
                 "status": response.status,
-                "headers": dict(response.headers),
+                "headers": _recorded_headers(response.headers),
                 "size": size,
                 "sha256": sha256(path),
             }
@@ -535,7 +763,7 @@ def download_url(url: str, path: Path) -> dict:
 
 def _failed_attempt(url: str, error: BaseException, **fields) -> dict:
     return {
-        "url": url,
+        "url": _redact_url(url),
         **fields,
         "error": str(error),
         "transport_retries": getattr(error, "transport_retries", []),
@@ -570,7 +798,11 @@ def fetch_source(
     except HTTPError as exc:
         attempts.append(
             _failed_attempt(
-                url, exc, route=route, status=exc.code, headers=dict(exc.headers or {})
+                url,
+                exc,
+                route=route,
+                status=exc.code,
+                headers=_recorded_headers(exc.headers),
             )
         )
         if exc.code != FALLBACK_STATUS:

@@ -1008,3 +1008,248 @@ def test_https_cross_host_redirect_is_followed(producer):
         request, None, 302, "Found", {}, "https://release-assets.example/y-1.tar.gz"
     )
     assert followed.full_url == "https://release-assets.example/y-1.tar.gz"
+
+
+# ─── Security-review follow-ups (zazmk.8 review, 2026-12-15) ──────────────
+# LOW-1: an assignment inside an unevaluated block is not a top-level one.
+@pytest.mark.parametrize(
+    "block",
+    [
+        "if [ -n \"$x\" ]; then\nh=evil.example.org\nfi\n",
+        "if true\nthen\nh=evil.example.org\nelse\nh=other.example.org\nfi\n",
+        "for f in a b; do\nh=evil.example.org\ndone\n",
+        "while false; do\nh=evil.example.org\ndone\n",
+        "_set() {\nh=evil.example.org\n}\n",
+        "(\nh=evil.example.org\n)\n",
+        "cat > /dev/null <<EOF\nh=evil.example.org\nEOF\n",
+        "echo \"multi\nh=evil.example.org\"\n",
+        "true \\\n&& h=evil.example.org\n",
+    ],
+)
+def test_assignment_inside_an_unevaluated_block_is_opaque(producer, block):
+    recipe = _recipe(
+        "https://$h/source-2.0.tar.gz", prelude="h=good.example.org\n" + block
+    )
+    with pytest.raises(producer.RecipeSourceRefused, match="recipe variable h"):
+        producer.recipe_source_url(
+            recipe, "source-2.0.tar.gz", origin="component", version="2.0-r0"
+        )
+
+
+def test_assignment_after_a_closed_block_is_still_evaluated(producer):
+    # Opaque blocks end where they close; a later plain assignment of another
+    # name still resolves (the real krb5 recipe also has functions after it).
+    recipe = _recipe(
+        "https://$h/source-2.0.tar.gz",
+        prelude="if true; then\n_other=1\nfi\nh=good.example.org\n",
+    )
+    assert producer.recipe_source_url(
+        recipe, "source-2.0.tar.gz", origin="component", version="2.0-r0"
+    ) == "https://good.example.org/source-2.0.tar.gz"
+
+
+# LOW-2: expansion is bounded and refuses instead of hanging or exhausting memory.
+def test_pathological_glob_finishes_quickly(producer):
+    # No match leaves the value unchanged (shell semantics); the point is
+    # that deciding so is linear, not exponential backtracking.
+    import time
+
+    prelude = "a=" + "x" * 200 + "\n_v=${a%%*x*x*x*x*x*y}\n"
+    recipe = _recipe("https://h.example/$_v/source-2.0.tar.gz", prelude=prelude)
+    started = time.monotonic()
+    url = producer.recipe_source_url(
+        recipe, "source-2.0.tar.gz", origin="component", version="2.0-r0"
+    )
+    assert url == "https://h.example/" + "x" * 200 + "/source-2.0.tar.gz"
+    assert time.monotonic() - started < 2
+
+
+def test_glob_with_many_wildcards_resolves_without_backtracking(producer):
+    # The same shape, matching, over a long value, is linear time.
+    import time
+
+    prelude = "a=" + "x" * 3000 + "y\n_v=${a%%*x*x*x*x*x*y}\n"
+    recipe = _recipe("https://h.example/v$_v/source-2.0.tar.gz", prelude=prelude)
+    started = time.monotonic()
+    url = producer.recipe_source_url(
+        recipe, "source-2.0.tar.gz", origin="component", version="2.0-r0"
+    )
+    assert url == "https://h.example/v/source-2.0.tar.gz"
+    assert time.monotonic() - started < 2
+
+
+def test_doubling_assignments_refuse_at_the_length_cap(producer):
+    import time
+
+    prelude = "a=xxxxxxxx\n" + "a=$a$a\n" * 40
+    recipe = _recipe("https://h.example/$a/source-2.0.tar.gz", prelude=prelude)
+    started = time.monotonic()
+    with pytest.raises(producer.RecipeSourceRefused, match="recipe variable a"):
+        producer.recipe_source_url(
+            recipe, "source-2.0.tar.gz", origin="component", version="2.0-r0"
+        )
+    assert time.monotonic() - started < 2
+
+
+def test_substitution_cannot_grow_past_the_length_cap(producer):
+    prelude = "a=" + "x" * 2000 + "\n_v=${a//x/yyyyyyyy}\n"
+    recipe = _recipe("https://h.example/$_v/source-2.0.tar.gz", prelude=prelude)
+    with pytest.raises(producer.RecipeSourceRefused):
+        producer.recipe_source_url(
+            recipe, "source-2.0.tar.gz", origin="component", version="2.0-r0"
+        )
+
+
+# INFO-1: the recipe-named host must be a plain DNS name.
+@pytest.mark.parametrize(
+    "host",
+    [
+        "127.0.0.1",
+        "2130706433",
+        "0x7f000001",
+        "0x7f.0.0.1",
+        "017700000001",
+        "10.0.0.1",
+        "[::1]",
+        "[fe80::1]",
+        "localhost",
+        "app.localhost",
+        "intranet",
+        "xn--e1afmkfd.xn--p1ai",
+        "bücher.example",
+        "example.com.",
+        "exa_mple.com",
+        "-bad.example.com",
+    ],
+)
+def test_recipe_host_must_be_a_plain_dns_name(producer, host):
+    with pytest.raises(producer.RecipeSourceRefused, match="host"):
+        producer.recipe_source_url(
+            _recipe(f"https://{host}/source-2.0.tar.gz"),
+            "source-2.0.tar.gz",
+            origin="component",
+            version="2.0-r0",
+        )
+
+
+@pytest.mark.parametrize(
+    "host", ["web.mit.edu", "github.com", "lib.openmpt.org", "a-b.example.co.uk"]
+)
+def test_recipe_host_accepts_plain_dns_names(producer, host):
+    assert producer.recipe_source_url(
+        _recipe(f"https://{host}/source-2.0.tar.gz"),
+        "source-2.0.tar.gz",
+        origin="component",
+        version="2.0-r0",
+    ) == f"https://{host}/source-2.0.tar.gz"
+
+
+# INFO-3: a refused redirect closes the intermediate response.
+def test_refused_redirect_closes_the_intermediate_response(producer):
+    from urllib.error import URLError
+    from urllib.request import Request
+
+    class Response:
+        closed = False
+
+        def close(self):
+            self.closed = True
+
+    response = Response()
+    with pytest.raises(URLError):
+        producer.HttpsOnlyRedirectHandler().redirect_request(
+            Request("https://github.com/x"), response, 302, "Found", {},
+            "http://objects.example/y?token=secret",
+        )
+    assert response.closed
+
+
+def test_refused_redirect_message_omits_the_query(producer):
+    from urllib.error import URLError
+    from urllib.request import Request
+
+    with pytest.raises(URLError) as refused:
+        producer.HttpsOnlyRedirectHandler().redirect_request(
+            Request("https://github.com/x"), None, 302, "Found", {},
+            "http://objects.example/y?X-Amz-Signature=secret#frag",
+        )
+    assert "secret" not in str(refused.value) and "frag" not in str(refused.value)
+    assert "http://objects.example/y" in str(refused.value)
+
+
+# INFO-2: the shipped receipt records no signed redirect tokens or full headers.
+def test_download_record_strips_query_and_keeps_allowlisted_headers(
+    producer, tmp_path, monkeypatch
+):
+    url = "https://github.com/o/r/releases/download/v1/r-1.tar.gz"
+    final = (
+        "https://release-assets.githubusercontent.com/github-production-release"
+        "-asset/1/2?sp=r&sv=2018&sig=SECRETSIG&jwt=SECRETJWT#frag"
+    )
+
+    class Signed(_Source):
+        headers = {
+            "Content-Type": "application/octet-stream",
+            "Content-Length": "5",
+            "ETag": '"abc"',
+            "Last-Modified": "Mon, 14 Dec 2026 00:00:00 GMT",
+            "Set-Cookie": "session=SECRETCOOKIE",
+            "X-Amz-Request-Id": "internal-id",
+            "Location": final,
+        }
+
+    monkeypatch.setattr(
+        producer, "urlopen", lambda request, **_k: Signed(final, [b"bytes"])
+    )
+    record = producer.download_url(url, tmp_path / "s")
+    assert record["final_url"] == (
+        "https://release-assets.githubusercontent.com/github-production-release"
+        "-asset/1/2"
+    )
+    assert record["url"] == url
+    assert record["headers"] == {
+        "Content-Type": "application/octet-stream",
+        "Content-Length": "5",
+        "ETag": '"abc"',
+        "Last-Modified": "Mon, 14 Dec 2026 00:00:00 GMT",
+    }
+    assert "SECRET" not in json.dumps(record)
+
+
+def test_failed_attempt_headers_are_allowlisted_too(producer, tmp_path, monkeypatch):
+    def download(url, path):
+        raise HTTPError(
+            url,
+            404,
+            "Not Found",
+            {"Content-Type": "text/html", "Set-Cookie": "s=SECRETCOOKIE"},
+            None,
+        )
+
+    monkeypatch.setattr(producer, "download_url", download)
+    with pytest.raises(producer.SourceFetchError) as failure:
+        producer.fetch_source("component", "s.tar.gz", "a" * 128, tmp_path / "s")
+    assert failure.value.attempts[0]["headers"] == {"Content-Type": "text/html"}
+    assert "SECRET" not in json.dumps(failure.value.attempts, default=str)
+
+
+def test_rename_splits_at_the_first_separator_as_abuild_does(producer):
+    # abuild: name = ${f%%::*}, url = ${f#*::}.
+    assert producer.recipe_source_url(
+        _recipe("source-2.0.tar.gz::https://h.example/get::v2/source"),
+        "source-2.0.tar.gz",
+        origin="component",
+        version="2.0-r0",
+    ) == "https://h.example/get::v2/source"
+
+
+def test_comment_lines_inside_an_opaque_block_do_not_poison_names(producer):
+    # The real mupdf recipe comments out `subpackages="$subpackages
+    # $pkgname-cpp:_cpp"` inside a `case "$CARCH"` block.
+    recipe = _recipe(
+        "https://h.example/$pkgname/source-$pkgver.tar.gz",
+        prelude='case "$CARCH" in\n\tx86)\n\t\t#subpackages="$pkgname-cpp"\n\t\t;;\nesac\n',
+    )
+    assert producer.recipe_source_url(
+        recipe, "source-2.0.tar.gz", origin="component", version="2.0-r0"
+    ) == "https://h.example/component/source-2.0.tar.gz"

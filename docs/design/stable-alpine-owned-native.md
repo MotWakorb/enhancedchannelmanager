@@ -382,13 +382,22 @@ never chosen here. `recipe_source_url` reads that text without executing it:
 it evaluates top-level `NAME=WORD` assignments and `case $VAR in PAT) NAME=WORD
 ;; esac` blocks before `source=`, expands only `$name`, `${name}`, `%`, `%%`,
 `#`, `##`, `/`, `//` and `:offset[:length]`, and requires `pkgname` to be the
-signed origin and `pkgver` the signed package version. A name mentioned by
-any other statement (a conditional, a function, a loop) is unresolvable, and
-`eval` or sourcing a file refuses the recipe. The URL must be plain `https`
-with no credentials, no port and no fragment, and `source=` must be assigned
-exactly once. Anything else is refused with the reason, and the URL is never
-requested. Redirects on every route are followed only to `https` URLs, at most
-five hops. Cross-host hops are allowed because GitHub release downloads
+signed origin and `pkgver` the signed package version. Any other statement is
+read to the end of its whole block (a conditional, a loop, a function, a
+subshell, a here-document), and every name it mentions outside a comment line
+is unresolvable, so an assignment inside an `if` cannot override one outside
+it. `eval` or sourcing a file refuses the recipe. Every expanded value is
+capped at 4096 characters, patterns are matched in linear time, and reading
+one recipe is limited to two seconds. The URL must be plain `https` with no
+credentials, no port and no fragment, and its host must be a plain DNS name:
+ASCII, at least one dot, a top-level label starting with a letter, and not an
+IP literal (dotted, decimal, octal, hex or IPv6), punycode or `localhost`.
+`source=` must be assigned exactly once. Anything else is refused with the
+reason, and the URL is never requested. Redirects on every route are followed
+only to `https` URLs, at most five hops; a refused redirect is closed. The
+receipt records each URL without its query or fragment (a GitHub release
+redirect carries a signed token there) and only the `Content-Length`,
+`Content-Type`, `ETag` and `Last-Modified` response headers. Cross-host hops are allowed because GitHub release downloads
 redirect to a githubusercontent.com host and the bytes are SHA512-bound. The
 recipe is parsed only when this route is needed, so a recipe the reader refuses
 cannot fail a build that distfiles serves. A 2026-12-15 offline survey of every
