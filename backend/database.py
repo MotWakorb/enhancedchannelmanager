@@ -1679,10 +1679,9 @@ def _run_migrations(engine) -> None:
             # Migrate existing users to user_identities table (v0.12.0 - Account Linking)
             _migrate_user_identities(conn)
 
-            # Add normalize_names column to auto_creation_rules (v0.12.0)
-            _add_auto_creation_rules_normalize_names_column(conn)
-
-            # Migrate normalize_names -> normalization_group_ids (v0.16.0 - Per-rule normalization)
+            # Drop the legacy normalize_names column if a database still
+            # carries it (v0.16.0 - Per-rule normalization). Nothing re-adds
+            # it, so this runs DDL at most once (lqfds.7).
             _migrate_normalize_names_to_normalization_group_ids(conn)
 
             # Flip cleanup task MANUAL -> CRON Sunday 02:00 UTC for existing operators (v0.17.0 - bd-ifmr5)
@@ -2438,26 +2437,18 @@ def _migrate_user_identities(conn) -> None:
     logger.info("[DATABASE] Migrated %s users to user_identities table", migrated_count)
 
 
-def _add_auto_creation_rules_normalize_names_column(conn) -> None:
-    """Add normalize_names column to auto_creation_rules table."""
-    from sqlalchemy import text
-
-    result = conn.execute(text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name = 'auto_creation_rules' COLLATE NOCASE"
-    ))
-    if not result.fetchone():
-        return
-
-    columns = _sqlite_column_names(conn, "auto_creation_rules")
-    if "normalize_names" not in columns:
-        logger.info("[DATABASE] Adding normalize_names column to auto_creation_rules")
-        conn.execute(text("ALTER TABLE auto_creation_rules ADD COLUMN normalize_names BOOLEAN DEFAULT 0 NOT NULL"))
-        conn.commit()
-        logger.info("[DATABASE] Migration complete: added normalize_names column")
-
-
 def _migrate_normalize_names_to_normalization_group_ids(conn) -> None:
-    """Migrate normalize_names boolean to normalization_group_ids JSON array."""
+    """Migrate normalize_names boolean to normalization_group_ids JSON array.
+
+    Bead enhancedchannelmanager-lqfds.7. A v0.12.0 helper used to add
+    ``normalize_names`` back on every start, so this dropped it again on every
+    start: two table rebuilds per boot for nothing. That helper is gone; a
+    column it added held only its default 0, which the copy below ignores.
+    Every database ``init_db`` accepts already has ``normalization_group_ids``
+    (a baseline column the schema check requires), so from a boot only the
+    drop can still run, once, on a database that still carries the column.
+    The copy branch is kept for the shape it was written for.
+    """
     import json
     from sqlalchemy import text
 
@@ -2716,6 +2707,26 @@ def _migrate_auto_creation_task_manual_to_interval(conn) -> None:
         conn.commit()
 
 
+def _ensure_oneshot_migrations_table(conn) -> None:
+    """Create the ``ecm_oneshot_migrations`` marker table if it is absent.
+
+    Probes ``sqlite_master`` first, so a boot of a database that already has
+    it runs no DDL (bead enhancedchannelmanager-lqfds.7); the probe folds case
+    the way SQLite resolves names.
+    """
+    from sqlalchemy import text
+
+    if conn.execute(text(
+        "SELECT name FROM sqlite_master WHERE type='table' "
+        "AND name = 'ecm_oneshot_migrations' COLLATE NOCASE"
+    )).fetchone():
+        return
+    conn.execute(text(
+        "CREATE TABLE IF NOT EXISTS ecm_oneshot_migrations ("
+        "name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
+    ))
+
+
 def _migrate_disable_auto_creation_schedule(conn) -> None:
     """Disable the auto_creation TASK ONCE on upgrade (incident i2xad).
 
@@ -2777,11 +2788,8 @@ def _migrate_disable_auto_creation_schedule(conn) -> None:
 
     marker = "disable_auto_creation_schedule_i2xad"
 
-    # One-time marker table (DB-native gate). Created idempotently every call.
-    conn.execute(text(
-        "CREATE TABLE IF NOT EXISTS ecm_oneshot_migrations ("
-        "name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
-    ))
+    # One-time marker table (DB-native gate), created on first need.
+    _ensure_oneshot_migrations_table(conn)
     already_applied = conn.execute(text(
         "SELECT 1 FROM ecm_oneshot_migrations WHERE name=:n"
     ), {"n": marker}).fetchone()
@@ -2937,10 +2945,7 @@ def _rewrite_journal_entries(
 
     from models import scrub_journal_description
 
-    conn.execute(text(
-        "CREATE TABLE IF NOT EXISTS ecm_oneshot_migrations ("
-        "name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
-    ))
+    _ensure_oneshot_migrations_table(conn)
     if conn.execute(text(
         "SELECT 1 FROM ecm_oneshot_migrations WHERE name=:n"
     ), {"n": marker}).fetchone():
@@ -3032,10 +3037,7 @@ def _migrate_scrub_legacy_retry_error(conn) -> None:
 
     from models import scrub_execution_error_text
 
-    conn.execute(text(
-        "CREATE TABLE IF NOT EXISTS ecm_oneshot_migrations ("
-        "name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
-    ))
+    _ensure_oneshot_migrations_table(conn)
     if conn.execute(text(
         "SELECT 1 FROM ecm_oneshot_migrations WHERE name=:n"
     ), {"n": _SCRUB_LEGACY_RETRY_ERROR_MARKER}).fetchone():
