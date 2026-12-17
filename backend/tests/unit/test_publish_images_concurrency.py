@@ -437,7 +437,16 @@ TRIGGERS_SHA256 = "ef2ba0aca9d2b8589ea4d01812edbc8dc131b8f0f1b739a1f0f14ffdc1aee
 # now print a named ::error:: before exiting instead of a bare `test`
 # (previous hash 508ad7bf...2a9353). test_workflow_precondition_errors.py
 # holds every refusal in this step to an ::error:: line.
-JOBS_SHA256 = "ba2c6140432eff707662b5c9c58d3d1286aa49aea3353200f5e42f9cccf75358"
+# Re-pinned for bead wf6dq.30: the parsed-YAML diff is exactly publish-amd64's
+# and publish-arm64's download step. Each `gh run download` pair becomes two
+# ./.github/actions/fetch-candidate steps (same Build run, names and
+# directory), which check each zip against the artifact's recorded size and
+# sha256 and retry a truncated download before extraction. The action runs
+# scripts/candidate_download.py from the same authorized checkout the promote
+# step already runs scripts/candidate_image.py from, with the same job token;
+# verify-archive --expected still gates promotion. Checked in
+# test_candidate_download.py (previous hash ba2c6140...f75358).
+JOBS_SHA256 = "68693b06abbe6cc951e917933c734ac382f23d7bbc4cbe9132ea32dda8bf5d5a"
 
 
 # Set to `true` only after every authorization check passed; `false` only for

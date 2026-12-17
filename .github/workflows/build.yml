@@ -444,41 +444,24 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # BuildKit cache policy (bead enhancedchannelmanager-34vey). The repo's
-  # Actions cache is capped at 10 GB and evicts least-recently-used entries
-  # once it is full. Every push and pull request exported a mode=max cache of
-  # every intermediate stage of the native source build; a single pull request
-  # run left about 12 GB of cache, so runs evicted the entries other runs were
-  # still writing, and builds failed at the very end with "failed to copy:
-  # cache entry no longer exists".
-  #   - Only pushes to dev write cache. PRs and main pushes read and never write.
-  #   - mode=min exports only the final image layers (~1.8 GB per ECM arch).
-  #   - ignore-error=true applies to the cache EXPORT only. It runs after the
-  #     OCI archive has been written, so a lost cache entry can no longer fail
-  #     a build whose image is already complete. Every other build or
-  #     archive error still fails the step.
-  # The final stage declares GIT_COMMIT, ECM_VERSION and RELEASE_CHANNEL after
-  # its last RUN and COPY --from step, and the frontend stage no longer sets
-  # GIT_COMMIT (bead enhancedchannelmanager-wf6dq.14). A new commit therefore
-  # no longer invalidates the final-stage layers before them: those layers,
-  # including each COPY --from of builder output, can be reused from the cache
-  # while their inputs are unchanged. Layers from the first changed input
-  # onward (usually COPY backend/) are still rebuilt. With mode=min only final
-  # image layers are cached, so a builder stage still runs in full when a
-  # layer that copies from it misses.
-  # The cache is acceleration only: it never changes the archive, its digest,
-  # or what is scanned and attested. backend/tests/unit/test_build_cache_policy.py
-  # pins this policy.
-  # The runtime-base `apk upgrade` layer is never reused (bead
-  # enhancedchannelmanager-wf6dq.24). BuildKit keys it on the base digest, the
-  # RUN text and its mounts, never on the Alpine package index, so a cached
-  # layer would silently skip Alpine security fixes. ECM_ALPINE_UPGRADE_NONCE
-  # is unique to each run attempt, so the upgrade and every layer built on it
-  # (the source builders and the final stage) run fresh on every build. With
-  # mode=min the builder stages were never cached, so in practice each build
-  # now runs in full, as every release build already did: each release
-  # changes scripts/, which is mounted into the upgrade step.
-  # scripts/check_mcp_supply_chain.py enforces this.
+  # BuildKit cache policy. No image build reads or writes the BuildKit
+  # GitHub Actions layer cache.
+  #   - ECM builds (bead enhancedchannelmanager-wf6dq.26): the runtime-base
+  #     `apk upgrade` layer is never reused (bead wf6dq.24). BuildKit keys it on
+  #     the base digest, the RUN text and its mounts, never on the Alpine
+  #     package index, so a cached layer would silently skip Alpine security
+  #     fixes. ECM_ALPINE_UPGRADE_NONCE is unique to each run attempt, so the
+  #     upgrade and every layer built on it (the source builders and the whole
+  #     final stage) run fresh on every build. The mode=min export that bead
+  #     34vey introduced held only final-stage layers, so from release 0217 on
+  #     it could never be reused: dev Build logs show the cache import running
+  #     and no `CACHED` step, while every dev push still wrote about 1.8 GB per
+  #     architecture into the repository's 10 GB Actions cache. It is gone.
+  #   - MCP builds set `no-cache: true` (bead wf6dq.23), for the same
+  #     `apk upgrade` reason.
+  # scripts/check_mcp_supply_chain.py enforces the nonce and the MCP policy;
+  # backend/tests/unit/test_build_cache_policy.py pins all of it, and keeps
+  # any future gha cache export mode=min and limited to dev pushes.
 
   # Source-input cache policy (bead enhancedchannelmanager-bt3p3). Each ECM
   # build fetched its pinned pre-build inputs (resdet, the architecture's 75
@@ -494,8 +477,8 @@ jobs:
   #     build the preparers refuse a marker for any other plan and rehash every
   #     entry again; a missing or wrong entry fails the build, never fetches.
   #     Without the named context the stage is empty and they fetch as before.
-  #   - Only pushes to dev save, and only on a key miss, as with the BuildKit
-  #     cache above. Pull requests read dev's entries and never write.
+  #   - Only pushes to dev save, and only on a key miss. Pull requests read
+  #     dev's entries and never write.
   # The delivered bytes are the same either way; only build-time receipts that
   # never reach the image record a rehashed cache copy instead of a download.
   # backend/tests/unit/test_source_cache.py pins this.
@@ -557,8 +540,6 @@ jobs:
             ECM_VERSION=${{ steps.version.outputs.version }}
             RELEASE_CHANNEL=${{ steps.version.outputs.channel }}
             ECM_ALPINE_UPGRADE_NONCE=${{ github.run_id }}-${{ github.run_attempt }}
-          cache-from: type=gha,scope=amd64
-          cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && 'type=gha,mode=min,scope=amd64,ignore-error=true' || '' }}
       - name: Capture non-empty OCI manifest digest
         id: digest
         run: echo "digest=$(python scripts/candidate_image.py digest /tmp/ecm-amd64.oci.tar)" >> "$GITHUB_OUTPUT"
@@ -624,8 +605,6 @@ jobs:
             ECM_VERSION=${{ steps.version.outputs.version }}
             RELEASE_CHANNEL=${{ steps.version.outputs.channel }}
             ECM_ALPINE_UPGRADE_NONCE=${{ github.run_id }}-${{ github.run_attempt }}
-          cache-from: type=gha,scope=arm64
-          cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && 'type=gha,mode=min,scope=arm64,ignore-error=true' || '' }}
       - name: Capture non-empty OCI manifest digest
         id: digest
         run: echo "digest=$(python scripts/candidate_image.py digest /tmp/ecm-arm64.oci.tar)" >> "$GITHUB_OUTPUT"
@@ -715,6 +694,11 @@ jobs:
   # Native execution consumes the same OCI subjects as scanning/publication.
   # Docker transport may rewrite a manifest, but must preserve its verified
   # config ID, architecture and uncompressed rootfs. No rebuild or registry pull.
+  # Every candidate consumer fetches its archive with
+  # ./.github/actions/fetch-candidate, which checks the download against the
+  # artifact's recorded size and digest and retries a truncated one before the
+  # candidate is judged (bead enhancedchannelmanager-wf6dq.30). Listing the
+  # run's artifacts needs `actions: read`.
   native-runtime-amd64:
     name: Native Runtime (AMD64)
     # This transport is reviewed against skopeo 1.13.3 on Ubuntu 24.04.
@@ -722,10 +706,11 @@ jobs:
     runs-on: ubuntu-24.04
     needs: [build-amd64]
     permissions:
+      actions: read
       contents: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+      - uses: ./.github/actions/fetch-candidate
         with:
           name: ecm-amd64-candidate
           path: /tmp
@@ -767,14 +752,15 @@ jobs:
     runs-on: ubuntu-24.04
     needs: [build-amd64, build-mcp-amd64]
     permissions:
+      actions: read
       contents: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+      - uses: ./.github/actions/fetch-candidate
         with:
           name: ecm-amd64-candidate
           path: /tmp
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+      - uses: ./.github/actions/fetch-candidate
         with:
           name: mcp-amd64-candidate
           path: /tmp
@@ -815,10 +801,11 @@ jobs:
     runs-on: ubuntu-24.04-arm
     needs: [build-arm64]
     permissions:
+      actions: read
       contents: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+      - uses: ./.github/actions/fetch-candidate
         with:
           name: ecm-arm64-candidate
           path: /tmp
@@ -862,10 +849,11 @@ jobs:
     runs-on: ubuntu-24.04
     needs: [build-amd64]
     permissions:
+      actions: read
       contents: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+      - uses: ./.github/actions/fetch-candidate
         with:
           name: ecm-amd64-candidate
           path: /tmp
@@ -934,10 +922,11 @@ jobs:
     runs-on: ubuntu-24.04-arm
     needs: [build-arm64]
     permissions:
+      actions: read
       contents: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+      - uses: ./.github/actions/fetch-candidate
         with:
           name: ecm-arm64-candidate
           path: /tmp
@@ -1003,9 +992,12 @@ jobs:
     name: MCP Container Security Scan (Trivy AMD64)
     runs-on: ubuntu-24.04
     needs: [build-mcp-amd64]
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+      - uses: ./.github/actions/fetch-candidate
         with:
           name: mcp-amd64-candidate
           path: /tmp
@@ -1044,9 +1036,12 @@ jobs:
     name: MCP Container Security Scan (Trivy ARM64)
     runs-on: ubuntu-24.04-arm
     needs: [build-mcp-arm64]
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+      - uses: ./.github/actions/fetch-candidate
         with:
           name: mcp-arm64-candidate
           path: /tmp

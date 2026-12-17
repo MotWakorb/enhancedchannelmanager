@@ -440,7 +440,7 @@ def _assert_verified_candidate_scans(workflow):
         downloads = [
             step["with"]
             for step in steps
-            if step.get("uses", "").startswith("actions/download-artifact@")
+            if step.get("uses", "") == "./.github/actions/fetch-candidate"
         ]
         assert downloads == [{"name": f"{candidate}-candidate", "path": "/tmp"}], job_id
 
