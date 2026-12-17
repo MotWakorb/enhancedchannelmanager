@@ -1110,7 +1110,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "9205aa2d21b876a2664a82604c65e9b9f688ae26c64b946c96c3f43080308e4c",
+      "sha256": "c4058f02e3555967ab3bd77380649d0335e3d247ff7b940cc87e4377f95df152",
       "type": "file"
     },
     {
@@ -1278,7 +1278,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "636152a51e52146fc576339a80e4a3c9fbc7503a5b12ad4bba518a0f720af209",
+      "sha256": "e73a672ffa9f9638e40508354637cc35a206340c55174625c17b3256ec7b2002",
       "type": "file"
     },
     {
@@ -1998,7 +1998,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "710d4422b127d304672602c7b17a6c6165d6d86bd0de3b9dba437a498e2b129b",
+      "sha256": "9db7af9e9d2ed7bed7f142ad9117271b6a183f0c5a3cebb69b14ec4fefbe4700",
       "type": "file"
     },
     {
@@ -11420,5 +11420,21 @@
     "previous_manifest_sha256": "59fa76be2b8b25b8fb4b86f7b7a1191050e63617417540b20514b1d9d85924f3",
     "scope": "CI only. .github/workflows/alpine-python.yml gains a Request Transient Rerun Evaluation job, and scripts/ci_transient_rerun.py adds Stable Alpine Native Python Acceptance to the workflows it may rerun once, under the same bounds (first attempt, push or same-repository pull request, branch head, every failed job's log transient and free of test, coverage and hash-mismatch markers); its mirror.gcr.io quota signature already came from that workflow's own failed job. .github/workflows/build.yml: the seven skopeo version checks and the two image-build runner architecture checks print an ::error:: line naming the check, what it found and what it requires before they exit. Build-workflow, script and test only: only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; scripts, .github, docs, backend/tests and the changelog are not inventoried.",
     "version": "0.18.2-0231"
+  },
+  "candidate_download_retry_and_ecm_cache_drop": {
+    "added_files": [],
+    "base_commit": "3af7214e75ad2fd8c0335d14e1bdcba133e885db",
+    "beads": [
+      "enhancedchannelmanager-wf6dq.26",
+      "enhancedchannelmanager-wf6dq.30"
+    ],
+    "changed_files": {
+      "backend/main.py": "9205aa2d21b876a2664a82604c65e9b9f688ae26c64b946c96c3f43080308e4c",
+      "backend/routers/backup.py": "636152a51e52146fc576339a80e4a3c9fbc7503a5b12ad4bba518a0f720af209",
+      "frontend/package.json": "710d4422b127d304672602c7b17a6c6165d6d86bd0de3b9dba437a498e2b129b"
+    },
+    "previous_manifest_sha256": "84b72cb6c26b9a63e63d9334c6a68b06e4bc6ab32d71e518d88c926edf1346c3",
+    "scope": "CI only. .github/workflows/build.yml: the eight image candidate downloads (native runtime, MCP isolation, ECM and MCP Trivy scans) use the new composite action .github/actions/fetch-candidate instead of actions/download-artifact, and those jobs grant actions: read; .github/workflows/publish-images.yml: the publish jobs' gh run download calls use the same action. It runs the new scripts/candidate_download.py, which downloads the artifact zip through the REST API, checks it against the artifact's recorded size_in_bytes and sha256 digest, retries a short or corrupted download with a fresh request (three attempts), extracts only the one expected OCI archive, and fails with an error naming the download rather than the candidate. build.yml also drops cache-from and cache-to from the two ECM image builds, whose per-run apk upgrade nonce made the layer cache unreusable; the MCP builds keep no-cache: true. Build-workflow, script and test only: only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; scripts, .github, docs, backend/tests and the changelog are not inventoried.",
+    "version": "0.18.2-0232"
   }
 }

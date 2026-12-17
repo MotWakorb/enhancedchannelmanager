@@ -505,12 +505,65 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+CANDIDATE_DOWNLOAD_RETRY_AND_ECM_CACHE_DROP_CHANGED_FILES = frozenset(
+    VERSION_TOUCHPOINTS
+)
+
+
+def _before_candidate_download_retry_and_ecm_cache_drop(manifest):
+    key = "candidate_download_retry_and_ecm_cache_drop"
+    update = manifest[key]
+    assert update["base_commit"] == "3af7214e75ad2fd8c0335d14e1bdcba133e885db"
+    assert update["beads"] == [
+        "enhancedchannelmanager-wf6dq.26",
+        "enhancedchannelmanager-wf6dq.30",
+    ]
+    assert update["version"] == "0.18.2-0232"
+    assert update["previous_manifest_sha256"] == (
+        "84b72cb6c26b9a63e63d9334c6a68b06e4bc6ab32d71e518d88c926edf1346c3"
+    )
+    assert update["added_files"] == []
+    assert (
+        set(update["changed_files"])
+        == CANDIDATE_DOWNLOAD_RETRY_AND_ECM_CACHE_DROP_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1226
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_candidate_download_retry_and_ecm_cache_drop_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_candidate_download_retry_and_ecm_cache_drop(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["candidate_download_retry_and_ecm_cache_drop"]
+        == manifest["candidate_download_retry_and_ecm_cache_drop"]
+    )
+
+
 TRANSIENT_RERUN_ALPINE_PYTHON_AND_NAMED_CI_CHECKS_CHANGED_FILES = frozenset(
     VERSION_TOUCHPOINTS
 )
 
 
 def _before_transient_rerun_alpine_python_and_named_ci_checks(manifest):
+    manifest = _before_candidate_download_retry_and_ecm_cache_drop(manifest)
     key = "transient_rerun_alpine_python_and_named_ci_checks"
     update = manifest[key]
     assert update["base_commit"] == "6c77c81a8ee6fc710b984cfa9b2e245c565a6231"
