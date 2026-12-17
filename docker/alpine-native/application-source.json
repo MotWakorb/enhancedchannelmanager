@@ -843,7 +843,7 @@
     {
       "executable": false,
       "path": "backend/database.py",
-      "sha256": "c113d587c00c4b78ea40d7b60222b470dd0e920f0f532d20953c5f9fd7dcbbf0",
+      "sha256": "2d8a1822e2ca52c25b658d7da97c8782e597d97cffe786a2ecda7a1b67331221",
       "type": "file"
     },
     {
@@ -1110,7 +1110,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "8f2a99c6a7b2daff814541396a26c4d79c5b097580299a4d2201feed01a12ade",
+      "sha256": "c5e2c088fdf429794033ce2c1f4fce568d22e78b88fd546cd5cdab9f607f0044",
       "type": "file"
     },
     {
@@ -1278,7 +1278,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "383565628e1deb17644bb33f3333163b8a9c38c00c9366ccf51375fc2fe6afbd",
+      "sha256": "3ab13208f1e4bae6c1de2d0ce6f015eee79c9b1bb60c02494fec1720e180c77e",
       "type": "file"
     },
     {
@@ -1998,7 +1998,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "a0b3ca02a6ccf1b9783a42d1f45eefc98fa4543e47dd0c4d1bae2b1c8b94d5d0",
+      "sha256": "a1365d75dc03a55b7b138ce8d0e1736e70b6b14d019ccec12870d811fa474412",
       "type": "file"
     },
     {
@@ -2070,7 +2070,7 @@
     {
       "executable": false,
       "path": "frontend/src/App.editModeCheckpoint.test.tsx",
-      "sha256": "0900db842cfaab1319685745ec2bcf7f97c09e62c8e4a5e68958afb43139d22f",
+      "sha256": "694d7cc2d7a716df052dd5cc564c7c2f47fc40e237a835131fd3e9db85ced242",
       "type": "file"
     },
     {
@@ -2106,7 +2106,7 @@
     {
       "executable": false,
       "path": "frontend/src/App.tsx",
-      "sha256": "2aff3de6d912632c8975bcbe1b68e9e57cd728742d5c3a8522f1a80466af4d14",
+      "sha256": "56f47cc337c0bba64a04b5a67f5baf7381e36ac778594063e97011a4b1a5096e",
       "type": "file"
     },
     {
@@ -5736,7 +5736,7 @@
     {
       "executable": false,
       "path": "frontend/src/hooks/useEditMode.savePoints.test.ts",
-      "sha256": "a7fa08ec271af63af98b9b3bd7f2f0fd2bdd7f3a2418513511a84b1e3fa5de27",
+      "sha256": "75baf6f48c563e67069729ea061a109a6cb38685286125b5075411fe29579a8d",
       "type": "file"
     },
     {
@@ -5772,7 +5772,7 @@
     {
       "executable": false,
       "path": "frontend/src/hooks/useEditMode.ts",
-      "sha256": "f9a766c2e1d6f78b20c804ebb0754e2b7c7c32627d06e6872d47d295db93a943",
+      "sha256": "c0b187376a742a8d4bf2865f2c9be1cf1776486f24efa47452cb8b4558597342",
       "type": "file"
     },
     {
@@ -6162,7 +6162,7 @@
     {
       "executable": false,
       "path": "frontend/src/types/editMode.ts",
-      "sha256": "929ea85e3961e066b7e7cbc3075a0289706fc2191775a4a1142e3663ffb9646a",
+      "sha256": "b16206957ae50e55a14fc4d6683d4f22463df8ff33be55a0fee8d4bc61060581",
       "type": "file"
     },
     {
@@ -11382,5 +11382,27 @@
     "previous_manifest_sha256": "c3aecf86f489f9e360d636ca96055c8a38a457fcd83238353f6edbb7cd2af9df",
     "scope": "scripts/prepare_alpine_external_sources.py moves a distfiles route on to the next route on HTTP 404, any 5xx, or a transient connection or timeout error after the shared bounded transport retries, where only a 404 did before; every other 4xx, a TLS certificate failure and a refused redirect still fail with no alternate, and every route's bytes must still match the signed recipe's sha512sums row. UPSTREAM_ROUTES is emptied: its eight pins (dbus 1.16.6, krb5 1.22.3 and 1.22.4, libffi 3.8.3, libopenmpt 0.8.10, libseccomp 2.6.2, openssl 3.5.10, xz 5.8.5) each resolved through the recipe fallback to the identical URL and sha512; the table and pinned route are kept. A recipe refusal names its rule: the source= count and lines, and the line of the unevaluated statement that made a name unresolvable. A new backend test holds the reader's result over a recorded fixture of the 132 Alpine origins the image builds. Build-script, test and docs only: only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; scripts, .github, docs, backend/tests and the changelog are not inventoried.",
     "version": "0.18.2-0229"
+  },
+  "boot_schema_quiet_and_checkpoint_revert_reports": {
+    "added_files": [],
+    "base_commit": "397414e1632a2d84406e9d9696248ece68f4ae69",
+    "beads": [
+      "enhancedchannelmanager-0m06f.3.5",
+      "enhancedchannelmanager-lqfds.7"
+    ],
+    "changed_files": {
+      "backend/database.py": "c113d587c00c4b78ea40d7b60222b470dd0e920f0f532d20953c5f9fd7dcbbf0",
+      "backend/main.py": "8f2a99c6a7b2daff814541396a26c4d79c5b097580299a4d2201feed01a12ade",
+      "backend/routers/backup.py": "383565628e1deb17644bb33f3333163b8a9c38c00c9366ccf51375fc2fe6afbd",
+      "frontend/package.json": "a0b3ca02a6ccf1b9783a42d1f45eefc98fa4543e47dd0c4d1bae2b1c8b94d5d0",
+      "frontend/src/App.editModeCheckpoint.test.tsx": "0900db842cfaab1319685745ec2bcf7f97c09e62c8e4a5e68958afb43139d22f",
+      "frontend/src/App.tsx": "2aff3de6d912632c8975bcbe1b68e9e57cd728742d5c3a8522f1a80466af4d14",
+      "frontend/src/hooks/useEditMode.savePoints.test.ts": "a7fa08ec271af63af98b9b3bd7f2f0fd2bdd7f3a2418513511a84b1e3fa5de27",
+      "frontend/src/hooks/useEditMode.ts": "f9a766c2e1d6f78b20c804ebb0754e2b7c7c32627d06e6872d47d295db93a943",
+      "frontend/src/types/editMode.ts": "929ea85e3961e066b7e7cbc3075a0289706fc2191775a4a1142e3663ffb9646a"
+    },
+    "previous_manifest_sha256": "cab399a2736809bf874a10ffa5f7fd5b5a543c772074d60026fb59f111197842",
+    "scope": "backend/database.py no longer re-adds auto_creation_rules.normalize_names on every _run_migrations run (the v0.16.0 helper then dropped it again), and creates the ecm_oneshot_migrations marker table only when sqlite_master lacks it, so a boot of an at-head database runs no DDL; a database still carrying the legacy column drops it once. frontend/src/hooks/useEditMode.ts: an Edit Mode checkpoint revert reports a captured channel whose create was undone since and a channel whose checkpoint-time deletion was undone since (new result fields in frontend/src/types/editMode.ts), and restores duplicate-number consent from the checkpoint's own staged operations; frontend/src/App.tsx words the two new reports with Redo. Frontend tests pin these and the review's surviving mutants. A new backend test and the user guide's checkpoint notes are not inventoried. No files are added or removed. Changed files are listed explicitly; scripts, .github, docs, backend/tests and the changelog are not inventoried.",
+    "version": "0.18.2-0230"
   }
 }

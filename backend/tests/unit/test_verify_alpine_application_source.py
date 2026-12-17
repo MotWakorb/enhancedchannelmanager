@@ -505,12 +505,73 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+BOOT_SCHEMA_QUIET_AND_CHECKPOINT_REVERT_REPORTS_CHANGED_FILES = frozenset(
+    set(VERSION_TOUCHPOINTS)
+    | {
+        "backend/database.py",
+        "frontend/src/App.editModeCheckpoint.test.tsx",
+        "frontend/src/App.tsx",
+        "frontend/src/hooks/useEditMode.savePoints.test.ts",
+        "frontend/src/hooks/useEditMode.ts",
+        "frontend/src/types/editMode.ts",
+    }
+)
+
+
+def _before_boot_schema_quiet_and_checkpoint_revert_reports(manifest):
+    key = "boot_schema_quiet_and_checkpoint_revert_reports"
+    update = manifest[key]
+    assert update["base_commit"] == "397414e1632a2d84406e9d9696248ece68f4ae69"
+    assert update["beads"] == [
+        "enhancedchannelmanager-0m06f.3.5",
+        "enhancedchannelmanager-lqfds.7",
+    ]
+    assert update["version"] == "0.18.2-0230"
+    assert update["previous_manifest_sha256"] == (
+        "cab399a2736809bf874a10ffa5f7fd5b5a543c772074d60026fb59f111197842"
+    )
+    assert update["added_files"] == []
+    assert (
+        set(update["changed_files"])
+        == BOOT_SCHEMA_QUIET_AND_CHECKPOINT_REVERT_REPORTS_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1226
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_boot_schema_quiet_and_checkpoint_revert_reports_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_boot_schema_quiet_and_checkpoint_revert_reports(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["boot_schema_quiet_and_checkpoint_revert_reports"]
+        == manifest["boot_schema_quiet_and_checkpoint_revert_reports"]
+    )
+
+
 PIN_RETIREMENT_AND_MIRROR_OUTAGE_FALLTHROUGH_CHANGED_FILES = frozenset(
     VERSION_TOUCHPOINTS
 )
 
 
 def _before_pin_retirement_and_mirror_outage_fallthrough(manifest):
+    manifest = _before_boot_schema_quiet_and_checkpoint_revert_reports(manifest)
     key = "pin_retirement_and_mirror_outage_fallthrough"
     update = manifest[key]
     assert update["base_commit"] == "b59ba61a931920e0c1605403e4dab2bef1230adb"
