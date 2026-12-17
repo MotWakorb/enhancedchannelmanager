@@ -3,6 +3,7 @@
 import hashlib
 import importlib.util
 import json
+import re
 from pathlib import Path
 from urllib.error import HTTPError
 
@@ -70,35 +71,29 @@ def test_selection_cannot_fetch_a_different_package_under_same_name(
         producer.select_packages(plan, indexes)
 
 
-def test_current_krb5_route_is_exact_official_original_source_not_a_version_substitution(producer):
-    route = producer.UPSTREAM_ROUTES[("krb5", "krb5-1.22.3.tar.gz")]
-    assert route == {
-        "sha512": "0276d83dee90e76d50a506d22901e658212094c1191fc09b8510273b4bfc56195ab1dd1c80b5fd8288b4aa9323c62f0b60ab3f6227ea113b4712bc54cb144abb",
-        "url": "https://web.mit.edu/kerberos/dist/krb5/1.22/krb5-1.22.3.tar.gz",
-    }
+def test_upstream_routes_table_is_kept_and_empty(producer):
+    # enhancedchannelmanager-zazmk.9: the eight hand pins (dbus 1.16.6, krb5
+    # 1.22.3 and 1.22.4, libffi 3.8.3, libopenmpt 0.8.10, libseccomp 2.6.2,
+    # openssl 3.5.10, xz 5.8.5) were removed after each one was shown, on
+    # 2026-12-17, to resolve through the recipe fallback to the identical URL
+    # and sha512, with a real download matching both. The table and the
+    # pinned route stay, for a future source the recipe reader refuses; the
+    # route itself is covered by the monkeypatched tests below.
+    assert isinstance(producer.UPSTREAM_ROUTES, dict)
+    assert producer.UPSTREAM_ROUTES == {}
 
 
-def test_current_krb5_1_22_4_route_is_the_recipe_declared_release_not_a_version_substitution(producer):
-    # Alpine distfiles v3.24 and edge lack 1.22.4, so the URL is the APKBUILD
-    # source= URL and the digest is the aports 3.24-stable main/krb5
-    # 1.22.4-r0 sha512sums row. The krb5 routes are exactly these two.
-    route = producer.UPSTREAM_ROUTES[("krb5", "krb5-1.22.4.tar.gz")]
-    assert route == {
-        "sha512": "969021454c4bf0c0498dfe39741df95162df00245bffb60e48686f3ff49df63456639071b61e87fa8880aff706d63f21826cd71e51070b885152e985afce00e5",
-        "url": "https://web.mit.edu/kerberos/dist/krb5/1.22/krb5-1.22.4.tar.gz",
-    }
-    assert [key for key in producer.UPSTREAM_ROUTES if key[0] == "krb5"] == [
-        ("krb5", "krb5-1.22.3.tar.gz"),
-        ("krb5", "krb5-1.22.4.tar.gz"),
-    ]
-
-
-def test_krb5_1_22_4_route_is_not_taken_for_a_different_recipe_digest(
+def test_pinned_route_is_not_taken_for_a_different_recipe_digest(
     producer, tmp_path, monkeypatch
 ):
-    # The route is bound to the recipe's sha512sums row: a 404 for the same
-    # file name under any other recorded digest never contacts the pinned
-    # URL. Only the checksum-bound edge distfiles fallback is tried.
+    # A pin is bound to the recipe's sha512sums row: a 404 for the same file
+    # name under any other recorded digest never contacts the pinned URL.
+    pinned = "https://official.example/source.tar.gz"
+    monkeypatch.setattr(
+        producer,
+        "UPSTREAM_ROUTES",
+        {("component", "source.tar.gz"): {"sha512": "a" * 128, "url": pinned}},
+    )
     calls = []
 
     def download(url, path):
@@ -108,98 +103,13 @@ def test_krb5_1_22_4_route_is_not_taken_for_a_different_recipe_digest(
     monkeypatch.setattr(producer, "download_url", download)
     with pytest.raises(producer.SourceFetchError):
         producer.fetch_source(
-            "krb5", "krb5-1.22.4.tar.gz", "b" * 128, tmp_path / "source"
+            "component", "source.tar.gz", "b" * 128, tmp_path / "source"
         )
+    assert pinned not in calls
     assert calls == [
-        producer.DISTFILES + "krb5-1.22.4.tar.gz",
-        producer.EDGE_DISTFILES + "krb5-1.22.4.tar.gz",
+        producer.DISTFILES + "source.tar.gz",
+        producer.EDGE_DISTFILES + "source.tar.gz",
     ]
-
-
-def test_current_dbus_route_is_the_recipe_declared_release_not_a_version_substitution(producer):
-    # Alpine distfiles v3.24 lacks 1.16.6, so the URL is the APKBUILD source=
-    # URL and the digest is the aports 3.24-stable main/dbus 1.16.6-r0
-    # sha512sums row. Exactly one dbus route: no allowlist entry outlives the
-    # package version it was granted for.
-    route = producer.UPSTREAM_ROUTES[("dbus", "dbus-1.16.6.tar.xz")]
-    assert route == {
-        "sha512": "9cba4fa22f58736e2c783b1a7b67f0515ebc2d63fab10ce11a324d5843553a9e6a19022de91e4714754377abb12be7d2c101e35a1564f964fa0e23f51e18e48c",
-        "url": "https://dbus.freedesktop.org/releases/dbus/dbus-1.16.6.tar.xz",
-    }
-    assert [key for key in producer.UPSTREAM_ROUTES if key[0] == "dbus"] == [
-        ("dbus", "dbus-1.16.6.tar.xz")
-    ]
-
-
-def test_dbus_route_is_not_taken_for_a_different_recipe_digest(
-    producer, tmp_path, monkeypatch
-):
-    # The route is bound to the recipe's sha512sums row: a 404 for the same
-    # file name under any other recorded digest never contacts the pinned
-    # URL. Only the checksum-bound edge distfiles fallback is tried.
-    calls = []
-
-    def download(url, path):
-        calls.append(url)
-        raise HTTPError(url, 404, "Not Found", {}, None)
-
-    monkeypatch.setattr(producer, "download_url", download)
-    with pytest.raises(producer.SourceFetchError):
-        producer.fetch_source(
-            "dbus", "dbus-1.16.6.tar.xz", "b" * 128, tmp_path / "source"
-        )
-    assert calls == [
-        producer.DISTFILES + "dbus-1.16.6.tar.xz",
-        producer.EDGE_DISTFILES + "dbus-1.16.6.tar.xz",
-    ]
-
-
-def test_current_libffi_route_is_the_recipe_declared_release_not_a_version_substitution(producer):
-    # Alpine distfiles v3.24 and edge lack 3.8.3, so the URL is the APKBUILD
-    # source= URL and the digest is the aports 3.24-stable 45a0d26f
-    # sha512sums row. The superseded 3.8.2 route is gone: no allowlist entry
-    # outlives the package version it was granted for.
-    route = producer.UPSTREAM_ROUTES[("libffi", "libffi-3.8.3.tar.gz")]
-    assert route == {
-        "sha512": "893b89cb647e2b7384fd75261513124b594637e7c9e228e9797cb9dda70f35516b8797e7240ab4d4c27c9dc64243b76bcf2287f34174572a8a9d738f1f4f0cc4",
-        "url": "https://github.com/libffi/libffi/releases/download/v3.8.3/libffi-3.8.3.tar.gz",
-    }
-    assert [key for key in producer.UPSTREAM_ROUTES if key[0] == "libffi"] == [
-        ("libffi", "libffi-3.8.3.tar.gz")
-    ]
-
-
-def test_current_openssl_route_is_the_recipe_declared_release_not_a_version_substitution(producer):
-    # No Alpine distfiles branch (edge, v3.15-v3.25) carries 3.5.10, so the
-    # URL is the APKBUILD source= URL and the digest is the aports cfb6d670
-    # sha512sums row.
-    route = producer.UPSTREAM_ROUTES[("openssl", "openssl-3.5.10.tar.gz")]
-    assert route == {
-        "sha512": "49493c3a39e46275140dba404d6f0130a5c9a55523284ac2982954fb4797eeb04ae5bccd01efc86f97444cff2416b3a1f684a664be8d7ca098455d9a741987dd",
-        "url": "https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz",
-    }
-
-
-def test_current_xz_route_is_the_recipe_declared_archive_not_a_version_substitution(producer):
-    # No Alpine distfiles branch (edge, v3.15-v3.25) carries 5.8.5, so the
-    # URL is the APKBUILD source= URL and the digest is the aports 5504df8c
-    # sha512sums row.
-    route = producer.UPSTREAM_ROUTES[("xz", "xz-5.8.5.tar.gz")]
-    assert route == {
-        "sha512": "7b1f6439cf69fac45cc5a70e038a6794eb0cbcbe00717e33da93ba20d01d01339d237dd3a8a6d683ffe111566a4d3d977ba2099ca4c76e7e861651b860252481",
-        "url": "https://github.com/tukaani-project/xz/archive/refs/tags/v5.8.5/xz-5.8.5.tar.gz",
-    }
-
-
-def test_current_libseccomp_route_is_the_recipe_declared_release_not_a_version_substitution(producer):
-    # Alpine distfiles v3.24 and edge carry only 2.6.0 and 2.6.1, so the URL
-    # is the APKBUILD source= URL and the digest is the aports a5e691a7
-    # sha512sums row.
-    route = producer.UPSTREAM_ROUTES[("libseccomp", "libseccomp-2.6.2.tar.gz")]
-    assert route == {
-        "sha512": "fffad60003ba2e098d0a3e7df6bf194eaf38fd597b0711c02c9c52e5263f680a1effbc34e11d9b200691b60784e911fc08c21f0b478f964cc185e8a1c86f9bd8",
-        "url": "https://github.com/seccomp/libseccomp/releases/download/v2.6.2/libseccomp-2.6.2.tar.gz",
-    }
 
 
 def test_no_pinned_route_duplicates_the_edge_distfiles_fallback(producer):
@@ -259,11 +169,45 @@ def test_fetch_failure_names_the_source_and_url_in_the_build_log(
     assert producer.EDGE_DISTFILES + "source-1.0.tar.gz (status 404)" in message
 
 
-@pytest.mark.parametrize("status", [401, 403, 410, 418, 429, 500, 503])
-def test_non404_http_failure_has_no_fallback(producer, tmp_path, monkeypatch, status):
-    # Only a recorded 404 ("not mirrored yet") selects an alternate. 410 is
-    # deliberately excluded: the distfiles host has never been seen to send
-    # it, and every other status may be an outage, a block or an auth change.
+# enhancedchannelmanager-zazmk.9: a distfiles mirror that is down is treated
+# like one that lacks the file. A 404, any 5xx, or a connection/timeout error
+# (the transient transport errors of build_native_runtime, after
+# download_url's bounded retries) moves to the next route. Every other 4xx
+# (401, 403, 410, 418, 429) and every non-transient transport error (a TLS
+# certificate failure, a refused redirect) stays fatal with no alternate.
+# Integrity is unchanged: every route's bytes must match the recipe sha512.
+UNEXPECTED_4XX = [401, 403, 410, 418, 429]
+MIRROR_DOWN_5XX = [500, 501, 502, 503, 504, 505]
+
+
+def _transport_errors():
+    import socket
+    from urllib.error import URLError
+
+    return {
+        "no-route": URLError(OSError(113, "No route to host")),
+        "refused": URLError(ConnectionRefusedError(111, "Connection refused")),
+        "reset": ConnectionResetError(104, "Connection reset by peer"),
+        "timeout": URLError(TimeoutError("timed out")),
+        "dns-again": URLError(socket.gaierror(socket.EAI_AGAIN, "Temporary failure")),
+    }
+
+
+def _failing(calls, failures, data=None):
+    """download_url stand-in: per-URL exception, else serve ``data``."""
+
+    def download(url, path, **options):
+        calls.append(url)
+        if url in failures:
+            raise failures[url]
+        path.write_bytes(data)
+        return {"url": url, "status": 200, "sha256": "", "size": len(data)}
+
+    return download
+
+
+@pytest.mark.parametrize("status", UNEXPECTED_4XX)
+def test_unexpected_primary_4xx_has_no_fallback(producer, tmp_path, monkeypatch, status):
     calls = []
 
     def download(url, path):
@@ -281,21 +225,64 @@ def test_non404_http_failure_has_no_fallback(producer, tmp_path, monkeypatch, st
     assert f"(status {status})" in str(failure.value)
 
 
-def test_primary_transport_failure_has_no_fallback(producer, tmp_path, monkeypatch):
+@pytest.mark.parametrize("status", MIRROR_DOWN_5XX)
+def test_primary_5xx_falls_through_to_edge_distfiles(
+    producer, tmp_path, monkeypatch, status
+):
+    data = b"edge distfiles bytes"
+    primary = producer.DISTFILES + "source.tar.gz"
+    edge = producer.EDGE_DISTFILES + "source.tar.gz"
+    calls = []
+    monkeypatch.setattr(producer, "download_url", _serving(calls, {primary: status, edge: data}))
+    result = producer.fetch_source(
+        "component", "source.tar.gz", hashlib.sha512(data).hexdigest(), tmp_path / "s"
+    )
+    assert calls == [primary, edge]
+    assert result["route"] == "edge-fallback"
+    assert result["attempts"][0]["status"] == status
+
+
+@pytest.mark.parametrize("kind", ["no-route", "refused", "reset", "timeout", "dns-again"])
+def test_primary_connection_error_falls_through_to_edge_distfiles(
+    producer, tmp_path, monkeypatch, kind
+):
+    data = b"edge distfiles bytes"
+    primary = producer.DISTFILES + "source.tar.gz"
+    edge = producer.EDGE_DISTFILES + "source.tar.gz"
+    calls = []
+    monkeypatch.setattr(
+        producer,
+        "download_url",
+        _failing(calls, {primary: _transport_errors()[kind]}, data),
+    )
+    result = producer.fetch_source(
+        "component", "source.tar.gz", hashlib.sha512(data).hexdigest(), tmp_path / "s"
+    )
+    assert calls == [primary, edge]
+    assert result["route"] == "edge-fallback"
+    assert result["attempts"][0]["route"] == "primary"
+    assert result["attempts"][0]["status"] is None and result["attempts"][0]["error"]
+
+
+def test_non_transient_transport_failure_has_no_fallback(producer, tmp_path, monkeypatch):
+    import ssl
     from urllib.error import URLError
 
-    calls = []
-
-    def download(url, path):
-        calls.append(url)
-        raise URLError(OSError(113, "No route to host"))
-
-    monkeypatch.setattr(producer, "download_url", download)
-    with pytest.raises(producer.SourceFetchError, match="no alternate on transport"):
-        producer.fetch_source(
-            "unknown", "source.tar.gz", "a" * 128, tmp_path / "source"
+    for error in [
+        URLError(ssl.SSLCertVerificationError(1, "certificate verify failed")),
+        URLError("refused non-HTTPS redirect to http://mirror.example/x"),
+    ]:
+        calls = []
+        monkeypatch.setattr(
+            producer,
+            "download_url",
+            _failing(calls, {producer.DISTFILES + "source.tar.gz": error}),
         )
-    assert calls == [producer.DISTFILES + "source.tar.gz"]
+        with pytest.raises(producer.SourceFetchError, match="no alternate on transport"):
+            producer.fetch_source(
+                "unknown", "source.tar.gz", "a" * 128, tmp_path / "source"
+            )
+        assert calls == [producer.DISTFILES + "source.tar.gz"]
 
 
 def _serving(calls, responses, options_seen=None):
@@ -562,13 +549,18 @@ def test_exhausted_retries_are_all_recorded_on_the_final_failure(
     producer, tmp_path, monkeypatch, kind
 ):
     # Review of 2297b8bf: retry history used to reach only a successful
-    # receipt, so an exhausted run looked like one failed attempt.
+    # receipt, so an exhausted run looked like one failed attempt. Since
+    # zazmk.9 an exhausted primary falls through to edge, which answers 403
+    # here so the run still ends in a failure carrying both attempts.
     primary = producer.DISTFILES + "source.tar.gz"
+    edge = producer.EDGE_DISTFILES + "source.tar.gz"
     errors = _three_failures(kind, primary)
     calls = []
 
     def urlopen(request, **kwargs):
         calls.append(request.full_url)
+        if request.full_url == edge:
+            raise HTTPError(edge, 403, "Forbidden", {}, None)
         raise errors[len(calls) - 1]
 
     monkeypatch.setattr(producer, "urlopen", urlopen)
@@ -577,8 +569,9 @@ def test_exhausted_retries_are_all_recorded_on_the_final_failure(
         producer.fetch_source(
             "component", "source.tar.gz", "a" * 128, tmp_path / "source"
         )
-    assert calls == [primary] * 3
-    [entry] = failure.value.attempts
+    assert calls == [primary] * 3 + [edge]
+    entry, edge_entry = failure.value.attempts
+    assert edge_entry["status"] == 403 and edge_entry["transport_retries"] == []
     assert entry["url"] == primary
     assert [r["attempt"] for r in entry["transport_retries"]] == [1, 2]
     recorded = [r["error"] for r in entry["transport_retries"]] + [entry["error"]]
@@ -935,19 +928,19 @@ def test_pin_still_wins_over_the_upstream_fallback(producer, tmp_path, monkeypat
     assert result["route"] == "pinned"
 
 
-@pytest.mark.parametrize("status", [403, 503])
-def test_edge_non404_does_not_reach_the_upstream_fallback(
+@pytest.mark.parametrize("status", UNEXPECTED_4XX)
+def test_unexpected_edge_4xx_does_not_reach_the_upstream_fallback(
     producer, tmp_path, monkeypatch, status
 ):
-    name, primary, edge, calls = _krb5_fetch(
-        producer, monkeypatch, {KRB5_URL: b"x"}
-    )
+    name, primary, edge, calls = _krb5_fetch(producer, monkeypatch, {KRB5_URL: b"x"})
     monkeypatch.setattr(
         producer,
         "download_url",
         _serving(calls, {primary: 404, edge: status, KRB5_URL: b"x"}),
     )
-    with pytest.raises(producer.SourceFetchError, match="edge-fallback"):
+    with pytest.raises(
+        producer.SourceFetchError, match="edge-fallback source retrieval failed"
+    ) as failure:
         producer.fetch_source(
             "krb5",
             name,
@@ -956,6 +949,135 @@ def test_edge_non404_does_not_reach_the_upstream_fallback(
             recipe=_apkbuild("krb5-1.22.4-r0"),
             version="1.22.4-r0",
         )
+    assert calls == [primary, edge]
+    assert f"no alternate route on HTTP status {status}" in str(failure.value)
+
+
+def _edge_down_reaches_upstream(producer, tmp_path, monkeypatch, primary_failure, edge_failure):
+    data = b"MIT krb5 1.22.4 release tarball"
+    name = "krb5-1.22.4.tar.gz"
+    primary = producer.DISTFILES + name
+    edge = producer.EDGE_DISTFILES + name
+    monkeypatch.setattr(producer, "UPSTREAM_ROUTES", {})
+    calls = []
+    monkeypatch.setattr(
+        producer,
+        "download_url",
+        _failing(calls, {primary: primary_failure, edge: edge_failure}, data),
+    )
+    result = producer.fetch_source(
+        "krb5",
+        name,
+        hashlib.sha512(data).hexdigest(),
+        tmp_path / "s",
+        recipe=_apkbuild("krb5-1.22.4-r0"),
+        version="1.22.4-r0",
+    )
+    assert calls == [primary, edge, KRB5_URL]
+    assert result["route"] == "upstream-fallback"
+    assert [a["route"] for a in result["attempts"]] == [
+        "primary",
+        "edge-fallback",
+        "upstream-fallback",
+    ]
+    return result
+
+
+@pytest.mark.parametrize("status", MIRROR_DOWN_5XX)
+def test_edge_5xx_falls_through_to_the_upstream_fallback(
+    producer, tmp_path, monkeypatch, status
+):
+    name = "krb5-1.22.4.tar.gz"
+    result = _edge_down_reaches_upstream(
+        producer,
+        tmp_path,
+        monkeypatch,
+        HTTPError(producer.DISTFILES + name, 404, "Not Found", {}, None),
+        HTTPError(producer.EDGE_DISTFILES + name, status, "down", {}, None),
+    )
+    assert [a["status"] for a in result["attempts"][:2]] == [404, status]
+
+
+@pytest.mark.parametrize("kind", ["no-route", "refused", "reset", "timeout", "dns-again"])
+def test_edge_connection_error_falls_through_to_the_upstream_fallback(
+    producer, tmp_path, monkeypatch, kind
+):
+    name = "krb5-1.22.4.tar.gz"
+    _edge_down_reaches_upstream(
+        producer,
+        tmp_path,
+        monkeypatch,
+        HTTPError(producer.DISTFILES + name, 503, "down", {}, None),
+        _transport_errors()[kind],
+    )
+
+
+def test_mirror_outage_retries_are_bounded_then_fall_through(
+    producer, tmp_path, monkeypatch
+):
+    # The real download_url: each distfiles route gets the shared bounded
+    # transport retry (FETCH_ATTEMPTS), then the next route is tried. Every
+    # retry is recorded on the failed attempt.
+    import build_native_runtime
+
+    data = b"MIT krb5 1.22.4 release tarball"
+    name = "krb5-1.22.4.tar.gz"
+    primary = producer.DISTFILES + name
+    edge = producer.EDGE_DISTFILES + name
+    monkeypatch.setattr(producer, "UPSTREAM_ROUTES", {})
+    calls, waits = [], []
+
+    def urlopen(request, **kwargs):
+        calls.append(request.full_url)
+        if request.full_url == primary:
+            raise HTTPError(primary, 503, "Service Unavailable", {}, None)
+        if request.full_url == edge:
+            raise ConnectionResetError(104, "Connection reset by peer")
+        return _Source(request.full_url, [data])
+
+    monkeypatch.setattr(producer, "urlopen", urlopen)
+    monkeypatch.setattr("time.sleep", waits.append)
+    monkeypatch.setattr("random.uniform", lambda _low, _high: 0.0)
+    result = producer.fetch_source(
+        "krb5",
+        name,
+        hashlib.sha512(data).hexdigest(),
+        tmp_path / "s",
+        recipe=_apkbuild("krb5-1.22.4-r0"),
+        version="1.22.4-r0",
+    )
+    attempts = build_native_runtime.FETCH_ATTEMPTS
+    assert calls == [primary] * attempts + [edge] * attempts + [KRB5_URL]
+    assert len(waits) == 2 * (attempts - 1)
+    assert result["route"] == "upstream-fallback"
+    assert [len(a["transport_retries"]) for a in result["attempts"]] == [
+        attempts - 1,
+        attempts - 1,
+        0,
+    ]
+
+
+def test_edge_outage_with_a_refused_recipe_names_both_causes(
+    producer, tmp_path, monkeypatch
+):
+    name = "source-2.0.tar.gz"
+    primary = producer.DISTFILES + name
+    edge = producer.EDGE_DISTFILES + name
+    monkeypatch.setattr(producer, "UPSTREAM_ROUTES", {})
+    calls = []
+    monkeypatch.setattr(producer, "download_url", _serving(calls, {primary: 503, edge: 502}))
+    with pytest.raises(producer.SourceFetchError) as failure:
+        producer.fetch_source(
+            "component",
+            name,
+            "a" * 128,
+            tmp_path / "s",
+            recipe=_recipe("http://h.example/source-2.0.tar.gz"),
+            version="2.0-r0",
+        )
+    message = str(failure.value)
+    assert "upstream-fallback refused" in message and "https" in message
+    assert primary + " (status 503)" in message and edge + " (status 502)" in message
     assert calls == [primary, edge]
 
 
@@ -1456,3 +1578,130 @@ def test_download_url_routes_allowlisted_redirects_through_the_allowlist_opener(
     assert producer.UpstreamFallbackRedirectHandler not in [
         type(h) for h in producer._OPENER.handlers
     ]
+
+
+# enhancedchannelmanager-zazmk.10: the recipe reader against every package
+# this project actually builds. The fixture records, for each origin whose
+# source group the 0.18.2-0228 dev image build prepared (Build and Push
+# Docker Image run 49990373767: 132 origins on AMD64, 131 on ARM64, which has
+# no libvpl), the APKBUILD and recipe-directory file names from aports
+# 3.24-stable e46a9298 and the signed v3.24 APKINDEX version per
+# architecture. Every remote source (a sha512sums file that is not in the
+# recipe directory) must either resolve to an https URL for that file, or be
+# refused with exactly the rule recorded below. A recipe change that adds a
+# refusal, or lifts one, fails here and has to be recorded on purpose. The
+# fixture is a snapshot: CI has no network, so refresh it when the build set
+# or aports moves.
+FALLBACK_RECIPES = APKBUILDS / "fallback-recipes-3.24-20261217.json.gz"
+_LOOP = "; a loop, conditional or architecture-specific append is not evaluated"
+_OPAQUE = "assigned or used by an unevaluated statement at line "
+KNOWN_REFUSALS = {
+    # A while loop appends one patch per patch level to source=.
+    "bash": "recipe must assign source= exactly once: it assigns source= 2 times (lines 18, 29)" + _LOOP,
+    "readline": "recipe must assign source= exactly once: it assigns source= 2 times (lines 21, 31)" + _LOOP,
+    # pkgname is mentioned inside a $BOOTSTRAP conditional before source=.
+    "brotli": "recipe pkgname is not resolvable: " + _OPAQUE + "18",
+    "gcc": "recipe pkgname is not resolvable: " + _OPAQUE + "9",
+    "libxml2": "recipe pkgname is not resolvable: " + _OPAQUE + "14",
+    "musl": "recipe pkgname is not resolvable: " + _OPAQUE + "17",
+    "util-linux": "recipe pkgname is not resolvable: " + _OPAQUE + "56",
+    # _openrc_files is a multi-line list of local files spliced into source=.
+    "busybox": "a recipe variable adds whitespace to source entry $_openrc_files",
+    # _ver is built through `[ $_b -lt 10 ] && _b=0$_b`.
+    "sqlite": "recipe variable _ver: recipe variable _b: " + _OPAQUE + "27",
+}
+
+
+def _fallback_recipes():
+    import gzip
+
+    return json.loads(gzip.decompress(FALLBACK_RECIPES.read_bytes()))
+
+
+def _remote_sources(entry, producer):
+    from alpine_source_inputs import checksum_rows
+
+    rows = checksum_rows(entry["apkbuild"])
+    return sorted(name for name in rows if name not in entry["local_files"])
+
+
+def test_every_package_we_build_is_read_by_the_fallback_or_refused_by_a_known_rule(
+    producer,
+):
+    recorded = _fallback_recipes()
+    assert len(recorded["origins"]) == 132
+    resolved, refused = 0, {}
+    for origin, entry in recorded["origins"].items():
+        sources = _remote_sources(entry, producer)
+        for arch, version in entry["versions"].items():
+            for filename in sources:
+                try:
+                    url = producer.recipe_source_url(
+                        entry["apkbuild"], filename, origin=origin, version=version
+                    )
+                except producer.RecipeSourceRefused as error:
+                    refused.setdefault(origin, set()).add(str(error))
+                    continue
+                assert url.startswith("https://"), (origin, filename, url)
+                resolved += 1
+    assert {origin: messages for origin, messages in refused.items()} == {
+        origin: {message} for origin, message in KNOWN_REFUSALS.items()
+    }
+    # 128 AMD64 and 127 ARM64 remote sources resolve (libvpl is AMD64 only).
+    assert resolved == 255
+
+
+def test_no_package_we_build_needs_plain_http_or_an_architecture_specific_source(
+    producer,
+):
+    # The two zazmk.10 refusal classes. Plain http/ftp stays refused (https
+    # only, PO decision), and an arch-conditional source= is not evaluated.
+    # Neither occurs in the recorded build set, so the reader is not
+    # extended; this fails if a recipe starts to need either.
+    for origin, entry in _fallback_recipes()["origins"].items():
+        text = entry["apkbuild"]
+        assert not re.search(r"(?m)^[^#\n]*source\+?=[^\n]*\$\{?CARCH", text), origin
+        assert not re.search(r'(?m)case\s+"?\$\{?CARCH\}?"?\s+in(?:(?!esac).)*source\+?=', text, re.S), origin
+        for filename in _remote_sources(entry, producer):
+            for version in entry["versions"].values():
+                try:
+                    producer.recipe_source_url(text, filename, origin=origin, version=version)
+                except producer.RecipeSourceRefused as error:
+                    assert "must be https" not in str(error), (origin, filename)
+
+
+def test_source_count_refusal_names_the_count_and_lines(producer):
+    recipe = _recipe("https://h.example/source-2.0.tar.gz") + (
+        'case "$CARCH" in x86_64) source="$source extra.patch" ;; esac\n'
+    )
+    with pytest.raises(producer.RecipeSourceRefused) as refused:
+        producer.recipe_source_url(
+            recipe, "source-2.0.tar.gz", origin="component", version="2.0-r0"
+        )
+    assert str(refused.value) == (
+        "recipe must assign source= exactly once: it assigns source= 2 times"
+        " (lines 4, 8)" + _LOOP
+    )
+
+
+def test_unresolvable_pkgname_names_the_statement_not_a_mismatch(producer):
+    recipe = _recipe(
+        "https://h.example/source-2.0.tar.gz",
+        prelude='if [ -z "$BOOTSTRAP" ]; then\n\tsubpackages="py3-$pkgname"\nfi\n',
+    )
+    with pytest.raises(producer.RecipeSourceRefused) as refused:
+        producer.recipe_source_url(
+            recipe, "source-2.0.tar.gz", origin="component", version="2.0-r0"
+        )
+    assert str(refused.value) == "recipe pkgname is not resolvable: " + _OPAQUE + "4"
+
+
+def test_unresolvable_variable_names_the_line_of_the_statement(producer):
+    with pytest.raises(producer.RecipeSourceRefused) as refused:
+        producer.recipe_source_url(
+            _apkbuild("sqlite-3.54.1-r0"),
+            "sqlite-autoconf-3540100.tar.gz",
+            origin="sqlite",
+            version="3.54.1-r0",
+        )
+    assert str(refused.value).startswith("recipe variable _ver: recipe variable _b: " + _OPAQUE)

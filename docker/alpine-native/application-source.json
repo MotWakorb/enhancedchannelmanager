@@ -1110,7 +1110,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "e107333e769a875f71103ec9cd94f618cafcaf07ec28fa11d3dc2f5f2269120f",
+      "sha256": "8f2a99c6a7b2daff814541396a26c4d79c5b097580299a4d2201feed01a12ade",
       "type": "file"
     },
     {
@@ -1278,7 +1278,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "e0e8a55a303eaebab43caea618c377af80b7719363cd65f55853f0294fc45c2f",
+      "sha256": "383565628e1deb17644bb33f3333163b8a9c38c00c9366ccf51375fc2fe6afbd",
       "type": "file"
     },
     {
@@ -1998,7 +1998,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "cd67a90f7f4dfb80dbfde3344773254549462f05638572d07ecb68deabadc566",
+      "sha256": "a0b3ca02a6ccf1b9783a42d1f45eefc98fa4543e47dd0c4d1bae2b1c8b94d5d0",
       "type": "file"
     },
     {
@@ -11365,5 +11365,22 @@
     "previous_manifest_sha256": "1e23535fc063eacbad1b94eccb26f9d556497586b75b2bf0aee806dcb720ccee",
     "scope": ".github/workflows/build.yml's Bind digests and per-SHA SCA evidence step names the dependency scan that did not pass and its conclusion, or the unreadable dependency-change verdict, in an ::error:: line before refusing; .github/workflows/publish-images.yml's authorization step names the commit or branch when the policy decision does not match the candidate. scripts/ci_transient_rerun.py classifies mirror.gcr.io request-quota errors and Docker Hub's rejection of the runner's login as transient. New backend tests hold the workflow refusals to ::error:: lines and walk frontend/package-lock.json for dependencies with no package entry. docs/shipping.md and the CHANGELOG correct the account of the Docker Hub mirror. Build-script, CI, test and docs only: only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; scripts, .github, docs, backend/tests and the changelog are not inventoried.",
     "version": "0.18.2-0228"
+  },
+  "pin_retirement_and_mirror_outage_fallthrough": {
+    "added_files": [],
+    "base_commit": "b59ba61a931920e0c1605403e4dab2bef1230adb",
+    "beads": [
+      "enhancedchannelmanager-zazmk.10",
+      "enhancedchannelmanager-zazmk.7",
+      "enhancedchannelmanager-zazmk.9"
+    ],
+    "changed_files": {
+      "backend/main.py": "e107333e769a875f71103ec9cd94f618cafcaf07ec28fa11d3dc2f5f2269120f",
+      "backend/routers/backup.py": "e0e8a55a303eaebab43caea618c377af80b7719363cd65f55853f0294fc45c2f",
+      "frontend/package.json": "cd67a90f7f4dfb80dbfde3344773254549462f05638572d07ecb68deabadc566"
+    },
+    "previous_manifest_sha256": "c3aecf86f489f9e360d636ca96055c8a38a457fcd83238353f6edbb7cd2af9df",
+    "scope": "scripts/prepare_alpine_external_sources.py moves a distfiles route on to the next route on HTTP 404, any 5xx, or a transient connection or timeout error after the shared bounded transport retries, where only a 404 did before; every other 4xx, a TLS certificate failure and a refused redirect still fail with no alternate, and every route's bytes must still match the signed recipe's sha512sums row. UPSTREAM_ROUTES is emptied: its eight pins (dbus 1.16.6, krb5 1.22.3 and 1.22.4, libffi 3.8.3, libopenmpt 0.8.10, libseccomp 2.6.2, openssl 3.5.10, xz 5.8.5) each resolved through the recipe fallback to the identical URL and sha512; the table and pinned route are kept. A recipe refusal names its rule: the source= count and lines, and the line of the unevaluated statement that made a name unresolvable. A new backend test holds the reader's result over a recorded fixture of the 132 Alpine origins the image builds. Build-script, test and docs only: only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; scripts, .github, docs, backend/tests and the changelog are not inventoried.",
+    "version": "0.18.2-0229"
   }
 }

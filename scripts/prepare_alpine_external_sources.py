@@ -30,7 +30,7 @@ from alpine_source_inputs import (
     require,
 )
 from alpine_source_inventory import source_plan
-from build_native_runtime import retry_transport
+from build_native_runtime import is_transient_fetch_error, retry_transport
 from verify_alpine_external_sources import (
     KEYS,
     OWNED_PENDING,
@@ -44,69 +44,49 @@ from verify_alpine_external_sources import (
 GIT_ORIGIN = "https://github.com/alpinelinux/aports"
 DISTFILES = "https://distfiles.alpinelinux.org/distfiles/v3.24/"
 # enhancedchannelmanager-rxnn5: Alpine ships a v3.24 package update before its
-# tarball reaches distfiles/v3.24. When (and only when) that primary URL answers
-# HTTP 404 and no checksum-matching pin exists, the SAME filename is fetched
-# from Alpine's edge distfiles directory. It is accepted only if its SHA512
-# equals the APKBUILD sha512sums row, the same check every route passes.
-# Never another version or filename. 410 is not included: the distfiles host
-# has never been seen to send it, and every non-404 status may be an outage,
-# block or authentication change rather than "not mirrored yet".
+# tarball reaches distfiles/v3.24. When that primary URL is unavailable (see
+# ``mirror_unavailable``) and no checksum-matching pin exists, the SAME
+# filename is fetched from Alpine's edge distfiles directory. It is accepted
+# only if its SHA512 equals the APKBUILD sha512sums row, the same check every
+# route passes. Never another version or filename.
 EDGE_DISTFILES = "https://distfiles.alpinelinux.org/distfiles/edge/"
+# enhancedchannelmanager-zazmk.9 (orchestrator decision 2026-12-17): a mirror
+# that is down is treated like a mirror that lacks the file. HTTP 404, any
+# 5xx, and a connection or timeout error (``is_transient_fetch_error`` after
+# ``download_url``'s bounded retries, FETCH_ATTEMPTS per route) move a
+# distfiles route on to the next route. Every other 4xx (401, 403, 410, 418,
+# 429 included) and every non-transient transport failure (a TLS certificate
+# failure, a refused redirect) stays fatal with no alternate: those may be a
+# block, an authentication change or a policy refusal, not a missing file.
+# Integrity does not depend on this choice: every route's bytes must match
+# the recipe's sha512sums row.
 FALLBACK_STATUS = 404
 # enhancedchannelmanager-zazmk.8 (Policy: reverses the "no general fallback
-# to APKBUILD source URLs" choice recorded with the dbus pin, d9c6eb83c): when distfiles/v3.24 AND distfiles/edge both answer 404 and no
+# to APKBUILD source URLs" choice recorded with the dbus pin, d9c6eb83c): when
+# distfiles/v3.24 AND distfiles/edge are both unavailable and no
 # checksum-matching pin exists, the URL that the signed recipe's own source=
 # names for that exact filename is fetched (``recipe_source_url``). The host
 # is therefore the one Alpine's recipe names, read from the APKBUILD bytes
 # bound to the signed-index commit; HTTPS only, no credentials, default port.
 # Accepted only if its SHA512 equals the same recipe's sha512sums row.
-# Hand-pinned upstream-project routes, for sources no Alpine distfiles branch
-# carries. A pin whose sha512 matches the recipe row takes precedence over
-# both fallbacks; pins for distfiles/edge are redundant with it and not kept.
-UPSTREAM_ROUTES = {
-    # The APKBUILD source= URL; distfiles v3.24 lacks 1.16.6 (aports
-    # 3.24-stable main/dbus 1.16.6-r0).
-    ("dbus", "dbus-1.16.6.tar.xz"): {
-        "sha512": "9cba4fa22f58736e2c783b1a7b67f0515ebc2d63fab10ce11a324d5843553a9e6a19022de91e4714754377abb12be7d2c101e35a1564f964fa0e23f51e18e48c",
-        "url": "https://dbus.freedesktop.org/releases/dbus/dbus-1.16.6.tar.xz",
-    },
-    ("krb5", "krb5-1.22.3.tar.gz"): {
-        "sha512": "0276d83dee90e76d50a506d22901e658212094c1191fc09b8510273b4bfc56195ab1dd1c80b5fd8288b4aa9323c62f0b60ab3f6227ea113b4712bc54cb144abb",
-        "url": "https://web.mit.edu/kerberos/dist/krb5/1.22/krb5-1.22.3.tar.gz",
-    },
-    # The APKBUILD source= URL; distfiles v3.24 and edge lack 1.22.4 (aports
-    # 3.24-stable main/krb5 1.22.4-r0).
-    ("krb5", "krb5-1.22.4.tar.gz"): {
-        "sha512": "969021454c4bf0c0498dfe39741df95162df00245bffb60e48686f3ff49df63456639071b61e87fa8880aff706d63f21826cd71e51070b885152e985afce00e5",
-        "url": "https://web.mit.edu/kerberos/dist/krb5/1.22/krb5-1.22.4.tar.gz",
-    },
-    # The APKBUILD source= URL; distfiles v3.24 and edge lack 3.8.3
-    # (aports 3.24-stable 45a0d26f security upgrade).
-    ("libffi", "libffi-3.8.3.tar.gz"): {
-        "sha512": "893b89cb647e2b7384fd75261513124b594637e7c9e228e9797cb9dda70f35516b8797e7240ab4d4c27c9dc64243b76bcf2287f34174572a8a9d738f1f4f0cc4",
-        "url": "https://github.com/libffi/libffi/releases/download/v3.8.3/libffi-3.8.3.tar.gz",
-    },
-    ("libopenmpt", "libopenmpt-0.8.10+release.autotools.tar.gz"): {
-        "sha512": "c6eba868e1f9b65a1c8a4829b461ffe8a1411527336de31131e1f2494f271d2f364ec6f884cbcd93bea7dedb85e18a601fb4537ebdee8f7a3c1eb6116ca7d592",
-        "url": "https://lib.openmpt.org/files/libopenmpt/src/libopenmpt-0.8.10+release.autotools.tar.gz",
-    },
-    # The APKBUILD source= URL; distfiles v3.24 and edge carry only 2.6.0
-    # and 2.6.1, not 2.6.2.
-    ("libseccomp", "libseccomp-2.6.2.tar.gz"): {
-        "sha512": "fffad60003ba2e098d0a3e7df6bf194eaf38fd597b0711c02c9c52e5263f680a1effbc34e11d9b200691b60784e911fc08c21f0b478f964cc185e8a1c86f9bd8",
-        "url": "https://github.com/seccomp/libseccomp/releases/download/v2.6.2/libseccomp-2.6.2.tar.gz",
-    },
-    # The APKBUILD source= URL; no Alpine distfiles branch carries 3.5.10.
-    ("openssl", "openssl-3.5.10.tar.gz"): {
-        "sha512": "49493c3a39e46275140dba404d6f0130a5c9a55523284ac2982954fb4797eeb04ae5bccd01efc86f97444cff2416b3a1f684a664be8d7ca098455d9a741987dd",
-        "url": "https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz",
-    },
-    # The APKBUILD source= URL; no Alpine distfiles branch carries 5.8.5.
-    ("xz", "xz-5.8.5.tar.gz"): {
-        "sha512": "7b1f6439cf69fac45cc5a70e038a6794eb0cbcbe00717e33da93ba20d01d01339d237dd3a8a6d683ffe111566a4d3d977ba2099ca4c76e7e861651b860252481",
-        "url": "https://github.com/tukaani-project/xz/archive/refs/tags/v5.8.5/xz-5.8.5.tar.gz",
-    },
-}
+#
+# Hand-pinned upstream-project routes, keyed (origin, filename) with the
+# recipe's "sha512" and the "url" to fetch, for a source no Alpine distfiles
+# branch carries AND whose recipe the reader refuses. A pin whose sha512
+# matches the recipe row takes precedence over both fallbacks. Empty since
+# enhancedchannelmanager-zazmk.9: the eight former pins (dbus, krb5 x2, libffi,
+# libopenmpt, libseccomp, openssl, xz) each resolved through the recipe
+# fallback to the identical URL and sha512. Kept, with its route and tests, for
+# a future source the recipe reader refuses. Never add a pin the fallback
+# already resolves, and never one for distfiles/edge.
+UPSTREAM_ROUTES: dict[tuple[str, str], dict[str, str]] = {}
+
+
+def mirror_unavailable(error: BaseException) -> bool:
+    """True when a distfiles route may fall through to the next route."""
+    if isinstance(error, HTTPError):
+        return error.code == FALLBACK_STATUS or 500 <= error.code <= 599
+    return is_transient_fetch_error(error)
 
 
 class SourceFetchError(InputError):
@@ -142,8 +122,8 @@ class SourceFetchError(InputError):
 class HttpsOnlyRedirectHandler(HTTPRedirectHandler):
     """Follow a redirect only to another HTTPS URL, at most five hops.
 
-    Cross-host HTTPS redirects are followed: GitHub release downloads (four
-    current pins) redirect to a githubusercontent.com host, and every route's
+    Cross-host HTTPS redirects are followed: GitHub release downloads
+    redirect to a githubusercontent.com host, and every route's
     bytes are bound by the recipe SHA512 regardless of host. A plain-HTTP or
     other-scheme hop is refused before it is requested, and the redirect
     response is closed. The refusal is a URLError whose reason is a string,
@@ -185,10 +165,11 @@ def _recorded_headers(headers) -> dict:
 
 # The upstream-fallback route follows a redirect only along these hops:
 # from the key host to one of its listed hosts, and never onward. These are
-# the hosts the hand-pinned routes were measured to redirect to on 2026-12-16
-# (GitHub release assets and GitHub archive tarballs); every other pinned
-# host serves directly. Trade-off: a project that moves its downloads behind
-# a redirect to a new host needs this list (or a pin) updated.
+# the hosts the former hand-pinned routes were measured to redirect to on
+# 2026-12-16 and again on 2026-12-17 (GitHub release assets and GitHub archive
+# tarballs); every other formerly pinned host serves directly. Trade-off: a
+# project that moves its downloads behind a redirect to a new host needs this
+# list (or a pin) updated.
 UPSTREAM_FALLBACK_REDIRECTS = {
     "github.com": frozenset(
         {"release-assets.githubusercontent.com", "codeload.github.com"}
@@ -657,9 +638,17 @@ def _plain_dns_host(netloc: str) -> bool:
 
 
 def _recipe_source_url(recipe: str, filename: str, *, origin: str, version: str) -> str:
+    assignments = [
+        recipe.count("\n", 0, match.start()) + 1
+        for match in re.finditer(r"(?m)^[^#\n]*(?<![A-Za-z0-9_$])source\+?=", recipe)
+    ]
     _refuse(
-        len(re.findall(r"(?m)^[^#\n]*(?<![A-Za-z0-9_$])source\+?=", recipe)) == 1,
-        "recipe must assign source= exactly once",
+        len(assignments) == 1,
+        "recipe must assign source= exactly once: it assigns source= "
+        + str(len(assignments))
+        + " times"
+        + (" (lines " + ", ".join(map(str, assignments)) + ")" if assignments else "")
+        + "; a loop, conditional or architecture-specific append is not evaluated",
     )
     env: dict = {}
     opaque: set = set()  # names an unevaluated statement mentions: sticky
@@ -698,11 +687,21 @@ def _recipe_source_url(recipe: str, filename: str, *, origin: str, version: str)
         )
         # Full-line comments never run, so their words stay resolvable.
         code = re.sub(r"(?m)^[ \t]*#[^\n]*", "", line)
+        where = "assigned or used by an unevaluated statement at line " + str(
+            recipe.count("\n", 0, i) + 1
+        )
         for word in re.findall(_NAME, code):
-            opaque.add(word)
-            env[word] = RecipeSourceRefused("assigned or used by an unevaluated statement")
+            if word not in opaque:
+                opaque.add(word)
+                env[word] = RecipeSourceRefused(where)
         i = line_end
     _refuse(source_word is not None, "no top-level source= assignment")
+    for name in ["pkgname", "pkgver"]:
+        value = env.get(name)
+        _refuse(
+            not isinstance(value, RecipeSourceRefused),
+            "recipe " + name + " is not resolvable: " + str(value),
+        )
     _refuse(env.get("pkgname") == origin, "recipe pkgname is not the signed origin")
     signed = re.sub(r"-r[0-9]+$", "", version)
     _refuse(env.get("pkgver") == signed, "recipe pkgver is not the signed version " + signed)
@@ -824,6 +823,12 @@ def _failed_attempt(url: str, error: BaseException, **fields) -> dict:
     }
 
 
+def _outcome(error: BaseException) -> str:
+    """Name a failed attempt for the next route's error message."""
+    code = getattr(error, "code", None)
+    return "HTTP " + str(code) if code is not None else "a connection error"
+
+
 def fetch_source(
     origin: str,
     filename: str,
@@ -836,101 +841,78 @@ def fetch_source(
     """Fetch one APKBUILD source; ``expected`` is its signed-recipe SHA512.
 
     Routes, recorded per attempt and on the result as ``route``:
-    ``primary`` (distfiles/v3.24); after a primary 404 only, ``pinned`` (an
-    UPSTREAM_ROUTES entry whose sha512 is ``expected``) or else
-    ``edge-fallback`` (distfiles/edge, same filename); after an edge 404
-    only, ``upstream-fallback``: the URL that ``recipe`` (the signed APKBUILD
-    text, at signed package ``version``) names for ``filename``, resolved
-    only then. A failed pin is final. Every route must yield bytes whose
-    SHA512 is ``expected``; wrong bytes are never retried or rerouted.
+    ``primary`` (distfiles/v3.24); when it is unavailable
+    (``mirror_unavailable``: 404, any 5xx, or a connection/timeout error after
+    bounded retries), ``pinned`` (an UPSTREAM_ROUTES entry whose sha512 is
+    ``expected``) or else ``edge-fallback`` (distfiles/edge, same filename);
+    when edge is unavailable too, ``upstream-fallback``: the URL that
+    ``recipe`` (the signed APKBUILD text, at signed package ``version``) names
+    for ``filename``, resolved only then. Any other failure on a distfiles
+    route, a failed pin and a failed upstream fetch are final. Every route
+    must yield bytes whose SHA512 is ``expected``; wrong bytes are never
+    retried or rerouted.
     """
     attempts = []
     name = quote(filename, safe="")
-    route, url = "primary", DISTFILES + name
-    try:
-        attempts.append({**download_url(url, target), "route": route})
-    except HTTPError as exc:
-        attempts.append(
-            _failed_attempt(
-                url,
-                exc,
-                route=route,
-                status=exc.code,
-                headers=_recorded_headers(exc.headers),
-            )
-        )
-        if exc.code != FALLBACK_STATUS:
-            raise SourceFetchError(
-                "source retrieval failed; no alternate route on HTTP status "
-                + str(exc.code),
-                attempts,
-                origin=origin,
-                filename=filename,
-            ) from exc
-        pinned = UPSTREAM_ROUTES.get((origin, filename))
-        if pinned is not None and pinned["sha512"] == expected:
-            route, url = "pinned", pinned["url"]
-        else:
-            route, url = "edge-fallback", EDGE_DISTFILES + name
+
+    def attempt(route: str, url: str, **options) -> BaseException | None:
         try:
-            attempts.append({**download_url(url, target), "route": route})
+            attempts.append({**download_url(url, target, **options), "route": route})
         except (HTTPError, URLError, OSError) as failed:
-            attempts.append(
-                _failed_attempt(
-                    url, failed, route=route, status=getattr(failed, "code", None)
-                )
-            )
-            if route != "edge-fallback" or getattr(failed, "code", None) != FALLBACK_STATUS:
-                raise SourceFetchError(
-                    route + " source retrieval failed after primary 404",
-                    attempts,
-                    origin=origin,
-                    filename=filename,
-                ) from failed
-            try:
-                _refuse(recipe is not None and version is not None, "no signed recipe")
-                url = recipe_source_url(
-                    recipe, filename, origin=origin, version=version
-                )
-            except RecipeSourceRefused as refused:
-                raise SourceFetchError(
-                    "edge-fallback source retrieval failed after primary 404;"
-                    " upstream-fallback refused: " + str(refused),
-                    attempts,
-                    origin=origin,
-                    filename=filename,
-                ) from failed
-            route = "upstream-fallback"
-            try:
-                attempts.append(
-                    {
-                        **download_url(url, target, allowlisted_redirects=True),
-                        "route": route,
-                    }
-                )
-            except (HTTPError, URLError, OSError) as upstream:
-                attempts.append(
-                    _failed_attempt(
-                        url,
-                        upstream,
-                        route=route,
-                        status=getattr(upstream, "code", None),
+            fields = {"route": route, "status": getattr(failed, "code", None)}
+            if isinstance(failed, HTTPError):
+                fields["headers"] = _recorded_headers(failed.headers)
+            attempts.append(_failed_attempt(url, failed, **fields))
+            return failed
+        return None
+
+    def fail(message: str, cause: BaseException | None) -> SourceFetchError:
+        error = SourceFetchError(message, attempts, origin=origin, filename=filename)
+        error.__cause__ = cause
+        return error
+
+    def final(route: str, failed: BaseException, after: str) -> SourceFetchError:
+        if isinstance(failed, HTTPError):
+            reason = "no alternate route on HTTP status " + str(failed.code)
+        else:
+            reason = "no alternate on transport/authentication error"
+        prefix = (route + " " if route else "") + "source retrieval failed" + after
+        return fail(prefix + "; " + reason, failed)
+
+    route = "primary"
+    primary = attempt(route, DISTFILES + name)
+    if primary is not None:
+        if not mirror_unavailable(primary):
+            raise final("", primary, "")
+        pinned = UPSTREAM_ROUTES.get((origin, filename))
+        after = " after primary " + _outcome(primary)
+        if pinned is not None and pinned["sha512"] == expected:
+            route = "pinned"
+            failed = attempt(route, pinned["url"])
+            if failed is not None:
+                raise fail(route + " source retrieval failed" + after, failed)
+        else:
+            route = "edge-fallback"
+            edge = attempt(route, EDGE_DISTFILES + name)
+            if edge is not None:
+                if not mirror_unavailable(edge):
+                    raise final(route, edge, after)
+                after += " and edge " + _outcome(edge)
+                try:
+                    _refuse(recipe is not None and version is not None, "no signed recipe")
+                    url = recipe_source_url(
+                        recipe, filename, origin=origin, version=version
                     )
-                )
-                raise SourceFetchError(
-                    route + " source retrieval failed after primary and edge 404",
-                    attempts,
-                    origin=origin,
-                    filename=filename,
-                ) from upstream
-    except (URLError, OSError) as exc:
-        attempts.append(_failed_attempt(url, exc, route=route))
-        raise SourceFetchError(
-            "source retrieval failed; no alternate on transport/authentication error",
-            attempts,
-            origin=origin,
-            filename=filename,
-        ) from exc
+                except RecipeSourceRefused as refused:
+                    raise fail(
+                        "edge-fallback source retrieval failed" + after
+                        + "; upstream-fallback refused: " + str(refused),
+                        edge,
+                    )
+                route = "upstream-fallback"
+                failed = attempt(route, url, allowlisted_redirects=True)
+                if failed is not None:
+                    raise fail(route + " source retrieval failed" + after, failed)
     with target.open("rb") as stream:
         actual = hashlib.file_digest(stream, "sha512").hexdigest()
     if actual != expected:
