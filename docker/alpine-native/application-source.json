@@ -1110,7 +1110,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "315a94d586d351eee80205c23e17389eef6b504a4adf78d54fe66a8027de58e6",
+      "sha256": "e107333e769a875f71103ec9cd94f618cafcaf07ec28fa11d3dc2f5f2269120f",
       "type": "file"
     },
     {
@@ -1278,7 +1278,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "a39040cecafa3f3ea2dddcc4f0e2f5089f8925118895c0efcfa7006463196a82",
+      "sha256": "e0e8a55a303eaebab43caea618c377af80b7719363cd65f55853f0294fc45c2f",
       "type": "file"
     },
     {
@@ -1998,7 +1998,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "324dfcef279e4b6958e2339bc2867b18810caad49ae62822432ead095b268e41",
+      "sha256": "cd67a90f7f4dfb80dbfde3344773254549462f05638572d07ecb68deabadc566",
       "type": "file"
     },
     {
@@ -11347,5 +11347,23 @@
     "previous_manifest_sha256": "4da778a32652c509c1eefcad2a1699cbb8eb9802c29bffee30f3c4baca3aac19",
     "scope": "The frontend lockfile resolves vite 8.2.6, which clears GHSA-p4f5-76q4-ffq7 (critical: a network-exposed Vite development server allows remote code execution, vite 8.2.0 up to 8.2.4; 8.2.5 was never published): the exact vite pin in frontend/package.json moves from 8.2.4 to 8.2.6, and frontend/package-lock.json moves rolldown from 1.2.5 to 1.2.19 with its platform bindings and adds the optional wasm32 binding's packages. The lockfile also resolves semver 6.3.2 (GHSA-rfgr-cjwv-66j6, moderate) and minimatch 11.0.13 (GHSA-3924-r96c-gp9w, low) within their existing ranges. vite, rolldown, semver and minimatch are development-tooling dependencies only (npm ls --omit=dev finds none of them) and the published images never run a Vite development server. Besides frontend/package.json and frontend/package-lock.json, only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; the CHANGELOG, SBOM, scripts and backend/tests are not inventoried.",
     "version": "0.18.2-0227"
+  },
+  "ci_refusal_messages_and_lockfile_guard": {
+    "added_files": [],
+    "base_commit": "a90b4f01ce8fbee8078514067cd6bcaf06e72379",
+    "beads": [
+      "enhancedchannelmanager-53frc",
+      "enhancedchannelmanager-h52sw",
+      "enhancedchannelmanager-myc81",
+      "enhancedchannelmanager-rmna4"
+    ],
+    "changed_files": {
+      "backend/main.py": "315a94d586d351eee80205c23e17389eef6b504a4adf78d54fe66a8027de58e6",
+      "backend/routers/backup.py": "a39040cecafa3f3ea2dddcc4f0e2f5089f8925118895c0efcfa7006463196a82",
+      "frontend/package.json": "324dfcef279e4b6958e2339bc2867b18810caad49ae62822432ead095b268e41"
+    },
+    "previous_manifest_sha256": "1e23535fc063eacbad1b94eccb26f9d556497586b75b2bf0aee806dcb720ccee",
+    "scope": ".github/workflows/build.yml's Bind digests and per-SHA SCA evidence step names the dependency scan that did not pass and its conclusion, or the unreadable dependency-change verdict, in an ::error:: line before refusing; .github/workflows/publish-images.yml's authorization step names the commit or branch when the policy decision does not match the candidate. scripts/ci_transient_rerun.py classifies mirror.gcr.io request-quota errors and Docker Hub's rejection of the runner's login as transient. New backend tests hold the workflow refusals to ::error:: lines and walk frontend/package-lock.json for dependencies with no package entry. docs/shipping.md and the CHANGELOG correct the account of the Docker Hub mirror. Build-script, CI, test and docs only: only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; scripts, .github, docs, backend/tests and the changelog are not inventoried.",
+    "version": "0.18.2-0228"
   }
 }

@@ -432,7 +432,12 @@ TRIGGERS_SHA256 = "ef2ba0aca9d2b8589ea4d01812edbc8dc131b8f0f1b739a1f0f14ffdc1aee
 # buildkitd-config-inline mirroring docker.io to mirror.gcr.io (previous hash
 # dc8ed96b...3d0b). Both are checked in test_buildkit_daemon_pin.py and
 # test_ci_registry_mirror.py.
-JOBS_SHA256 = "508ad7bfc7adeab857b2bf30f403107d55e9362d0ab4de72db5a9815af2a9353"
+# Re-pinned for bead rmna4: the parsed-YAML diff is exactly the authorize
+# step's script, whose final sha and branch checks of the policy decision
+# now print a named ::error:: before exiting instead of a bare `test`
+# (previous hash 508ad7bf...2a9353). test_workflow_precondition_errors.py
+# holds every refusal in this step to an ::error:: line.
+JOBS_SHA256 = "ba2c6140432eff707662b5c9c58d3d1286aa49aea3353200f5e42f9cccf75358"
 
 
 # Set to `true` only after every authorization check passed; `false` only for
@@ -474,7 +479,9 @@ def test_exact_sha_attestation_and_digest_gates_remain_required(workflow):
     assert authorize.count("python scripts/image_publish_policy.py") == 2
     assert '--build-run-id "$build_run_id" --attestation "$attestation"' in authorize
     assert "--name verified-image-candidates" in authorize
-    assert 'test "$(jq -r \'.sha\' <<<"$decision")" = "$SHA"' in authorize
+    assert "decided_sha=$(jq -r '.sha' <<<\"$decision\")" in authorize
+    assert 'if test "$decided_sha" != "$SHA"; then' in authorize
+    assert 'if test "$decided_branch" != "$BRANCH"; then' in authorize
     for arch in ("amd64", "arm64"):
         job = jobs[f"publish-{arch}"]
         assert job["needs"] == ["authorize"]

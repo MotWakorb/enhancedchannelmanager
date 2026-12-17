@@ -330,7 +330,8 @@ That workflow reruns the failed jobs with `gh run rerun --failed` once, and
 only when `scripts/ci_transient_rerun.py` finds every failed job's log
 transient: a dropped TLS connection, `[Errno 101] Network unreachable`, an
 evicted buildx or Actions cache entry, a missing Trivy release, a busybox.net
-timeout on the last retry, a GHCR `writing blob: ... EOF`, or a publication
+timeout on the last retry, a GHCR `writing blob: ... EOF`, a `mirror.gcr.io`
+request-quota error, Docker Hub rejecting the runner's login, or a publication
 refused because Build had failed. A test, coverage or hash-mismatch failure
 anywhere in the log vetoes it. The manual recovery above is what it automates,
 under the same rules: Tests is rerun only after the commit's Build has
@@ -338,7 +339,12 @@ succeeded, never for a commit that is no longer the branch head, never for a
 fork, and never past attempt 1. Each evaluation's verdict and reason are on
 the **CI Transient Rerun** run's Summary page. A failure it declines, or a
 rerun that fails again, still needs a person. The request job is advisory: it
-cannot turn a green run red.
+cannot turn a green run red. **It is not active yet:** GitHub dispatches a
+workflow only when its file exists on the default branch, `main`, and
+`ci-transient-rerun.yml` reaches `main` with the next release cut. Until then
+the request job logs `workflow ci-transient-rerun.yml not found on the default
+branch` as a warning, nothing is rerun, and every transient failure needs the
+manual rerun above.
 
 The published `:dev` tag has silently lagged `dev` four times, from four unrelated causes:
 
@@ -385,9 +391,12 @@ The default check requires the ECM platform contract: exactly `linux/amd64` and 
 CI image jobs fetch Docker Hub images (the BuildKit daemon, and the `python` and `node` base images that Dockerfiles name) through Google's Docker Hub mirror, `mirror.gcr.io`, not from Docker Hub directly. GitHub-hosted runners come with a Docker Hub login already configured. Since 2026-12-16, Docker Hub has rejected that login ("unauthorized: incorrect username or password", actions/runner-images#15549), and every image job then failed while starting BuildKit.
 
 - **BuildKit daemon:** each `docker/setup-buildx-action` step starts `mirror.gcr.io/moby/buildkit:<version>@sha256:<digest>`.
-- **Base images:** the same step gives BuildKit a registry mirror for `docker.io`, through `buildkitd-config-inline`. Dockerfiles, `FROM` lines, SBOMs and provenance still name `docker.io` images. BuildKit asks the mirror first and falls back to Docker Hub only when the mirror does not have the image. A fallback still fails while the runner's Docker Hub login is broken.
+- **Base images:** the same step gives BuildKit a registry mirror for `docker.io`, through `buildkitd-config-inline`. Dockerfiles, `FROM` lines, SBOMs and provenance still name `docker.io` images, but BuildKit downloads them from the mirror.
+- **No fallback once a download starts:** BuildKit can try Docker Hub instead of the mirror only while it looks an image up, and that fails too while the runner's Docker Hub login is broken. Once the image is found, its layers come from the mirror alone. A mirror error during a layer download fails the build: CI has seen `429 Too Many Requests` / `Quota exceeded for quota metric ... artifactregistry.googleapis.com` on a base-image layer end the job with no retry from Docker Hub. The BuildKit daemon image itself names `mirror.gcr.io` directly, so its pull has no fallback at all.
 - **Content cannot change:** every Docker Hub image CI uses is pinned to a `sha256` digest, so the mirror and Docker Hub can only serve the same bytes. The mirror changes where an image is downloaded from, not what is built.
 - **Nothing else pulls:** no workflow runs `docker pull`, uses service containers or job containers, and every `docker run` passes `--pull never`. The runner's own Docker daemon therefore needs no mirror.
+
+**When the mirror hits its quota, rerun.** Google limits how many requests `mirror.gcr.io` accepts per minute, and a busy CI run can go over it. The failed job then shows `429 Too Many Requests` or `Quota exceeded for quota metric ... of service 'artifactregistry.googleapis.com'`. The policy is to keep the mirror and rerun the failed jobs (`gh run rerun <run-id> --failed`, or **Re-run failed jobs** in the Actions UI), not to copy the images to another registry. `scripts/ci_transient_rerun.py` classifies these quota errors, and Docker Hub's rejection of the runner's login, as transient, so a failed **Build** or **Tests** run gets its one automatic rerun for them. That automatic rerun takes effect only once `.github/workflows/ci-transient-rerun.yml` reaches `main` (see "Known transient failures are rerun once automatically" above); until then, and for any other workflow that builds images, such as **Stable Alpine Native Python Acceptance**, rerun by hand.
 
 `backend/tests/unit/test_buildkit_daemon_pin.py` and `backend/tests/unit/test_ci_registry_mirror.py` fail if a `setup-buildx-action` step loses the mirror or the pinned daemon image, if a Dockerfile that CI builds names an unpinned base image, or if a workflow pulls through the runner's daemon. To go back to pulling from Docker Hub directly, change the `driver-opts` image, drop `buildkitd-config-inline`, and update both tests in the same change.
 

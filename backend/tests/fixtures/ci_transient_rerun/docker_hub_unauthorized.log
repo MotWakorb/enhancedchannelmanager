@@ -1,0 +1,15 @@
+2026-12-16T20:18:25.0656530Z builder-e65b777f-f34f-4e74-a670-9702df6e0b5d
+2026-12-16T20:18:25.0692517Z ##[endgroup]
+2026-12-16T20:18:25.0692879Z ##[group]Booting builder
+2026-12-16T20:18:25.0727390Z [command]/usr/bin/docker buildx inspect --bootstrap --builder builder-e65b777f-f34f-4e74-a670-9702df6e0b5d
+2026-12-16T20:18:25.1231155Z #1 [internal] booting buildkit
+2026-12-16T20:18:25.2738433Z #1 pulling image moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+2026-12-16T20:18:25.3008824Z #1 pulling image moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c 0.2s done
+2026-12-16T20:18:25.3012190Z #1 ERROR: Error response from daemon: Get "https://registry-1.docker.io/v2/moby/buildkit/manifests/sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c": unauthorized: incorrect username or password
+2026-12-16T20:18:25.3013125Z ------
+2026-12-16T20:18:25.3013333Z  > [internal] booting buildkit:
+2026-12-16T20:18:25.3013542Z ------
+2026-12-16T20:18:25.3014312Z ERROR: Error response from daemon: Get "https://registry-1.docker.io/v2/moby/buildkit/manifests/sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c": unauthorized: incorrect username or password
+2026-12-16T20:18:25.3060852Z ##[endgroup]
+2026-12-16T20:18:25.3081392Z ##[error]ERROR: Error response from daemon: Get "https://registry-1.docker.io/v2/moby/buildkit/manifests/sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c": unauthorized: incorrect username or password
+2026-12-16T20:18:25.3297611Z Post job cleanup.

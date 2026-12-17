@@ -80,6 +80,20 @@ def _line(text: str) -> str:
         ("ghcr_writing_blob_eof.log", "ghcr-blob-write-eof"),
         # Tests 48154951189 attempt 1, Publish Verified Dev Images / Authorize
         ("authorize_refused_failed_build.log", "publish-refused-failed-build"),
+        # Stable Alpine Native Python Acceptance 49903923026 attempt 1, Alpine
+        # Python application (arm64): mirror.gcr.io answered a base-image blob
+        # GET with 429 and the build failed. BuildKit did not fall back.
+        ("mirror_gcr_blob_quota.log", "mirror-gcr-quota"),
+        # Build 49903923003 attempt 1, Build MCP Image (AMD64): the same quota
+        # while setup-buildx pulled the BuildKit daemon from the mirror.
+        ("mirror_gcr_buildkit_boot_quota.log", "mirror-gcr-quota"),
+        # Build 49895123456 attempt 1, Build Docker Image (ARM64): Docker Hub
+        # rejected the runner's preconfigured login (actions/runner-images#15549).
+        ("docker_hub_unauthorized.log", "docker-hub-runner-login-rejected"),
+        # Build 49895123456 attempt 1, Build Docker Image (AMD64)
+        ("docker_hub_oauth_token_429.log", "docker-hub-runner-login-rejected"),
+        # Build 49898948855 attempt 1, Build Docker Image (ARM64)
+        ("docker_hub_failed_login_attempts.log", "docker-hub-runner-login-rejected"),
     ],
 )
 def test_real_transient_failure_logs_classify_as_transient(rerun, fixture, signature):
@@ -102,6 +116,8 @@ def test_signature_list_is_exactly_the_approved_allow_list(rerun):
         "busybox-fetch-timeout",
         "ghcr-blob-write-eof",
         "publish-refused-failed-build",
+        "mirror-gcr-quota",
+        "docker-hub-runner-login-rejected",
     }
 
 
@@ -151,6 +167,61 @@ def test_expired_log_api_error_body_is_not_a_cache_blob_failure(rerun):
     result = rerun.classify_log(_fixture("expired_log_api_error.log"))
     assert not result.transient
     assert result.signatures == ()
+
+
+def test_docker_hub_login_error_without_a_host_is_not_transient(rerun):
+    # Build 49898948855 attempt 1, Build Docker Image (AMD64): the same
+    # Docker Hub outage, but this message names no registry. GHCR and any
+    # other registry print it for a genuinely wrong credential, so it is not
+    # rerun.
+    result = rerun.classify_log(_fixture("docker_hub_auth_required_no_host.log"))
+    assert not result.transient
+    assert result.signatures == ()
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        # Another Google service's quota is not the mirror's.
+        "ERROR: error from registry: Quota exceeded for quota metric 'Requests "
+        "per minute' and limit 'Requests per minute' of service "
+        "'compute.googleapis.com' for consumer 'project_number:1'.",
+        # A mirror miss or refusal that is not a rate limit.
+        "#8 ERROR: failed to copy: httpReadSeeker: failed open: unexpected "
+        "status from GET request to https://mirror.gcr.io/v2/library/python/"
+        "blobs/sha256:6d356b48?ns=docker.io: 404 Not Found",
+        "#8 ERROR: failed to copy: httpReadSeeker: failed open: unexpected "
+        "status from GET request to https://mirror.gcr.io/v2/library/python/"
+        "blobs/sha256:6d356b48?ns=docker.io: 403 Forbidden",
+        # A 429 from any other host.
+        "#8 ERROR: failed to copy: httpReadSeeker: failed open: unexpected "
+        "status from GET request to https://ghcr.io/v2/owner/repo/blobs/"
+        "sha256:6d356b48: 429 Too Many Requests",
+        "gh: API rate limit exceeded (HTTP 429)",
+        "ERROR: HTTP 429 Too Many Requests from https://pypi.org/simple/x/",
+        # A wrong credential for another registry.
+        'Error response from daemon: Get "https://ghcr.io/v2/": unauthorized: '
+        "incorrect username or password",
+        "Error: Cannot perform an interactive login from a non TTY device",
+        "denied: requested access to the resource is denied",
+        # The Docker Hub token endpoint failing other than by rate limit.
+        "failed to fetch oauth token: unexpected status from POST request to "
+        "https://auth.docker.io/token: 401 Unauthorized",
+        # Ordinary build failures.
+        'ERROR: failed to build: failed to solve: process "/bin/sh -c apk add '
+        'x" did not complete successfully: exit code: 1',
+        "#8 ERROR: docker.io/library/python:3.12: not found",
+    ],
+)
+def test_registry_failures_that_are_not_quota_or_hub_login_do_not_rerun(rerun, line):
+    assert not rerun.classify_log(_line(line)).transient
+
+
+def test_mirror_quota_with_a_real_test_failure_is_not_rerun(rerun):
+    text = _fixture("mirror_gcr_blob_quota.log") + _fixture("pytest_failure.log")
+    result = rerun.classify_log(text)
+    assert "mirror-gcr-quota" in result.signatures
+    assert not result.transient
 
 
 @pytest.mark.parametrize("text", ["", "\n\n", "   "])

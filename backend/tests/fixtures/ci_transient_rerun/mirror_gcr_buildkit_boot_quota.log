@@ -1,0 +1,14 @@
+2026-12-16T21:02:11.8432829Z ##[endgroup]
+2026-12-16T21:02:11.8433166Z ##[group]Creating a new builder instance
+2026-12-16T21:02:11.9937655Z [command]/usr/bin/docker buildx create --name builder-f3d2c50c-e699-4ff6-84b0-70353b5d0e92 --driver docker-container --driver-opt image=mirror.gcr.io/moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c --buildkitd-flags --allow-insecure-entitlement security.insecure --allow-insecure-entitlement network.host --use --config /home/runner/work/_temp/docker-actions-toolkit-2kQ0WP/tmp-2130-zoD37JxZOZyn
+2026-12-16T21:02:12.1179956Z builder-f3d2c50c-e699-4ff6-84b0-70353b5d0e92
+2026-12-16T21:02:12.1222450Z ##[endgroup]
+2026-12-16T21:02:12.1222946Z ##[group]Booting builder
+2026-12-16T21:02:12.1262189Z [command]/usr/bin/docker buildx inspect --bootstrap --builder builder-f3d2c50c-e699-4ff6-84b0-70353b5d0e92
+2026-12-16T21:02:12.1820429Z #1 [internal] booting buildkit
+2026-12-16T21:02:12.3326909Z #1 pulling image mirror.gcr.io/moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+2026-12-16T21:02:15.9724320Z #1 pulling image mirror.gcr.io/moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c 3.8s done
+2026-12-16T21:02:15.9730891Z #1 ERROR: error from registry: Quota exceeded for quota metric 'Requests per project in the US multi-region' and limit 'Requests per project in the US multi-region per minute' of service 'artifactregistry.googleapis.com' for consumer 'project_number:342927644502'.
+2026-12-16T21:02:15.9731918Z ------
+2026-12-16T21:02:15.9732295Z  > [internal] booting buildkit:
+2026-12-16T21:02:15.9732608Z ------
