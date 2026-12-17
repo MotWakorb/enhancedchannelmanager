@@ -505,6 +505,58 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+TRANSIENT_RERUN_ALPINE_PYTHON_AND_NAMED_CI_CHECKS_CHANGED_FILES = frozenset(
+    VERSION_TOUCHPOINTS
+)
+
+
+def _before_transient_rerun_alpine_python_and_named_ci_checks(manifest):
+    key = "transient_rerun_alpine_python_and_named_ci_checks"
+    update = manifest[key]
+    assert update["base_commit"] == "6c77c81a8ee6fc710b984cfa9b2e245c565a6231"
+    assert update["beads"] == [
+        "enhancedchannelmanager-hxxd9",
+        "enhancedchannelmanager-rwcno",
+    ]
+    assert update["version"] == "0.18.2-0231"
+    assert update["previous_manifest_sha256"] == (
+        "59fa76be2b8b25b8fb4b86f7b7a1191050e63617417540b20514b1d9d85924f3"
+    )
+    assert update["added_files"] == []
+    assert (
+        set(update["changed_files"])
+        == TRANSIENT_RERUN_ALPINE_PYTHON_AND_NAMED_CI_CHECKS_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1226
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_transient_rerun_alpine_python_and_named_ci_checks_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_transient_rerun_alpine_python_and_named_ci_checks(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["transient_rerun_alpine_python_and_named_ci_checks"]
+        == manifest["transient_rerun_alpine_python_and_named_ci_checks"]
+    )
+
+
 BOOT_SCHEMA_QUIET_AND_CHECKPOINT_REVERT_REPORTS_CHANGED_FILES = frozenset(
     set(VERSION_TOUCHPOINTS)
     | {
@@ -519,6 +571,7 @@ BOOT_SCHEMA_QUIET_AND_CHECKPOINT_REVERT_REPORTS_CHANGED_FILES = frozenset(
 
 
 def _before_boot_schema_quiet_and_checkpoint_revert_reports(manifest):
+    manifest = _before_transient_rerun_alpine_python_and_named_ci_checks(manifest)
     key = "boot_schema_quiet_and_checkpoint_revert_reports"
     update = manifest[key]
     assert update["base_commit"] == "397414e1632a2d84406e9d9696248ece68f4ae69"
