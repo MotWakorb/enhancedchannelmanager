@@ -147,6 +147,11 @@ async function enterEditMode() {
   await waitFor(() => expect(props().isEditMode).toBe(true));
 }
 
+/** The alerts that said checkpoints were removed. */
+function checkpointAlerts(alert: ReturnType<typeof vi.fn>): string[] {
+  return alert.mock.calls.map(([message]) => String(message)).filter((message) => /checkpoints? (was|were) removed/.test(message));
+}
+
 function checkpointId(name: string): string {
   const checkpoint = props().savePoints.find((sp) => sp.name === name);
   if (!checkpoint) throw new Error(`no checkpoint named ${name}`);
@@ -256,6 +261,84 @@ describe('App: Revert to this checkpoint in Edit Mode', () => {
 
     expect(alert).toHaveBeenCalledWith(expect.stringMatching(/1 channel was left in its current group/));
     expect(upstreamWrites()).toEqual([]);
+  });
+
+  it('tells the operator to Redo a create that was undone past the checkpoint (bead 0m06f.3.5, L1)', async () => {
+    const alert = vi.fn();
+    vi.stubGlobal('alert', alert);
+    await mountApp();
+    await enterEditMode();
+    await act(async () => { await props().onCreateChannelManual?.('Charlie', 30); });
+    act(() => props().onCreateSavePoint('With Charlie'));
+    act(() => props().onUndo());
+
+    await act(async () => { await props().onRevertToSavePoint(checkpointId('With Charlie')); });
+
+    expect(alert).toHaveBeenCalledTimes(1);
+    expect(alert).toHaveBeenCalledWith(expect.stringMatching(
+      /^1 new channel in this checkpoint could not be brought back, because creating it was undone after the checkpoint\. Redo the creation/,
+    ));
+    expect(upstreamWrites()).toEqual([]);
+  });
+
+  it('tells the operator a deletion undone past the checkpoint was left, and to Redo it (L1 mirror)', async () => {
+    const alert = vi.fn();
+    vi.stubGlobal('alert', alert);
+    await mountApp();
+    await enterEditMode();
+    act(() => props().onStageDeleteChannel(ESPN.id, 'Delete ESPN'));
+    act(() => props().onCreateSavePoint('ESPN deleted'));
+    act(() => props().onUndo());
+
+    await act(async () => { await props().onRevertToSavePoint(checkpointId('ESPN deleted')); });
+
+    expect(alert).toHaveBeenCalledTimes(1);
+    expect(alert).toHaveBeenCalledWith(expect.stringMatching(
+      /^1 channel staged for deletion in this checkpoint is still in the staged lineup.*Redo the deletion/,
+    ));
+    expect(shownChannel(ESPN.id)).toBeDefined();
+    expect(upstreamWrites()).toEqual([]);
+  });
+
+  it('says once that a partial Apply removed the checkpoints (mutants M35, M25b)', async () => {
+    const alert = vi.fn();
+    vi.stubGlobal('alert', alert);
+    vi.mocked(api.bulkCommit).mockImplementation(async (request: BulkCommitRequest) => {
+      const creates = request.operations.filter((op) => op.type === 'createChannel');
+      if (creates.length > 0) {
+        return {
+          success: true, operationsApplied: creates.length, operationsFailed: 0, errors: [],
+          tempIdMap: Object.fromEntries(creates.map((op, index) => [op.tempId as number, 500 + index])),
+          groupIdMap: {}, settledOperationIndexes: creates.map((_, index) => index),
+        };
+      }
+      return {
+        success: false, operationsApplied: 0, operationsFailed: request.operations.length,
+        errors: [{ operationId: 'op-0-updateChannel', operationType: 'updateChannel', error: 'refused' }],
+        tempIdMap: {}, groupIdMap: {}, settledOperationIndexes: [],
+      };
+    });
+    await mountApp();
+    await enterEditMode();
+    act(() => props().onCreateSavePoint('Start'));
+    await act(async () => { await props().onCreateChannelManual?.('Charlie', 30); });
+    act(() => props().onStageUpdateChannel(ESPN.id, { name: 'ESPN HD' }, 'Rename ESPN'));
+
+    fireEvent.click(screen.getByTitle('Apply changes'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Apply' }));
+    await waitFor(() => expect(props().savePoints).toEqual([]));
+    await waitFor(() => expect(checkpointAlerts(alert)).toHaveLength(1));
+    expect(props().isEditMode).toBe(true);
+    expect(checkpointAlerts(alert)[0]).toBe(
+      '1 checkpoint was removed because the staged changes were checked against the server again. '
+      + 'Your staged changes are kept. Create a new checkpoint to mark this point.',
+    );
+
+    // More renders must not say it again.
+    act(() => props().onStageUpdateChannel(ESPN.id, { name: 'ESPN 4K' }, 'Rename ESPN again'));
+    act(() => props().onCreateSavePoint('Later'));
+    await act(async () => {});
+    expect(checkpointAlerts(alert)).toHaveLength(1);
   });
 
   it('Delete checkpoint in Edit Mode removes the staged checkpoint (mutant M4)', async () => {

@@ -774,13 +774,32 @@ function App() {
   const handleLocalRevertToSavePoint = useCallback((savePointId: string) => {
     const outcome = localRevertToSavePoint(savePointId);
     const missing = outcome?.missingChannelIds.length ?? 0;
+    const undoneCreates = outcome?.undoneCreateChannelIds.length ?? 0;
+    const undoneDeletes = outcome?.undoneDeleteChannelIds.length ?? 0;
     const skippedGroups = outcome?.skippedGroupChannelIds.length ?? 0;
     const lines: string[] = [];
+    // A deletion staged SINCE the checkpoint is still on the undo stack, so
+    // Undo is the way back; a create or a deletion staged BEFORE it and undone
+    // since is on the redo stack, so Redo is (bead 0m06f.3.5, L1).
     if (missing > 0) {
       lines.push(
         `${missing} channel${missing !== 1 ? 's' : ''} in this checkpoint ${missing !== 1 ? 'are' : 'is'} `
         + 'no longer in the staged lineup and could not be reverted: staged for deletion, or removed '
         + 'on the server. To restore a staged deletion, Undo it and revert again.',
+      );
+    }
+    if (undoneCreates > 0) {
+      lines.push(
+        `${undoneCreates} new channel${undoneCreates !== 1 ? 's' : ''} in this checkpoint could not be `
+        + `brought back, because creating ${undoneCreates !== 1 ? 'them' : 'it'} was undone after the checkpoint. `
+        + 'Redo the creation and revert again, or create the channel again if Redo is no longer available.',
+      );
+    }
+    if (undoneDeletes > 0) {
+      lines.push(
+        `${undoneDeletes} channel${undoneDeletes !== 1 ? 's' : ''} staged for deletion in this checkpoint `
+        + `${undoneDeletes !== 1 ? 'are' : 'is'} still in the staged lineup, because the deletion was undone `
+        + 'after the checkpoint. Redo the deletion, or delete the channel again, if you still want it gone.',
       );
     }
     if (skippedGroups > 0) {
