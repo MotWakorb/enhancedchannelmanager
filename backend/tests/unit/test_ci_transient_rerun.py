@@ -1,10 +1,11 @@
 """The automatic CI rerun fires only for known transient failures, once.
 
 Policy under test: ``scripts/ci_transient_rerun.py`` and its two callers.
-A failed Build or Tests run is rerun at most once, and only when every failed
-job's log matches the allow-list of transient signatures and carries no test,
-coverage or hash-mismatch marker. Tests waits for Build to have succeeded, and
-nothing is rerun for a superseded commit, a fork, or a second attempt.
+A failed Build, Tests or Stable Alpine Native Python Acceptance run is rerun
+at most once, and only when every failed job's log matches the allow-list of
+transient signatures and carries no test, coverage or hash-mismatch marker.
+Tests waits for Build to have succeeded, and nothing is rerun for a superseded
+commit, a fork, or a second attempt.
 
 The ``fixtures/ci_transient_rerun/*.log`` files are trimmed from real failed
 job logs of this repository; the run each came from is named beside the
@@ -38,6 +39,7 @@ REPO = "MotWakorb/enhancedchannelmanager"
 SHA = "5e64001586d5ba0feaf3d02ead6cda87903ca4c8"
 BUILD = "Build and Push Docker Image"
 TESTS = "Tests"
+ALPINE_PYTHON = "Stable Alpine Native Python Acceptance"
 
 
 @pytest.fixture(scope="module")
@@ -561,6 +563,66 @@ def test_build_refusal_counts_only_for_the_tests_workflow(rerun):
     assert not decision.rerun
 
 
+def _alpine_python_run(**overrides):
+    values = {"id": 700, "event": "pull_request", "head_branch": "fix/x"}
+    values.update(overrides)
+    return _run(ALPINE_PYTHON, **values)
+
+
+def test_alpine_python_run_is_rerun_for_a_mirror_quota(rerun):
+    # Stable Alpine Native Python Acceptance 49903923026 attempt 1 (PR #1231):
+    # the arm64 leg failed on mirror.gcr.io's quota and was rerun by hand.
+    # It does not publish, so it waits on no Build run.
+    run = _alpine_python_run()
+    decision = _decide(
+        rerun, run, runs=[run], logs={1: _fixture("mirror_gcr_blob_quota.log")}
+    )
+    assert decision.rerun, decision.reason
+    assert "mirror-gcr-quota" in decision.reason
+
+
+def test_alpine_python_run_with_a_failed_backend_test_is_not_rerun(rerun):
+    # The job runs the whole backend gate in the image it built, so a real
+    # test failure in its log vetoes the rerun like anywhere else.
+    run = _alpine_python_run()
+    decision = _decide(
+        rerun,
+        run,
+        runs=[run],
+        jobs=[_job(1), _job(2)],
+        logs={
+            1: _fixture("mirror_gcr_blob_quota.log"),
+            2: _fixture("pytest_failure.log"),
+        },
+    )
+    assert not decision.rerun
+    assert "job 2" in decision.reason
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"run_attempt": 2},
+        {"event": "workflow_dispatch"},
+        {"head_repository": {"full_name": "someone/fork"}},
+    ],
+)
+def test_alpine_python_run_keeps_the_same_bounds(rerun, overrides):
+    run = _alpine_python_run(**overrides)
+    decision = _decide(
+        rerun, run, runs=[run], logs={1: _fixture("mirror_gcr_blob_quota.log")}
+    )
+    assert not decision.rerun
+
+
+def test_alpine_python_run_does_not_accept_the_tests_only_signature(rerun):
+    run = _alpine_python_run()
+    decision = _decide(
+        rerun, run, runs=[run], logs={1: _fixture("authorize_refused_failed_build.log")}
+    )
+    assert not decision.rerun
+
+
 # ─── Targets: which runs a trigger evaluates ────────────────────────────
 
 
@@ -582,6 +644,13 @@ def test_successful_build_trigger_skips_running_or_retried_tests(rerun):
     retried = _run(TESTS, id=901, run_number=8, run_attempt=2)
     assert rerun.targets(build, [build, running]) == []
     assert rerun.targets(build, [build, retried]) == []
+
+
+def test_alpine_python_trigger_targets_only_itself(rerun):
+    run = _alpine_python_run()
+    tests = _run(TESTS)
+    assert rerun.targets(run, [run, tests, _run(BUILD)]) == [700]
+    assert rerun.targets(_alpine_python_run(conclusion="success"), [tests]) == []
 
 
 def test_tests_trigger_targets_only_itself(rerun):
@@ -673,6 +742,16 @@ def _all_uses(workflow: dict) -> list[str]:
     return uses
 
 
+def test_every_covered_workflow_is_named_as_the_policy_names_it(rerun):
+    # decide() matches a run by its workflow's `name:`. A rename on either
+    # side would silently drop that workflow from the rerun.
+    names = {
+        _workflow(WORKFLOWS / f)["name"]
+        for f in ("build.yml", "test.yml", "alpine-python.yml")
+    }
+    assert names == set(rerun.WORKFLOWS)
+
+
 def test_rerun_workflow_is_dispatch_only_with_minimal_permissions():
     workflow = _workflow(RERUN_WORKFLOW)
     assert set(workflow["on"]) == {"workflow_dispatch"}
@@ -702,9 +781,9 @@ def test_rerun_workflow_reruns_failed_jobs_once_through_the_policy():
 
 @pytest.mark.parametrize(
     ("workflow_file", "failure_only"),
-    [("build.yml", False), ("test.yml", True)],
+    [("build.yml", False), ("test.yml", True), ("alpine-python.yml", True)],
 )
-def test_build_and_tests_request_an_evaluation_without_turning_red(
+def test_covered_workflows_request_an_evaluation_without_turning_red(
     workflow_file, failure_only
 ):
     workflow = _workflow(WORKFLOWS / workflow_file)

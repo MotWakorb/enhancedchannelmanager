@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -253,3 +254,150 @@ def test_passing_preconditions_attest(tmp_path, dependency_change, frontend, bac
     assert attestation["frontend_sca"] == frontend
     assert attestation["backend_sca"] == backend
     assert set(attestation["digests"].values()) == {DIGEST}
+
+
+# ─── Candidate tool and runner checks in build.yml ───────────────────────────
+#
+# Seven candidate-verification steps pin skopeo with
+# ``test "$(skopeo --version)" = "skopeo version 1.13.3"`` and the two image
+# build jobs pin their runner with ``test "$(uname -m)" = <machine>``. These
+# steps' names do not match GUARDED_NAME, so they are selected by what they
+# run instead. Each check must say which check failed and what it saw.
+
+SKOPEO_PIN = "skopeo version 1.13.3"
+CANDIDATE_CHECK = re.compile(r'^test "\$\((?:skopeo --version|uname -m)\)"')
+
+# (job, step name or id) for every step that runs one of the checks. A step
+# added later is covered by _candidate_check_steps; one that disappears or is
+# renamed fails test_known_candidate_checks_stay_covered.
+REQUIRED_CANDIDATE_CHECKS = {
+    ("build-amd64", "version"),
+    ("build-arm64", "version"),
+    ("native-runtime-amd64", "Verify and execute exact native candidate"),
+    ("native-runtime-arm64", "Verify and execute exact native candidate"),
+    ("mcp-isolation-amd64", "Load the exact ECM and MCP candidates as the gate's images"),
+    ("trivy-scan", "Verify exact candidate identity"),
+    ("trivy-scan-arm64", "Verify exact candidate identity"),
+    ("trivy-scan-mcp-amd64", "Verify bundled OpenSSL in exact MCP candidate"),
+    ("trivy-scan-mcp-arm64", "Verify bundled OpenSSL in exact MCP candidate"),
+}
+
+
+def _candidate_check_steps():
+    workflow = yaml.safe_load((WORKFLOWS / "build.yml").read_text(encoding="utf-8"))
+    for job_id, job in workflow["jobs"].items():
+        for step in job.get("steps", []):
+            script = step.get("run", "")
+            checks = [line for _, line in _statements(script) if CANDIDATE_CHECK.match(line)]
+            if checks:
+                yield job_id, step.get("name") or step.get("id"), script, checks
+
+
+def test_known_candidate_checks_stay_covered():
+    found = {(job, name) for job, name, _, _ in _candidate_check_steps()}
+    assert found == REQUIRED_CANDIDATE_CHECKS
+    checks = [check for *_, checks in _candidate_check_steps() for check in checks]
+    assert sum("skopeo --version" in check for check in checks) == 7
+    assert sum("uname -m" in check for check in checks) == 2
+
+
+@pytest.mark.parametrize(
+    "job,name,script",
+    [(job, name, script) for job, name, script, _ in _candidate_check_steps()],
+    ids=lambda value: value if isinstance(value, str) and "\n" not in value else "",
+)
+def test_every_candidate_check_names_its_cause(job, name, script):
+    assert silent_preconditions(script) == [], f"build.yml {job} / {name}"
+
+
+def _fake_tool(tmp_path, name, output):
+    """A PATH holding only ``name``, which prints ``output``, plus bash's basics."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    tool = bin_dir / name
+    tool.write_text(f"#!/bin/sh\nprintf '%s\\n' '{output}'\n", encoding="utf-8")
+    tool.chmod(0o755)
+    return f"{bin_dir}:/usr/bin:/bin"
+
+
+# Absolute, so a PATH that deliberately lacks skopeo can still start bash.
+BASH = shutil.which("bash") or "/bin/bash"
+
+
+def _run_check(check, path):
+    return subprocess.run(
+        [BASH, "-c", "set -euo pipefail\n" + check + "\necho reached-next-command\n"],
+        env={"PATH": path},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def _skopeo_checks():
+    return [
+        (job, check)
+        for job, _, _, checks in _candidate_check_steps()
+        for check in checks
+        if "skopeo --version" in check
+    ]
+
+
+def _uname_checks():
+    return [
+        (job, check)
+        for job, _, _, checks in _candidate_check_steps()
+        for check in checks
+        if "uname -m" in check
+    ]
+
+
+@pytest.mark.parametrize("job,check", _skopeo_checks(), ids=lambda v: v if "\n" not in v and len(v) < 40 else "")
+def test_wrong_skopeo_version_is_named(tmp_path, job, check):
+    result = _run_check(check, _fake_tool(tmp_path, "skopeo", "skopeo version 1.14.0"))
+    assert result.returncode != 0, job
+    assert "reached-next-command" not in result.stdout, job
+    errors = _errors(result)
+    assert any(
+        "skopeo version check" in e and "'skopeo version 1.14.0'" in e and SKOPEO_PIN in e
+        for e in errors
+    ), (job, errors)
+
+
+@pytest.mark.parametrize("job,check", _skopeo_checks(), ids=lambda v: v if "\n" not in v and len(v) < 40 else "")
+def test_missing_skopeo_is_named(tmp_path, job, check):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    result = _run_check(check, str(empty))
+    assert result.returncode != 0, job
+    assert any("skopeo version check" in e for e in _errors(result)), (job, result.stderr)
+
+
+@pytest.mark.parametrize("job,check", _skopeo_checks(), ids=lambda v: v if "\n" not in v and len(v) < 40 else "")
+def test_pinned_skopeo_passes_quietly(tmp_path, job, check):
+    result = _run_check(check, _fake_tool(tmp_path, "skopeo", SKOPEO_PIN))
+    assert result.returncode == 0, (job, result.stderr)
+    assert "reached-next-command" in result.stdout
+    assert _errors(result) == []
+
+
+@pytest.mark.parametrize("job,check", _uname_checks(), ids=lambda v: v if "\n" not in v and len(v) < 40 else "")
+def test_wrong_runner_architecture_is_named(tmp_path, job, check):
+    expected = "x86_64" if job == "build-amd64" else "aarch64"
+    other = "aarch64" if expected == "x86_64" else "x86_64"
+    result = _run_check(check, _fake_tool(tmp_path, "uname", other))
+    assert result.returncode != 0, job
+    assert "reached-next-command" not in result.stdout, job
+    errors = _errors(result)
+    assert any(
+        "Runner architecture check" in e and f"'{other}'" in e and expected in e
+        for e in errors
+    ), (job, errors)
+
+
+@pytest.mark.parametrize("job,check", _uname_checks(), ids=lambda v: v if "\n" not in v and len(v) < 40 else "")
+def test_matching_runner_architecture_passes_quietly(tmp_path, job, check):
+    expected = "x86_64" if job == "build-amd64" else "aarch64"
+    result = _run_check(check, _fake_tool(tmp_path, "uname", expected))
+    assert result.returncode == 0, (job, result.stderr)
+    assert _errors(result) == []

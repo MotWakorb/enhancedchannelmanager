@@ -384,6 +384,14 @@ SCAN_CANDIDATES = {
 TRIVY_ACTION = "aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25"
 # The one Trivy release every scan installs. Bump it in every scan at once.
 TRIVY_VERSION = "v0.76.1"
+# The exact skopeo pin every candidate step runs. A failed check names
+# itself and the version it saw (enhancedchannelmanager-hxxd9).
+SKOPEO_PIN_CHECK = (
+    'test "$(skopeo --version)" = "skopeo version 1.13.3" || { echo '
+    "\"::error::skopeo version check failed: this runner has "
+    "'$(skopeo --version 2>&1 || true)', the candidate steps require "
+    "'skopeo version 1.13.3'\"; exit 1; }"
+)
 
 
 def _trivy_steps():
@@ -443,7 +451,7 @@ def _assert_verified_candidate_scans(workflow):
             f"python scripts/candidate_image.py verify-archive {archive} "
             f"--expected '{digest}'"
         )
-        pin = 'test "$(skopeo --version)" = "skopeo version 1.13.3"'
+        pin = SKOPEO_PIN_CHECK
         convert = f"skopeo copy oci-archive:{archive} docker-archive:{scan_archive}"
         preparations = [
             (index, step, [line.strip() for line in step.get("run", "").splitlines()])

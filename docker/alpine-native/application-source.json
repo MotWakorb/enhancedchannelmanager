@@ -1110,7 +1110,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "c5e2c088fdf429794033ce2c1f4fce568d22e78b88fd546cd5cdab9f607f0044",
+      "sha256": "9205aa2d21b876a2664a82604c65e9b9f688ae26c64b946c96c3f43080308e4c",
       "type": "file"
     },
     {
@@ -1278,7 +1278,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "3ab13208f1e4bae6c1de2d0ce6f015eee79c9b1bb60c02494fec1720e180c77e",
+      "sha256": "636152a51e52146fc576339a80e4a3c9fbc7503a5b12ad4bba518a0f720af209",
       "type": "file"
     },
     {
@@ -1998,7 +1998,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "a1365d75dc03a55b7b138ce8d0e1736e70b6b14d019ccec12870d811fa474412",
+      "sha256": "710d4422b127d304672602c7b17a6c6165d6d86bd0de3b9dba437a498e2b129b",
       "type": "file"
     },
     {
@@ -11404,5 +11404,21 @@
     "previous_manifest_sha256": "cab399a2736809bf874a10ffa5f7fd5b5a543c772074d60026fb59f111197842",
     "scope": "backend/database.py no longer re-adds auto_creation_rules.normalize_names on every _run_migrations run (the v0.16.0 helper then dropped it again), and creates the ecm_oneshot_migrations marker table only when sqlite_master lacks it, so a boot of an at-head database runs no DDL; a database still carrying the legacy column drops it once. frontend/src/hooks/useEditMode.ts: an Edit Mode checkpoint revert reports a captured channel whose create was undone since and a channel whose checkpoint-time deletion was undone since (new result fields in frontend/src/types/editMode.ts), and restores duplicate-number consent from the checkpoint's own staged operations; frontend/src/App.tsx words the two new reports with Redo. Frontend tests pin these and the review's surviving mutants. A new backend test and the user guide's checkpoint notes are not inventoried. No files are added or removed. Changed files are listed explicitly; scripts, .github, docs, backend/tests and the changelog are not inventoried.",
     "version": "0.18.2-0230"
+  },
+  "transient_rerun_alpine_python_and_named_ci_checks": {
+    "added_files": [],
+    "base_commit": "6c77c81a8ee6fc710b984cfa9b2e245c565a6231",
+    "beads": [
+      "enhancedchannelmanager-hxxd9",
+      "enhancedchannelmanager-rwcno"
+    ],
+    "changed_files": {
+      "backend/main.py": "c5e2c088fdf429794033ce2c1f4fce568d22e78b88fd546cd5cdab9f607f0044",
+      "backend/routers/backup.py": "3ab13208f1e4bae6c1de2d0ce6f015eee79c9b1bb60c02494fec1720e180c77e",
+      "frontend/package.json": "a1365d75dc03a55b7b138ce8d0e1736e70b6b14d019ccec12870d811fa474412"
+    },
+    "previous_manifest_sha256": "59fa76be2b8b25b8fb4b86f7b7a1191050e63617417540b20514b1d9d85924f3",
+    "scope": "CI only. .github/workflows/alpine-python.yml gains a Request Transient Rerun Evaluation job, and scripts/ci_transient_rerun.py adds Stable Alpine Native Python Acceptance to the workflows it may rerun once, under the same bounds (first attempt, push or same-repository pull request, branch head, every failed job's log transient and free of test, coverage and hash-mismatch markers); its mirror.gcr.io quota signature already came from that workflow's own failed job. .github/workflows/build.yml: the seven skopeo version checks and the two image-build runner architecture checks print an ::error:: line naming the check, what it found and what it requires before they exit. Build-workflow, script and test only: only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; scripts, .github, docs, backend/tests and the changelog are not inventoried.",
+    "version": "0.18.2-0231"
   }
 }

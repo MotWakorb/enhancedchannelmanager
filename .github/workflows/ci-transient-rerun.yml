@@ -1,15 +1,16 @@
 name: CI Transient Rerun
 
-# One automatic rerun of the failed jobs in a Build or Tests run, and only
-# when every failure is a known transient one (network drops, cache
-# evictions, a GHCR upload EOF, ...). The policy, its allow-list of real
+# One automatic rerun of the failed jobs in a Build, Tests or Stable Alpine
+# Native Python Acceptance run, and only when every failure is a known
+# transient one (network drops, cache evictions, a GHCR upload EOF, a
+# mirror.gcr.io quota, ...). The policy, its allow-list of real
 # signatures and its vetoes (test, coverage and hash-mismatch failures) live
 # in scripts/ci_transient_rerun.py; this file only fetches evidence and acts.
 #
 # Why workflow_dispatch and not workflow_run: a workflow_run trigger runs the
 # DEFAULT branch's copy of this file, so it would do nothing until the next
-# release cut reached main. Instead, the last job of build.yml and test.yml
-# ("Request Transient Rerun Evaluation") dispatches this workflow at the dev
+# release cut reached main. Instead, the last job of build.yml, test.yml and
+# alpine-python.yml ("Request Transient Rerun Evaluation") dispatches this workflow at the dev
 # ref with the run's id. A dispatch from GITHUB_TOKEN is one of the two events
 # that may start a new workflow run. Always running dev's copy also means a
 # pull request cannot change the rerun policy that judges its own run.
@@ -29,7 +30,7 @@ on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: Build or Tests run id that just completed
+        description: Build, Tests or Alpine Python run id that just completed
         required: true
         type: string
       head_sha:

@@ -285,7 +285,7 @@ def runtime_commands(arch):
 mkdir -p mcp-native-crypto
 python scripts/candidate_image.py verify-archive /tmp/mcp-{arch}.oci.tar --expected '${{{{ needs.build-mcp-{arch}.outputs.digest }}}}'
 python scripts/candidate_image.py runtime-config /tmp/mcp-{arch}.oci.tar --expected '${{{{ needs.build-mcp-{arch}.outputs.digest }}}}' --architecture {arch} > mcp-native-crypto/identity.json
-test "$(skopeo --version)" = "skopeo version 1.13.3"
+test "$(skopeo --version)" = "skopeo version 1.13.3" || {{ echo "::error::skopeo version check failed: this runner has '$(skopeo --version 2>&1 || true)', the candidate steps require 'skopeo version 1.13.3'"; exit 1; }}
 skopeo copy oci-archive:/tmp/mcp-{arch}.oci.tar docker-archive:/tmp/trivy-mcp-{arch}-scan.docker.tar
 docker load --input /tmp/trivy-mcp-{arch}-scan.docker.tar
 image_id=$(jq -er '.ConfigDigest' mcp-native-crypto/identity.json)

@@ -7,6 +7,15 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 
+# The exact skopeo pin every candidate step runs. A failed check names
+# itself and the version it saw (enhancedchannelmanager-hxxd9).
+SKOPEO_PIN_CHECK = (
+    'test "$(skopeo --version)" = "skopeo version 1.13.3" || { echo '
+    "\"::error::skopeo version check failed: this runner has "
+    "'$(skopeo --version 2>&1 || true)', the candidate steps require "
+    "'skopeo version 1.13.3'\"; exit 1; }"
+)
+
 
 @pytest.mark.parametrize("filename", ["build.yml", "alpine-native.yml"])
 def test_all_exact_skopeo_guards_use_supported_fixed_runner_family(filename):
@@ -14,7 +23,7 @@ def test_all_exact_skopeo_guards_use_supported_fixed_runner_family(filename):
     guarded_jobs = 0
     for job_id, job in workflow["jobs"].items():
         commands = "\n".join(step.get("run", "") for step in job["steps"])
-        if 'test "$(skopeo --version)" = "skopeo version 1.13.3"' not in commands:
+        if SKOPEO_PIN_CHECK not in commands:
             continue
         guarded_jobs += 1
         runner = job["runs-on"]
