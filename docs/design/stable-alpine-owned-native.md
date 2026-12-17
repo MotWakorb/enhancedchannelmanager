@@ -359,21 +359,50 @@ on authentication or byte mismatch.
 
 Source route policy (`fetch_source`, enhancedchannelmanager-rxnn5, superseding
 the pin-only policy of enhancedchannelmanager-9cmkx): every source is first
-requested from `distfiles/v3.24`. Only an HTTP 404 there selects an alternate,
-and at most one: a hand-pinned upstream-project route in `UPSTREAM_ROUTES` when
-its recorded SHA512 equals the APKBUILD `sha512sums` row, otherwise the same
-filename under Alpine's `distfiles/edge`. Every route's bytes must match that
-APKBUILD row; a mismatch is a hard failure, never another version or filename.
-Any other status (410 included), transport error or failed alternate fails with
-the origin, filename and every URL tried with its status. The receipt records
-the serving route (`primary`, `pinned`, `edge-fallback` or `upstream-fallback`)
-per source and per attempt. Pins are kept only for upstream hosts no Alpine
-distfiles branch carries; former `distfiles/edge` pins (apk-tools, sqlite) were
-removed as identical to the fallback.
+requested from `distfiles/v3.24`. Only an unavailable mirror selects an
+alternate, and at most one: a hand-pinned upstream-project route in
+`UPSTREAM_ROUTES` when its recorded SHA512 equals the APKBUILD `sha512sums` row,
+otherwise the same filename under Alpine's `distfiles/edge`. Every route's bytes
+must match that APKBUILD row; a mismatch is a hard failure, never another
+version or filename. A failed alternate fails with the origin, filename and
+every URL tried with its status. The receipt records the serving route
+(`primary`, `pinned`, `edge-fallback` or `upstream-fallback`) per source and per
+attempt.
+
+What counts as unavailable (`mirror_unavailable`, enhancedchannelmanager-zazmk.9,
+orchestrator decision 2026-12-17) is the same on both distfiles routes: HTTP 404,
+any 5xx, or a connection or timeout error. The connection and timeout errors are
+the transient transport errors of the shared retry policy (`is_transient_fetch_error`):
+connection reset or refused, host or network unreachable, timeout, a temporary DNS
+failure, an abrupt TLS EOF, a truncated read. Each route gets that policy's bounded
+retries (`FETCH_ATTEMPTS`, three attempts, for 5xx 500/502/503/504 and those
+errors) before it falls through, and every retry is recorded on the attempt. Every
+other 4xx (401, 403, 410, 418, and 429 after its retries) and every non-transient
+transport failure (a TLS certificate failure, a refused redirect) stays fatal with no
+alternate. Those can mean a block, an authentication change or a policy
+refusal rather than a missing file. Before this change only a 404 fell through, so an edge 5xx failed the
+build. Integrity is unchanged by the wider fall-through, because every route is
+still bound to the recipe SHA512. This rule is enforced by the
+`*_falls_through_*`, `test_unexpected_*_4xx_*`,
+`test_non_transient_transport_failure_has_no_fallback` and
+`test_mirror_outage_retries_are_bounded_then_fall_through` tests in
+`backend/tests/unit/test_prepare_alpine_external_sources.py`.
+
+`UPSTREAM_ROUTES` is empty since enhancedchannelmanager-zazmk.9. On
+2026-12-17 each of the eight former pins (dbus 1.16.6, krb5 1.22.3 and 1.22.4,
+libffi 3.8.3, libopenmpt 0.8.10, libseccomp 2.6.2, openssl 3.5.10, xz 5.8.5)
+was run through `recipe_source_url` against its real aports 3.24-stable
+APKBUILD. That was the current recipe at e46a9298, and for krb5 1.22.3 the
+recipe at 95ecd104. Each resolved to exactly the pinned URL, its `sha512sums`
+row equalled the pinned SHA512, and a real download over the upstream-fallback
+redirect allowlist matched both. The table, the `pinned` route and its tests
+are kept for a future source whose recipe the reader refuses. A pin is only
+for such a source, and never for `distfiles/edge`. The former `distfiles/edge`
+pins (apk-tools, sqlite) were removed earlier as identical to the edge fallback.
 
 Upstream fallback (enhancedchannelmanager-zazmk.8, PO decision 2026-12-15,
 reversing the "no general fallback to APKBUILD source URLs" choice recorded with
-the dbus pin): when `distfiles/edge` also answers 404 and no matching pin
+the dbus pin): when `distfiles/edge` is also unavailable and no matching pin
 exists, the URL that the recipe's own `source=` names for that filename is
 fetched as `upstream-fallback`, accepted only if its SHA512 equals the same
 recipe's `sha512sums` row. The recipe is the APKBUILD whose bytes are bound to
@@ -419,7 +448,38 @@ name). Of those, 249 were a `source=` not assigned exactly once at top level,
 usually an arch-conditional append. 119 were plain `http`/`ftp`. About 40 were a
 variable the reader cannot resolve, as with sqlite, whose version string comes
 from conditional statements. Those sources still need a pin when distfiles
-lacks them. The recipe of every current pin resolves to exactly the pinned URL.
+lacks them.
+
+Reader coverage of the packages this project builds (enhancedchannelmanager-zazmk.10,
+measured 2026-12-17). The build set is the origins whose source groups the
+0.18.2-0228 dev image build prepared: 132 on AMD64 and 131 on ARM64, since
+libvpl is AMD64 only. Their recipes are aports 3.24-stable e46a9298, at the
+versions in the signed v3.24 APKINDEX. Of 150 remote sources, 128 on AMD64 and
+127 on ARM64 resolve. Nine origins are refused, and each refusal names its rule:
+
+| Origins | Refusal |
+| --- | --- |
+| bash, readline | `source=` assigned twice: a `while` loop appends one patch per patch level |
+| brotli, gcc, libxml2, musl, util-linux | `pkgname` mentioned in a `$BOOTSTRAP` conditional or `case` before `source=`, so it is not resolvable |
+| busybox | `$_openrc_files`, a multi-line list of local files, adds whitespace to a `source=` entry |
+| sqlite | `_ver` built through `[ $_b -lt 10 ] && _b=0$_b` |
+
+None of the packages we build uses plain `http` or `ftp`, and none assigns
+`source=` per architecture. The reader is therefore not extended to evaluate
+`source=` per `CARCH`. Plain `http` and `ftp` stay refused, consistent with
+the https-only rule and the redirect allowlist. A refusal names its rule. The
+`source=` count refusal names the count and the lines. An unresolvable name
+names the line of the unevaluated statement that made it unresolvable, and
+`pkgname` or `pkgver` made unresolvable that way is reported as such, not as a
+mismatch with the signed index. Limitation: those nine origins still need a pin
+if both distfiles mirrors ever lack one of their sources.
+`test_every_package_we_build_is_read_by_the_fallback_or_refused_by_a_known_rule`
+holds this table against the recorded recipes in
+`backend/tests/fixtures/alpine/fallback-recipes-3.24-20261217.json.gz`, and
+`test_no_package_we_build_needs_plain_http_or_an_architecture_specific_source`
+fails if a recorded recipe needs either refused form. The fixture is a
+snapshot: CI has no network, so it catches a change only once the fixture is
+refreshed for a new build set or aports commit.
 
 `prepare_alpine_external_sources.py` now automates exact acquisition and requires
 the standalone offline consumer to pass before reporting success. Actual AMD64
