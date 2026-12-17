@@ -327,6 +327,17 @@ export interface LocalSavePointRevert {
    */
   missingChannelIds: number[];
   /**
+   * Captured channels that a create staged before the checkpoint made, gone
+   * because that create was undone since. Redo brings them back.
+   */
+  undoneCreateChannelIds: number[];
+  /**
+   * Channels staged for deletion at the checkpoint whose deletion was undone
+   * since. They are back in the working copy and a revert does not delete them
+   * again; Redo does.
+   */
+  undoneDeleteChannelIds: number[];
+  /**
    * Captured channels whose checkpoint group no longer exists in the staged
    * plan (a staged group since undone, or a group staged for deletion), so
    * their group was left as it is.

@@ -301,8 +301,9 @@ interface PlannedRevertOperation {
 /** A captured field a staged operation can change, plus the channel itself. */
 type RevertableField = 'name' | 'channel_number' | 'channel_group_id' | 'streams' | 'existence';
 
-/** Which captured fields of which channels `apiCall` changes. */
-function touchedFieldsOf(apiCall: ApiCallSpec): [number, RevertableField][] {
+/** Which captured fields of which channels `operation` changes. */
+function touchedFieldsOf(operation: StagedOperation): [number, RevertableField][] {
+  const { apiCall } = operation;
   switch (apiCall.type) {
     case 'updateChannel':
       return (['name', 'channel_number', 'channel_group_id'] as const)
@@ -316,9 +317,16 @@ function touchedFieldsOf(apiCall: ApiCallSpec): [number, RevertableField][] {
       return [[apiCall.channelId, 'streams']];
     case 'deleteChannel':
       return [[apiCall.channelId, 'existence']];
+    case 'createChannel': {
+      // The staged channel, under its temp id. A create staged after the
+      // checkpoint makes a channel the checkpoint did not capture, so nothing
+      // matches it; one staged before and undone since is a captured channel
+      // that is gone, which the revert has to report (bead 0m06f.3.5, L1).
+      const tempId = operation.afterSnapshot[0]?.id;
+      return tempId === undefined ? [] : [[tempId, 'existence']];
+    }
     default:
-      // A create makes a channel the checkpoint did not capture; group,
-      // profile and stream-stat operations change no captured field.
+      // Group, profile and stream-stat operations change no captured field.
       return [];
   }
 }
@@ -344,7 +352,11 @@ function touchedFieldsOf(apiCall: ApiCallSpec): [number, RevertableField][] {
  * truth and the revert is undone by the same `localUndo` as any other step.
  *
  * A touched channel no longer in the working copy (staged for deletion, or
- * gone from the server) is reported in `missingChannelIds`. A checkpoint group
+ * gone from the server) is reported in `missingChannelIds`, or in
+ * `undoneCreateChannelIds` when what removed it is the undo of its own create.
+ * The mirror, a channel whose deletion was staged at the checkpoint and undone
+ * since, is back in the working copy and is not deleted again; it is reported
+ * in `undoneDeleteChannelIds` (bead enhancedchannelmanager-0m06f.3.5, L1). A checkpoint group
  * that no longer exists in the plan (a staged group since undone, or any group
  * staged for deletion) is not restored, because Apply would refuse the
  * reference or delete the group first; the channel is reported in
@@ -352,7 +364,9 @@ function touchedFieldsOf(apiCall: ApiCallSpec): [number, RevertableField][] {
  *
  * A restored number keeps the duplicate-number consent the operator gave it:
  * the latest staged write of that same number to that channel carries the
- * acknowledgement Apply's final-state check needs.
+ * acknowledgement Apply's final-state check needs. That write is looked for in
+ * the operations staged now and then in the checkpoint's own, because the
+ * write that set the number may be one undone since (bead 0m06f.3.5, L2).
  */
 export function planSavePointRevert(
   savePoint: LocalSavePoint,
@@ -361,18 +375,24 @@ export function planSavePointRevert(
 ): { operations: PlannedRevertOperation[]; result: LocalSavePointRevert } {
   const operations: PlannedRevertOperation[] = [];
   const missingChannelIds: number[] = [];
+  const undoneCreateChannelIds: number[] = [];
+  const undoneDeleteChannelIds: number[] = [];
   const skippedGroupChannelIds: number[] = [];
   let channelsReverted = 0;
 
   const idsAtCheckpoint = new Set(savePoint.stagedOperations.map((operation) => operation.id));
   const idsNow = new Set(stagedOperations.map((operation) => operation.id));
+  const undoneSince = savePoint.stagedOperations.filter((operation) => !idsNow.has(operation.id));
   const changedSince = [
     ...stagedOperations.filter((operation) => !idsAtCheckpoint.has(operation.id)),
-    ...savePoint.stagedOperations.filter((operation) => !idsNow.has(operation.id)),
+    ...undoneSince,
   ];
+  const undoneCreateIds = new Set(undoneSince.flatMap((operation) => (
+    operation.apiCall.type === 'createChannel' ? touchedFieldsOf(operation).map(([id]) => id) : []
+  )));
   const touched = new Map<number, Set<RevertableField>>();
   for (const operation of changedSince) {
-    for (const [channelId, field] of touchedFieldsOf(operation.apiCall)) {
+    for (const [channelId, field] of touchedFieldsOf(operation)) {
       const fields = touched.get(channelId) ?? new Set<RevertableField>();
       fields.add(field);
       touched.set(channelId, fields);
@@ -388,7 +408,7 @@ export function planSavePointRevert(
     if (!fields) continue;
     const channel = workingCopy.find((ch) => ch.id === snapshot.id);
     if (!channel) {
-      missingChannelIds.push(snapshot.id);
+      (undoneCreateIds.has(snapshot.id) ? undoneCreateChannelIds : missingChannelIds).push(snapshot.id);
       continue;
     }
     const description = `Revert "${snapshot.name}" to checkpoint "${savePoint.name}"`;
@@ -415,8 +435,10 @@ export function planSavePointRevert(
     if (Object.keys(data).length > 0) {
       let acknowledgedDuplicate: DuplicateNumberAcknowledgement | undefined;
       if (data.channel_number !== undefined) {
-        for (let index = stagedOperations.length - 1; index >= 0; index -= 1) {
-          const { apiCall } = stagedOperations[index];
+        // Latest first: what is staged now, then what was staged at the checkpoint.
+        const candidates = [...savePoint.stagedOperations, ...stagedOperations];
+        for (let index = candidates.length - 1; index >= 0; index -= 1) {
+          const { apiCall } = candidates[index];
           if (
             apiCall.type === 'updateChannel'
             && apiCall.channelId === snapshot.id
@@ -464,7 +486,25 @@ export function planSavePointRevert(
     if (operations.length > before) channelsReverted += 1;
   }
 
-  return { operations, result: { channelsReverted, missingChannelIds, skippedGroupChannelIds } };
+  const capturedIds = new Set(savePoint.channelSnapshot.map((snapshot) => snapshot.id));
+  for (const operation of undoneSince) {
+    if (operation.apiCall.type !== 'deleteChannel') continue;
+    const { channelId } = operation.apiCall;
+    if (
+      !capturedIds.has(channelId)
+      && !undoneDeleteChannelIds.includes(channelId)
+      && workingCopy.some((ch) => ch.id === channelId)
+    ) {
+      undoneDeleteChannelIds.push(channelId);
+    }
+  }
+
+  return {
+    operations,
+    result: {
+      channelsReverted, missingChannelIds, undoneCreateChannelIds, undoneDeleteChannelIds, skippedGroupChannelIds,
+    },
+  };
 }
 
 export interface UseEditModeOptions {
