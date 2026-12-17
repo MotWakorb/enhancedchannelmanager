@@ -521,7 +521,7 @@ jobs:
               mirrors = ["mirror.gcr.io"]
       - id: version
         run: |
-          test "$(uname -m)" = x86_64
+          test "$(uname -m)" = x86_64 || { echo "::error::Runner architecture check failed: uname -m reported '$(uname -m)', the AMD64 image build requires x86_64"; exit 1; }
           python3 scripts/compose_alpine_dockerfile.py --check
           echo "version=$(jq -r '.version' frontend/package.json)" >> "$GITHUB_OUTPUT"
           if test "${{ github.ref }}" = refs/heads/dev || test "${{ github.base_ref }}" = dev; then channel=dev; else channel=latest; fi
@@ -588,7 +588,7 @@ jobs:
               mirrors = ["mirror.gcr.io"]
       - id: version
         run: |
-          test "$(uname -m)" = aarch64
+          test "$(uname -m)" = aarch64 || { echo "::error::Runner architecture check failed: uname -m reported '$(uname -m)', the ARM64 image build requires aarch64"; exit 1; }
           python3 scripts/compose_alpine_dockerfile.py --check
           echo "version=$(jq -r '.version' frontend/package.json)" >> "$GITHUB_OUTPUT"
           if test "${{ github.ref }}" = refs/heads/dev || test "${{ github.base_ref }}" = dev; then channel=dev; else channel=latest; fi
@@ -736,7 +736,7 @@ jobs:
           python scripts/candidate_image.py verify-archive /tmp/ecm-amd64.oci.tar --expected '${{ needs.build-amd64.outputs.digest }}'
           python scripts/candidate_image.py runtime-config /tmp/ecm-amd64.oci.tar --expected '${{ needs.build-amd64.outputs.digest }}' --architecture amd64 > native-evidence/identity.json
           skopeo --version
-          test "$(skopeo --version)" = "skopeo version 1.13.3"
+          test "$(skopeo --version)" = "skopeo version 1.13.3" || { echo "::error::skopeo version check failed: this runner has '$(skopeo --version 2>&1 || true)', the candidate steps require 'skopeo version 1.13.3'"; exit 1; }
           skopeo copy oci-archive:/tmp/ecm-amd64.oci.tar docker-archive:/tmp/ecm-amd64.runtime.docker.tar:ecm-native-amd64:candidate
           docker load --input /tmp/ecm-amd64.runtime.docker.tar
           image_id=$(jq -er '.ConfigDigest' native-evidence/identity.json)
@@ -782,7 +782,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p mcp-isolation
-          test "$(skopeo --version)" = "skopeo version 1.13.3"
+          test "$(skopeo --version)" = "skopeo version 1.13.3" || { echo "::error::skopeo version check failed: this runner has '$(skopeo --version 2>&1 || true)', the candidate steps require 'skopeo version 1.13.3'"; exit 1; }
           # name, archive, expected digest, compose image name, env variable
           load_candidate() {
             python scripts/candidate_image.py verify-archive "$2" --expected "$3"
@@ -829,7 +829,7 @@ jobs:
           python scripts/candidate_image.py verify-archive /tmp/ecm-arm64.oci.tar --expected '${{ needs.build-arm64.outputs.digest }}'
           python scripts/candidate_image.py runtime-config /tmp/ecm-arm64.oci.tar --expected '${{ needs.build-arm64.outputs.digest }}' --architecture arm64 > native-evidence/identity.json
           skopeo --version
-          test "$(skopeo --version)" = "skopeo version 1.13.3"
+          test "$(skopeo --version)" = "skopeo version 1.13.3" || { echo "::error::skopeo version check failed: this runner has '$(skopeo --version 2>&1 || true)', the candidate steps require 'skopeo version 1.13.3'"; exit 1; }
           skopeo copy oci-archive:/tmp/ecm-arm64.oci.tar docker-archive:/tmp/ecm-arm64.runtime.docker.tar:ecm-native-arm64:candidate
           docker load --input /tmp/ecm-arm64.runtime.docker.tar
           image_id=$(jq -er '.ConfigDigest' native-evidence/identity.json)
@@ -875,7 +875,7 @@ jobs:
           mkdir -p native-scan
           python scripts/candidate_image.py verify-archive /tmp/ecm-amd64.oci.tar --expected '${{ needs.build-amd64.outputs.digest }}'
           python scripts/candidate_image.py runtime-config /tmp/ecm-amd64.oci.tar --expected '${{ needs.build-amd64.outputs.digest }}' --architecture amd64 > native-scan/identity.json
-          test "$(skopeo --version)" = "skopeo version 1.13.3"
+          test "$(skopeo --version)" = "skopeo version 1.13.3" || { echo "::error::skopeo version check failed: this runner has '$(skopeo --version 2>&1 || true)', the candidate steps require 'skopeo version 1.13.3'"; exit 1; }
           skopeo copy oci-archive:/tmp/ecm-amd64.oci.tar docker-archive:/tmp/trivy-ecm-amd64-scan.docker.tar
           docker load --input /tmp/trivy-ecm-amd64-scan.docker.tar
           image_id=$(jq -er '.ConfigDigest' native-scan/identity.json)
@@ -947,7 +947,7 @@ jobs:
           mkdir -p native-scan
           python scripts/candidate_image.py verify-archive /tmp/ecm-arm64.oci.tar --expected '${{ needs.build-arm64.outputs.digest }}'
           python scripts/candidate_image.py runtime-config /tmp/ecm-arm64.oci.tar --expected '${{ needs.build-arm64.outputs.digest }}' --architecture arm64 > native-scan/identity.json
-          test "$(skopeo --version)" = "skopeo version 1.13.3"
+          test "$(skopeo --version)" = "skopeo version 1.13.3" || { echo "::error::skopeo version check failed: this runner has '$(skopeo --version 2>&1 || true)', the candidate steps require 'skopeo version 1.13.3'"; exit 1; }
           skopeo copy oci-archive:/tmp/ecm-arm64.oci.tar docker-archive:/tmp/trivy-ecm-arm64-scan.docker.tar
           docker load --input /tmp/trivy-ecm-arm64-scan.docker.tar
           image_id=$(jq -er '.ConfigDigest' native-scan/identity.json)
@@ -1015,7 +1015,7 @@ jobs:
           mkdir -p mcp-native-crypto
           python scripts/candidate_image.py verify-archive /tmp/mcp-amd64.oci.tar --expected '${{ needs.build-mcp-amd64.outputs.digest }}'
           python scripts/candidate_image.py runtime-config /tmp/mcp-amd64.oci.tar --expected '${{ needs.build-mcp-amd64.outputs.digest }}' --architecture amd64 > mcp-native-crypto/identity.json
-          test "$(skopeo --version)" = "skopeo version 1.13.3"
+          test "$(skopeo --version)" = "skopeo version 1.13.3" || { echo "::error::skopeo version check failed: this runner has '$(skopeo --version 2>&1 || true)', the candidate steps require 'skopeo version 1.13.3'"; exit 1; }
           skopeo copy oci-archive:/tmp/mcp-amd64.oci.tar docker-archive:/tmp/trivy-mcp-amd64-scan.docker.tar
           docker load --input /tmp/trivy-mcp-amd64-scan.docker.tar
           image_id=$(jq -er '.ConfigDigest' mcp-native-crypto/identity.json)
@@ -1056,7 +1056,7 @@ jobs:
           mkdir -p mcp-native-crypto
           python scripts/candidate_image.py verify-archive /tmp/mcp-arm64.oci.tar --expected '${{ needs.build-mcp-arm64.outputs.digest }}'
           python scripts/candidate_image.py runtime-config /tmp/mcp-arm64.oci.tar --expected '${{ needs.build-mcp-arm64.outputs.digest }}' --architecture arm64 > mcp-native-crypto/identity.json
-          test "$(skopeo --version)" = "skopeo version 1.13.3"
+          test "$(skopeo --version)" = "skopeo version 1.13.3" || { echo "::error::skopeo version check failed: this runner has '$(skopeo --version 2>&1 || true)', the candidate steps require 'skopeo version 1.13.3'"; exit 1; }
           skopeo copy oci-archive:/tmp/mcp-arm64.oci.tar docker-archive:/tmp/trivy-mcp-arm64-scan.docker.tar
           docker load --input /tmp/trivy-mcp-arm64-scan.docker.tar
           image_id=$(jq -er '.ConfigDigest' mcp-native-crypto/identity.json)

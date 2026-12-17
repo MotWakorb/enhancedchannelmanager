@@ -26,7 +26,7 @@ mkdir -p native-evidence
 python scripts/candidate_image.py verify-archive /tmp/ecm-{arch}.oci.tar --expected '${{{{ needs.build-{arch}.outputs.digest }}}}'
 python scripts/candidate_image.py runtime-config /tmp/ecm-{arch}.oci.tar --expected '${{{{ needs.build-{arch}.outputs.digest }}}}' --architecture {arch} > native-evidence/identity.json
 skopeo --version
-test "$(skopeo --version)" = "skopeo version 1.13.3"
+test "$(skopeo --version)" = "skopeo version 1.13.3" || {{ echo "::error::skopeo version check failed: this runner has '$(skopeo --version 2>&1 || true)', the candidate steps require 'skopeo version 1.13.3'"; exit 1; }}
 skopeo copy oci-archive:/tmp/ecm-{arch}.oci.tar docker-archive:/tmp/ecm-{arch}.runtime.docker.tar:ecm-native-{arch}:candidate
 docker load --input /tmp/ecm-{arch}.runtime.docker.tar
 image_id=$(jq -er '.ConfigDigest' native-evidence/identity.json)
@@ -41,7 +41,7 @@ def scan_commands(arch):
 mkdir -p native-scan
 python scripts/candidate_image.py verify-archive /tmp/ecm-{arch}.oci.tar --expected '${{{{ needs.build-{arch}.outputs.digest }}}}'
 python scripts/candidate_image.py runtime-config /tmp/ecm-{arch}.oci.tar --expected '${{{{ needs.build-{arch}.outputs.digest }}}}' --architecture {arch} > native-scan/identity.json
-test "$(skopeo --version)" = "skopeo version 1.13.3"
+test "$(skopeo --version)" = "skopeo version 1.13.3" || {{ echo "::error::skopeo version check failed: this runner has '$(skopeo --version 2>&1 || true)', the candidate steps require 'skopeo version 1.13.3'"; exit 1; }}
 skopeo copy oci-archive:/tmp/ecm-{arch}.oci.tar docker-archive:/tmp/trivy-ecm-{arch}-scan.docker.tar
 docker load --input /tmp/trivy-ecm-{arch}-scan.docker.tar
 image_id=$(jq -er '.ConfigDigest' native-scan/identity.json)
