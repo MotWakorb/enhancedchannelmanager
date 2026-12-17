@@ -505,12 +505,65 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+CI_REFUSAL_MESSAGES_AND_LOCKFILE_GUARD_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
+
+
+def _before_ci_refusal_messages_and_lockfile_guard(manifest):
+    key = "ci_refusal_messages_and_lockfile_guard"
+    update = manifest[key]
+    assert update["base_commit"] == "a90b4f01ce8fbee8078514067cd6bcaf06e72379"
+    assert update["beads"] == [
+        "enhancedchannelmanager-53frc",
+        "enhancedchannelmanager-h52sw",
+        "enhancedchannelmanager-myc81",
+        "enhancedchannelmanager-rmna4",
+    ]
+    assert update["version"] == "0.18.2-0228"
+    assert update["previous_manifest_sha256"] == (
+        "1e23535fc063eacbad1b94eccb26f9d556497586b75b2bf0aee806dcb720ccee"
+    )
+    assert update["added_files"] == []
+    assert (
+        set(update["changed_files"])
+        == CI_REFUSAL_MESSAGES_AND_LOCKFILE_GUARD_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1226
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_ci_refusal_messages_and_lockfile_guard_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_ci_refusal_messages_and_lockfile_guard(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["ci_refusal_messages_and_lockfile_guard"]
+        == manifest["ci_refusal_messages_and_lockfile_guard"]
+    )
+
+
 VITE_DEV_SERVER_ADVISORY_CHANGED_FILES = frozenset(
     {*VERSION_TOUCHPOINTS, "frontend/package-lock.json"}
 )
 
 
 def _before_vite_dev_server_advisory(manifest):
+    manifest = _before_ci_refusal_messages_and_lockfile_guard(manifest)
     key = "vite_dev_server_advisory_update"
     update = manifest[key]
     assert update["base_commit"] == "0bb0d40b3818637fe8402dfeb0a116df660834ca"

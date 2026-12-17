@@ -1,0 +1,43 @@
+2026-12-16T21:02:13.6648390Z #5 [stage-0  1/10] FROM docker.io/library/python:3.12-alpine3.24@sha256:e064671ca452259bab50e8e2c7bd896e39e9a343bb06ca25234adf6fe18d0fc7
+2026-12-16T21:02:13.6649057Z #5 resolve docker.io/library/python:3.12-alpine3.24@sha256:e064671ca452259bab50e8e2c7bd896e39e9a343bb06ca25234adf6fe18d0fc7 done
+2026-12-16T21:02:13.7671604Z #5 sha256:8ab1992027dfd42035e1028c42f93c50180a2b01b89a2645899d7c9299fcdd5c 0B / 251B 0.2s
+2026-12-16T21:02:13.7672446Z #5 sha256:9cee687b648e8e2f38b10079e58e752f383ebe19bea21c5a6657a29703a336f8 0B / 13.92MB 0.2s
+2026-12-16T21:02:13.7672967Z #5 sha256:6d356b48c1c56cccd22e48f043c1e8ac8d79ef86f9e625b548c82014803b7830 0B / 415.54kB 0.2s
+2026-12-16T21:02:13.7673478Z #5 sha256:b90627b8f4292fd3cb63f0f27f0b11c37f04ba88ef3b78d4948ea0ace18c85e9 0B / 4.19MB 0.2s
+2026-12-16T21:02:13.9718188Z #5 sha256:8ab1992027dfd42035e1028c42f93c50180a2b01b89a2645899d7c9299fcdd5c 251B / 251B 0.4s done
+2026-12-16T21:02:14.0717057Z #5 ...
+2026-12-16T21:02:14.0717810Z 
+2026-12-16T21:02:14.0717917Z #6 [context proof-wheels] load from client
+2026-12-16T21:02:14.0718673Z #6 transferring proof-wheels: 48.03MB 0.4s done
+2026-12-16T21:02:14.0719196Z #6 DONE 0.4s
+2026-12-16T21:02:14.0719278Z 
+2026-12-16T21:02:14.0719622Z #5 [stage-0  1/10] FROM docker.io/library/python:3.12-alpine3.24@sha256:e064671ca452259bab50e8e2c7bd896e39e9a343bb06ca25234adf6fe18d0fc7
+2026-12-16T21:02:14.3870519Z #5 ...
+2026-12-16T21:02:14.3872569Z 
+2026-12-16T21:02:14.3873034Z #7 [auth] library/python:pull token for registry-1.docker.io
+2026-12-16T21:02:14.3874157Z #7 DONE 0.0s
+2026-12-16T21:02:14.3874334Z 
+2026-12-16T21:02:14.3874888Z #5 [stage-0  1/10] FROM docker.io/library/python:3.12-alpine3.24@sha256:e064671ca452259bab50e8e2c7bd896e39e9a343bb06ca25234adf6fe18d0fc7
+2026-12-16T21:02:14.5968089Z #5 DONE 1.0s
+2026-12-16T21:02:14.5968541Z 
+2026-12-16T21:02:14.5969409Z #8 [stage-0  2/10] COPY scripts/alpine_repository_policy.py /proof/alpine_repository_policy.py
+2026-12-16T21:02:14.5970345Z #8 ERROR: failed to copy: httpReadSeeker: failed open: unexpected status from GET request to https://mirror.gcr.io/v2/library/python/blobs/sha256:6d356b48c1c56cccd22e48f043c1e8ac8d79ef86f9e625b548c82014803b7830?ns=docker.io: 429 Too Many Requests
+2026-12-16T21:02:14.5972771Z toomanyrequests: Quota exceeded for quota metric 'Requests per project in the US multi-region' and limit 'Requests per project in the US multi-region per minute' of service 'artifactregistry.googleapis.com' for consumer 'project_number:342927644502'.
+2026-12-16T21:02:14.5973433Z 
+2026-12-16T21:02:14.5973502Z #9 [internal] load build context
+2026-12-16T21:02:14.5973698Z #9 transferring context: 181.76MB 1.0s done
+2026-12-16T21:02:14.5988878Z #9 CANCELED
+2026-12-16T21:02:14.5989061Z ------
+2026-12-16T21:02:14.5989478Z  > [stage-0  2/10] COPY scripts/alpine_repository_policy.py /proof/alpine_repository_policy.py:
+2026-12-16T21:02:14.5989804Z ------
+2026-12-16T21:02:14.6001336Z Dockerfile.backend-test:3
+2026-12-16T21:02:14.6002904Z --------------------
+2026-12-16T21:02:14.6011111Z    1 |     # Test-only musl application gate, NOT the ECM media/bootstrap runtime.
+2026-12-16T21:02:14.6011808Z    2 |     FROM python:3.12-alpine3.24@sha256:e064671ca452259bab50e8e2c7bd896e39e9a343bb06ca25234adf6fe18d0fc7
+2026-12-16T21:02:14.6012401Z    3 | >>> COPY scripts/alpine_repository_policy.py /proof/alpine_repository_policy.py
+2026-12-16T21:02:14.6012849Z    4 |     RUN python /proof/alpine_repository_policy.py \
+2026-12-16T21:02:14.6013185Z    5 |         && apk upgrade --no-cache \
+2026-12-16T21:02:14.6013486Z --------------------
+2026-12-16T21:02:14.6014450Z ERROR: failed to build: failed to solve: failed to compute cache key: failed to copy: httpReadSeeker: failed open: unexpected status from GET request to https://mirror.gcr.io/v2/library/python/blobs/sha256:6d356b48c1c56cccd22e48f043c1e8ac8d79ef86f9e625b548c82014803b7830?ns=docker.io: 429 Too Many Requests
+2026-12-16T21:02:14.6016192Z toomanyrequests: Quota exceeded for quota metric 'Requests per project in the US multi-region' and limit 'Requests per project in the US multi-region per minute' of service 'artifactregistry.googleapis.com' for consumer 'project_number:342927644502'.
+2026-12-16T21:02:14.6056519Z ##[error]Process completed with exit code 1.

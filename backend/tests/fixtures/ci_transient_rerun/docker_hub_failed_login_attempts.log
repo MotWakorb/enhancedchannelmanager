@@ -1,0 +1,15 @@
+2026-12-16T20:37:27.4332140Z builder-53164fcf-6ab9-4649-9d18-8aed94aefce8
+2026-12-16T20:37:27.4365357Z ##[endgroup]
+2026-12-16T20:37:27.4365936Z ##[group]Booting builder
+2026-12-16T20:37:27.4402393Z [command]/usr/bin/docker buildx inspect --bootstrap --builder builder-53164fcf-6ab9-4649-9d18-8aed94aefce8
+2026-12-16T20:37:27.4919588Z #1 [internal] booting buildkit
+2026-12-16T20:37:27.6417372Z #1 pulling image moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+2026-12-16T20:37:27.6597125Z #1 pulling image moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c 0.2s done
+2026-12-16T20:37:27.6603911Z #1 ERROR: Error response from daemon: Get "https://registry-1.docker.io/v2/moby/buildkit/manifests/sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c": toomanyrequests: too many failed login attempts for username or IP address
+2026-12-16T20:37:27.6605078Z ------
+2026-12-16T20:37:27.6605472Z  > [internal] booting buildkit:
+2026-12-16T20:37:27.6605819Z ------
+2026-12-16T20:37:27.6606736Z ERROR: Error response from daemon: Get "https://registry-1.docker.io/v2/moby/buildkit/manifests/sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c": toomanyrequests: too many failed login attempts for username or IP address
+2026-12-16T20:37:27.6647710Z ##[endgroup]
+2026-12-16T20:37:27.6673086Z ##[error]ERROR: Error response from daemon: Get "https://registry-1.docker.io/v2/moby/buildkit/manifests/sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c": toomanyrequests: too many failed login attempts for username or IP address
+2026-12-16T20:37:27.6932323Z Post job cleanup.

@@ -1,0 +1,15 @@
+2026-12-16T20:18:59.5932447Z builder-45e0c356-14d4-4c31-9fe6-62312cf74100
+2026-12-16T20:18:59.5957924Z ##[endgroup]
+2026-12-16T20:18:59.5958376Z ##[group]Booting builder
+2026-12-16T20:18:59.5996687Z [command]/usr/bin/docker buildx inspect --bootstrap --builder builder-45e0c356-14d4-4c31-9fe6-62312cf74100
+2026-12-16T20:18:59.6455925Z #1 [internal] booting buildkit
+2026-12-16T20:18:59.7964394Z #1 pulling image moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+2026-12-16T20:18:59.9682235Z #1 pulling image moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c 0.3s done
+2026-12-16T20:18:59.9696478Z #1 ERROR: Error response from daemon: error from registry: failed to resolve reference "docker.io/moby/buildkit@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c": failed to authorize: failed to fetch oauth token: unexpected status from POST request to https://auth.docker.io/token: 429 Too Many Requests
+2026-12-16T20:18:59.9697573Z ------
+2026-12-16T20:18:59.9698324Z  > [internal] booting buildkit:
+2026-12-16T20:18:59.9698698Z ------
+2026-12-16T20:18:59.9699934Z ERROR: Error response from daemon: error from registry: failed to resolve reference "docker.io/moby/buildkit@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c": failed to authorize: failed to fetch oauth token: unexpected status from POST request to https://auth.docker.io/token: 429 Too Many Requests
+2026-12-16T20:18:59.9740311Z ##[endgroup]
+2026-12-16T20:18:59.9757451Z ##[error]ERROR: Error response from daemon: error from registry: failed to resolve reference "docker.io/moby/buildkit@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c": failed to authorize: failed to fetch oauth token: unexpected status from POST request to https://auth.docker.io/token: 429 Too Many Requests
+2026-12-16T20:18:59.9914210Z Post job cleanup.

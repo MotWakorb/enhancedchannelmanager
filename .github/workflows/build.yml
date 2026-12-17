@@ -1123,11 +1123,25 @@ jobs:
           BACKEND_SCA: ${{ needs.security-scan-backend.result }}
         run: |
           set -euo pipefail
+          # Each refusal names its check and the value it saw. A bare `test`
+          # here once exited 1 with no message, and the log showed only this
+          # script, so the 0226 publish failure was misread.
+          refused=0
           if test "$DEPENDENCY_CHANGE" = true; then
-            test "$FRONTEND_SCA" = success
-            test "$BACKEND_SCA" = success
+            if test "$FRONTEND_SCA" != success; then
+              echo "::error::Frontend dependency scan (security-scan-frontend) concluded '$FRONTEND_SCA', not 'success'; dependency files changed, so it must pass before images are attested"
+              refused=1
+            fi
+            if test "$BACKEND_SCA" != success; then
+              echo "::error::Backend dependency scan (security-scan-backend) concluded '$BACKEND_SCA', not 'success'; dependency files changed, so it must pass before images are attested"
+              refused=1
+            fi
           elif test "$DEPENDENCY_CHANGE" != false; then
-            echo "::error::Missing dependency-change verdict"
+            echo "::error::Missing dependency-change verdict: detect-dependency-change reported '$DEPENDENCY_CHANGE', expected 'true' or 'false'"
+            refused=1
+          fi
+          if test "$refused" != 0; then
+            echo "::error::Refusing to attest image candidates for ${{ github.sha }}; see the errors above"
             exit 1
           fi
           jq -n \

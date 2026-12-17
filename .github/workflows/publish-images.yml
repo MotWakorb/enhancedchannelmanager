@@ -230,8 +230,18 @@ jobs:
             fi
             sleep 30
           done
-          test "$(jq -r '.sha' <<<"$decision")" = "$SHA"
-          test "$(jq -r '.branch' <<<"$decision")" = "$BRANCH"
+          # The policy decision must be for this exact candidate. Name both
+          # values on a mismatch: a bare `test` would end the step silently.
+          decided_sha=$(jq -r '.sha' <<<"$decision")
+          decided_branch=$(jq -r '.branch' <<<"$decision")
+          if test "$decided_sha" != "$SHA"; then
+            echo "::error::Refusing publication of $SHA: the policy decision is for commit '$decided_sha'"
+            exit 1
+          fi
+          if test "$decided_branch" != "$BRANCH"; then
+            echo "::error::Refusing publication of $SHA: the policy decision is for branch '$decided_branch', not '$BRANCH'"
+            exit 1
+          fi
           echo "publishable=true" >> "$GITHUB_OUTPUT"
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"

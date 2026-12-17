@@ -1,0 +1,15 @@
+2026-12-16T20:37:24.2803993Z builder-9d8d4f23-7edd-4481-9388-b6cfa96f5423
+2026-12-16T20:37:24.2849906Z ##[endgroup]
+2026-12-16T20:37:24.2850641Z ##[group]Booting builder
+2026-12-16T20:37:24.2889710Z [command]/usr/bin/docker buildx inspect --bootstrap --builder builder-9d8d4f23-7edd-4481-9388-b6cfa96f5423
+2026-12-16T20:37:24.3377491Z #1 [internal] booting buildkit
+2026-12-16T20:37:24.4876035Z #1 pulling image moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+2026-12-16T20:37:24.5420537Z #1 pulling image moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c 0.2s done
+2026-12-16T20:37:24.5425276Z #1 ERROR: Error response from daemon: authentication required - incorrect username or password
+2026-12-16T20:37:24.5425652Z ------
+2026-12-16T20:37:24.5425959Z  > [internal] booting buildkit:
+2026-12-16T20:37:24.5426375Z ------
+2026-12-16T20:37:24.5426671Z ERROR: Error response from daemon: authentication required - incorrect username or password
+2026-12-16T20:37:24.5474622Z ##[endgroup]
+2026-12-16T20:37:24.5491052Z ##[error]ERROR: Error response from daemon: authentication required - incorrect username or password
+2026-12-16T20:37:24.5692200Z Post job cleanup.

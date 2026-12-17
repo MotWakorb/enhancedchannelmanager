@@ -79,6 +79,35 @@ TRANSIENT_SIGNATURES: tuple[tuple[str, re.Pattern[str]], ...] = (
         "ghcr-blob-write-eof",
         re.compile(r'writing blob: [A-Za-z]+ \\?"https://ghcr\.io/[^"\\\s]+\\?": EOF'),
     ),
+    # Alpine Python 49903923026 and Build 49903923003: Google's Docker Hub
+    # mirror hit its per-minute request quota, on a base-image blob GET and
+    # while setup-buildx pulled the BuildKit daemon. BuildKit does not fall
+    # back to Docker Hub after a failed blob download. Only the Artifact
+    # Registry quota text or a 429 from mirror.gcr.io itself match; another
+    # service's quota or another host's 429 does not.
+    (
+        "mirror-gcr-quota",
+        re.compile(
+            r"Quota exceeded for quota metric '[^']+' and limit '[^']+' of "
+            r"service 'artifactregistry\.googleapis\.com'"
+            r"|unexpected status from GET request to https://mirror\.gcr\.io/\S+: "
+            r"429 Too Many Requests"
+        ),
+    ),
+    # Build 49895123456 and 49898948855: Docker Hub rejected the GitHub
+    # runner's preconfigured login (actions/runner-images#15549). Anchored to
+    # Docker Hub's registry and token hosts: the same words from GHCR or any
+    # other registry are a real credential error.
+    (
+        "docker-hub-runner-login-rejected",
+        re.compile(
+            r'Get "https://registry-1\.docker\.io/v2/[^"\s]+": '
+            r"(?:unauthorized: incorrect username or password"
+            r"|toomanyrequests: too many failed login attempts)"
+            r"|failed to fetch oauth token: unexpected status from POST request "
+            r"to https://auth\.docker\.io/token: 429 Too Many Requests"
+        ),
+    ),
     # Tests 48154951189: publication refused because Build had failed. Only a
     # Tests run carries this, and decide() reruns Tests only once that Build
     # has since succeeded: the manual recovery docs/shipping.md describes.
