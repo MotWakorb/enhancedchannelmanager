@@ -95,3 +95,39 @@ jobs:
           path: ${{ runner.temp }}/python-results/
           retention-days: 14
           if-no-files-found: error
+
+  # Hands a failed first attempt to ci-transient-rerun.yml, which reruns it
+  # once when every failed job's log is a known transient failure (a
+  # mirror.gcr.io quota while pulling the base image or BuildKit, ...) and
+  # carries no test failure. `needs` lists every other job so no failure goes
+  # unseen; backend/tests/unit/test_ci_transient_rerun.py enforces it.
+  request-transient-rerun:
+    name: Request Transient Rerun Evaluation
+    needs:
+      - application
+    if: >-
+      ${{ !cancelled()
+      && (github.event_name == 'push'
+      || (github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository))
+      && contains(needs.*.result, 'failure')
+      && github.run_attempt == 1 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Advisory: this job never decides the run's color. A dispatch error is
+    # a warning annotation, and continue-on-error covers anything else.
+    continue-on-error: true
+    permissions:
+      actions: write
+    steps:
+      - name: Ask CI Transient Rerun to evaluate this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if ! gh workflow run ci-transient-rerun.yml --repo "$REPO" --ref dev \
+              -f run_id="$RUN_ID" -f head_sha="$HEAD_SHA"; then
+            echo "::warning::Could not request a transient-failure rerun evaluation for run $RUN_ID; nothing in it will be retried automatically."
+          fi

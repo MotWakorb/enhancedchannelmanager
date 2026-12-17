@@ -67,6 +67,15 @@
       "value": "always()"
     },
     {
+      "file": "alpine-python.yml",
+      "path": [
+        "jobs",
+        "request-transient-rerun",
+        "if"
+      ],
+      "value": "${{ !cancelled() && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && contains(needs.*.result, 'failure') && github.run_attempt == 1 }}"
+    },
+    {
       "file": "build.yml",
       "path": [
         "jobs",
@@ -1005,6 +1014,15 @@
     }
   ],
   "continue-on-error": [
+    {
+      "file": "alpine-python.yml",
+      "path": [
+        "jobs",
+        "request-transient-rerun",
+        "continue-on-error"
+      ],
+      "value": true
+    },
     {
       "file": "build.yml",
       "path": [

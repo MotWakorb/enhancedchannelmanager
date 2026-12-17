@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Decide whether a failed Build or Tests run gets its one automatic rerun.
+"""Decide whether a failed CI run gets its one automatic rerun.
 
 A failed run is rerun at most once, and only when it failed for a known
 transient reason. Each failed job's log is classified against an allow-list of
@@ -7,8 +7,9 @@ transient signatures, all taken from real failed runs of this repository.
 Any test, coverage or hash-mismatch marker in a log vetoes the rerun, even
 when a transient signature is also present. The checks are:
 
-* the run is a completed, failed ``Tests`` or ``Build and Push Docker Image``
-  run on its first attempt, from a push or a pull request in this repository;
+* the run is a completed, failed ``Tests``, ``Build and Push Docker Image`` or
+  ``Stable Alpine Native Python Acceptance`` run on its first attempt, from a
+  push or a pull request in this repository;
 * its commit is still the head of its branch. Rerunning Tests for a superseded
   dev commit would cancel the current head's publication through the shared
   ``publish-images-dev:reusable`` lane (docs/shipping.md);
@@ -37,7 +38,10 @@ from typing import Any, NamedTuple
 
 BUILD = "Build and Push Docker Image"
 TESTS = "Tests"
-WORKFLOWS = frozenset({BUILD, TESTS})
+# Pulls its base image and BuildKit through mirror.gcr.io, and publishes
+# nothing, so it is rerun on its own evidence without waiting on Build.
+ALPINE_PYTHON = "Stable Alpine Native Python Acceptance"
+WORKFLOWS = frozenset({BUILD, TESTS, ALPINE_PYTHON})
 EVENTS = frozenset({"push", "pull_request"})
 
 # Allow-list. Each pattern is copied from the text of a real failed job; the
