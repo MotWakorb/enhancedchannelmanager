@@ -2,8 +2,8 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "ecm-0.18.2-0226",
-  "documentNamespace": "https://github.com/motwakorb/enhancedchannelmanager/sbom/v0.18.2-0226/ecm-b901fc0e15720368133bd7efb68c2042b5506133d2591610a0ba1d6093bc0749",
+  "name": "ecm-0.18.2-0227",
+  "documentNamespace": "https://github.com/motwakorb/enhancedchannelmanager/sbom/v0.18.2-0227/ecm-ebfcf84fbc6a6ea42902709fd7085f07ec6d5cfc8bc792a168262ff922d4d057",
   "creationInfo": {
     "created": "2026-11-18T20:52:32Z",
     "creators": [
@@ -18,7 +18,7 @@
     {
       "SPDXID": "SPDXRef-Package-ecm",
       "name": "enhanced-channel-manager",
-      "versionInfo": "0.18.2-0226",
+      "versionInfo": "0.18.2-0227",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -537,6 +537,63 @@
         }
       ],
       "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-.emnapi.core-2.0.0-beta.2",
+      "name": "@emnapi/core",
+      "versionInfo": "2.0.0-beta.2",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40emnapi/core@2.0.0-beta.2"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-.emnapi.runtime-2.0.0-beta.2",
+      "name": "@emnapi/runtime",
+      "versionInfo": "2.0.0-beta.2",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40emnapi/runtime@2.0.0-beta.2"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-.emnapi.wasi-threads-2.2.0",
+      "name": "@emnapi/wasi-threads",
+      "versionInfo": "2.2.0",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40emnapi/wasi-threads@2.2.0"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
     },
     {
       "SPDXID": "SPDXRef-Package-npm-.eslint-community.eslint-utils-4.10.1",
@@ -1090,6 +1147,25 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
+      "SPDXID": "SPDXRef-Package-npm-.napi-rs.wasm-runtime-1.2.6",
+      "name": "@napi-rs/wasm-runtime",
+      "versionInfo": "1.2.6",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40napi-rs/wasm-runtime@1.2.6"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
       "SPDXID": "SPDXRef-Package-npm-.open-draft.deferred-promise-2.2.0",
       "name": "@open-draft/deferred-promise",
       "versionInfo": "2.2.0",
@@ -1166,9 +1242,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.oxc-project.types-0.146.0",
+      "SPDXID": "SPDXRef-Package-npm-.oxc-project.types-0.156.0",
       "name": "@oxc-project/types",
-      "versionInfo": "0.146.0",
+      "versionInfo": "0.156.0",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -1179,7 +1255,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40oxc-project/types@0.146.0"
+          "referenceLocator": "pkg:npm/%40oxc-project/types@0.156.0"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -1204,9 +1280,9 @@
       "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.rolldown.binding-android-arm-eabi-1.2.5",
+      "SPDXID": "SPDXRef-Package-npm-.rolldown.binding-android-arm-eabi-1.2.19",
       "name": "@rolldown/binding-android-arm-eabi",
-      "versionInfo": "1.2.5",
+      "versionInfo": "1.2.19",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -1217,15 +1293,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40rolldown/binding-android-arm-eabi@1.2.5"
+          "referenceLocator": "pkg:npm/%40rolldown/binding-android-arm-eabi@1.2.19"
         }
       ],
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.rolldown.binding-android-arm64-1.2.5",
+      "SPDXID": "SPDXRef-Package-npm-.rolldown.binding-android-arm64-1.2.19",
       "name": "@rolldown/binding-android-arm64",
-      "versionInfo": "1.2.5",
+      "versionInfo": "1.2.19",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -1236,15 +1312,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40rolldown/binding-android-arm64@1.2.5"
+          "referenceLocator": "pkg:npm/%40rolldown/binding-android-arm64@1.2.19"
         }
       ],
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.rolldown.binding-darwin-arm64-1.2.5",
+      "SPDXID": "SPDXRef-Package-npm-.rolldown.binding-darwin-arm64-1.2.19",
       "name": "@rolldown/binding-darwin-arm64",
-      "versionInfo": "1.2.5",
+      "versionInfo": "1.2.19",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -1255,15 +1331,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40rolldown/binding-darwin-arm64@1.2.5"
+          "referenceLocator": "pkg:npm/%40rolldown/binding-darwin-arm64@1.2.19"
         }
       ],
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.rolldown.binding-darwin-x64-1.2.5",
+      "SPDXID": "SPDXRef-Package-npm-.rolldown.binding-darwin-x64-1.2.19",
       "name": "@rolldown/binding-darwin-x64",
-      "versionInfo": "1.2.5",
+      "versionInfo": "1.2.19",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -1274,15 +1350,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40rolldown/binding-darwin-x64@1.2.5"
+          "referenceLocator": "pkg:npm/%40rolldown/binding-darwin-x64@1.2.19"
         }
       ],
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.rolldown.binding-freebsd-x64-1.2.5",
+      "SPDXID": "SPDXRef-Package-npm-.rolldown.binding-freebsd-x64-1.2.19",
       "name": "@rolldown/binding-freebsd-x64",
-      "versionInfo": "1.2.5",
+      "versionInfo": "1.2.19",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -1293,15 +1369,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40rolldown/binding-freebsd-x64@1.2.5"
+          "referenceLocator": "pkg:npm/%40rolldown/binding-freebsd-x64@1.2.19"
         }
       ],
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.rolldown.binding-linux-arm-gnueabihf-1.2.5",
+      "SPDXID": "SPDXRef-Package-npm-.rolldown.binding-linux-arm-gnueabihf-1.2.19",
       "name": "@rolldown/binding-linux-arm-gnueabihf",
-      "versionInfo": "1.2.5",
+      "versionInfo": "1.2.19",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -1312,15 +1388,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40rolldown/binding-linux-arm-gnueabihf@1.2.5"
+          "referenceLocator": "pkg:npm/%40rolldown/binding-linux-arm-gnueabihf@1.2.19"
         }
       ],
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.rolldown.binding-linux-arm64-gnu-1.2.5",
+      "SPDXID": "SPDXRef-Package-npm-.rolldown.binding-linux-arm64-gnu-1.2.19",
       "name": "@rolldown/binding-linux-arm64-gnu",
-      "versionInfo": "1.2.5",
+      "versionInfo": "1.2.19",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -1331,15 +1407,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40rolldown/binding-linux-arm64-gnu@1.2.5"
+          "referenceLocator": "pkg:npm/%40rolldown/binding-linux-arm64-gnu@1.2.19"
         }
       ],
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.rolldown.binding-linux-arm64-musl-1.2.5",
+      "SPDXID": "SPDXRef-Package-npm-.rolldown.binding-linux-arm64-musl-1.2.19",
       "name": "@rolldown/binding-linux-arm64-musl",
-      "versionInfo": "1.2.5",
+      "versionInfo": "1.2.19",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -1350,15 +1426,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40rolldown/binding-linux-arm64-musl@1.2.5"
+          "referenceLocator": "pkg:npm/%40rolldown/binding-linux-arm64-musl@1.2.19"
         }
       ],
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.rolldown.binding-linux-ppc64-gnu-1.2.5",
+      "SPDXID": "SPDXRef-Package-npm-.rolldown.binding-linux-ppc64-gnu-1.2.19",
       "name": "@rolldown/binding-linux-ppc64-gnu",
-      "versionInfo": "1.2.5",
+      "versionInfo": "1.2.19",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -1369,15 +1445,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40rolldown/binding-linux-ppc64-gnu@1.2.5"
+          "referenceLocator": "pkg:npm/%40rolldown/binding-linux-ppc64-gnu@1.2.19"
         }
       ],
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.rolldown.binding-linux-s390x-gnu-1.2.5",
+      "SPDXID": "SPDXRef-Package-npm-.rolldown.binding-linux-s390x-gnu-1.2.19",
       "name": "@rolldown/binding-linux-s390x-gnu",
-      "versionInfo": "1.2.5",
+      "versionInfo": "1.2.19",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -1388,15 +1464,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40rolldown/binding-linux-s390x-gnu@1.2.5"
+          "referenceLocator": "pkg:npm/%40rolldown/binding-linux-s390x-gnu@1.2.19"
         }
       ],
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.rolldown.binding-linux-x64-gnu-1.2.5",
+      "SPDXID": "SPDXRef-Package-npm-.rolldown.binding-linux-x64-gnu-1.2.19",
       "name": "@rolldown/binding-linux-x64-gnu",
-      "versionInfo": "1.2.5",
+      "versionInfo": "1.2.19",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -1407,15 +1483,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40rolldown/binding-linux-x64-gnu@1.2.5"
+          "referenceLocator": "pkg:npm/%40rolldown/binding-linux-x64-gnu@1.2.19"
         }
       ],
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.rolldown.binding-linux-x64-musl-1.2.5",
+      "SPDXID": "SPDXRef-Package-npm-.rolldown.binding-linux-x64-musl-1.2.19",
       "name": "@rolldown/binding-linux-x64-musl",
-      "versionInfo": "1.2.5",
+      "versionInfo": "1.2.19",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -1426,15 +1502,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40rolldown/binding-linux-x64-musl@1.2.5"
+          "referenceLocator": "pkg:npm/%40rolldown/binding-linux-x64-musl@1.2.19"
         }
       ],
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.rolldown.binding-openharmony-arm64-1.2.5",
+      "SPDXID": "SPDXRef-Package-npm-.rolldown.binding-openharmony-arm64-1.2.19",
       "name": "@rolldown/binding-openharmony-arm64",
-      "versionInfo": "1.2.5",
+      "versionInfo": "1.2.19",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -1445,15 +1521,34 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40rolldown/binding-openharmony-arm64@1.2.5"
+          "referenceLocator": "pkg:npm/%40rolldown/binding-openharmony-arm64@1.2.19"
         }
       ],
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.rolldown.binding-win32-arm64-msvc-1.2.5",
+      "SPDXID": "SPDXRef-Package-npm-.rolldown.binding-wasm32-wasi-1.2.19",
+      "name": "@rolldown/binding-wasm32-wasi",
+      "versionInfo": "1.2.19",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40rolldown/binding-wasm32-wasi@1.2.19"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-.rolldown.binding-win32-arm64-msvc-1.2.19",
       "name": "@rolldown/binding-win32-arm64-msvc",
-      "versionInfo": "1.2.5",
+      "versionInfo": "1.2.19",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -1464,15 +1559,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40rolldown/binding-win32-arm64-msvc@1.2.5"
+          "referenceLocator": "pkg:npm/%40rolldown/binding-win32-arm64-msvc@1.2.19"
         }
       ],
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.rolldown.binding-win32-x64-msvc-1.2.5",
+      "SPDXID": "SPDXRef-Package-npm-.rolldown.binding-win32-x64-msvc-1.2.19",
       "name": "@rolldown/binding-win32-x64-msvc",
-      "versionInfo": "1.2.5",
+      "versionInfo": "1.2.19",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -1483,7 +1578,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40rolldown/binding-win32-x64-msvc@1.2.5"
+          "referenceLocator": "pkg:npm/%40rolldown/binding-win32-x64-msvc@1.2.19"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -1617,6 +1712,25 @@
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
           "referenceLocator": "pkg:npm/%40testing-library/user-event@14.6.6"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-.tybys.wasm-util-0.10.5",
+      "name": "@tybys/wasm-util",
+      "versionInfo": "0.10.5",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40tybys/wasm-util@0.10.5"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -4947,9 +5061,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-minimatch-11.0.9",
+      "SPDXID": "SPDXRef-Package-npm-minimatch-11.0.13",
       "name": "minimatch",
-      "versionInfo": "11.0.9",
+      "versionInfo": "11.0.13",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -4960,7 +5074,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/minimatch@11.0.9"
+          "referenceLocator": "pkg:npm/minimatch@11.0.13"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -5650,9 +5764,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-rolldown-1.2.5",
+      "SPDXID": "SPDXRef-Package-npm-rolldown-1.2.19",
       "name": "rolldown",
-      "versionInfo": "1.2.5",
+      "versionInfo": "1.2.19",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -5663,7 +5777,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/rolldown@1.2.5"
+          "referenceLocator": "pkg:npm/rolldown@1.2.19"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -5707,9 +5821,9 @@
       "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-semver-6.3.1",
+      "SPDXID": "SPDXRef-Package-npm-semver-6.3.2",
       "name": "semver",
-      "versionInfo": "6.3.1",
+      "versionInfo": "6.3.2",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -5720,7 +5834,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/semver@6.3.1"
+          "referenceLocator": "pkg:npm/semver@6.3.2"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -6391,9 +6505,9 @@
       "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-vite-8.2.4",
+      "SPDXID": "SPDXRef-Package-npm-vite-8.2.6",
       "name": "vite",
-      "versionInfo": "8.2.4",
+      "versionInfo": "8.2.6",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -6404,7 +6518,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/vite@8.2.4"
+          "referenceLocator": "pkg:npm/vite@8.2.6"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -8544,6 +8658,21 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
+      "spdxElementId": "SPDXRef-Package-npm-.emnapi.core-2.0.0-beta.2",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-.emnapi.runtime-2.0.0-beta.2",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-.emnapi.wasi-threads-2.2.0",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
       "spdxElementId": "SPDXRef-Package-npm-.eslint-community.eslint-utils-4.10.1",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
@@ -8684,6 +8813,11 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
+      "spdxElementId": "SPDXRef-Package-npm-.napi-rs.wasm-runtime-1.2.6",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
       "spdxElementId": "SPDXRef-Package-npm-.open-draft.deferred-promise-2.2.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
@@ -8704,82 +8838,87 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.oxc-project.types-0.146.0",
+      "spdxElementId": "SPDXRef-Package-npm-.oxc-project.types-0.156.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.rolldown.binding-android-arm-eabi-1.2.5",
+      "spdxElementId": "SPDXRef-Package-npm-.rolldown.binding-android-arm-eabi-1.2.19",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.rolldown.binding-android-arm64-1.2.5",
+      "spdxElementId": "SPDXRef-Package-npm-.rolldown.binding-android-arm64-1.2.19",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.rolldown.binding-darwin-arm64-1.2.5",
+      "spdxElementId": "SPDXRef-Package-npm-.rolldown.binding-darwin-arm64-1.2.19",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.rolldown.binding-darwin-x64-1.2.5",
+      "spdxElementId": "SPDXRef-Package-npm-.rolldown.binding-darwin-x64-1.2.19",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.rolldown.binding-freebsd-x64-1.2.5",
+      "spdxElementId": "SPDXRef-Package-npm-.rolldown.binding-freebsd-x64-1.2.19",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.rolldown.binding-linux-arm-gnueabihf-1.2.5",
+      "spdxElementId": "SPDXRef-Package-npm-.rolldown.binding-linux-arm-gnueabihf-1.2.19",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.rolldown.binding-linux-arm64-gnu-1.2.5",
+      "spdxElementId": "SPDXRef-Package-npm-.rolldown.binding-linux-arm64-gnu-1.2.19",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.rolldown.binding-linux-arm64-musl-1.2.5",
+      "spdxElementId": "SPDXRef-Package-npm-.rolldown.binding-linux-arm64-musl-1.2.19",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.rolldown.binding-linux-ppc64-gnu-1.2.5",
+      "spdxElementId": "SPDXRef-Package-npm-.rolldown.binding-linux-ppc64-gnu-1.2.19",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.rolldown.binding-linux-s390x-gnu-1.2.5",
+      "spdxElementId": "SPDXRef-Package-npm-.rolldown.binding-linux-s390x-gnu-1.2.19",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.rolldown.binding-linux-x64-gnu-1.2.5",
+      "spdxElementId": "SPDXRef-Package-npm-.rolldown.binding-linux-x64-gnu-1.2.19",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.rolldown.binding-linux-x64-musl-1.2.5",
+      "spdxElementId": "SPDXRef-Package-npm-.rolldown.binding-linux-x64-musl-1.2.19",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.rolldown.binding-openharmony-arm64-1.2.5",
+      "spdxElementId": "SPDXRef-Package-npm-.rolldown.binding-openharmony-arm64-1.2.19",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.rolldown.binding-win32-arm64-msvc-1.2.5",
+      "spdxElementId": "SPDXRef-Package-npm-.rolldown.binding-wasm32-wasi-1.2.19",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.rolldown.binding-win32-x64-msvc-1.2.5",
+      "spdxElementId": "SPDXRef-Package-npm-.rolldown.binding-win32-arm64-msvc-1.2.19",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-.rolldown.binding-win32-x64-msvc-1.2.19",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -8805,6 +8944,11 @@
     },
     {
       "spdxElementId": "SPDXRef-Package-npm-.testing-library.user-event-14.6.6",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-.tybys.wasm-util-0.10.5",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9534,7 +9678,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-minimatch-11.0.9",
+      "spdxElementId": "SPDXRef-Package-npm-minimatch-11.0.13",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9674,7 +9818,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-rolldown-1.2.5",
+      "spdxElementId": "SPDXRef-Package-npm-rolldown-1.2.19",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9684,7 +9828,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-semver-6.3.1",
+      "spdxElementId": "SPDXRef-Package-npm-semver-6.3.2",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9844,7 +9988,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-vite-8.2.4",
+      "spdxElementId": "SPDXRef-Package-npm-vite-8.2.6",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },

@@ -5,7 +5,11 @@ docker-container builder pulls moby/buildkit:buildx-stable-1, a floating tag,
 and that daemon builds the attested image. The policy pinned here:
 
 * every setup-buildx-action step, in every workflow and composite action,
-  passes `driver-opts` with `image=moby/buildkit:v<X.Y.Z>@sha256:<digest>`;
+  passes `driver-opts` with
+  `image=mirror.gcr.io/moby/buildkit:v<X.Y.Z>@sha256:<digest>`. The image
+  comes from Google's Docker Hub mirror because the runners' Docker Hub
+  login was rejected (actions/runner-images#15549); the digest fixes the
+  content, so the mirror changes only where the bytes come from;
 * the digest is the multi-arch index digest, so the AMD64 and ARM64 jobs
   share one pin;
 * every step uses the same version and digest, and that pin is the one below,
@@ -32,12 +36,15 @@ import yaml
 ROOT = Path(__file__).resolve().parents[3]
 SETUP_BUILDX = "docker/setup-buildx-action@"  # compared case-insensitively
 
-# Multi-arch OCI index digest of moby/buildkit:v0.35.1 on Docker Hub.
+# Multi-arch OCI index digest of moby/buildkit:v0.35.1 on Docker Hub, served
+# unchanged by mirror.gcr.io.
 PINNED_VERSION = "v0.35.1"
 PINNED_DIGEST = "sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c"
-PINNED_IMAGE = f"moby/buildkit:{PINNED_VERSION}@{PINNED_DIGEST}"
+PINNED_IMAGE = f"mirror.gcr.io/moby/buildkit:{PINNED_VERSION}@{PINNED_DIGEST}"
 
-_IMAGE_VALUE = re.compile(r"^moby/buildkit:(?P<version>v\d+\.\d+\.\d+)@(?P<digest>sha256:[0-9a-f]{64})$")
+_IMAGE_VALUE = re.compile(
+    r"^mirror\.gcr\.io/moby/buildkit:(?P<version>v\d+\.\d+\.\d+)@(?P<digest>sha256:[0-9a-f]{64})$"
+)
 
 
 def _workflow_files() -> dict[str, dict]:
@@ -86,7 +93,9 @@ def pin_violations(documents: dict[str, dict]) -> list[str]:
             continue
         match = _IMAGE_VALUE.match(images[0])
         if not match:
-            violations.append(f"{where}: image={images[0]!r} is not moby/buildkit:vX.Y.Z@sha256:<64 hex>")
+            violations.append(
+                f"{where}: image={images[0]!r} is not mirror.gcr.io/moby/buildkit:vX.Y.Z@sha256:<64 hex>"
+            )
             continue
         pins.add((match.group("version"), match.group("digest")))
     if len(pins) > 1:
@@ -150,12 +159,17 @@ def _with_driver_opts(documents: dict[str, dict], value: str | None, **extra) ->
         f"image=moby/buildkit:{PINNED_VERSION}",  # version only
         f"image=moby/buildkit@{PINNED_DIGEST}",  # digest only
         f"image=moby/buildkit:latest@{PINNED_DIGEST}",
-        f"image=moby/buildkit:{PINNED_VERSION}@sha256:{'0' * 63}",  # short digest
+        f"image=mirror.gcr.io/moby/buildkit:{PINNED_VERSION}@sha256:{'0' * 63}",  # short digest
         f"image=example.com/buildkit:{PINNED_VERSION}@{PINNED_DIGEST}",  # another image
+        # Docker Hub directly, which the runners cannot reach while their
+        # preconfigured login is rejected
+        f"image=moby/buildkit:{PINNED_VERSION}@{PINNED_DIGEST}",
+        f"image=docker.io/moby/buildkit:{PINNED_VERSION}@{PINNED_DIGEST}",
+        f"image=mirror.gcr.io/moby/buildkit:{PINNED_VERSION}",  # mirror without the digest
         "network=host",  # driver-opts without an image
         f"image={PINNED_IMAGE}\nimage=moby/buildkit:buildx-stable-1",  # two images
-        f"image=moby/buildkit:v0.35.0@{PINNED_DIGEST}",  # disagrees with the others
-        f"image=moby/buildkit:{PINNED_VERSION}@sha256:{'a' * 64}",  # disagrees with the others
+        f"image=mirror.gcr.io/moby/buildkit:v0.35.0@{PINNED_DIGEST}",  # disagrees with the others
+        f"image=mirror.gcr.io/moby/buildkit:{PINNED_VERSION}@sha256:{'a' * 64}",  # disagrees with the others
         # buildx splits each line on commas and the last image= wins
         f"image={PINNED_IMAGE}\nnetwork=host,image=moby/buildkit:buildx-stable-1",
     ],
@@ -167,7 +181,7 @@ def test_pin_check_rejects_unpinned_or_inconsistent_images(pinned, value):
 def test_pin_check_rejects_a_bump_of_every_step_without_updating_this_file(pinned):
     bumped = copy.deepcopy(pinned)
     for _, step in _setup_buildx_steps(bumped):
-        step["with"]["driver-opts"] = f"image=moby/buildkit:v9.9.9@sha256:{'b' * 64}"
+        step["with"]["driver-opts"] = f"image=mirror.gcr.io/moby/buildkit:v9.9.9@sha256:{'b' * 64}"
     assert any("differs from the reviewed" in violation for violation in pin_violations(bumped))
 
 

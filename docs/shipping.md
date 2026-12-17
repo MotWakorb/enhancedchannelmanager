@@ -380,6 +380,17 @@ Useful flags:
 
 The default check requires the ECM platform contract: exactly `linux/amd64` and `linux/arm64`, each carrying one copy of both markers. The additive `--pull` check confirms that a fresh host pull resolves to the same marker values. Image history/digest lookup remains a fallback for historical images that predate these markers.
 
+#### Where CI pulls Docker Hub images from
+
+CI image jobs fetch Docker Hub images (the BuildKit daemon, and the `python` and `node` base images that Dockerfiles name) through Google's Docker Hub mirror, `mirror.gcr.io`, not from Docker Hub directly. GitHub-hosted runners come with a Docker Hub login already configured. Since 2026-12-16, Docker Hub has rejected that login ("unauthorized: incorrect username or password", actions/runner-images#15549), and every image job then failed while starting BuildKit.
+
+- **BuildKit daemon:** each `docker/setup-buildx-action` step starts `mirror.gcr.io/moby/buildkit:<version>@sha256:<digest>`.
+- **Base images:** the same step gives BuildKit a registry mirror for `docker.io`, through `buildkitd-config-inline`. Dockerfiles, `FROM` lines, SBOMs and provenance still name `docker.io` images. BuildKit asks the mirror first and falls back to Docker Hub only when the mirror does not have the image. A fallback still fails while the runner's Docker Hub login is broken.
+- **Content cannot change:** every Docker Hub image CI uses is pinned to a `sha256` digest, so the mirror and Docker Hub can only serve the same bytes. The mirror changes where an image is downloaded from, not what is built.
+- **Nothing else pulls:** no workflow runs `docker pull`, uses service containers or job containers, and every `docker run` passes `--pull never`. The runner's own Docker daemon therefore needs no mirror.
+
+`backend/tests/unit/test_buildkit_daemon_pin.py` and `backend/tests/unit/test_ci_registry_mirror.py` fail if a `setup-buildx-action` step loses the mirror or the pinned daemon image, if a Dockerfile that CI builds names an unpinned base image, or if a workflow pulls through the runner's daemon. To go back to pulling from Docker Hub directly, change the `driver-opts` image, drop `buildkitd-config-inline`, and update both tests in the same change.
+
 ### 7. File Beads for Remaining Work
 
 Create beads for anything that needs follow-up.
