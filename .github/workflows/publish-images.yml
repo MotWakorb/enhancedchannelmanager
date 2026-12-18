@@ -116,8 +116,60 @@ jobs:
             echo "publishable=false" >> "$GITHUB_OUTPUT"
             exit 0
           }
+          # The candidate is current when the branch head is the candidate,
+          # or, on dev only, when every change after it is documentation
+          # (bead enhancedchannelmanager-fapr2). A docs-only merge builds and
+          # publishes nothing, so without that case a docs-only merge landing
+          # during this wait left the code merge before it unpublished.
+          # scripts/image_publish_policy.py judges the compare API's answer
+          # (strict ancestor, complete file set, the changed-path classifier's
+          # own verdict) and re-judges it in the publish decision below.
+          # Sets head_current (true|false) and successor_args, the evidence
+          # the decision needs. Every doubt, an API error included, leaves
+          # head_current=false: the candidate skips as stale, never publishes.
+          # The answer for two fixed SHAs cannot change, so a head already
+          # judged is not fetched again.
+          checked_head=""
+          head_current=false
+          successor_args=()
+          compare_count=0
+          check_head() {
+            local head="$1" try compare
+            if test "$head" = "$checked_head"; then
+              return 0
+            fi
+            checked_head="$head"
+            head_current=false
+            successor_args=()
+            if test "$head" = "$SHA"; then
+              head_current=true
+            elif test "$BRANCH" = dev && [[ "$head" =~ ^[0-9a-f]{40}$ ]]; then
+              # Only a full commit SHA reaches the API path below.
+              compare_count=$((compare_count + 1))
+              compare="$RUNNER_TEMP/successor-compare-$compare_count.json"
+              for try in 1 2 3; do
+                # Every page as one JSON array, written as-is: the runner's gh
+                # refuses --slurp with --jq or --template (bead nd06f), so no
+                # filter is passed here; the policy script parses the file.
+                if gh api --paginate --slurp "repos/$REPO/compare/$SHA...$head?per_page=100" > "$compare"; then
+                  break
+                fi
+                rm -f "$compare"
+                if test "$try" -lt 3; then
+                  echo "gh compare $SHA...$head failed (try $try of 3); retrying" >&2
+                  sleep 5
+                fi
+              done
+              if test -s "$compare" && python scripts/image_publish_policy.py docs-only-successor \
+                --branch "$BRANCH" --candidate "$SHA" --head "$head" --compare "$compare"; then
+                head_current=true
+                successor_args=(--successor-compare "$compare")
+              fi
+            fi
+          }
           branch_sha=$(gh_read api "repos/$REPO/git/ref/heads/$BRANCH" --jq '.object.sha')
-          if test "$branch_sha" != "$SHA"; then
+          check_head "$branch_sha"
+          if test "$head_current" != true; then
             skip_stale "$branch_sha"
           fi
           # On dev, this reusable workflow is called only after every Tests job
@@ -136,8 +188,9 @@ jobs:
           #   - completed, successful runs whose evidence the policy still
           #     denies (wrong SHA, wrong attestation) refuse after 3 checks;
           #   - a run still in progress past the ceiling refuses;
-          #   - the branch moving off the SHA skips (not fails) on the next
-          #     poll, as the stale check above does.
+          #   - the branch moving to a head the check above does not accept
+          #     skips (not fails) on the next poll, and once more after the
+          #     wait, as the stale check above does.
           # The job's timeout-minutes sits above the ceiling, so the ceiling's
           # named error, not a job timeout, is what an overrun reports.
           ceiling_minutes=120
@@ -149,7 +202,8 @@ jobs:
           while true; do
             attempt=$((attempt + 1))
             branch_sha=$(gh_read api "repos/$REPO/git/ref/heads/$BRANCH" --jq '.object.sha')
-            if test "$branch_sha" != "$SHA"; then
+            check_head "$branch_sha"
+            if test "$head_current" != true; then
               echo "Candidate became stale while awaiting verification"
               skip_stale "$branch_sha"
             fi
@@ -207,13 +261,13 @@ jobs:
               # ineligible run's artifact never reaches disk.
               if decision=$(python scripts/image_publish_policy.py \
                 --trigger "$trigger" --branch-sha "$branch_sha" --runs "$runs" \
-                --repository "$REPO") \
+                --repository "$REPO" "${successor_args[@]}") \
                 && gh run download "$build_run_id" --repo "$REPO" \
                 --name verified-image-candidates --dir "$RUNNER_TEMP/candidate-attestation-$attempt" 2>/dev/null; then
                 attestation=$(cat "$RUNNER_TEMP/candidate-attestation-$attempt/candidate-attestation.json")
                 if decision=$(python scripts/image_publish_policy.py \
                   --trigger "$trigger" --branch-sha "$branch_sha" --runs "$runs" \
-                  --repository "$REPO" \
+                  --repository "$REPO" "${successor_args[@]}" \
                   --build-run-id "$build_run_id" --attestation "$attestation"); then
                   break
                 fi
@@ -230,6 +284,18 @@ jobs:
             fi
             sleep 30
           done
+          # The head may have moved while the decision was made: hold it to
+          # the same rule once more before any output is written.
+          branch_sha=$(gh_read api "repos/$REPO/git/ref/heads/$BRANCH" --jq '.object.sha')
+          check_head "$branch_sha"
+          if test "$head_current" != true; then
+            echo "Candidate became stale after verification"
+            skip_stale "$branch_sha"
+          fi
+          if test "$branch_sha" != "$SHA"; then
+            echo "::notice title=Publishing past documentation-only commits::Candidate $SHA is published although refs/heads/$BRANCH is $branch_sha: every change after it is documentation. The image, its tags and its labels are the candidate's."
+            echo "**Publishing past documentation-only commits**: candidate \`$SHA\`; \`refs/heads/$BRANCH\` is \`$branch_sha\`." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          fi
           # The policy decision must be for this exact candidate. Name both
           # values on a mismatch: a bare `test` would end the step silently.
           decided_sha=$(jq -r '.sha' <<<"$decision")

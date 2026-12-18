@@ -446,7 +446,17 @@ TRIGGERS_SHA256 = "ef2ba0aca9d2b8589ea4d01812edbc8dc131b8f0f1b739a1f0f14ffdc1aee
 # step already runs scripts/candidate_image.py from, with the same job token;
 # verify-archive --expected still gates promotion. Checked in
 # test_candidate_download.py (previous hash ba2c6140...f75358).
-JOBS_SHA256 = "68693b06abbe6cc951e917933c734ac382f23d7bbc4cbe9132ea32dda8bf5d5a"
+# Re-pinned for bead fapr2: the parsed-YAML diff is exactly the authorize
+# step's script (triggers, concurrency, the authorize `if`, permissions and
+# every other step unchanged). On dev, a candidate stays current when every
+# change after it is documentation: check_head asks the compare API
+# (gh api --paginate --slurp, no --jq) and scripts/image_publish_policy.py
+# docs-only-successor judges it, which the publish decision re-judges via
+# --successor-compare; the head is re-checked before, during and after the
+# wait, and any doubt skips as stale. main still needs its exact head.
+# Behaviour is pinned in test_publish_authorization_wait.py and
+# test_publish_docs_only_successor.py (previous hash 68693b06...8bf5d5a).
+JOBS_SHA256 = "3379078e4a81cc7efd974ba4e71dde6d59ceddc645ac3ecfea559c7189df55f0"
 
 
 # Set to `true` only after every authorization check passed; `false` only for
@@ -480,12 +490,20 @@ def test_concurrency_is_workflow_level_and_only_there(workflow):
 def test_exact_sha_attestation_and_digest_gates_remain_required(workflow):
     jobs = workflow["jobs"]
     authorize = "\n".join(step.get("run", "") for step in jobs["authorize"]["steps"])
-    # Exact-current-SHA authorization, before and while waiting for Build.
-    assert 'if test "$branch_sha" != "$SHA"; then' in authorize
+    # Current-head authorization before, while and after waiting for Build:
+    # the exact SHA, or on dev a strict ancestor whose newer commits are all
+    # documentation (bead fapr2), judged by the policy script.
+    assert 'if test "$head" = "$SHA"; then' in authorize
+    assert authorize.count('check_head "$branch_sha"') == 3
+    assert authorize.count('if test "$head_current" != true; then') == 3
     assert "Candidate became stale while awaiting verification" in authorize
+    assert "Candidate became stale after verification" in authorize
     # Test + Build evidence and the Build attestation (which carries the scan
-    # and SCA results) through the policy script, both phases.
-    assert authorize.count("python scripts/image_publish_policy.py") == 2
+    # and SCA results) through the policy script, both phases, plus the
+    # docs-only successor check.
+    assert authorize.count("python scripts/image_publish_policy.py") == 3
+    assert authorize.count("python scripts/image_publish_policy.py docs-only-successor") == 1
+    assert authorize.count('"${successor_args[@]}"') == 2
     assert '--build-run-id "$build_run_id" --attestation "$attestation"' in authorize
     assert "--name verified-image-candidates" in authorize
     assert "decided_sha=$(jq -r '.sha' <<<\"$decision\")" in authorize
@@ -504,3 +522,23 @@ def test_exact_sha_attestation_and_digest_gates_remain_required(workflow):
     manifests = jobs["publish-manifests"]
     assert manifests["needs"] == ["authorize", "publish-amd64", "publish-arm64"]
     assert manifests["if"] == PUBLISHABLE and not manifests.get("continue-on-error")
+
+
+def test_docs_only_merges_never_enter_the_reusable_dev_lane():
+    """A dev candidate now publishes past newer docs-only commits (bead fapr2).
+    That holds only while a docs-only merge's Tests run never calls the
+    reusable publisher: if it did, it would join `publish-images-dev:reusable`
+    and cancel-in-progress would cancel the earlier code merge's pending
+    publication, the very loss the bead fixes."""
+    tests = yaml.safe_load(
+        (ROOT / ".github/workflows/test.yml").read_text(encoding="utf-8")
+    )
+    callers = {
+        job_id: job
+        for job_id, job in tests["jobs"].items()
+        if job.get("uses") == "./.github/workflows/publish-images.yml"
+    }
+    assert list(callers) == ["publish-verified-dev-images"]
+    gate = callers["publish-verified-dev-images"]["if"]
+    assert "needs.detect.outputs.code_paths_changed != 'false'" in gate
+    assert "detect" in callers["publish-verified-dev-images"]["needs"]

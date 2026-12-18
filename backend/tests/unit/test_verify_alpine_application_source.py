@@ -505,6 +505,48 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+PUBLISH_PAST_DOCS_ONLY_COMMITS_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
+
+
+def _before_publish_past_docs_only_commits(manifest):
+    key = "publish_past_docs_only_commits"
+    update = manifest[key]
+    assert update["base_commit"] == "d2c98dcf05e6459276463e1ff58fbb9345a3d8d9"
+    assert update["beads"] == ["enhancedchannelmanager-fapr2"]
+    assert update["version"] == "0.18.2-0237"
+    assert update["previous_manifest_sha256"] == (
+        "9f2b7bcbe5d3322a149375f9849a05aba4a65f273dca35292ecf49b04e549372"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == PUBLISH_PAST_DOCS_ONLY_COMMITS_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1227
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_publish_past_docs_only_commits_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_publish_past_docs_only_commits(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["publish_past_docs_only_commits"]
+        == manifest["publish_past_docs_only_commits"]
+    )
+
+
 VISUALLY_HIDDEN_SIZE_FLOORS_ADDED_FILES = frozenset(
     {"frontend/src/cssAudits/visuallyHiddenSizeFloors.audit.test.ts"}
 )
@@ -514,6 +556,7 @@ VISUALLY_HIDDEN_SIZE_FLOORS_CHANGED_FILES = frozenset(
 
 
 def _before_visually_hidden_size_floors(manifest):
+    manifest = _before_publish_past_docs_only_commits(manifest)
     key = "visually_hidden_size_floors"
     update = manifest[key]
     assert update["base_commit"] == "f69a67876093878febf45d332b31fca5e26cd3e6"

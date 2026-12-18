@@ -175,7 +175,7 @@ The stderr line names every path that forced the code verdict. If it names a doc
 **After a docs-only merge, no image is published.** The dev Tests run skips `Publish Verified Dev Images`, because no image was built and the version did not change, and `:dev` keeps the image of the last code merge. Two consequences:
 
 - `scripts/check_publish.py` on the docs-only merge commit reports that no publish job ran for it. That is expected; run it with `--commit <the last code merge>` instead to confirm `:dev` is current.
-- Publication refuses a candidate that is no longer `dev`'s head. A docs-only merge that lands while a code merge is still being authorized makes that code merge stale, and nothing later publishes it, because the docs-only merge publishes nothing. **Do not merge a docs-only PR while a code merge's publication is in flight**: wait until `check_publish.py` passes for the code merge first.
+- A docs-only merge may land while an earlier code merge's publication is still being authorized. That code merge still publishes: on `dev`, authorization accepts a candidate whose every newer commit is docs-only (bead `enhancedchannelmanager-fapr2`; see "Check publish evidence and current tag markers" below). No merge ordering is needed. `:dev` then carries the code merge's image, and its `GIT_COMMIT` marker and `dev-<short sha>` tag name the code merge, not `dev`'s head; that is correct, because none of the docs-only files is in the image.
 
 `--no-renames` is not optional here. Without it `git diff --name-only` prints only the *destination* of a rename, so moving a source file to a `.md` path presents a changed-file set that is entirely Markdown. It is the same flag the `detect` jobs in `test.yml` and `build.yml` use, for the same reason.
 
@@ -310,7 +310,8 @@ builds and scans no longer wait on a polling job: a wedged test runner cannot
 hide image-build evidence. After its required test jobs succeed, the **Tests**
 workflow calls `publish-images.yml` as the reusable **Publish Verified Dev
 Images** job. That called workflow publishes only when the exact-SHA build
-evidence is successful and the SHA is still the current `dev` head. Standalone
+evidence is successful and the SHA is still current on `dev`: `dev`'s head, or
+an ancestor of it whose every newer change is docs-only (below). Standalone
 **Publish Verified Images** runs still appear on the dev path, triggered when
 Tests or Build completes; they publish nothing and skip at **Authorize
 Exact-SHA Publication**. Each skipped run gets a concurrency group of its own,
@@ -328,9 +329,31 @@ Build runs reach a terminal state, up to a 120-minute ceiling (job timeout
 maximum 76 minutes) regularly outlasted (bead `enhancedchannelmanager-xw7xh`).
 The wait stays fail-closed: a Build or Tests run that ends in anything but
 `success` refuses at once, as do a missing Build run and mismatched evidence.
-A `dev` head that has moved on is the one exception: it does not publish, but
-it is not a failure either. When two merges land close together, the older
-candidate is stale and the newer commit's own run publishes. The step then
+
+A `dev` head that has moved past the candidate decides by what moved it (bead
+`enhancedchannelmanager-fapr2`). The step asks GitHub's compare API for the
+candidate against the new head, and `scripts/image_publish_policy.py
+docs-only-successor` accepts it only when all of these hold: the candidate is
+a strict ancestor of the head (status `ahead`, `behind_by` 0, the candidate
+as merge base), the commit list is complete and contains the head, the
+changed-file list is below the API's 300-file cap, and
+`scripts/classify_changed_paths.py` itself reports `code_paths_changed=false`
+for every changed file and rename source. The candidate then stays current
+and publishes, with a `Publishing past documentation-only commits` notice;
+the publish decision re-judges the same compare evidence. The image, its tags
+and labels, and its attestation are the candidate's. This applies on `dev`
+only: `main` still publishes only its exact head, because its tags name
+releases and releases are cut one at a time. The head is judged before the
+wait, on every poll, and once more after the decision, and a head the check
+does not accept at any of those points ends publication.
+
+Any other moved head does not publish, but it is not a failure either: the
+newer commit carries code, and its own run publishes. Any doubt about the
+compare answer (an API error after 3 tries, an error payload, a malformed or
+incomplete answer, the 300-file cap) is treated the same way, deliberately:
+when such a doubt hits a head that really is docs-only, nothing publishes the
+candidate until the next code merge, and `check_publish.py --commit <the code
+merge>` reports the lag. The step then
 ends green with a `Publication skipped: stale candidate` notice ("Candidate X
 is stale; refs/heads/dev is Y") and output `publishable=false`, and the
 **Publish Images** and manifest jobs skip, because they run only on
