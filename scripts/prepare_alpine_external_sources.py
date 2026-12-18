@@ -12,10 +12,13 @@ import argparse
 import hashlib
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
 import time
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit, urlunsplit
@@ -89,13 +92,133 @@ def mirror_unavailable(error: BaseException) -> bool:
     return is_transient_fetch_error(error)
 
 
-class SourceFetchError(InputError):
-    """Acquisition failed; retain every attempted route without a silent retry.
+# enhancedchannelmanager-ljqo4: bounded retries for every source route.
+# GitLab's anti-bot proxy (go-away, per the response's Via header) answered a
+# GitHub runner's upstream-fallback request with HTTP 418 twice on
+# 2026-12-18, while the same URL served 200 to every request shape tried from
+# a workstation and to the rerun. Each source route (primary, pinned,
+# edge-fallback, upstream-fallback) therefore retries these statuses, every
+# 5xx and every transport interruption (``is_transient_fetch_error``):
+# exponential backoff from SOURCE_BACKOFF_SECONDS, capped, plus jitter; a
+# Retry-After header lengthens a wait up to RETRY_AFTER_CAP_SECONDS. One
+# source gets SOURCE_FETCH_BUDGET_SECONDS across all of its routes: no wait
+# that would cross it is started and every request's timeout is cut to what
+# is left, so a real outage still fails within a few minutes. HTTP 404 is
+# never retried; it moves to the next route as before. Retrying changes no
+# verdict: each attempt starts from an empty file, and the bytes that
+# finally arrive must still match the signed recipe's sha512sums row.
+SOURCE_RETRY_STATUSES = frozenset({408, 418, 425, 429})
+SOURCE_FETCH_ATTEMPTS = 5
+SOURCE_BACKOFF_SECONDS = 2.0
+SOURCE_BACKOFF_CAP_SECONDS = 30.0
+SOURCE_JITTER_SECONDS = 1.0
+RETRY_AFTER_CAP_SECONDS = 60.0
+SOURCE_FETCH_BUDGET_SECONDS = 240.0
+SOURCE_REQUEST_TIMEOUT_SECONDS = 120.0
+# Below this much remaining budget no further request is started.
+SOURCE_MIN_REQUEST_SECONDS = 5.0
 
-    ``download_url`` retries transport interruptions only (shared
-    ``retry_transport`` policy) and records each one in its receipt, or on
-    the raised error as ``transport_retries`` when they are exhausted. Route
-    fallback and wrong bytes are unchanged: neither is ever retried.
+
+def _now() -> float:
+    return time.monotonic()
+
+
+def source_failure_is_transient(error: BaseException) -> bool:
+    """True when a source-route attempt is worth another bounded try."""
+    if isinstance(error, HTTPError):
+        return error.code in SOURCE_RETRY_STATUSES or 500 <= error.code <= 599
+    return is_transient_fetch_error(error)
+
+
+def retry_after_seconds(error: BaseException) -> float | None:
+    """Seconds a Retry-After header asks for, or None when absent/unusable."""
+    headers = getattr(error, "headers", None)
+    value = headers.get("Retry-After") if headers is not None else None
+    if value is None:
+        return None
+    value = str(value).strip()
+    # ASCII digits only, at most 10: str.isdigit() also accepts '²' or '٣'
+    # (headers arrive latin-1 decoded), which float() refuses (review).
+    if re.fullmatch(r"[0-9]{1,10}", value):
+        return float(value)
+    try:
+        when = parsedate_to_datetime(value)
+    except (TypeError, ValueError, IndexError, OverflowError, AttributeError):
+        return None
+    if when is None or when.tzinfo is None:
+        return None
+    return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
+
+
+def source_backoff(attempt: int, error: BaseException) -> float:
+    """Wait before attempt ``attempt + 1``: backoff, jitter, Retry-After."""
+    delay = min(
+        SOURCE_BACKOFF_SECONDS * 2 ** (attempt - 1), SOURCE_BACKOFF_CAP_SECONDS
+    ) + random.uniform(0, SOURCE_JITTER_SECONDS)
+    asked = retry_after_seconds(error)
+    if asked is not None:
+        delay = max(delay, min(asked, RETRY_AFTER_CAP_SECONDS))
+    return delay
+
+
+class SourceBudgetSpent(InputError):
+    """Less than SOURCE_MIN_REQUEST_SECONDS of a source's budget is left."""
+
+
+def retry_source(operation, *, label: str, deadline: float, on_retry):
+    """Run ``operation(attempt, timeout)`` under the source retry policy.
+
+    ``on_retry(attempt, error, wait)`` runs before each retry and must
+    discard partial output. A non-transient error, the last attempt's error,
+    or the error after which the budget cannot cover another wait plus a
+    minimal request, is re-raised unchanged. No request is started with
+    less than SOURCE_MIN_REQUEST_SECONDS left (a route that begins after an
+    earlier one spent the budget): that raises SourceBudgetSpent.
+    """
+    for attempt in range(1, SOURCE_FETCH_ATTEMPTS + 1):
+        timeout = min(SOURCE_REQUEST_TIMEOUT_SECONDS, deadline - _now())
+        if timeout < SOURCE_MIN_REQUEST_SECONDS:
+            raise SourceBudgetSpent(
+                f"{label}: not requested, the {SOURCE_FETCH_BUDGET_SECONDS:.0f}s"
+                " per-source fetch budget is spent"
+            )
+        try:
+            return operation(attempt, timeout)
+        except Exception as exc:
+            if not source_failure_is_transient(exc):
+                raise
+            if isinstance(exc, HTTPError):
+                exc.close()
+            wait = source_backoff(attempt, exc)
+            if (
+                attempt == SOURCE_FETCH_ATTEMPTS
+                or _now() + wait + SOURCE_MIN_REQUEST_SECONDS > deadline
+            ):
+                exc.source_attempts = attempt
+                raise
+            on_retry(attempt, exc, wait)
+            print(
+                f"transient source fetch failure: {label} (attempt {attempt}/"
+                f"{SOURCE_FETCH_ATTEMPTS}): {exc}; retry in {wait:.1f}s",
+                flush=True,
+            )
+            time.sleep(wait)
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
+def _one_line(text: str) -> str:
+    """Collapse to one printable line (one searchable log line)."""
+    return " ".join("".join(c if c.isprintable() else " " for c in text).split())
+
+
+class SourceFetchError(InputError):
+    """Acquisition failed; retain every attempted route and retry.
+
+    Source routes retry under ``retry_source`` (ljqo4); APKINDEX/APK files
+    keep the shared ``retry_transport`` policy. Every retry is recorded in
+    the receipt, or on the raised error as ``transport_retries`` when they
+    are exhausted. Wrong bytes are never retried or rerouted: ``integrity``
+    is True only for that failure.
     """
 
     def __init__(
@@ -105,18 +228,50 @@ class SourceFetchError(InputError):
         *,
         origin: str | None = None,
         filename: str | None = None,
+        integrity: bool = False,
     ):
-        # Name the failing source and every URL tried, with its status, in
-        # the message itself: a build log shows only the traceback, not the
-        # receipt. Every attempted URL is a public distfiles/upstream URL
-        # built here, never a credential.
+        # Name the failing source and every URL tried, with its status and
+        # attempt count, in the message itself: a build log shows only the
+        # traceback, not the receipt. Every attempted URL is a public
+        # distfiles/upstream URL built here, never a credential.
         if origin is not None:
-            tried = "; ".join(
-                f"{a.get('url')} (status {a.get('status')})" for a in attempts
-            )
+            tried = "; ".join(f"{a.get('url')} ({_tried(a)})" for a in attempts)
             message += f" (origin {origin}, source {filename}, tried {tried})"
         super().__init__(message)
         self.attempts = attempts
+        self.integrity = integrity
+
+
+def _tried(attempt: dict) -> str:
+    shown = f"status {attempt.get('status')}"
+    count = len(attempt.get("transport_retries") or []) + 1
+    if count > 1:
+        shown += f", {count} attempts"
+    return shown
+
+
+class GitFetchError(InputError):
+    """A git network operation still failed after its bounded retries."""
+
+
+def failure_error_line(error: BaseException) -> str | None:
+    """One ``::error::`` line for a fetch failure; None for anything else.
+
+    It is printed inside ``docker build``, where BuildKit prefixes every
+    line, so GitHub does not render it as an annotation: it is a searchable
+    line in the build log.
+
+    It says which kind of failure this is: an upstream that did not serve
+    (retrying later or rerunning may pass) or bytes that failed
+    verification (never retried, needs a person).
+    """
+    if isinstance(error, SourceFetchError) and error.integrity:
+        kind = "integrity failure: fetched source bytes failed verification"
+    elif isinstance(error, (SourceFetchError, GitFetchError)):
+        kind = "upstream fetch failure, not an integrity failure"
+    else:
+        return None
+    return "::error::" + _one_line(f"{kind}: {error}")
 
 
 class HttpsOnlyRedirectHandler(HTTPRedirectHandler):
@@ -765,19 +920,31 @@ def validate_destinations(output: Path, work: Path, receipt: Path) -> None:
     )
 
 
-def download_url(url: str, path: Path, *, allowlisted_redirects: bool = False) -> dict:
+def download_url(
+    url: str,
+    path: Path,
+    *,
+    allowlisted_redirects: bool = False,
+    deadline: float | None = None,
+) -> dict:
+    """Download ``url`` to a fresh ``path``.
+
+    Without ``deadline`` (APKINDEX and APK files) the shared
+    ``retry_transport`` policy applies. With it (every source route, ljqo4)
+    ``retry_source`` applies, bounded by that monotonic deadline.
+    """
     require(
         url.startswith("https://") and not path.exists() and not path.is_symlink(),
         "HTTPS and fresh download destination required",
     )
     retries = []
 
-    def download(_attempt: int) -> dict:
+    def download(_attempt: int, timeout: float = 120) -> dict:
         request = Request(
             url, headers={"User-Agent": "ECM-exact-Alpine-source-builder/1.0"}
         )
         with urlopen(
-            request, timeout=120, allowlisted_redirects=allowlisted_redirects
+            request, timeout=timeout, allowlisted_redirects=allowlisted_redirects
         ) as response:
             require(
                 response.status == 200 and response.url.startswith("https://"),
@@ -804,8 +971,21 @@ def download_url(url: str, path: Path, *, allowlisted_redirects: bool = False) -
         retries.append({"attempt": attempt, "error": str(error)})
         path.unlink(missing_ok=True)
 
+    def discard_source_partial(attempt: int, error: BaseException, wait: float) -> None:
+        discard_partial(attempt, error)
+        retries[-1]["status"] = getattr(error, "code", None)
+        retries[-1]["wait_seconds"] = round(wait, 3)
+
     try:
-        record = retry_transport(download, label=url, on_retry=discard_partial)
+        if deadline is None:
+            record = retry_transport(download, label=url, on_retry=discard_partial)
+        else:
+            record = retry_source(
+                download,
+                label=_redact_url(url),
+                deadline=deadline,
+                on_retry=discard_source_partial,
+            )
     except Exception as exc:
         # Carry the history onto the failure too, so an exhausted run is not
         # reported as a single failed attempt.
@@ -854,10 +1034,35 @@ def fetch_source(
     """
     attempts = []
     name = quote(filename, safe="")
+    deadline = _now() + SOURCE_FETCH_BUDGET_SECONDS
 
     def attempt(route: str, url: str, **options) -> BaseException | None:
+        # An earlier route's last attempt may have left a partial file at the
+        # target (review finding 3). Keep it aside as evidence; it is never
+        # read again, and only this route's complete bytes are SHA512-checked.
+        if attempts and (target.exists() or target.is_symlink()):
+            kept = target.with_name(target.name + ".partial-" + attempts[-1]["route"])
+            require(
+                not kept.exists() and not kept.is_symlink(),
+                "partial source evidence path already exists",
+            )
+            target.rename(kept)
+            attempts[-1]["partial_kept_as"] = kept.name
         try:
-            attempts.append({**download_url(url, target, **options), "route": route})
+            attempts.append(
+                {
+                    **download_url(url, target, deadline=deadline, **options),
+                    "route": route,
+                }
+            )
+        except SourceBudgetSpent as spent:
+            attempts.append(_failed_attempt(url, spent, route=route, status=None))
+            raise fail(
+                route + " source retrieval not started: the "
+                + f"{SOURCE_FETCH_BUDGET_SECONDS:.0f}s per-source fetch budget"
+                " is spent",
+                spent,
+            )
         except (HTTPError, URLError, OSError) as failed:
             fields = {"route": route, "status": getattr(failed, "code", None)}
             if isinstance(failed, HTTPError):
@@ -923,6 +1128,7 @@ def fetch_source(
             attempts,
             origin=origin,
             filename=filename,
+            integrity=True,
         )
     return {
         "filename": filename,
@@ -983,20 +1189,115 @@ def copy_record(source: Path, output: Path, name: str) -> dict:
     return {"path": name, "sha256": digest}
 
 
+# enhancedchannelmanager-ljqo4: the aports store is a blob:none partial
+# clone, so ``git show`` and ``git archive`` fetch each recipe's blobs from
+# github.com lazily, one network round trip per source group; one of those
+# failed on the ARM64 build of run 50375860488. A git command whose stderr
+# names a network failure (and no identity failure) is rerun up to
+# GIT_ATTEMPTS times with the source backoff, each attempt's timeout and
+# every wait bounded by GIT_BUDGET_SECONDS per command. Measured on CI, the
+# initial fetch of every commit takes about 4s and each lazy fetch about 1s.
+# Retrying cannot weaken integrity: git verifies every object id as it
+# stores it, only the successful attempt's stdout is returned, and
+# bind_git_recipe and recipe_tree still check the commit, trees and archive
+# against the signed index.
+GIT_ATTEMPTS = 4
+GIT_ATTEMPT_TIMEOUT_SECONDS = 120.0
+GIT_BUDGET_SECONDS = 300.0
+GIT_STDERR_SHOWN = 1500
+_GIT_TRANSIENT = re.compile(
+    r"could not fetch \S+ from promisor remote"
+    r"|could not resolve host"
+    r"|failed to connect to"
+    r"|connection (?:reset|refused|timed out)"
+    r"|operation timed out"
+    r"|the remote end hung up unexpectedly"
+    r"|early eof"
+    r"|rpc failed"
+    r"|unexpected disconnect while reading sideband packet"
+    r"|http/2 stream \d+ was not closed cleanly"
+    r"|gnutls_handshake\(\) failed"
+    r"|ssl_error_syscall"
+    r"|the requested url returned error: (?:408|418|425|429|5\d\d)\b",
+    re.IGNORECASE,
+)
+_GIT_FATAL = re.compile(
+    r"certificate"
+    r"|the requested url returned error: (?!408\b|418\b|425\b|429\b|5\d\d\b)\d{3}"
+    r"|authentication failed"
+    r"|repository '[^']*' not found"
+    r"|not our ref",
+    re.IGNORECASE,
+)
+
+
+def git_failure_is_transient(stderr: bytes) -> bool:
+    """True only for a network failure with no identity/refusal signal."""
+    text = stderr.decode("utf-8", "replace")
+    return bool(_GIT_TRANSIENT.search(text)) and not _GIT_FATAL.search(text)
+
+
+def _git_tail(stderr: bytes) -> str:
+    return _one_line(stderr[-GIT_STDERR_SHOWN:].decode("utf-8", "replace"))
+
+
 def git_command(repo: Path, args: list[str], env: dict[str, str], log: Path) -> bytes:
     command = ["git", "-C", str(repo), *args]
-    result = subprocess.run(
-        command, check=False, capture_output=True, env=env, timeout=900
-    )
-    with log.open("ab") as output:
-        output.write((json.dumps(command) + "\n").encode())
-        output.write(result.stderr)
-        output.write(("exit=" + str(result.returncode) + "\n").encode())
-    require(
-        result.returncode == 0,
-        "exact original Git object retrieval failed; see " + str(log),
-    )
-    return result.stdout
+    deadline = _now() + GIT_BUDGET_SECONDS
+    shown = "git " + " ".join(args)
+    for attempt in range(1, GIT_ATTEMPTS + 1):
+        timeout = min(GIT_ATTEMPT_TIMEOUT_SECONDS, deadline - _now())
+        try:
+            result = subprocess.run(
+                command, check=False, capture_output=True, env=env, timeout=timeout
+            )
+            code, stderr = result.returncode, result.stderr
+        except subprocess.TimeoutExpired as expired:
+            code = None
+            stderr = (expired.stderr or b"") + (
+                f"timed out after {timeout:.0f}s\n".encode()
+            )
+        with log.open("ab") as output:
+            output.write((json.dumps(command) + "\n").encode())
+            output.write(stderr)
+            output.write(("exit=" + str(code) + "\n").encode())
+        if code == 0:
+            return result.stdout
+        transient = code is None or git_failure_is_transient(stderr)
+        if not transient:
+            raise InputError(
+                "exact original Git object retrieval failed; see "
+                + str(log)
+                + ": "
+                + shown
+                + ": "
+                + _git_tail(stderr)
+            )
+        wait = source_backoff(attempt, InputError(shown))
+        if attempt == GIT_ATTEMPTS or _now() + wait + SOURCE_MIN_REQUEST_SECONDS > deadline:
+            raise GitFetchError(
+                "exact original Git object retrieval failed after "
+                + str(attempt)
+                + " attempts; see "
+                + str(log)
+                + ": "
+                + shown
+                + " (origin "
+                + GIT_ORIGIN
+                + "): "
+                + _git_tail(stderr)
+            )
+        with log.open("ab") as output:
+            output.write(
+                f"retry {attempt}/{GIT_ATTEMPTS - 1} in {wait:.1f}s\n".encode()
+            )
+        print(
+            f"transient Git fetch failure: {shown} (attempt {attempt}/"
+            f"{GIT_ATTEMPTS}); retry in {wait:.1f}s",
+            flush=True,
+        )
+        time.sleep(wait)
+    raise AssertionError("unreachable")  # pragma: no cover
 
 
 def prepare(
@@ -1273,13 +1574,19 @@ def main() -> None:
     parser.add_argument("--work-dir", type=Path, required=True)
     parser.add_argument("--receipt-file", type=Path, required=True)
     args = parser.parse_args()
-    record = prepare(
-        args.runtime_inventory.absolute(),
-        args.architecture,
-        args.output_dir.absolute(),
-        args.work_dir.absolute(),
-        args.receipt_file.absolute(),
-    )
+    try:
+        record = prepare(
+            args.runtime_inventory.absolute(),
+            args.architecture,
+            args.output_dir.absolute(),
+            args.work_dir.absolute(),
+            args.receipt_file.absolute(),
+        )
+    except Exception as exc:
+        line = failure_error_line(exc)
+        if line is not None:
+            print(line, flush=True)
+        raise
     print(
         json.dumps(
             {"status": record["status"], "result": record["result"]}, sort_keys=True

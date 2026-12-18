@@ -388,6 +388,16 @@ still bound to the recipe SHA512. This rule is enforced by the
 `test_mirror_outage_retries_are_bounded_then_fall_through` tests in
 `backend/tests/unit/test_prepare_alpine_external_sources.py`.
 
+Since bead `enhancedchannelmanager-ljqo4` the per-route retries are the source
+policy `retry_source`, not the shared `FETCH_ATTEMPTS`: up to five attempts per
+URL for HTTP 408, 418, 425, 429, any 5xx and the same transport errors, with
+exponential backoff and jitter, `Retry-After` honoured up to 60s, and one 240s
+budget per source across all of its routes. Which statuses fall through to the
+next route is unchanged: a 418 on a distfiles route is retried and then still
+fatal. The aports Git commands that lazily fetch recipe blobs from the
+`blob:none` partial clone retry a network failure (by git's stderr) up to four
+times within 300s per command.
+
 `UPSTREAM_ROUTES` is empty since enhancedchannelmanager-zazmk.9. On
 2026-12-17 each of the eight former pins (dbus 1.16.6, krb5 1.22.3 and 1.22.4,
 libffi 3.8.3, libopenmpt 0.8.10, libseccomp 2.6.2, openssl 3.5.10, xz 5.8.5)

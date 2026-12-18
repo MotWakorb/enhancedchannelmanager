@@ -96,6 +96,10 @@ def _line(text: str) -> str:
         ("docker_hub_oauth_token_429.log", "docker-hub-runner-login-rejected"),
         # Build 49898948855 attempt 1, Build Docker Image (ARM64)
         ("docker_hub_failed_login_attempts.log", "docker-hub-runner-login-rejected"),
+        # Build 50346418344 attempt 1, Build Docker Image (AMD64): a source
+        # tarball absent from both distfiles mirrors, and GitLab's anti-bot
+        # proxy answered the upstream fallback with 418 (bead ljqo4).
+        ("gitlab_upstream_fallback_418.log", "alpine-gitlab-upstream-418"),
     ],
 )
 def test_real_transient_failure_logs_classify_as_transient(rerun, fixture, signature):
@@ -120,6 +124,7 @@ def test_signature_list_is_exactly_the_approved_allow_list(rerun):
         "publish-refused-failed-build",
         "mirror-gcr-quota",
         "docker-hub-runner-login-rejected",
+        "alpine-gitlab-upstream-418",
     }
 
 
@@ -133,6 +138,52 @@ def test_signature_list_is_exactly_the_approved_allow_list(rerun):
 )
 def test_dropped_temporary_signatures_do_not_rerun(rerun, line):
     assert not rerun.classify_log(_line(line)).transient
+
+
+_GITLAB_418 = (
+    "#65 31.37 SourceFetchError: upstream-fallback source retrieval failed after "
+    "primary HTTP 404 and edge HTTP 404 (origin apk-tools, source "
+    "apk-tools-v3.0.13.tar.gz, tried "
+    "https://distfiles.alpinelinux.org/distfiles/v3.24/apk-tools-v3.0.13.tar.gz "
+    "(status 404); "
+    "https://distfiles.alpinelinux.org/distfiles/edge/apk-tools-v3.0.13.tar.gz "
+    "(status 404); "
+    "https://gitlab.alpinelinux.org/alpine/apk-tools/-/archive/v3.0.13/"
+    "apk-tools-v3.0.13.tar.gz (status {status}))"
+)
+
+
+def test_gitlab_418_after_bounded_retries_is_still_transient(rerun):
+    # ljqo4: the fetcher now retries a 418 and records the attempt count in
+    # the same parenthesis; an exhausted run must still get its one rerun.
+    line = _GITLAB_418.format(status="418, 5 attempts")
+    result = rerun.classify_log(_line(line))
+    assert result.transient and "alpine-gitlab-upstream-418" in result.signatures
+
+
+@pytest.mark.parametrize("status", ["403", "401", "404", "410", "418, 5 attempts; x"])
+def test_other_upstream_fallback_statuses_are_not_transient(rerun, status):
+    # Only GitLab's 418 as the final route is known transient; a 403 or a
+    # 404 there may be a real block or a moved source and needs a person.
+    line = _GITLAB_418.format(status=status)
+    assert not rerun.classify_log(_line(line)).transient
+
+
+def test_418_from_a_host_other_than_alpine_gitlab_is_not_transient(rerun):
+    line = _GITLAB_418.format(status="418").replace(
+        "https://gitlab.alpinelinux.org/", "https://gitlab.example.org/"
+    )
+    assert not rerun.classify_log(_line(line)).transient
+
+
+def test_gitlab_418_with_a_sha512_mismatch_is_not_rerun(rerun):
+    # A wrong-bytes failure is an integrity failure even beside a 418.
+    text = _line(_GITLAB_418.format(status="418")) + _line(
+        "SourceFetchError: upstream-fallback source SHA512 mismatch against the "
+        "APKBUILD sha512sums row; no alternate on wrong bytes"
+    )
+    result = rerun.classify_log(text)
+    assert not result.transient and "hash-mismatch" in result.blockers
 
 
 # ─── Classifier: never for test, gate or integrity failures ─────────────

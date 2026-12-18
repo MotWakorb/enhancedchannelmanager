@@ -112,6 +112,21 @@ TRANSIENT_SIGNATURES: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"to https://auth\.docker\.io/token: 429 Too Many Requests"
         ),
     ),
+    # Build 50346418344 and 50375860488 (AMD64): an Alpine source tarball
+    # missing from both distfiles mirrors, and GitLab's anti-bot proxy
+    # answered the upstream fallback with 418; the rerun passed both times.
+    # Only a 418 from gitlab.alpinelinux.org as the last URL tried on the
+    # upstream-fallback route matches, with or without the attempt count the
+    # fetcher records since bead ljqo4. A SHA512 mismatch is a different
+    # message and is vetoed as a hash mismatch anyway.
+    (
+        "alpine-gitlab-upstream-418",
+        re.compile(
+            r"SourceFetchError: upstream-fallback source retrieval failed .*; "
+            r"https://gitlab\.alpinelinux\.org/\S+ "
+            r"\(status 418(?:, \d+ attempts)?\)\)$"
+        ),
+    ),
     # Tests 48154951189: publication refused because Build had failed. Only a
     # Tests run carries this, and decide() reruns Tests only once that Build
     # has since succeeded: the manual recovery docs/shipping.md describes.

@@ -505,6 +505,45 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+SOURCE_FETCH_RETRIES_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
+
+
+def _before_source_fetch_retries(manifest):
+    key = "source_fetch_retries"
+    update = manifest[key]
+    assert update["base_commit"] == "243453e17611c7201c5f4eef4ab27a0ed35ae8f5"
+    assert update["beads"] == ["enhancedchannelmanager-ljqo4"]
+    assert update["version"] == "0.18.2-0241"
+    assert update["previous_manifest_sha256"] == (
+        "7fefa464d0be3a06c1ea63a37c1338f937b9710cbca88dadfdbd1c41f1635d58"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == SOURCE_FETCH_RETRIES_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1228
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_source_fetch_retries_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_source_fetch_retries(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["source_fetch_retries"] == manifest["source_fetch_retries"]
+
+
 STALE_STREAM_SCAN_CACHE_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -516,6 +555,7 @@ STALE_STREAM_SCAN_CACHE_CHANGED_FILES = frozenset(
 
 
 def _before_stale_stream_scan_cache(manifest):
+    manifest = _before_source_fetch_retries(manifest)
     key = "stale_stream_scan_cache"
     update = manifest[key]
     assert update["base_commit"] == "4459593fedaca4544122d2dcaf8e19ffe36cb4b1"
