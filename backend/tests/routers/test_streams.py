@@ -2,7 +2,8 @@
 Unit tests for stream and provider endpoints.
 
 Tests: GET /api/streams, GET /api/stream-groups, GET /api/providers,
-       GET /api/providers/group-settings, POST /api/streams/by-ids
+       GET /api/providers/group-settings, POST /api/streams/by-ids,
+       GET /api/streams/stale-ids
 Mocks: get_client(), get_cache() to isolate from Dispatcharr and cache.
 """
 import pytest
@@ -569,3 +570,244 @@ class TestGetStaleStreamIds:
             response = await async_client.get("/api/streams/stale-ids")
 
         assert response.status_code == 500
+
+
+class _DictCache:
+    """Minimal stand-in for cache.Cache: a dict that ignores ``ttl``.
+
+    Expiry is simulated by which keys a test pre-populates: seeding only the
+    last-good key models "the fresh entry has expired, the last good result
+    has not"."""
+
+    def __init__(self, initial=None):
+        self.data = dict(initial or {})
+
+    def get(self, key, ttl=None):
+        return self.data.get(key)
+
+    def set(self, key, value):
+        self.data[key] = value
+
+
+def _stale_payload(ids):
+    return {
+        "stale_stream_ids": list(ids),
+        "last_seen": {i: None for i in ids},
+        "count": len(ids),
+    }
+
+
+@pytest.fixture(autouse=True)
+def _reset_stale_ids_refresh_state():
+    """The stale-ids refresh is a module-level single flight; never let one
+    test's in-flight task leak into the next."""
+    import routers.streams as streams_router
+
+    streams_router._stale_ids_refresh_task = None
+    yield
+    streams_router._stale_ids_refresh_task = None
+
+
+class TestStaleStreamIdsRefresh:
+    """Bead enhancedchannelmanager-3s8xh.1: the stale-ids scan timed out (504)
+    on a large instance, never wrote its cache, and so every page load repeated
+    the full scan. Pins single flight, stale-while-revalidate, bypass, and the
+    first-call-with-no-cache budget behaviour."""
+
+    @pytest.mark.asyncio
+    async def test_concurrent_callers_share_one_scan(self, async_client):
+        import asyncio
+        release = asyncio.Event()
+        calls = []
+
+        async def _get_streams(page=1, page_size=1000, **_kw):
+            calls.append(page)
+            await release.wait()
+            return {"results": [{"id": 7, "is_stale": True, "last_seen": None}], "count": 1}
+
+        mock_client = AsyncMock()
+        mock_client.get_streams.side_effect = _get_streams
+        cache = _DictCache()
+
+        with patch("routers.streams.get_client", return_value=mock_client), \
+             patch("routers.streams.get_cache", return_value=cache):
+            requests = [
+                asyncio.ensure_future(async_client.get("/api/streams/stale-ids"))
+                for _ in range(3)
+            ]
+            await asyncio.sleep(0.05)
+            release.set()
+            responses = await asyncio.gather(*requests)
+
+        assert [r.status_code for r in responses] == [200, 200, 200]
+        assert all(r.json()["stale_stream_ids"] == [7] for r in responses)
+        assert calls == [1]
+
+    @pytest.mark.asyncio
+    async def test_slow_refresh_serves_last_good_immediately(self, async_client):
+        import asyncio
+        import routers.streams as streams_router
+        release = asyncio.Event()
+
+        async def _get_streams(page=1, page_size=1000, **_kw):
+            await release.wait()
+            return {"results": [{"id": 9, "is_stale": True, "last_seen": None}], "count": 1}
+
+        mock_client = AsyncMock()
+        mock_client.get_streams.side_effect = _get_streams
+        cache = _DictCache({streams_router.PROVIDER_STALE_IDS_LAST_GOOD_KEY: _stale_payload([1, 2])})
+
+        with patch("routers.streams.get_client", return_value=mock_client), \
+             patch("routers.streams.get_cache", return_value=cache):
+            response = await asyncio.wait_for(
+                async_client.get("/api/streams/stale-ids"), timeout=2
+            )
+            assert response.status_code == 200
+            assert response.json()["stale_stream_ids"] == [1, 2]
+
+            # The refresh it kicked off is still running in the background;
+            # let it finish and confirm it replaced both cache entries.
+            task = streams_router._stale_ids_refresh_task
+            assert task is not None and not task.done()
+            release.set()
+            await task
+
+        assert cache.data[streams_router.PROVIDER_STALE_IDS_CACHE_KEY]["stale_stream_ids"] == [9]
+        assert cache.data[streams_router.PROVIDER_STALE_IDS_LAST_GOOD_KEY]["stale_stream_ids"] == [9]
+
+    @pytest.mark.asyncio
+    async def test_failed_refresh_serves_last_good_and_keeps_it(self, async_client):
+        import asyncio
+        import routers.streams as streams_router
+
+        mock_client = AsyncMock()
+        mock_client.get_streams.side_effect = Exception("Dispatcharr unreachable")
+        cache = _DictCache({streams_router.PROVIDER_STALE_IDS_LAST_GOOD_KEY: _stale_payload([4])})
+
+        with patch("routers.streams.get_client", return_value=mock_client), \
+             patch("routers.streams.get_cache", return_value=cache):
+            first = await async_client.get("/api/streams/stale-ids")
+            task = streams_router._stale_ids_refresh_task
+            if task is not None:
+                await asyncio.gather(task, return_exceptions=True)
+            second = await async_client.get("/api/streams/stale-ids")
+
+        assert first.status_code == 200
+        assert second.status_code == 200
+        assert first.json()["stale_stream_ids"] == [4]
+        assert second.json()["stale_stream_ids"] == [4]
+        assert cache.data[streams_router.PROVIDER_STALE_IDS_LAST_GOOD_KEY]["stale_stream_ids"] == [4]
+        assert streams_router.PROVIDER_STALE_IDS_CACHE_KEY not in cache.data
+
+    @pytest.mark.asyncio
+    async def test_bypass_cache_rescans_even_when_fresh(self, async_client):
+        import routers.streams as streams_router
+
+        mock_client = AsyncMock()
+        mock_client.get_streams.side_effect = _paged_get_streams([
+            [{"id": 5, "name": "E", "is_stale": True, "last_seen": None}],
+        ])
+        cache = _DictCache({
+            streams_router.PROVIDER_STALE_IDS_CACHE_KEY: _stale_payload([1]),
+            streams_router.PROVIDER_STALE_IDS_LAST_GOOD_KEY: _stale_payload([1]),
+        })
+
+        with patch("routers.streams.get_client", return_value=mock_client), \
+             patch("routers.streams.get_cache", return_value=cache):
+            response = await async_client.get("/api/streams/stale-ids?bypass_cache=true")
+
+        assert response.status_code == 200
+        assert response.json()["stale_stream_ids"] == [5]
+        assert mock_client.get_streams.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_bypass_cache_failure_is_500_not_last_good(self, async_client):
+        import routers.streams as streams_router
+
+        mock_client = AsyncMock()
+        mock_client.get_streams.side_effect = Exception("Dispatcharr unreachable")
+        cache = _DictCache({streams_router.PROVIDER_STALE_IDS_LAST_GOOD_KEY: _stale_payload([1])})
+
+        with patch("routers.streams.get_client", return_value=mock_client), \
+             patch("routers.streams.get_cache", return_value=cache):
+            response = await async_client.get("/api/streams/stale-ids?bypass_cache=true")
+
+        assert response.status_code == 500
+
+    @pytest.mark.asyncio
+    async def test_first_call_scan_over_budget_returns_503_then_cache_fills(self, async_client):
+        """No cache at all and a scan longer than the wait budget: the caller
+        gets 503 + Retry-After instead of a 504 that discards the work; the scan
+        keeps running, and the next call is served from the cache it wrote."""
+        import asyncio
+        import routers.streams as streams_router
+        release = asyncio.Event()
+
+        async def _get_streams(page=1, page_size=1000, **_kw):
+            await release.wait()
+            return {"results": [{"id": 3, "is_stale": True, "last_seen": "2026-12-01T00:00:00Z"}], "count": 1}
+
+        mock_client = AsyncMock()
+        mock_client.get_streams.side_effect = _get_streams
+        cache = _DictCache()
+
+        with patch("routers.streams.get_client", return_value=mock_client), \
+             patch("routers.streams.get_cache", return_value=cache), \
+             patch.object(streams_router, "PROVIDER_STALE_IDS_WAIT_SECONDS", 0.05):
+            first = await async_client.get("/api/streams/stale-ids")
+            assert first.status_code == 503
+            assert first.headers.get("retry-after") == str(streams_router.PROVIDER_STALE_IDS_RETRY_AFTER_SECONDS)
+
+            task = streams_router._stale_ids_refresh_task
+            assert task is not None and not task.done(), "the over-budget scan must keep running"
+            release.set()
+            await task
+            second = await async_client.get("/api/streams/stale-ids")
+
+        assert second.status_code == 200
+        assert second.json()["stale_stream_ids"] == [3]
+        assert mock_client.get_streams.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_first_call_within_budget_returns_scan_result(self, async_client):
+        import routers.streams as streams_router
+
+        mock_client = AsyncMock()
+        mock_client.get_streams.side_effect = _paged_get_streams([
+            [{"id": 2, "name": "B", "is_stale": True, "last_seen": None}],
+        ])
+        cache = _DictCache()
+
+        with patch("routers.streams.get_client", return_value=mock_client), \
+             patch("routers.streams.get_cache", return_value=cache):
+            response = await async_client.get("/api/streams/stale-ids")
+
+        assert response.status_code == 200
+        assert response.json() == {"stale_stream_ids": [2], "last_seen": {"2": None}, "count": 1}
+        assert streams_router._stale_ids_refresh_task is None
+        assert cache.data[streams_router.PROVIDER_STALE_IDS_LAST_GOOD_KEY]["count"] == 1
+
+    @pytest.mark.asyncio
+    async def test_multi_page_scan_keeps_page_order(self, async_client):
+        """Pages arrive out of order under concurrency; the id list is still
+        reported in Dispatcharr's page order, as the sequential scan did."""
+        import asyncio
+
+        async def _get_streams(page=1, page_size=1000, **_kw):
+            # Later pages answer first.
+            await asyncio.sleep(0.03 / page)
+            start = (page - 1) * 2
+            return {
+                "results": [{"id": start + i, "is_stale": True, "last_seen": None} for i in range(2)],
+                "count": 8,
+            }
+
+        mock_client = AsyncMock()
+        mock_client.get_streams.side_effect = _get_streams
+
+        with patch("routers.streams.get_client", return_value=mock_client), \
+             patch("routers.streams.get_cache", return_value=_DictCache()):
+            response = await async_client.get("/api/streams/stale-ids")
+
+        assert response.status_code == 200
+        assert response.json()["stale_stream_ids"] == list(range(8))

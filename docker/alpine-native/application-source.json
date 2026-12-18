@@ -1110,7 +1110,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "ab27e9d87f2c661ac2ae6188a9a91470c31134fc8bf5fdf81cc127447b8839b9",
+      "sha256": "dd757b8b11cb2ac549a57dede1d93d4359bc6d6ab328d207ce942e6ed09e6d2a",
       "type": "file"
     },
     {
@@ -1211,6 +1211,12 @@
     },
     {
       "executable": false,
+      "path": "backend/provider_stream_scan.py",
+      "sha256": "8fcd4a9626d2b9d909a497a99ab78cff88fb90e2e179ec7e9dce6b6aa690f7b9",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "backend/pytest.ini",
       "sha256": "c82dfdf4cc8b31e766615ac10f53fe4b59d11bad27aaaf44905b0333990ec484",
       "type": "file"
@@ -1278,7 +1284,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "0eac2935f3a49d83055ec2ba2fe0ffc874ccefd7a600b16b73616adde85f5426",
+      "sha256": "cd2c93f91be3c20434e8a1cafc5e84d80110263510e65499ad1d06cf2167f976",
       "type": "file"
     },
     {
@@ -1332,7 +1338,7 @@
     {
       "executable": false,
       "path": "backend/routers/epg.py",
-      "sha256": "c2d657d2c1609287e71095ca03f9c64ca955ad01d7e84924b8e98ddbce9d6b3a",
+      "sha256": "df35f4e6f2ed6e1242d39b8831a74476a086906e338ef03af03d841715ed3304",
       "type": "file"
     },
     {
@@ -1428,13 +1434,13 @@
     {
       "executable": false,
       "path": "backend/routers/stream_stats.py",
-      "sha256": "3e3bce910e83a613b44901f7efafa53704d35d015ae8c4e9895a6b2dddbd026c",
+      "sha256": "36f49b9094639320fe1c55e461a8ff6ebb830ef098324f70b7c12a5e511ea1b7",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/streams.py",
-      "sha256": "4dd0428238c23eee13d885f92d3ddcca3fc410254e6c89ea8db8070b4d38b0a7",
+      "sha256": "c86da458ce97d5e5c6d19b3162073e1dc0caa67f32e8601f6b0e266e34ed59ff",
       "type": "file"
     },
     {
@@ -1998,7 +2004,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "495b655059fe3e70b6c2859d3514fc2a707a9f3b4ffba3b8e52ef05c6e84d5bd",
+      "sha256": "153ac98fde95c87b5fd3d57c249a18b58c3fd30f968406e34786972cad29fef0",
       "type": "file"
     },
     {
@@ -11550,5 +11556,25 @@
     "previous_manifest_sha256": "fde6e33d4766528e96f668816cc547a912cbcbcb62c0498aa0f52301efecbdd6",
     "scope": "CI only. In .github/workflows/alpine-python.yml the application job's timeout-minutes rises from 110 to 180, at least 60% headroom over the slowest job observed (110.3 minutes, run 50321074899) and half GitHub's 360-minute hosted-runner ceiling; no step, the backend gate script or pytest.ini sets a shorter deadline. scripts/ci_transient_rerun.py is unchanged: new tests pin that a job cancelled by its time limit is never auto-rerun and is not read as a test failure. Workflow, tests and docs only: only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; scripts, .github, docs, backend/tests and the changelog are not inventoried.",
     "version": "0.18.2-0239"
+  },
+  "stale_stream_scan_cache": {
+    "added_files": [
+      "backend/provider_stream_scan.py"
+    ],
+    "base_commit": "4459593fedaca4544122d2dcaf8e19ffe36cb4b1",
+    "beads": [
+      "enhancedchannelmanager-3s8xh.1"
+    ],
+    "changed_files": {
+      "backend/main.py": "ab27e9d87f2c661ac2ae6188a9a91470c31134fc8bf5fdf81cc127447b8839b9",
+      "backend/routers/backup.py": "0eac2935f3a49d83055ec2ba2fe0ffc874ccefd7a600b16b73616adde85f5426",
+      "backend/routers/epg.py": "c2d657d2c1609287e71095ca03f9c64ca955ad01d7e84924b8e98ddbce9d6b3a",
+      "backend/routers/stream_stats.py": "3e3bce910e83a613b44901f7efafa53704d35d015ae8c4e9895a6b2dddbd026c",
+      "backend/routers/streams.py": "4dd0428238c23eee13d885f92d3ddcca3fc410254e6c89ea8db8070b4d38b0a7",
+      "frontend/package.json": "495b655059fe3e70b6c2859d3514fc2a707a9f3b4ffba3b8e52ef05c6e84d5bd"
+    },
+    "previous_manifest_sha256": "f8af7a9d988c82aa0fa7ecac5e1824035bd731794fed81dcc5923def86d42bc7",
+    "scope": "GET /api/streams/stale-ids no longer times out uncached on large instances. backend/provider_stream_scan.py (added) walks Dispatcharr's stream list with page 1 alone, then the remaining pages at most 4 in flight, sized on the page size actually served, with a 1000-page stop; Dispatcharr 0.34.1 has no stale-only filter (is_stale is ignored, hide_stale excludes), so the walk stays a full scan. backend/routers/streams.py runs that scan as one shared in-flight refresh, keeps a 24h last-good copy that is served at once after the 300s entry expires and survives a failed refresh, and with nothing cached waits up to 20s on a shielded task, then answers 503 with Retry-After while the scan continues; bypass_cache never serves cache. backend/routers/stream_stats.py uses the same bounded scan; backend/routers/epg.py changes a docstring only. Plus the version touchpoints. One file is added and none removed. Changed files are listed explicitly; scripts, .github, docs, backend/tests and the changelog are not inventoried.",
+    "version": "0.18.2-0240"
   }
 }

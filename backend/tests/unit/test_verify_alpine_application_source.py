@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1227
+    assert len(manifest["files"]) == 1228
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -505,10 +505,59 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+STALE_STREAM_SCAN_CACHE_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/routers/epg.py",
+        "backend/routers/stream_stats.py",
+        "backend/routers/streams.py",
+    }
+)
+
+
+def _before_stale_stream_scan_cache(manifest):
+    key = "stale_stream_scan_cache"
+    update = manifest[key]
+    assert update["base_commit"] == "4459593fedaca4544122d2dcaf8e19ffe36cb4b1"
+    assert update["beads"] == ["enhancedchannelmanager-3s8xh.1"]
+    assert update["version"] == "0.18.2-0240"
+    assert update["previous_manifest_sha256"] == (
+        "f8af7a9d988c82aa0fa7ecac5e1824035bd731794fed81dcc5923def86d42bc7"
+    )
+    assert update["added_files"] == ["backend/provider_stream_scan.py"]
+    assert set(update["changed_files"]) == STALE_STREAM_SCAN_CACHE_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1227
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_stale_stream_scan_cache_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_stale_stream_scan_cache(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["stale_stream_scan_cache"] == manifest["stale_stream_scan_cache"]
+
+
 ALPINE_PYTHON_TIME_LIMIT_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
 
 
 def _before_alpine_python_time_limit(manifest):
+    manifest = _before_stale_stream_scan_cache(manifest)
     key = "alpine_python_time_limit"
     update = manifest[key]
     assert update["base_commit"] == "0741ac174510b69928ef9658211a7ee46715f9cf"

@@ -237,6 +237,39 @@ full refresh ~200 requests/2h). Do not wrap these in retry/polling loops.
 
 After adding a lineup, Dispatcharr fetches station metadata so channels can be
 matched before the next full schedule pull.
+## Stream list: no stale-only filter
+
+**Measured, not assumed.** Bead `enhancedchannelmanager-3s8xh.1`, 2026-12-18,
+against a disposable Dispatcharr **0.34.1** container
+(`ghcr.io/dispatcharr/dispatcharr:dev`, digest
+`sha256:e129215e616ce34c47eb326f8ef08b278c1a1830ea05fcd82bf7b457ea936734`,
+`/api/core/version/` timestamp `20261125145916`) seeded with 8 synthetic
+streams, 3 of them `is_stale=True`.
+
+- `GET /api/schema/?format=json` declares these query parameters for
+  `GET /api/channels/streams/`: `channel_group_name`, `m3u_account`,
+  `m3u_account_is_active`, `m3u_account_name`, `name`, `ordering`, `page`,
+  `page_size`, `search`, `tvg_id`. There is no `is_stale`.
+- The schema is not the whole contract: `StreamViewSet.get_queryset`
+  (`apps/channels/api_views.py`) also reads `assigned`, `unassigned`,
+  `channel_group`, `hide_stale`, `is_catchup` and `is_radio` straight from the
+  query string, undeclared. `is_catchup`, which ECM already uses, is one of
+  them.
+- Live list counts: no parameter `8`; `is_stale=true`, `is_stale=True`,
+  `is_stale=1` and `only_stale=true` all `8` (ignored without an error);
+  `hide_stale=true` `5`, with no stale stream in the page.
+
+So no request returns **only** stale streams. `hide_stale` excludes them, and
+an unknown parameter is silently ignored, so a request that looks like a stale
+filter scans everything. ECM therefore reads the whole stream list to find
+stale streams (`backend/provider_stream_scan.py`: page 1 alone, then the rest
+at most 4 requests at a time), and `GET /api/streams/stale-ids` caches the
+result with stale-while-revalidate. Recorded evidence:
+`backend/tests/fixtures/dispatcharr_streams_list_filters_recorded.json`. The
+page-size cap on this endpoint is `max_page_size = 10000`
+(`StreamPagination`). Re-run this measurement before relying on a stale-only
+filter in a later version.
+
 ## Stream User-Agent
 
 ECM's `stream_user_agent=dispatcharr` resolution follows the normal live proxy:

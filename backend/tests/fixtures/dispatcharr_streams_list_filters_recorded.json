@@ -1,0 +1,124 @@
+{
+  "capture": {
+    "source": "Disposable Dispatcharr 0.34.1 container (ghcr.io/dispatcharr/dispatcharr:dev, image digest sha256:e129215e616ce34c47eb326f8ef08b278c1a1830ea05fcd82bf7b457ea936734, /api/core/version/ timestamp 20261125145916) seeded with 8 synthetic streams, 3 of them is_stale=True",
+    "fixture_kind": "the GET parameters of /api/channels/streams/ from GET /api/schema/?format=json (each trimmed to name, in and schema), plus count summaries of live list responses",
+    "literal_raw_capture": false,
+    "captured_at": "2026-12-18",
+    "bead": "enhancedchannelmanager-3s8xh.1"
+  },
+  "schema_get_parameters": [
+    {
+      "name": "channel_group_name",
+      "in": "query",
+      "schema": {
+        "type": "string"
+      }
+    },
+    {
+      "name": "m3u_account",
+      "in": "query",
+      "schema": {
+        "type": "array",
+        "items": {
+          "type": "integer"
+        }
+      }
+    },
+    {
+      "name": "m3u_account_is_active",
+      "in": "query",
+      "schema": {
+        "type": "boolean"
+      }
+    },
+    {
+      "name": "m3u_account_name",
+      "in": "query",
+      "schema": {
+        "type": "string"
+      }
+    },
+    {
+      "name": "name",
+      "in": "query",
+      "schema": {
+        "type": "string"
+      }
+    },
+    {
+      "name": "ordering",
+      "in": "query",
+      "schema": {
+        "type": "string"
+      }
+    },
+    {
+      "name": "page",
+      "in": "query",
+      "schema": {
+        "type": "integer"
+      }
+    },
+    {
+      "name": "page_size",
+      "in": "query",
+      "schema": {
+        "type": "integer"
+      }
+    },
+    {
+      "name": "search",
+      "in": "query",
+      "schema": {
+        "type": "string"
+      }
+    },
+    {
+      "name": "tvg_id",
+      "in": "query",
+      "schema": {
+        "type": "string"
+      }
+    }
+  ],
+  "live_list_probe": {
+    "request": "GET /api/channels/streams/?page_size=50&<query>",
+    "seeded": {
+      "total": 8,
+      "is_stale_true": 3
+    },
+    "results": [
+      {
+        "query": "",
+        "count": 8,
+        "stale_in_page": 3
+      },
+      {
+        "query": "is_stale=true",
+        "count": 8,
+        "stale_in_page": 3
+      },
+      {
+        "query": "is_stale=True",
+        "count": 8,
+        "stale_in_page": 3
+      },
+      {
+        "query": "is_stale=1",
+        "count": 8,
+        "stale_in_page": 3
+      },
+      {
+        "query": "hide_stale=true",
+        "count": 5,
+        "stale_in_page": 0
+      },
+      {
+        "query": "only_stale=true",
+        "count": 8,
+        "stale_in_page": 3
+      }
+    ]
+  },
+  "source_notes": "apps/channels/api_views.py StreamFilter declares name, channel_group_name, m3u_account, m3u_account_name, m3u_account_is_active, tvg_id; StreamViewSet.get_queryset additionally reads assigned, unassigned, channel_group, hide_stale (excludes is_stale=True), is_catchup and is_radio. No parameter selects only stale streams; DjangoFilterBackend ignores unknown query parameters."
+}
