@@ -1110,7 +1110,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "bb3ebaed0a7fecb58f2a52a465a33f66a6a36873d98483bc96087236c6d201f6",
+      "sha256": "34dafb01944d8518f3fe3bd45dde8f01b8687c417d1a25b532ceb3265f9b2724",
       "type": "file"
     },
     {
@@ -1278,7 +1278,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "2fb45be34833355962698d687bd8a9eb84570926a68d0ae2d8c3a96cb6951ea1",
+      "sha256": "df43c727f7c5a83a6d8e90faf664d292ecb6845f26b4217ce7b0146e46587dbf",
       "type": "file"
     },
     {
@@ -1998,7 +1998,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "9b9cb78162758834df3abd77f74fedc8ac08c0fe9e2448daad1cdabc939c4cc3",
+      "sha256": "9c2468abbe4d2257aaa821e3471a1bbaf2b3d331e18cac219ee27323650669d4",
       "type": "file"
     },
     {
@@ -11451,5 +11451,20 @@
     "previous_manifest_sha256": "cf9331863a101e4c7e031db0cccafd9285a77832f86f022199c4cd73a8a7384c",
     "scope": "CI only. scripts/classify_changed_paths.py gains a third verdict, docs_paths_changed, and stops counting the audited docs allowlist (CHANGELOG.md, *.md under docs/ outside docs/design/evidence/, and png, jpg, jpeg, gif and webp pictures under docs/images/) as code; .github/actions/classify-changed-paths and the detect jobs of test.yml, build.yml and docs-pages.yml expose it. test.yml: on the docs-only lane Backend Tests runs only pytest -m docs_content, Docs Link Check runs mkdocs build --strict, and Publish Verified Dev Images is skipped when no code path changed. backend/tests/_docs_lane_guard.py, loaded by backend/tests/conftest.py, fails any test that opens, lists or stats an allowlisted path without the docs_content marker; 33 backend tests carry it. Docs, workflow, script and test only: only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; scripts, .github, docs, backend/tests and the changelog are not inventoried.",
     "version": "0.18.2-0233"
+  },
+  "browser_specs_ci": {
+    "added_files": [],
+    "base_commit": "d324a5d2e7218d5947c7465620460a14e3eae93f",
+    "beads": [
+      "enhancedchannelmanager-wf6dq.31"
+    ],
+    "changed_files": {
+      "backend/main.py": "bb3ebaed0a7fecb58f2a52a465a33f66a6a36873d98483bc96087236c6d201f6",
+      "backend/routers/backup.py": "2fb45be34833355962698d687bd8a9eb84570926a68d0ae2d8c3a96cb6951ea1",
+      "frontend/package.json": "9b9cb78162758834df3abd77f74fedc8ac08c0fe9e2448daad1cdabc939c4cc3"
+    },
+    "previous_manifest_sha256": "d53eb07669704c05b504866c33d5d3da797e77bc376d4611cd256be83bae8d59",
+    "scope": "CI only. scripts/classify_changed_paths.py gains a fourth verdict, browser_specs_affected (true when a changed path is under frontend/ or e2e/, is the root package.json or package-lock.json, a root playwright* file, or .github/workflows/test.yml; fails open to true); .github/actions/classify-changed-paths and the detect jobs of test.yml, build.yml and docs-pages.yml expose it. test.yml gains the non-required Playwright Browser Specs (no backend) job, step-gated on code_paths_changed and browser_specs_affected, which runs the root npm scripts test:e2e:verification, test:e2e:backend-free (desktop-visual-repairs and edit-mode-checkbox-bounds on an exact build) and test:visual:backend-free (the heatmap visual spec), caches Chromium by the pinned Playwright version on dev pushes, and uploads the Playwright report on failure. playwright.config.ts ignores restore-run-correlation.spec.ts, which only runs under the verification config. Workflow, root e2e config, script, docs and test only: only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; scripts, .github, the root package files and Playwright configs, docs, backend/tests and the changelog are not inventoried.",
+    "version": "0.18.2-0234"
   }
 }
