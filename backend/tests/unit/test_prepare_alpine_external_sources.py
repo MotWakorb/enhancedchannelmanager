@@ -1935,11 +1935,11 @@ def test_persistent_418_fails_within_the_budget_naming_every_url(
         assert url in message
     assert f"(status 418, {producer.SOURCE_FETCH_ATTEMPTS} attempts)" in message
     assert not failure.value.integrity
-    annotation = producer.failure_annotation(failure.value)
-    assert annotation.startswith("::error::")
-    assert "upstream fetch failure, not an integrity failure" in annotation
-    assert "apk-tools" in annotation and APK_TOOLS_GITLAB in annotation
-    assert "\n" not in annotation
+    line = producer.failure_error_line(failure.value)
+    assert line.startswith("::error::")
+    assert "upstream fetch failure, not an integrity failure" in line
+    assert "apk-tools" in line and APK_TOOLS_GITLAB in line
+    assert "\n" not in line
 
 
 def test_slow_upstream_stops_retrying_when_the_budget_is_spent(
@@ -1978,8 +1978,8 @@ def test_corrupted_body_after_a_retry_is_still_rejected(
     # Wrong bytes are never retried: one 418 retry, then the verified failure.
     assert calls.count(APK_TOOLS_GITLAB) == 2 and clock.waits == [2.0]
     assert failure.value.integrity
-    annotation = producer.failure_annotation(failure.value)
-    assert "integrity failure" in annotation and "not an integrity" not in annotation
+    line = producer.failure_error_line(failure.value)
+    assert "integrity failure" in line and "not an integrity" not in line
 
 
 def test_partial_body_then_retry_restarts_from_an_empty_file(
@@ -2167,10 +2167,10 @@ def test_persistent_git_failure_is_bounded_and_named_as_an_upstream_failure(
     assert f"after {producer.GIT_ATTEMPTS} attempts" in message
     assert "could not fetch 3f1c0ffee from promisor remote" in message
     assert "main/libvorbis" in message
-    annotation = producer.failure_annotation(failure.value)
-    assert annotation.startswith("::error::")
-    assert "upstream fetch failure, not an integrity failure" in annotation
-    assert "\n" not in annotation
+    line = producer.failure_error_line(failure.value)
+    assert line.startswith("::error::")
+    assert "upstream fetch failure, not an integrity failure" in line
+    assert "\n" not in line
 
 
 def test_git_attempt_timeouts_never_exceed_the_remaining_budget(
@@ -2196,7 +2196,7 @@ def test_git_attempt_timeouts_never_exceed_the_remaining_budget(
     assert clock.now - start <= producer.GIT_BUDGET_SECONDS + 1e-6
 
 
-def test_main_prints_one_error_annotation_and_still_fails(
+def test_main_prints_one_error_line_and_still_fails(
     producer, tmp_path, monkeypatch, capsys
 ):
     error = producer.SourceFetchError(
@@ -2227,5 +2227,131 @@ def test_main_prints_one_error_annotation_and_still_fails(
     assert len(lines) == 1 and "upstream fetch failure" in lines[0]
 
 
-def test_other_input_errors_get_no_fetch_annotation(producer):
-    assert producer.failure_annotation(producer.InputError("bad inventory")) is None
+def test_other_input_errors_get_no_fetch_error_line(producer):
+    assert producer.failure_error_line(producer.InputError("bad inventory")) is None
+
+
+# ─── ljqo4 security-review fix-ups ──────────────────────────────────────
+
+
+def test_a_route_started_with_no_budget_left_fails_cleanly(
+    producer, tmp_path, monkeypatch
+):
+    # Review finding 1: the primary hangs until the shared budget is spent,
+    # so edge would start with a zero or negative timeout. It must not be
+    # requested at all; the failure is a named, non-integrity SourceFetchError.
+    budget = producer.SOURCE_FETCH_BUDGET_SECONDS
+    primary = producer.DISTFILES + APK_TOOLS
+    clock, calls, timeouts = _upstream(
+        producer,
+        monkeypatch,
+        {primary: [TimeoutError("timed out")]},
+        request_seconds=budget,
+    )
+    with pytest.raises(producer.SourceFetchError) as failure:
+        _fetch_apk_tools(producer, tmp_path, b"never served")
+    assert calls == [primary]
+    assert all(t > 0 for t in timeouts)
+    message = str(failure.value)
+    assert "budget" in message and primary in message
+    assert "edge-fallback" in message
+    assert not failure.value.integrity
+    line = producer.failure_error_line(failure.value)
+    assert "upstream fetch failure, not an integrity failure" in line
+
+
+def test_retry_source_never_starts_a_request_below_the_minimum(
+    producer, tmp_path, monkeypatch
+):
+    clock = _Clock()
+    monkeypatch.setattr(producer, "_now", lambda: clock.now)
+    calls = []
+    with pytest.raises(producer.SourceBudgetSpent):
+        producer.retry_source(
+            lambda attempt, timeout: calls.append(timeout),
+            label="x",
+            deadline=clock.now + producer.SOURCE_MIN_REQUEST_SECONDS / 2,
+            on_retry=lambda *_a: None,
+        )
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "value", ["²", "٣", "9" * 500, "-5", "²³", " 7x"]
+)
+def test_hostile_retry_after_never_crashes_the_retry(
+    producer, tmp_path, monkeypatch, value
+):
+    # Review finding 2: http.client decodes headers as latin-1, so byte 0xB2
+    # arrives as superscript two, which str.isdigit() accepts and float()
+    # refuses. Any value that is not plain ASCII digits or an HTTP-date is
+    # ignored and the normal backoff applies.
+    data = b"apk-tools 3.0.13 release archive"
+    clock, _, _ = _upstream(
+        producer, monkeypatch, {APK_TOOLS_GITLAB: [(429, value), data]}
+    )
+    assert _fetch_apk_tools(producer, tmp_path, data)["route"] == "upstream-fallback"
+    assert clock.waits == [2.0]
+
+
+def test_plain_digits_and_http_date_retry_after_still_parse(producer):
+    from email.message import Message
+    from email.utils import format_datetime
+    from datetime import datetime, timedelta, timezone
+
+    def error(value):
+        headers = Message()
+        headers["Retry-After"] = value
+        return HTTPError("https://x.example/", 429, "x", headers, None)
+
+    assert producer.retry_after_seconds(error("7")) == 7.0
+    when = format_datetime(
+        datetime.now(timezone.utc) + timedelta(seconds=30), usegmt=True
+    )
+    assert 25.0 <= producer.retry_after_seconds(error(when)) <= 30.0
+    assert producer.retry_after_seconds(error("²")) is None
+
+
+def test_partial_file_from_an_exhausted_route_does_not_block_the_next(
+    producer, tmp_path, monkeypatch
+):
+    # Review finding 3: the primary answers 200 and resets mid-body on every
+    # attempt, leaving its last partial at the target. Edge must still run;
+    # the partial is kept beside it as evidence, never used or checked.
+    data = b"edge distfiles bytes"
+    primary = producer.DISTFILES + APK_TOOLS
+    edge = producer.EDGE_DISTFILES + APK_TOOLS
+    _, calls, _ = _upstream(
+        producer,
+        monkeypatch,
+        {
+            primary: [[b"partial primary", ConnectionResetError(104, "reset")]],
+            edge: [data],
+        },
+    )
+    target = tmp_path / "source"
+    result = _fetch_apk_tools(producer, tmp_path, data)
+    assert result["route"] == "edge-fallback"
+    assert calls == [primary] * producer.SOURCE_FETCH_ATTEMPTS + [edge]
+    assert target.read_bytes() == data
+    kept = tmp_path / "source.partial-primary"
+    assert kept.read_bytes() == b"partial primary"
+    assert result["attempts"][0]["partial_kept_as"] == kept.name
+
+
+def test_a_kept_partial_is_never_the_verified_source(producer, tmp_path, monkeypatch):
+    # The partial is moved aside; if the next route serves wrong bytes the
+    # SHA512 check still refuses them (it never reads the partial).
+    data = b"apk-tools 3.0.13 release archive"
+    primary = producer.DISTFILES + APK_TOOLS
+    edge = producer.EDGE_DISTFILES + APK_TOOLS
+    _upstream(
+        producer,
+        monkeypatch,
+        {
+            primary: [[data[:10], ConnectionResetError(104, "reset")]],
+            edge: [b"tampered"],
+        },
+    )
+    with pytest.raises(producer.SourceFetchError, match="SHA512 mismatch"):
+        _fetch_apk_tools(producer, tmp_path, data)

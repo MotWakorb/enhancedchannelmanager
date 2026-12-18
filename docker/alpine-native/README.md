@@ -39,8 +39,13 @@ retry a network failure named in git's stderr up to four times within 300s per
 command; a certificate, authentication, `not our ref` or other 4xx answer is not
 retried. Neither policy changes a verdict: each retry starts from an empty file,
 and the bytes must still match the signed recipe's sha512sums row. A final
-failure prints one `::error::` line that says whether it was an upstream fetch
-failure or an integrity failure.
+failure prints one searchable `::error::` line in the build log that says
+whether it was an upstream fetch failure or an integrity failure; BuildKit
+prefixes every line of a `RUN` step, so GitHub does not show it as an
+annotation. A route is never started with less than 5s of the source's budget
+left (the source fails, naming every URL tried), and a partial file left by an
+exhausted route is moved aside as `<file>.partial-<route>` before the next
+route starts; it is never read or verified again.
 
 `scripts/compose_alpine_dockerfile.py` generates the root recipe from
 `Dockerfile.inputs`, the existing component builders, the signed-package builder

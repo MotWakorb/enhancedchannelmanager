@@ -137,11 +137,13 @@ def retry_after_seconds(error: BaseException) -> float | None:
     if value is None:
         return None
     value = str(value).strip()
-    if value.isdigit():
+    # ASCII digits only, at most 10: str.isdigit() also accepts '²' or '٣'
+    # (headers arrive latin-1 decoded), which float() refuses (review).
+    if re.fullmatch(r"[0-9]{1,10}", value):
         return float(value)
     try:
         when = parsedate_to_datetime(value)
-    except (TypeError, ValueError, IndexError, OverflowError):
+    except (TypeError, ValueError, IndexError, OverflowError, AttributeError):
         return None
     if when is None or when.tzinfo is None:
         return None
@@ -159,16 +161,27 @@ def source_backoff(attempt: int, error: BaseException) -> float:
     return delay
 
 
+class SourceBudgetSpent(InputError):
+    """Less than SOURCE_MIN_REQUEST_SECONDS of a source's budget is left."""
+
+
 def retry_source(operation, *, label: str, deadline: float, on_retry):
     """Run ``operation(attempt, timeout)`` under the source retry policy.
 
     ``on_retry(attempt, error, wait)`` runs before each retry and must
     discard partial output. A non-transient error, the last attempt's error,
     or the error after which the budget cannot cover another wait plus a
-    minimal request, is re-raised unchanged.
+    minimal request, is re-raised unchanged. No request is started with
+    less than SOURCE_MIN_REQUEST_SECONDS left (a route that begins after an
+    earlier one spent the budget): that raises SourceBudgetSpent.
     """
     for attempt in range(1, SOURCE_FETCH_ATTEMPTS + 1):
         timeout = min(SOURCE_REQUEST_TIMEOUT_SECONDS, deadline - _now())
+        if timeout < SOURCE_MIN_REQUEST_SECONDS:
+            raise SourceBudgetSpent(
+                f"{label}: not requested, the {SOURCE_FETCH_BUDGET_SECONDS:.0f}s"
+                " per-source fetch budget is spent"
+            )
         try:
             return operation(attempt, timeout)
         except Exception as exc:
@@ -194,7 +207,7 @@ def retry_source(operation, *, label: str, deadline: float, on_retry):
 
 
 def _one_line(text: str) -> str:
-    """Collapse to one printable line, for a workflow annotation."""
+    """Collapse to one printable line (one searchable log line)."""
     return " ".join("".join(c if c.isprintable() else " " for c in text).split())
 
 
@@ -241,8 +254,12 @@ class GitFetchError(InputError):
     """A git network operation still failed after its bounded retries."""
 
 
-def failure_annotation(error: BaseException) -> str | None:
+def failure_error_line(error: BaseException) -> str | None:
     """One ``::error::`` line for a fetch failure; None for anything else.
+
+    It is printed inside ``docker build``, where BuildKit prefixes every
+    line, so GitHub does not render it as an annotation: it is a searchable
+    line in the build log.
 
     It says which kind of failure this is: an upstream that did not serve
     (retrying later or rerunning may pass) or bytes that failed
@@ -1020,12 +1037,31 @@ def fetch_source(
     deadline = _now() + SOURCE_FETCH_BUDGET_SECONDS
 
     def attempt(route: str, url: str, **options) -> BaseException | None:
+        # An earlier route's last attempt may have left a partial file at the
+        # target (review finding 3). Keep it aside as evidence; it is never
+        # read again, and only this route's complete bytes are SHA512-checked.
+        if attempts and (target.exists() or target.is_symlink()):
+            kept = target.with_name(target.name + ".partial-" + attempts[-1]["route"])
+            require(
+                not kept.exists() and not kept.is_symlink(),
+                "partial source evidence path already exists",
+            )
+            target.rename(kept)
+            attempts[-1]["partial_kept_as"] = kept.name
         try:
             attempts.append(
                 {
                     **download_url(url, target, deadline=deadline, **options),
                     "route": route,
                 }
+            )
+        except SourceBudgetSpent as spent:
+            attempts.append(_failed_attempt(url, spent, route=route, status=None))
+            raise fail(
+                route + " source retrieval not started: the "
+                + f"{SOURCE_FETCH_BUDGET_SECONDS:.0f}s per-source fetch budget"
+                " is spent",
+                spent,
             )
         except (HTTPError, URLError, OSError) as failed:
             fields = {"route": route, "status": getattr(failed, "code", None)}
@@ -1547,9 +1583,9 @@ def main() -> None:
             args.receipt_file.absolute(),
         )
     except Exception as exc:
-        annotation = failure_annotation(exc)
-        if annotation is not None:
-            print(annotation, flush=True)
+        line = failure_error_line(exc)
+        if line is not None:
+            print(line, flush=True)
         raise
     print(
         json.dumps(
