@@ -113,19 +113,52 @@ def _retain_step():
     return steps[upload - 1]
 
 
-def test_job_timeout_leaves_headroom_over_the_slowest_green_run():
-    """A fully green 57-minute run was cancelled at the old 60-minute bound.
+# The slowest Alpine Python application job seen, in minutes: PR #1243's
+# amd64 job (run 50321074899), whose backend gate passed in 108.0 minutes
+# (26532 passed) and which was then cancelled at the old 110-minute limit.
+# Over the 60 runs from 48221650833 to 50321074899 (2026-12-09..18) the gate
+# step's median rose by about 2.3 min/day on amd64 and 2.5 on arm64 (bead
+# enhancedchannelmanager-khe2e).
+SLOWEST_OBSERVED_JOB_MINUTES = 110.3
+# GitHub cancels a hosted-runner job at 360 minutes whatever the workflow says.
+HOSTED_RUNNER_JOB_CEILING_MINUTES = 360
 
-    Bead enhancedchannelmanager-wf6dq.5. Then 75 cancelled PR #1171's amd64
-    job at 99% of the suite, about 77 minutes of need (bead
-    enhancedchannelmanager-wf6dq.3). 110 is a bounded stopgap, not a licence
-    to grow without limit.
+
+def test_job_timeout_leaves_headroom_over_the_slowest_green_run():
+    """The limit keeps at least 60% headroom over the slowest job observed.
+
+    History: 60 cancelled a fully green 57-minute run (bead
+    enhancedchannelmanager-wf6dq.5); 75 cancelled PR #1171 at 99% of the
+    suite (wf6dq.3); 110 cancelled PR #1243 after its gate had passed in
+    108 minutes (khe2e). The suite runs serially on the hash-locked wheel
+    set; parallelising it (bead xo5o3) is the real fix. Until then the
+    limit stays bounded: no more than half the hosted-runner ceiling.
     """
     workflow = yaml.load(
         (ROOT / ".github/workflows/alpine-python.yml").read_text(),
         Loader=yaml.BaseLoader,
     )
-    assert workflow["jobs"]["application"]["timeout-minutes"] == "110"
+    limit = int(workflow["jobs"]["application"]["timeout-minutes"])
+    assert limit == 180
+    assert limit >= SLOWEST_OBSERVED_JOB_MINUTES * 1.6
+    assert limit <= HOSTED_RUNNER_JOB_CEILING_MINUTES / 2
+
+
+def test_no_step_has_a_shorter_timeout_than_the_job():
+    """The job limit is the only bound on the gate.
+
+    A step-level timeout-minutes below it would fire first and turn a slow
+    run into a step failure. Neither the gate script nor pytest.ini sets a
+    suite deadline, so the job's limit is the one that binds.
+    """
+    workflow = yaml.load(
+        (ROOT / ".github/workflows/alpine-python.yml").read_text(),
+        Loader=yaml.BaseLoader,
+    )
+    steps = workflow["jobs"]["application"]["steps"]
+    assert [s.get("name", s.get("uses")) for s in steps if "timeout-minutes" in s] == []
+    pytest_ini = (ROOT / "backend/pytest.ini").read_text()
+    assert "timeout" not in pytest_ini
 
 
 def test_results_hold_no_pytest_basetemp_by_the_time_they_are_uploaded(tmp_path):

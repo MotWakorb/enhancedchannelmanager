@@ -389,7 +389,14 @@ refused because Build had failed. A test, coverage or hash-mismatch failure
 anywhere in the log vetoes it. The manual recovery above is what it automates,
 under the same rules: Tests is rerun only after the commit's Build has
 succeeded, never for a commit that is no longer the branch head, never for a
-fork, and never past attempt 1. Each evaluation's verdict and reason are on
+fork, and never past attempt 1. A job that hits its `timeout-minutes` is
+cancelled, not failed, so it is never rerun: a rerun would meet the same
+limit. GitHub marks such a job grey with "The job has exceeded the maximum
+execution time", and its `always()` steps still upload the evidence; on
+**Stable Alpine Native Python Acceptance** the backend gate's own result is
+in `backend-gate.log` in the `alpine-python-native-<arch>-<sha>` artifact.
+That job's limit is 180 minutes (bead `enhancedchannelmanager-khe2e`).
+Each evaluation's verdict and reason are on
 the **CI Transient Rerun** run's Summary page. A failure it declines, or a
 rerun that fails again, still needs a person. The request job is advisory: it
 cannot turn a green run red. **It is not active yet:** GitHub dispatches a
