@@ -1110,7 +1110,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "94381264e82e9822804949ad6a833cfb270860d30dbe47146a4d38c33774619e",
+      "sha256": "47a15eaaf2b371550c429421dd489315e6c25c48318dd2fa4f53c3a56b1c0928",
       "type": "file"
     },
     {
@@ -1278,7 +1278,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "0e2f3aa60e6185d9e10cc1fe9ba4e948240498980c948c785cfe23da75876153",
+      "sha256": "48edba56e34a069f58bb48dcda4d0808c05a7f2f324f7e18c234fe789a462775",
       "type": "file"
     },
     {
@@ -1998,7 +1998,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "8f9e4fbaefbfbc3786f93d80cc3d63d405ed8be5dbb77c35ccd56282eb99449d",
+      "sha256": "cc9335b9c7f555151283a223fad6bfe035f6939e08380987c44d46ca384d82a5",
       "type": "file"
     },
     {
@@ -11505,5 +11505,20 @@
     "previous_manifest_sha256": "3e252fcd6cd032068745892a2d23c85276a93da9949e6954faa8129542a750cd",
     "scope": "frontend/src/shared/common.css: the .visually-hidden / .sr-only utility also declares min-width: 0 !important and min-height: 0 !important, because a minimum size wins over height, and App.css's .main > :not(.route-page-header) { min-height: 18rem } made the created-channel-profiles announcer (a direct child of .main) a 1x288 box instead of 1x1; the clip kept it invisible. The added frontend/src/cssAudits/visuallyHiddenSizeFloors.audit.test.ts pins both floors on the utility and that no other stylesheet declares an !important size floor beyond the one reviewed input rule. The root package.json's test:e2e:backend-free script adds e2e/sr-only-hidden.spec.ts; that script, e2e, docs, backend/tests and the changelog are not inventoried. One file is added; changed files are listed explicitly.",
     "version": "0.18.2-0236"
+  },
+  "publish_past_docs_only_commits": {
+    "added_files": [],
+    "base_commit": "d2c98dcf05e6459276463e1ff58fbb9345a3d8d9",
+    "beads": [
+      "enhancedchannelmanager-fapr2"
+    ],
+    "changed_files": {
+      "backend/main.py": "94381264e82e9822804949ad6a833cfb270860d30dbe47146a4d38c33774619e",
+      "backend/routers/backup.py": "0e2f3aa60e6185d9e10cc1fe9ba4e948240498980c948c785cfe23da75876153",
+      "frontend/package.json": "8f9e4fbaefbfbc3786f93d80cc3d63d405ed8be5dbb77c35ccd56282eb99449d"
+    },
+    "previous_manifest_sha256": "9f2b7bcbe5d3322a149375f9849a05aba4a65f273dca35292ecf49b04e549372",
+    "scope": "CI only. In .github/workflows/publish-images.yml the authorize step's check_head also accepts, on dev only, a branch head whose every change after the candidate is documentation: it fetches the compare API for candidate...head with gh api --paginate --slurp and no --jq or --template, and scripts/image_publish_policy.py docs-only-successor requires a strict ancestor (status ahead, behind_by 0, base and merge base the candidate), a complete commit list containing the head, a file list below the 300-file cap, and scripts/classify_changed_paths.py's own code_paths_changed=false over every filename and rename source; the publish decision re-judges the same compare file, the head is re-checked before, during and after the wait, and any doubt skips as stale. main still requires its exact head. scripts/check_mcp_supply_chain.py counts the two decision calls. Workflow, scripts, tests and docs only: only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; scripts, .github, docs, backend/tests and the changelog are not inventoried.",
+    "version": "0.18.2-0237"
   }
 }
