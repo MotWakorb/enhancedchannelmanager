@@ -318,6 +318,7 @@ def test_the_run_report_names_the_completed_exclusion_and_the_manual_action():
     assert describe_recording_exclusions(0) == ""
 
 
+@pytest.mark.docs_content
 def test_the_user_guide_names_both_recording_exclusions():
     """ADR-013: visible in ``backup-overview``'s category list, not only in code."""
     doc = (

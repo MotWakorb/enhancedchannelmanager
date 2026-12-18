@@ -60,6 +60,7 @@ jobs:
       pull-requests: read
     outputs:
       code_paths_changed: ${{ steps.classify.outputs.code_paths_changed }}
+      docs_paths_changed: ${{ steps.classify.outputs.docs_paths_changed }}
       docs_site_affected: ${{ steps.classify.outputs.docs_site_affected }}
     steps:
       - name: Checkout repository
@@ -95,25 +96,29 @@ jobs:
           nproc
           lscpu | head -20
 
-      - name: Inert-only change, nothing for pytest to run
+      - name: No code-gate input changed, the full suite does not run
         if: needs.detect.outputs.code_paths_changed == 'false'
         run: |
-          echo "Every changed path is on the classifier's explicit inert allowlist."
-          echo "The backend suite has no changed Python to exercise, so this"
-          echo "check passes without running it. Any change under backend/"
-          echo "runs the full suite below."
+          echo "Every changed path is on the classifier's inert or docs allowlist."
+          echo "The full backend suite has no changed code to exercise, so it"
+          echo "does not run. If documentation changed (the docs-only lane),"
+          echo "every test marked docs_content runs below instead. Any change"
+          echo "under backend/ runs the full suite."
           # The check name says "Backend Tests" either way. Say in the run
-          # summary which of the two things actually happened, so a reader of
-          # the rollup does not have to open the job log to find out.
-          echo "**Backend Tests**: inert machine-state change, the pytest suite was NOT run." \
+          # summary which of the three things happened, so a reader of the
+          # rollup does not have to open the job log to find out.
+          echo "**Backend Tests**: no code-gate input changed, the full pytest suite was NOT run." \
             >> "$GITHUB_STEP_SUMMARY"
 
+      # Setup runs for any change that is not inert machine state: the full
+      # suite and the docs-only lane's doc-content tests both need it
+      # (bead enhancedchannelmanager-wf6dq.29).
       - name: Checkout repository
-        if: needs.detect.outputs.code_paths_changed != 'false'
+        if: needs.detect.outputs.code_paths_changed != 'false' || needs.detect.outputs.docs_paths_changed != 'false'
         uses: actions/checkout@v6
 
       - name: Setup Python
-        if: needs.detect.outputs.code_paths_changed != 'false'
+        if: needs.detect.outputs.code_paths_changed != 'false' || needs.detect.outputs.docs_paths_changed != 'false'
         uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -121,7 +126,7 @@ jobs:
           cache-dependency-path: backend/requirements.txt
 
       - name: Install dependencies
-        if: needs.detect.outputs.code_paths_changed != 'false'
+        if: needs.detect.outputs.code_paths_changed != 'false' || needs.detect.outputs.docs_paths_changed != 'false'
         working-directory: backend
         run: |
           python -m pip install --upgrade pip
@@ -138,7 +143,7 @@ jobs:
           pip install pytest-xdist==3.8.0 execnet==2.1.2
 
       - name: Verify required test deps are importable (bd-s8kq3)
-        if: needs.detect.outputs.code_paths_changed != 'false'
+        if: needs.detect.outputs.code_paths_changed != 'false' || needs.detect.outputs.docs_paths_changed != 'false'
         working-directory: backend
         # Fast-fail guard: if the install step above silently failed to
         # bring in a required test dep (alembic for migration tests,
@@ -150,7 +155,7 @@ jobs:
         run: python scripts/verify_test_deps.py
 
       - name: Prepare CI SQLite database
-        if: needs.detect.outputs.code_paths_changed != 'false'
+        if: needs.detect.outputs.code_paths_changed != 'false' || needs.detect.outputs.docs_paths_changed != 'false'
         working-directory: backend
         run: |
           rm -f /tmp/ecm-test.db
@@ -220,6 +225,29 @@ jobs:
             --numprocesses=logical \
             --junitxml=junit.xml
 
+      # ─── The docs-only lane (bead enhancedchannelmanager-wf6dq.29) ───────
+      # A change confined to the classifier's docs allowlist runs exactly the
+      # tests marked `docs_content`: every backend test that opens an
+      # allowlisted path. tests/_docs_lane_guard.py fails any unmarked test
+      # that does, in every full run, so this set cannot silently shrink.
+      # `--no-cov` because the whole-tree --cov-fail-under in pytest.ini would
+      # fail a run this small. pytest.ini's addopts still apply, so tests/e2e
+      # stays ignored.
+      - name: Run doc-content tests (docs-only lane)
+        id: docs_pytest
+        if: needs.detect.outputs.code_paths_changed == 'false' && needs.detect.outputs.docs_paths_changed != 'false'
+        working-directory: backend
+        env:
+          ECM_TEST_CONFIG_ROOT: ${{ runner.temp }}
+          RATE_LIMIT_ENABLED: '0'
+          ECM_CI_DB_PATH: /tmp/ecm-test.db
+        run: |
+          python -m pytest -m docs_content \
+            --no-cov \
+            --ignore=tests/performance \
+            --tb=short --no-header -p no:warnings \
+            --junitxml=junit-docs.xml
+
       # `always()` so the count still lands when the suite failed; that is
       # exactly when a reader wants to know how much actually ran.
       - name: Summarize what this check did
@@ -235,6 +263,18 @@ jobs:
             --label "Backend Tests" \
             --ran "ran the backend pytest suite" \
             --junit backend/junit.xml \
+            --outcome "$PYTEST_OUTCOME" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Summarize the docs-only lane
+        continue-on-error: true
+        if: always() && needs.detect.outputs.code_paths_changed == 'false' && needs.detect.outputs.docs_paths_changed != 'false'
+        env:
+          PYTEST_OUTCOME: ${{ steps.docs_pytest.outcome }}
+        run: |
+          python3 scripts/ci_junit_summary.py \
+            --label "Backend Tests" \
+            --ran "docs-only change: ran only the doc-content tests (pytest -m docs_content), NOT the full suite" \
+            --junit backend/junit-docs.xml \
             --outcome "$PYTEST_OUTCOME" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload backend coverage artifact
@@ -286,13 +326,15 @@ jobs:
     needs: [detect]
     if: ${{ !cancelled() }}
     steps:
-      - name: Inert-only change, nothing for pytest to run
+      - name: No code-gate input changed, nothing for pytest to run
         if: needs.detect.outputs.code_paths_changed == 'false'
         run: |
-          echo "Every changed path is on the classifier's explicit inert allowlist."
+          echo "Every changed path is on the classifier's inert or docs allowlist."
           echo "The mcp-server suite has no changed Python to exercise, so"
-          echo "this check passes without running it."
-          echo "**MCP Server Tests**: inert machine-state change, the pytest suite was NOT run." \
+          echo "this check passes without running it. No mcp-server test reads"
+          echo "allowlisted docs (pinned by backend/tests/unit/test_docs_lane_ci.py),"
+          echo "so the docs-only lane has nothing to run here either."
+          echo "**MCP Server Tests**: no code-gate input changed, the pytest suite was NOT run." \
             >> "$GITHUB_STEP_SUMMARY"
 
       - name: Checkout repository
@@ -405,13 +447,16 @@ jobs:
     needs: [detect]
     if: ${{ !cancelled() }}
     steps:
-      - name: Inert-only change, nothing for the frontend to check
+      - name: No code-gate input changed, nothing for the frontend to check
         if: needs.detect.outputs.code_paths_changed == 'false'
         run: |
-          echo "Every changed path is on the classifier's explicit inert allowlist."
+          echo "Every changed path is on the classifier's inert or docs allowlist."
           echo "There is no changed TypeScript to lint, typecheck or test, so"
-          echo "this check passes without running the suite."
-          echo "**Frontend Tests**: inert machine-state change, lint, typecheck and vitest were NOT run." \
+          echo "this check passes without running the suite. No frontend test"
+          echo "reads allowlisted docs (pinned by"
+          echo "backend/tests/unit/test_docs_lane_ci.py), so the docs-only lane"
+          echo "has nothing to run here either."
+          echo "**Frontend Tests**: no code-gate input changed, lint, typecheck and vitest were NOT run." \
             >> "$GITHUB_STEP_SUMMARY"
 
       - name: Checkout repository
@@ -538,7 +583,10 @@ jobs:
   # The gate is `docs_site_affected`, not `code_paths_changed`: this job
   # builds the published site, and that verdict is precisely "a changed path
   # is an input the site is built from". Written `!= 'false'` like every other
-  # gate here, so an absent or empty output still builds.
+  # gate here, so an absent or empty output still builds. The docs-only lane
+  # (bead enhancedchannelmanager-wf6dq.29) also builds it, so every docs-only
+  # pull request shows a strict mkdocs build in its log. It stays advisory:
+  # the lane runs the build, it does not change what the build may block.
   #
   # The Python and dependency setup mirrors the `build` job in
   # docs-pages.yml on purpose — same '3.12', same
@@ -561,22 +609,23 @@ jobs:
     needs: [detect]
     if: ${{ !cancelled() }}
     steps:
-      - name: Nothing the published site is built from changed
-        if: needs.detect.outputs.docs_site_affected == 'false'
+      - name: Nothing the published site is built from changed, and not the docs-only lane
+        if: needs.detect.outputs.docs_site_affected == 'false' && (needs.detect.outputs.code_paths_changed != 'false' || needs.detect.outputs.docs_paths_changed == 'false')
         run: |
           echo "No changed path is an input to the mkdocs user-guide site."
           echo "There are no published pages or links to re-check, so this"
           echo "check passes without building the site. Any change under"
-          echo "docs/user_guide/, docs/index.md or mkdocs.yml builds it below."
+          echo "docs/user_guide/, docs/index.md or mkdocs.yml builds it below,"
+          echo "and so does every docs-only change."
           echo "**Docs Link Check**: no site input changed, mkdocs was NOT run." \
             >> "$GITHUB_STEP_SUMMARY"
 
       - name: Checkout repository
-        if: needs.detect.outputs.docs_site_affected != 'false'
+        if: needs.detect.outputs.docs_site_affected != 'false' || (needs.detect.outputs.code_paths_changed == 'false' && needs.detect.outputs.docs_paths_changed != 'false')
         uses: actions/checkout@v6
 
       - name: Setup Python
-        if: needs.detect.outputs.docs_site_affected != 'false'
+        if: needs.detect.outputs.docs_site_affected != 'false' || (needs.detect.outputs.code_paths_changed == 'false' && needs.detect.outputs.docs_paths_changed != 'false')
         uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -584,12 +633,12 @@ jobs:
           cache-dependency-path: docs/requirements-docs.txt
 
       - name: Install docs dependencies
-        if: needs.detect.outputs.docs_site_affected != 'false'
+        if: needs.detect.outputs.docs_site_affected != 'false' || (needs.detect.outputs.code_paths_changed == 'false' && needs.detect.outputs.docs_paths_changed != 'false')
         run: pip install -r docs/requirements-docs.txt
 
       - name: Build site (strict)
         id: mkdocs
-        if: needs.detect.outputs.docs_site_affected != 'false'
+        if: needs.detect.outputs.docs_site_affected != 'false' || (needs.detect.outputs.code_paths_changed == 'false' && needs.detect.outputs.docs_paths_changed != 'false')
         # Identical to the docs-pages.yml deploy build. `--strict` turns
         # mkdocs warnings into a non-zero exit, which is what makes a link to
         # a nonexistent page fail here instead of shipping.
@@ -598,7 +647,7 @@ jobs:
       - name: Summarize what this check did
         # A run summary must never be the reason a check reports red.
         continue-on-error: true
-        if: always() && needs.detect.outputs.docs_site_affected != 'false'
+        if: always() && (needs.detect.outputs.docs_site_affected != 'false' || (needs.detect.outputs.code_paths_changed == 'false' && needs.detect.outputs.docs_paths_changed != 'false'))
         env:
           MKDOCS: ${{ steps.mkdocs.outcome }}
         run: |
@@ -613,9 +662,17 @@ jobs:
   # name below must be a job that still exists here: `needs:` naming a deleted
   # job is a workflow-level error, and GitHub then runs nothing at all, so dev
   # image publication would stop silently.
+  #
+  # Only a change that built images can publish them. A docs-only or inert
+  # merge to dev builds nothing (build.yml gates every image job on
+  # `code_paths_changed`), carries no version bump, and so has no new image
+  # to publish: asking would wait for an attestation that never comes and
+  # then fail this run. Not a required context, so a job-level skip is fine
+  # (bead enhancedchannelmanager-wf6dq.29).
   publish-verified-dev-images:
     name: Publish Verified Dev Images
     needs:
+      - detect
       - backend
       - mcp-server
       - frontend
@@ -624,6 +681,7 @@ jobs:
       && !contains(needs.*.result, 'failure')
       && !contains(needs.*.result, 'cancelled')
       && !contains(needs.*.result, 'skipped')
+      && needs.detect.outputs.code_paths_changed != 'false'
     permissions:
       actions: read
       contents: read

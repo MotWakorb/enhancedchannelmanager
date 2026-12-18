@@ -4,6 +4,9 @@ outputs:
   code_paths_changed:
     description: Whether code gates must run.
     value: ${{ steps.classify.outputs.code_paths_changed }}
+  docs_paths_changed:
+    description: Whether the tests that read documentation must run.
+    value: ${{ steps.classify.outputs.docs_paths_changed }}
   docs_site_affected:
     description: Whether the published documentation site must rebuild.
     value: ${{ steps.classify.outputs.docs_site_affected }}

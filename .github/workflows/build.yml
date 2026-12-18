@@ -44,6 +44,7 @@ jobs:
       pull-requests: read
     outputs:
       code_paths_changed: ${{ steps.classify.outputs.code_paths_changed }}
+      docs_paths_changed: ${{ steps.classify.outputs.docs_paths_changed }}
       docs_site_affected: ${{ steps.classify.outputs.docs_site_affected }}
     steps:
       - name: Checkout repository
@@ -226,18 +227,19 @@ jobs:
       matrix:
         language: ['javascript-typescript', 'python']
     steps:
-      # Only explicitly inert machine state can reach this no-op. Every
-      # Markdown path runs CodeQL with the rest of the required gates.
-      - name: Inert-only change, no code to analyse
+      # Only inert machine state and the audited docs allowlist (bead
+      # enhancedchannelmanager-wf6dq.29) can reach this no-op: neither holds
+      # Python or TypeScript. Every other path runs CodeQL.
+      - name: No code-gate input changed, no code to analyse
         if: needs.detect.outputs.code_paths_changed == 'false'
         run: |
-          echo "Every changed path is on the classifier's explicit inert allowlist."
+          echo "Every changed path is on the classifier's inert or docs allowlist."
           echo "CodeQL has no changed ${{ matrix.language }} source to scan,"
           echo "so this check passes without running the analysis."
           # The check name is the same whether the analysis ran or not. Say
           # which happened in the run summary so the rollup is readable
           # without opening the job log. See bead enhancedchannelmanager-t4d5w.
-          echo "**CodeQL Analysis (${{ matrix.language }})**: inert machine-state change, the analysis and delta-zero alert gate were NOT run." \
+          echo "**CodeQL Analysis (${{ matrix.language }})**: no code-gate input changed, the analysis and delta-zero alert gate were NOT run." \
             >> "$GITHUB_STEP_SUMMARY"
 
       - name: Checkout repository

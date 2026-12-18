@@ -34,6 +34,7 @@ jobs:
       contents: read
     outputs:
       code_paths_changed: ${{ steps.classify.outputs.code_paths_changed }}
+      docs_paths_changed: ${{ steps.classify.outputs.docs_paths_changed }}
       docs_site_affected: ${{ steps.classify.outputs.docs_site_affected }}
     steps:
       - name: Checkout repository

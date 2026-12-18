@@ -281,6 +281,7 @@ class TestPayloadContract:
 GUIDE_PATH = SCHEMA_PATH.parents[1] / "user_guide" / "notifications" / "generic-webhook.md"
 
 
+@pytest.mark.docs_content
 def test_guide_example_payloads_match_the_schema():
     """Every JSON example in the operator guide uses the current field names."""
     import re

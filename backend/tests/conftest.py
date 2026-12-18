@@ -249,6 +249,19 @@ def _no_foreign_get_session_leaks(request):
         )
 
 
+def pytest_configure(config):
+    """Load the docs-only lane guard in every backend run (bead wf6dq.29).
+
+    It fails any test that reads an allowlisted docs path without the
+    ``docs_content`` marker, which is what keeps ``pytest -m docs_content``
+    (the docs-only CI lane) complete. See tests/_docs_lane_guard.py.
+    """
+    from tests import _docs_lane_guard
+
+    if not config.pluginmanager.hasplugin(_docs_lane_guard.PLUGIN_NAME):
+        config.pluginmanager.register(_docs_lane_guard, _docs_lane_guard.PLUGIN_NAME)
+
+
 def pytest_sessionfinish(session, exitstatus):
     """Clean up only the uniquely marked directory this process created."""
     del session, exitstatus

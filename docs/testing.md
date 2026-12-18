@@ -776,7 +776,8 @@ of trusting the aggregate.
 3. Every job whose name is a required context **always runs**, so the context
    is emitted exactly once, and gates its expensive **steps** on
    `needs.detect.outputs.code_paths_changed`. On an inert machine-state change the job
-   does a cheap no-op and passes honestly.
+   does a cheap no-op and passes honestly. On a docs-only change (see "The
+   docs-only lane" below) `Backend Tests` runs only the doc-content tests.
 4. `docs-only-pass.yml` is deleted.
 
 ### Two rules when editing these workflows
@@ -804,7 +805,7 @@ job or if `test.yml` / `build.yml` regain a path filter.
 
 ### Fail-open, on purpose
 
-The gate expression is always `needs.detect.outputs.code_paths_changed != 'false'`. If
+The full-suite gate expression is always `needs.detect.outputs.code_paths_changed != 'false'`. If
 the `detect` job dies its output is empty, the comparison is true, and the
 real work runs. Classifying code as documentation is the dangerous direction,
 because it turns a required check green without running the work it is named
@@ -820,10 +821,10 @@ from: anything under `docs/user_guide/` or `docs/images/user_guide/`, plus
 filter of `docs-pages.yml`, where nothing could see it drift out of step with
 the mkdocs nav. It lives in the classifier now, and `docs-pages.yml` reads it.
 
-The two verdicts are independent, and all four combinations occur: editing
-`docs/user_guide/index.md` and `mkdocs.yml` are code-gated **and**
-site-affecting, `docs/testing.md` is code-gated and **not** site-affecting,
-and `.beads/issues.jsonl` is inert to both.
+The verdicts are independent: editing `mkdocs.yml` is code-gated **and**
+site-affecting, `docs/user_guide/index.md` is docs-only **and**
+site-affecting, `docs/testing.md` is docs-only and **not** site-affecting,
+and `.beads/issues.jsonl` is inert to all of them.
 
 `docs_site_affected` fails open in the **opposite** direction, to `true`. Its
 dangerous verdict is a wrong `false`, which skips the rebuild and leaves the
@@ -832,6 +833,38 @@ published site stale behind merged content, so `docs-pages.yml` gates on
 the nav must be a path the classifier recognises, so adding a published page
 outside the known prefixes fails the pull request rather than quietly
 disabling its deploy.
+
+### The third verdict: `docs_paths_changed` and the docs-only lane
+
+Bead `enhancedchannelmanager-wf6dq.29`. A change confined to the audited docs
+allowlist (`CHANGELOG.md`, `*.md` under `docs/` outside
+`docs/design/evidence/`, and pictures under `docs/images/`; the full table and
+the reason for each exclusion are in `docs/shipping.md` step 3a) reports
+`code_paths_changed=false` and `docs_paths_changed=true`. On that lane:
+
+- `Backend Tests` installs the backend and runs `pytest -m docs_content
+  --no-cov`: every test that reads an allowlisted path, and nothing else.
+- `Docs Link Check` runs `mkdocs build --strict` (still advisory).
+- `Frontend Tests`, `MCP Server Tests` and both `CodeQL Analysis` checks pass
+  without running. No frontend or MCP test reads an allowlisted doc;
+  `backend/tests/unit/test_docs_lane_ci.py` scans them and fails when that
+  changes.
+- No image is built or published, and no version bump, seal record or SBOM
+  regeneration is due.
+
+The `docs_content` set is derived from behaviour, not a hand list.
+`backend/tests/_docs_lane_guard.py` is loaded by `backend/tests/conftest.py`
+in every backend run. It watches every `open`, directory listing and `stat`
+a test makes, and fails any test that touches an allowlisted path without the
+marker. So a new doc-reading test is red on the pull request that adds it,
+until it is marked. Its limits: reads made by a child process are invisible,
+a module- or session-scoped fixture is charged to the first test that uses it
+(mark the whole module when a shared fixture reads docs), and listing the
+repository root is not counted.
+
+`docs_paths_changed` fails open to `true`, like `docs_site_affected`. Every
+undetermined input is also code, so in practice an ambiguous change runs the
+full suite, which includes the doc-content tests.
 
 ### What a green required check actually ran
 
@@ -846,7 +879,8 @@ than a claim:
 
 ```
 Backend Tests: ran the backend pytest suite. 2147 tests, 0 failed, 0 errored.
-Backend Tests: inert machine-state change, the pytest suite was NOT run.
+Backend Tests: no code-gate input changed, the full pytest suite was NOT run.
+Backend Tests: docs-only change: ran only the doc-content tests (pytest -m docs_content), NOT the full suite. 33 tests, 0 failed, 0 errored.
 ```
 
 The summary changes no conclusion and gates nothing; it makes the rollup

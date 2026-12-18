@@ -4256,6 +4256,7 @@ class TestMigration0041:
         finally:
             engine.dispose()
 
+    @pytest.mark.docs_content
     def test_populated_upgrade_dumps_rows_before_dropping(self, tmp_path, caplog):
         """The rows the migration deletes are written out first.
 

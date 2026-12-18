@@ -613,7 +613,7 @@
         2,
         "if"
       ],
-      "value": "needs.detect.outputs.code_paths_changed != 'false'"
+      "value": "needs.detect.outputs.code_paths_changed != 'false' || needs.detect.outputs.docs_paths_changed != 'false'"
     },
     {
       "file": "test.yml",
@@ -624,7 +624,7 @@
         3,
         "if"
       ],
-      "value": "needs.detect.outputs.code_paths_changed != 'false'"
+      "value": "needs.detect.outputs.code_paths_changed != 'false' || needs.detect.outputs.docs_paths_changed != 'false'"
     },
     {
       "file": "test.yml",
@@ -635,7 +635,7 @@
         4,
         "if"
       ],
-      "value": "needs.detect.outputs.code_paths_changed != 'false'"
+      "value": "needs.detect.outputs.code_paths_changed != 'false' || needs.detect.outputs.docs_paths_changed != 'false'"
     },
     {
       "file": "test.yml",
@@ -646,7 +646,7 @@
         5,
         "if"
       ],
-      "value": "needs.detect.outputs.code_paths_changed != 'false'"
+      "value": "needs.detect.outputs.code_paths_changed != 'false' || needs.detect.outputs.docs_paths_changed != 'false'"
     },
     {
       "file": "test.yml",
@@ -657,7 +657,7 @@
         6,
         "if"
       ],
-      "value": "needs.detect.outputs.code_paths_changed != 'false'"
+      "value": "needs.detect.outputs.code_paths_changed != 'false' || needs.detect.outputs.docs_paths_changed != 'false'"
     },
     {
       "file": "test.yml",
@@ -679,7 +679,7 @@
         8,
         "if"
       ],
-      "value": "always() && needs.detect.outputs.code_paths_changed != 'false'"
+      "value": "needs.detect.outputs.code_paths_changed == 'false' && needs.detect.outputs.docs_paths_changed != 'false'"
     },
     {
       "file": "test.yml",
@@ -701,6 +701,28 @@
         10,
         "if"
       ],
+      "value": "always() && needs.detect.outputs.code_paths_changed == 'false' && needs.detect.outputs.docs_paths_changed != 'false'"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "backend",
+        "steps",
+        11,
+        "if"
+      ],
+      "value": "always() && needs.detect.outputs.code_paths_changed != 'false'"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "backend",
+        "steps",
+        12,
+        "if"
+      ],
       "value": "always() && needs.detect.outputs.code_paths_changed != 'false'"
     },
     {
@@ -937,7 +959,7 @@
         0,
         "if"
       ],
-      "value": "needs.detect.outputs.docs_site_affected == 'false'"
+      "value": "needs.detect.outputs.docs_site_affected == 'false' && (needs.detect.outputs.code_paths_changed != 'false' || needs.detect.outputs.docs_paths_changed == 'false')"
     },
     {
       "file": "test.yml",
@@ -948,7 +970,7 @@
         1,
         "if"
       ],
-      "value": "needs.detect.outputs.docs_site_affected != 'false'"
+      "value": "needs.detect.outputs.docs_site_affected != 'false' || (needs.detect.outputs.code_paths_changed == 'false' && needs.detect.outputs.docs_paths_changed != 'false')"
     },
     {
       "file": "test.yml",
@@ -959,7 +981,7 @@
         2,
         "if"
       ],
-      "value": "needs.detect.outputs.docs_site_affected != 'false'"
+      "value": "needs.detect.outputs.docs_site_affected != 'false' || (needs.detect.outputs.code_paths_changed == 'false' && needs.detect.outputs.docs_paths_changed != 'false')"
     },
     {
       "file": "test.yml",
@@ -970,7 +992,7 @@
         3,
         "if"
       ],
-      "value": "needs.detect.outputs.docs_site_affected != 'false'"
+      "value": "needs.detect.outputs.docs_site_affected != 'false' || (needs.detect.outputs.code_paths_changed == 'false' && needs.detect.outputs.docs_paths_changed != 'false')"
     },
     {
       "file": "test.yml",
@@ -981,7 +1003,7 @@
         4,
         "if"
       ],
-      "value": "needs.detect.outputs.docs_site_affected != 'false'"
+      "value": "needs.detect.outputs.docs_site_affected != 'false' || (needs.detect.outputs.code_paths_changed == 'false' && needs.detect.outputs.docs_paths_changed != 'false')"
     },
     {
       "file": "test.yml",
@@ -992,7 +1014,7 @@
         5,
         "if"
       ],
-      "value": "always() && needs.detect.outputs.docs_site_affected != 'false'"
+      "value": "always() && (needs.detect.outputs.docs_site_affected != 'false' || (needs.detect.outputs.code_paths_changed == 'false' && needs.detect.outputs.docs_paths_changed != 'false'))"
     },
     {
       "file": "test.yml",
@@ -1001,7 +1023,7 @@
         "publish-verified-dev-images",
         "if"
       ],
-      "value": "always() && github.event_name == 'push' && github.ref == 'refs/heads/dev' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped')"
+      "value": "always() && github.event_name == 'push' && github.ref == 'refs/heads/dev' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') && needs.detect.outputs.code_paths_changed != 'false'"
     },
     {
       "file": "test.yml",
@@ -1049,7 +1071,18 @@
         "jobs",
         "backend",
         "steps",
-        8,
+        9,
+        "continue-on-error"
+      ],
+      "value": true
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "backend",
+        "steps",
+        10,
         "continue-on-error"
       ],
       "value": true

@@ -50,6 +50,7 @@ def _tracked_files() -> list[str]:
     return [p for p in out.split("\0") if p and _is_scanned(p)]
 
 
+@pytest.mark.docs_content
 def test_no_internal_process_notes_in_public_source():
     try:
         files = _tracked_files()

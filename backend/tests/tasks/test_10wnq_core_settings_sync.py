@@ -321,6 +321,7 @@ def test_the_never_sync_credential_columns_are_the_three_the_code_ships():
     assert "insecure" not in SYNC_NEVER_CREDENTIAL_COLUMNS
 
 
+@pytest.mark.docs_content
 def test_the_adr_and_the_code_now_agree_about_that_column():
     """The other half of the reconciliation, asserted against the ADR text.
 

@@ -33,18 +33,31 @@ bd update <id> --description "Detailed description of changes made"
 
 #### 3a. First decide whether this change gets a version bump at all
 
-**Not every change does.** A change containing only approved root machine-generated `.beads` state carries no build to advance. Every other path requires a bump.
+**Not every change does.** Two kinds of change carry no build to advance: one containing only approved root machine-generated `.beads` state, and one confined to the audited **docs allowlist** (the docs-only lane, bead `enhancedchannelmanager-wf6dq.29`). Every other path requires a bump.
 
-**Bump on every delivery**, including UI/CSS repairs and corrective follow-ups; a previous delivery's bump does not cover the next one. Before committing, compare against current `origin/dev` and increment its zero-padded `BUILD` suffix for the same target release. Do not reuse a build number. This is a manual checklist requirement, not an advancement gate; the inert machine-state exception above remains unchanged.
+The docs allowlist, as `scripts/classify_changed_paths.py` defines it:
+
+| On the allowlist | Not on it (a change here is code) |
+| --- | --- |
+| `CHANGELOG.md` | `mkdocs.yml`, `docs/requirements-docs.txt`, `.github/workflows/docs-pages.yml` |
+| any `*.md` under `docs/` | anything under `docs/design/evidence/` (the image build copies it) |
+| `*.png`, `*.jpg`, `*.jpeg`, `*.gif`, `*.webp` under `docs/images/` | `docs/sre/prometheus_rules.yaml`, `docs/schemas/*.json`, `docs/validation/*.py` and `*.json` |
+| | `README.md` and every `*.md` outside `docs/` (product tests read `README.md`; the seal inventories `backend/CLAUDE.md` and `frontend/CLAUDE.md`) |
+| | an `.svg`, an image outside `docs/images/`, `.MD`, `.markdown`, anything else |
+
+None of the allowlisted files is in the application seal, in `sbom/dev`, or in the image, and no application code reads them, so a docs-only change has no version, seal record or SBOM to advance.
+
+**Bump on every delivery** that is not inert or docs-only, including UI/CSS repairs and corrective follow-ups; a previous delivery's bump does not cover the next one. Before committing, compare against current `origin/dev` and increment its zero-padded `BUILD` suffix for the same target release. Do not reuse a build number. This is a manual checklist requirement, not an advancement gate.
 
 The rule is mechanical and you can apply it from what you edited, without running anything:
 
 | Every file you changed | What to do |
 | --- | --- |
-| every path is on the classifier's explicit inert allowlist | **Do not bump.** Skip 3b entirely, leave all three touchpoints untouched, and go to step 4. |
-| any code-gate input or unknown path is in the set | Bump all three, per 3b below. |
+| every path is on the inert allowlist | **Do not bump.** Skip 3b entirely, leave all three touchpoints untouched, and go to step 4. |
+| every path is on the docs or inert allowlist, at least one docs | **Docs-only lane. Do not bump**, add no seal record, do not regenerate `sbom/dev`. Skip 3b and go to step 4. A `CHANGELOG.md` entry is optional and, if you add one, goes under `[Unreleased]` with no build number. |
+| any other path is in the set | Bump all three, per 3b below, with the seal record and SBOM. |
 
-**"Documentation-only" is not a judgement call.** `scripts/classify_changed_paths.py` is the arbiter, and one source file anywhere in the set makes the whole change code, no matter how small.
+**"Documentation-only" is not a judgement call.** `scripts/classify_changed_paths.py` is the arbiter, and one path off the allowlists anywhere in the set makes the whole change code, no matter how small. A mixed docs-and-code change is a code change and gets every gate.
 
 **You cannot run that arbiter yet, and that is deliberate.** It reads the branch's committed diff against `origin/dev`, and at this step the branch does not exist: it is created and committed in [step 6](#6-commit-and-open-the-pr). Run it there and nowhere else. Running it here returns `code_paths_changed=true` for *every* change, because the diff is empty and an empty changed-file set is classified as code. That answer looks like a verdict and is not one, and acting on it would bump every documentation PR exactly as the pre-carve-out document did.
 
@@ -52,7 +65,7 @@ So the mechanical confirmation happens at **[step 6a](#6a-confirm-the-bump-decis
 
 > **Why the order matters.** A version touchpoint is a source file. If you bump first and classify afterwards, the diff contains `frontend/package.json`, `backend/main.py` and `backend/routers/backup.py`, the verdict is `code_paths_changed=true`, and the bump has justified itself. Nothing downstream ever contradicts you, because by then the change really is a code change. That self-justifying loop is how 15 of 40 consecutive merged PRs carried a version bump for changes that were nothing but Markdown.
 
-Nothing downstream will ask an inert machine-state PR for a bump. The `Version Consistency` job, `scripts/check_version_advances.py`, `scripts/check_version_consistency.py` and the local `version-advance-guard` PreToolUse hook have all been removed.
+Nothing downstream will ask an inert or docs-only PR for a bump. The `Version Consistency` job, `scripts/check_version_advances.py`, `scripts/check_version_consistency.py` and the local `version-advance-guard` PreToolUse hook have all been removed.
 
 Be precise about what that leaves, because the two halves of the rule are not in the same state:
 
@@ -129,7 +142,7 @@ git checkout -b <feature-or-chore-branch> origin/dev
 #   Stage the files this change actually touched, whatever they are.
 git add <the files you changed>
 #   CODE CHANGE ONLY: add the three version touchpoints bumped in step 3b.
-#   An inert machine-state change bumped nothing, so it stages nothing here;
+#   An inert or docs-only change bumped nothing, so it stages nothing here;
 #   adding these paths with no bump in them stages an empty change and the
 #   commit fails.
 git add frontend/package.json backend/main.py backend/routers/backup.py
@@ -147,10 +160,22 @@ git fetch origin
 git diff --name-only --no-renames -z origin/dev...HEAD | python3 scripts/classify_changed_paths.py --input-format nul
 ```
 
+The classifier prints three verdicts. Read `code_paths_changed` and `docs_paths_changed` together:
+
 | Verdict | What it means |
 | --- | --- |
-| `code_paths_changed=false` | No bump was needed and none is present. Go on to `gh pr create`. |
+| `code_paths_changed=false`, `docs_paths_changed=false` | Inert machine state. No bump was needed and none is present. Go on to `gh pr create`. |
+| `code_paths_changed=false`, `docs_paths_changed=true` | Docs-only lane. No bump, seal record or SBOM was needed. If you bumped anyway, the touchpoints make the change code: drop the bump, amend, and re-run. Go on to `gh pr create`. |
 | `code_paths_changed=true` | This change needs a bump. If step 3b was skipped, go back and do it now: bump the three touchpoints, `git add` them, `git commit --amend --no-edit`, and re-run the command above. |
+
+The stderr line names every path that forced the code verdict. If it names a doc you expected to be allowlisted, read the allowlist table in 3a before arguing with it: each exclusion is there because a build, a seal, a test fixture or the site build executes or inventories that file.
+
+**What CI runs on a docs-only pull request.** Every required check still reports, exactly once. `Backend Tests` runs every test marked `docs_content` (each backend test that reads an allowlisted path) instead of the full suite. `Docs Link Check` runs `mkdocs build --strict`; it stays advisory, as for every other change. `Frontend Tests`, `MCP Server Tests` and both `CodeQL Analysis` checks pass without running, because no file they analyse changed and none of their tests reads an allowlisted doc. No image is built. `backend/tests/_docs_lane_guard.py` fails, in every full backend run, any test that reads an allowlisted doc without the `docs_content` marker; add the marker when it does.
+
+**After a docs-only merge, no image is published.** The dev Tests run skips `Publish Verified Dev Images`, because no image was built and the version did not change, and `:dev` keeps the image of the last code merge. Two consequences:
+
+- `scripts/check_publish.py` on the docs-only merge commit reports that no publish job ran for it. That is expected; run it with `--commit <the last code merge>` instead to confirm `:dev` is current.
+- Publication refuses a candidate that is no longer `dev`'s head. A docs-only merge that lands while a code merge is still being authorized makes that code merge stale, and nothing later publishes it, because the docs-only merge publishes nothing. **Do not merge a docs-only PR while a code merge's publication is in flight**: wait until `check_publish.py` passes for the code merge first.
 
 `--no-renames` is not optional here. Without it `git diff --name-only` prints only the *destination* of a rename, so moving a source file to a `.md` path presents a changed-file set that is entirely Markdown. It is the same flag the `detect` jobs in `test.yml` and `build.yml` use, for the same reason.
 
@@ -226,7 +251,7 @@ Re-run the `gh pr view` command above until all three conditions hold:
 
 #### What a green check actually ran
 
-All four required checks gate their real work on `scripts/classify_changed_paths.py`: only approved root machine-generated `.beads` state can pass without running a suite. Every other path runs the suites. The check name is identical either way, so every required job writes one line to the run's **Summary** page saying which of the two happened.
+All four required checks gate their real work on `scripts/classify_changed_paths.py`. Approved root machine-generated `.beads` state passes without running a suite. A docs-only change (step 3a's allowlist) runs only the doc-content tests in `Backend Tests` and the strict site build in `Docs Link Check`. Every other path runs the suites. The check name is identical in all three cases, so every required job writes one line to the run's **Summary** page saying which happened.
 
 Read that summary before treating a green rollup as proof the suite passed. `gh run view <run-id>` links it, or open the run in the browser.
 
