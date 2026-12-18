@@ -1110,7 +1110,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "670bd01b4ae0a56f0df9248d8c984181283ed983f1dd2c9528d709191d1cd0ba",
+      "sha256": "47a15eaaf2b371550c429421dd489315e6c25c48318dd2fa4f53c3a56b1c0928",
       "type": "file"
     },
     {
@@ -1278,7 +1278,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "a8cd0ce8f9c78aa66747cac9f5c8c5c01ab9ce716757b96e6a43d8b769088cec",
+      "sha256": "48edba56e34a069f58bb48dcda4d0808c05a7f2f324f7e18c234fe789a462775",
       "type": "file"
     },
     {
@@ -1998,7 +1998,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "a9017bf090188e5f89994e06a59ac8aa691472790bd322bf047f80a7f77eb8a2",
+      "sha256": "cc9335b9c7f555151283a223fad6bfe035f6939e08380987c44d46ca384d82a5",
       "type": "file"
     },
     {
@@ -5519,6 +5519,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/cssAudits/visuallyHiddenSizeFloors.audit.test.ts",
+      "sha256": "b96300a6a60f0ff89634f957965520c3b320f369c253f77492e4535522aa8a28",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/devHarness/HarnessApp.tsx",
       "sha256": "fc3aa8e2e2cab543327a31517e79f691d973ba948b9f536269f63b036a6c6a78",
       "type": "file"
@@ -6084,7 +6090,7 @@
     {
       "executable": false,
       "path": "frontend/src/shared/common.css",
-      "sha256": "9649f709e14e89784f4fbe39a213158e32e27fb17948cea21e0d9f0772cb7ca0",
+      "sha256": "192695b0f7f5cc0031cc581cbe32fee69ccd11741211db66df85fe87ce0b7f7f",
       "type": "file"
     },
     {
@@ -11481,5 +11487,38 @@
     "previous_manifest_sha256": "880c33b073c426f6925fcd0a490927ce6159055365619ed45ac2cec25bd16d6b",
     "scope": "CI only. .github/actions/classify-changed-paths pipes gh api --paginate --slurp into standalone jq -c with the unchanged filters, because the runner's gh rejects --slurp combined with --jq or --template; pipefail keeps a gh failure from being masked by jq success, and any gh or jq failure, error payload, malformed output or exact-cap response (3000 pull-request files, 300 compare files) still yields the conservative verdict. backend/tests/unit/test_classify_changed_paths.py executes the action's run script under the runner's bash flags against a fake gh that enforces the runner's flag rules. Action and test only: only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; scripts, .github, docs, backend/tests and the changelog are not inventoried.",
     "version": "0.18.2-0235"
+  },
+  "visually_hidden_size_floors": {
+    "added_files": [
+      "frontend/src/cssAudits/visuallyHiddenSizeFloors.audit.test.ts"
+    ],
+    "base_commit": "f69a67876093878febf45d332b31fca5e26cd3e6",
+    "beads": [
+      "enhancedchannelmanager-3bxzn"
+    ],
+    "changed_files": {
+      "backend/main.py": "670bd01b4ae0a56f0df9248d8c984181283ed983f1dd2c9528d709191d1cd0ba",
+      "backend/routers/backup.py": "a8cd0ce8f9c78aa66747cac9f5c8c5c01ab9ce716757b96e6a43d8b769088cec",
+      "frontend/package.json": "a9017bf090188e5f89994e06a59ac8aa691472790bd322bf047f80a7f77eb8a2",
+      "frontend/src/shared/common.css": "9649f709e14e89784f4fbe39a213158e32e27fb17948cea21e0d9f0772cb7ca0"
+    },
+    "previous_manifest_sha256": "3e252fcd6cd032068745892a2d23c85276a93da9949e6954faa8129542a750cd",
+    "scope": "frontend/src/shared/common.css: the .visually-hidden / .sr-only utility also declares min-width: 0 !important and min-height: 0 !important, because a minimum size wins over height, and App.css's .main > :not(.route-page-header) { min-height: 18rem } made the created-channel-profiles announcer (a direct child of .main) a 1x288 box instead of 1x1; the clip kept it invisible. The added frontend/src/cssAudits/visuallyHiddenSizeFloors.audit.test.ts pins both floors on the utility and that no other stylesheet declares an !important size floor beyond the one reviewed input rule. The root package.json's test:e2e:backend-free script adds e2e/sr-only-hidden.spec.ts; that script, e2e, docs, backend/tests and the changelog are not inventoried. One file is added; changed files are listed explicitly.",
+    "version": "0.18.2-0236"
+  },
+  "publish_past_docs_only_commits": {
+    "added_files": [],
+    "base_commit": "d2c98dcf05e6459276463e1ff58fbb9345a3d8d9",
+    "beads": [
+      "enhancedchannelmanager-fapr2"
+    ],
+    "changed_files": {
+      "backend/main.py": "94381264e82e9822804949ad6a833cfb270860d30dbe47146a4d38c33774619e",
+      "backend/routers/backup.py": "0e2f3aa60e6185d9e10cc1fe9ba4e948240498980c948c785cfe23da75876153",
+      "frontend/package.json": "8f9e4fbaefbfbc3786f93d80cc3d63d405ed8be5dbb77c35ccd56282eb99449d"
+    },
+    "previous_manifest_sha256": "9f2b7bcbe5d3322a149375f9849a05aba4a65f273dca35292ecf49b04e549372",
+    "scope": "CI only. In .github/workflows/publish-images.yml the authorize step's check_head also accepts, on dev only, a branch head whose every change after the candidate is documentation: it fetches the compare API for candidate...head with gh api --paginate --slurp and no --jq or --template, and scripts/image_publish_policy.py docs-only-successor requires a strict ancestor (status ahead, behind_by 0, base and merge base the candidate), a complete commit list containing the head, a file list below the 300-file cap, and scripts/classify_changed_paths.py's own code_paths_changed=false over every filename and rename source; the publish decision re-judges the same compare file, the head is re-checked before, during and after the wait, and any doubt skips as stale. main still requires its exact head. scripts/check_mcp_supply_chain.py counts the two decision calls. Workflow, scripts, tests and docs only: only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; scripts, .github, docs, backend/tests and the changelog are not inventoried.",
+    "version": "0.18.2-0237"
   }
 }

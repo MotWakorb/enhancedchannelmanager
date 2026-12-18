@@ -860,8 +860,8 @@ def test_policy_rejects_publication_without_exact_sha_authorization(
     _copy_policy_files(gate, tmp_path)
     workflow = tmp_path / ".github/workflows/publish-images.yml"
     contents = workflow.read_text(encoding="utf-8")
-    trigger = "python scripts/image_publish_policy.py"
-    assert trigger in contents
+    trigger = "decision=$(python scripts/image_publish_policy.py"
+    assert contents.count(trigger) == 2
     workflow.write_text(contents.replace(trigger, "python -c 'print(1)'", 1), encoding="utf-8")
 
     failures = gate.check_repository(tmp_path)

@@ -414,7 +414,7 @@ thing itself is broken.
 
 | Spec | What it pins | Proven red against |
 |-|-|-|
-| `sr-only-hidden.spec.ts` | `.sr-only` / `.visually-hidden` measure ≤1×1 and are not returned by `elementFromPoint`, **on a cold context with Channel Pipeline never visited** | `.sr-only` moved back into the ChannelPipelineTab chunk (bead `-zncyv`): Dashboard 1004×24, `position: static`, hit-testable |
+| `sr-only-hidden.spec.ts` | `.sr-only` / `.visually-hidden` measure ≤1×1 and are not returned by `elementFromPoint`, **on a cold context with Channel Pipeline never visited** | `.sr-only` moved back into the ChannelPipelineTab chunk (bead `-zncyv`): Dashboard 1004×24, `position: static`, hit-testable; and App.css's 18rem `min-height` on `.main` children reaching the announcer (bead `-3bxzn`): 1×288 |
 | `frozen-chrome.spec.ts` | rail 244px, rail label 14px/400, rail icon 20px, header band 45px, route title 20px/700/26px, all measured across ten routes × dark/light/high-contrast × 1600×1000, 1280×800 and 1280×720 | a bare `.primary-sidebar` / `.navigation-label` redeclaration inside `LogoManagerTab.css`: every route visited *after* Logo Manager reported 248px / 15px |
 | `route-typography-scale.spec.ts` | every visible text node in a route content pane computes to a P1 size: {20, 15, 13, 11, 10} text, {18, 16, 14, 64} icon | a new 22px site on M3U Manager **and** an allowlisted site silently fixed without deleting its entry (reported as `STALE`) |
 | `cross-route-css-leak.spec.ts` | shared-class typography does not depend on route visit order | four historical instances: `.list-header`, `.status-label`, `.group-count`, `.action-btn .material-icons` |
@@ -470,7 +470,7 @@ Two further browser guards, `control-box-size.spec.ts` and
 this section's last revision and is recorded here rather than left invisible.
 
 **CI status: read this before assuming coverage. Every browser guard in the
-table above is manual-only.**
+table above except `sr-only-hidden.spec.ts` is manual-only.**
 
 The CI gate reduction removed every Playwright job from
 `.github/workflows/test.yml` (`Visual Regression`, `Operator Workspace Release
@@ -478,22 +478,28 @@ Matrix`, `Screen-Reader-Only Rendering Guard`, `Edit Mode Immediacy Surfaces
 Guard`, `Edit Mode Numbering Guards`, `Edit Mode Session Restore Guard`) and
 the two Playwright steps that had been bolted onto the `Frontend Tests` job.
 One Playwright job has since come back, `Playwright Browser Specs (no
-backend)`, and it runs none of the guards in the table above; see
+backend)`, and of the guards in the table above it runs only
+`sr-only-hidden.spec.ts`; see
 [Backend-free browser specs in CI](#backend-free-browser-specs-in-ci) for
 what it does run.
 
-- `sr-only-hidden.spec.ts`, `edit-mode-immediacy-surfaces.spec.ts`,
-  `edit-mode-numbering-guards.spec.ts` and `edit-mode-session-restore.spec.ts`
-  **used to run in CI** and no longer do. The specs, their `npm` scripts and
-  `e2e/fixtures/css-guard.ts` are all unchanged, so they still run by hand
-  with `E2E_START_SERVER=true E2E_EXACT_BUILD=true`, which builds the
-  checked-out source and serves it on an isolated preview port with no
-  backend. Nothing runs them for you, and nothing reports when they go red.
-  **All four are red on `dev` as of build 0.18.2-0234** (measured with no
-  backend, one worker, no retries), which is why the new job does not run
-  them yet: `sr-only-hidden` finds the `created-channel-profiles-announcer`
-  `.sr-only` element rendering 288px tall on a cold Dashboard, and the three
-  Edit Mode guards time out waiting for `.channels-pane` to mount.
+- `sr-only-hidden.spec.ts` runs in CI again, in the new job's
+  `npm run test:e2e:backend-free` (build 0.18.2-0236). It was red on `dev`
+  until then: the `created-channel-profiles-announcer` `.sr-only` element
+  measured 1x288 on a cold Dashboard and Settings, because App.css's
+  `.main > :not(.route-page-header) { min-height: 18rem }` reached it and the
+  utility did not zero `min-height` (bead `enhancedchannelmanager-3bxzn`).
+  The clip hid it, so nothing was visible; the box was wrong, not the page.
+- `edit-mode-immediacy-surfaces.spec.ts`, `edit-mode-numbering-guards.spec.ts`
+  and `edit-mode-session-restore.spec.ts` **used to run in CI** and no longer
+  do. The specs, their `npm` scripts and `e2e/fixtures/css-guard.ts` are all
+  unchanged, so they still run by hand with
+  `E2E_START_SERVER=true E2E_EXACT_BUILD=true`, which builds the checked-out
+  source and serves it on an isolated preview port with no backend. Nothing
+  runs them for you, and nothing reports when they go red. **All three are
+  red on `dev` as of build 0.18.2-0234** (measured with no backend, one
+  worker, no retries), which is why the new job does not run them yet: they
+  time out waiting for `.channels-pane` to mount.
 - `e2e/visual/heatmap.spec.ts` runs in the new job
   (`npm run test:visual:backend-free`). `e2e/visual/modal-typography-inventory.spec.ts`
   and `e2e/visual/modal-responsive-contract.spec.ts` stay manual-only, via
@@ -1177,7 +1183,7 @@ one red config does not hide the others:
 | Script | What it runs |
 | --- | --- |
 | `npm run test:e2e:verification` | `playwright.verification.config.ts`: the eight specs in its `testMatch`, against per-test synthetic routed backend state (see the next section) |
-| `npm run test:e2e:backend-free` | `desktop-visual-repairs.spec.ts` and `edit-mode-checkbox-bounds.spec.ts` on an exact build (`E2E_START_SERVER=true E2E_EXACT_BUILD=true`), one worker, no retries |
+| `npm run test:e2e:backend-free` | `desktop-visual-repairs.spec.ts`, `edit-mode-checkbox-bounds.spec.ts` and `sr-only-hidden.spec.ts` on an exact build (`E2E_START_SERVER=true E2E_EXACT_BUILD=true`), one worker, no retries |
 | `npm run test:visual:backend-free` | `e2e/visual/heatmap.spec.ts` under `playwright.visual.config.ts` |
 
 **When it runs.** On a pull request or push whose changed paths include a
@@ -1219,6 +1225,11 @@ two of them, `task-notification-lifecycle` and `verification-helpers`,
 already run under the verification config. Of the other four, the job
 runs the two that are designed to run with no backend:
 `desktop-visual-repairs` (236 tests) and `edit-mode-checkbox-bounds` (3).
+`sr-only-hidden` (2) joined in build 0.18.2-0236, once its announcer defect
+was fixed. Unlike the other two it lets every data request fail rather than
+answering it, but that is the mode it was written for: the guard measures the
+hiding utility's box on a cold context, which needs no data, and
+`e2e/fixtures/css-guard.ts` stubs only the auth posture so the shell mounts.
 `frozen-chrome` and `control-typeface` also passed, but they are built to
 measure a live app and let `/api` fail rather than answering it, so a pass
 without a backend is not yet known to mean what it means with one; they stay

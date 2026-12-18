@@ -73,6 +73,10 @@ VERIFICATION_SPECS = {
 ISOLATED_SPECS = {
     "desktop-visual-repairs.spec.ts",
     "edit-mode-checkbox-bounds.spec.ts",
+    # Joined once its 288px announcer defect was fixed (bead
+    # enhancedchannelmanager-3bxzn); it stubs only the auth posture and lets
+    # every data request fail, the mode it was written for.
+    "sr-only-hidden.spec.ts",
 }
 VISUAL_SPECS = {"heatmap.spec.ts"}
 
