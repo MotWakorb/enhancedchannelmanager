@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1226
+    assert len(manifest["files"]) == 1227
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -505,10 +505,57 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+VISUALLY_HIDDEN_SIZE_FLOORS_ADDED_FILES = frozenset(
+    {"frontend/src/cssAudits/visuallyHiddenSizeFloors.audit.test.ts"}
+)
+VISUALLY_HIDDEN_SIZE_FLOORS_CHANGED_FILES = frozenset(
+    set(VERSION_TOUCHPOINTS) | {"frontend/src/shared/common.css"}
+)
+
+
+def _before_visually_hidden_size_floors(manifest):
+    key = "visually_hidden_size_floors"
+    update = manifest[key]
+    assert update["base_commit"] == "f69a67876093878febf45d332b31fca5e26cd3e6"
+    assert update["beads"] == ["enhancedchannelmanager-3bxzn"]
+    assert update["version"] == "0.18.2-0236"
+    assert update["previous_manifest_sha256"] == (
+        "3e252fcd6cd032068745892a2d23c85276a93da9949e6954faa8129542a750cd"
+    )
+    assert set(update["added_files"]) == VISUALLY_HIDDEN_SIZE_FLOORS_ADDED_FILES
+    assert set(update["changed_files"]) == VISUALLY_HIDDEN_SIZE_FLOORS_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1226
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_visually_hidden_size_floors_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_visually_hidden_size_floors(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["visually_hidden_size_floors"] == manifest["visually_hidden_size_floors"]
+
+
 CLASSIFIER_ACQUISITION_FIX_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
 
 
 def _before_classifier_acquisition_fix(manifest):
+    manifest = _before_visually_hidden_size_floors(manifest)
     key = "classifier_acquisition_fix"
     update = manifest[key]
     assert update["base_commit"] == "ed4cb19611d3edbe7c84d9d1b1b8e4019427483c"
