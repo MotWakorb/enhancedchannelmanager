@@ -350,6 +350,43 @@ class TestGetStaleStreams:
         assert stream_20["reasons"] == ["provider_stale"]
 
     @pytest.mark.asyncio
+    async def test_provider_stream_pages_are_fetched_concurrently(self, async_client, test_session):
+        """Bead 3s8xh.1: the provider-stream walk was one request at a time,
+        the shape that ran /api/streams/stale-ids past the request budget. It
+        now uses the shared bounded scan: requests overlap, every page is
+        still read, and provider-stale streams from any page are reported."""
+        import asyncio
+
+        _create_stream_stats(test_session, 10, last_probed=None)
+        state = {"in_flight": 0, "max": 0, "pages": []}
+
+        async def _get_streams(page=1, page_size=1000, **_kw):
+            state["pages"].append(page)
+            state["in_flight"] += 1
+            state["max"] = max(state["max"], state["in_flight"])
+            await asyncio.sleep(0.02)
+            state["in_flight"] -= 1
+            start = (page - 1) * 1000
+            results = [
+                {"id": i, "name": f"S{i}", "is_stale": i == 5500, "last_seen": None}
+                for i in range(start, min(start + 1000, 6000))
+            ]
+            return {"results": results, "count": 6000}
+
+        mock_client = AsyncMock()
+        mock_client.get_streams.side_effect = _get_streams
+        mock_client.get_channels.return_value = {"results": [], "count": 0}
+
+        with patch("routers.stream_stats.get_client", return_value=mock_client):
+            response = await async_client.get("/api/stream-stats/stale")
+
+        assert response.status_code == 200
+        assert sorted(state["pages"]) == [1, 2, 3, 4, 5, 6]
+        assert state["max"] > 1
+        stream_ids = {s["stream_id"] for s in response.json()["streams"]}
+        assert stream_ids == {10, 5500}
+
+    @pytest.mark.asyncio
     async def test_paginates_across_multiple_channel_pages(self, async_client, test_session):
         """The channels pagination loop accumulates across 2+ pages.
 

@@ -16,6 +16,7 @@ from config import get_settings, stream_sort_point_rules_for_evaluator
 from database import get_session
 from log_utils import redact_exception, redact_exception_text
 from dispatcharr_client import get_client
+from provider_stream_scan import scan_provider_streams
 from services.notification_service import task_start_alerts_enabled
 from stream_prober import StreamProber, ensure_prober
 from smart_sort_evaluator import stream_metadata_criteria
@@ -265,19 +266,18 @@ async def get_stale_streams(days: int = 7):
 
         provider_stale_by_id: dict[int, dict] = {}
         provider_stream_ids: set[int] = set()
-        fetched = 0
-        page = 1
-        while True:
-            result = await client.get_streams(page=page, page_size=1000)
-            page_streams = result.get("results", [])
-            fetched += len(page_streams)
+
+        def _collect(_page: int, page_streams: list[dict]) -> None:
             for s in page_streams:
                 provider_stream_ids.add(s["id"])
                 if s.get("is_stale"):
                     provider_stale_by_id[s["id"]] = s
-            if fetched >= result.get("count", 0) or not page_streams:
-                break
-            page += 1
+
+        # Bounded concurrent walk shared with /api/streams/stale-ids (bead
+        # 3s8xh.1); it was one 1000-row page at a time. Dispatcharr has no
+        # stale-only filter, and this endpoint needs every id anyway for the
+        # orphan check below.
+        fetched = await scan_provider_streams(client, _collect)
         elapsed_ms = (time.time() - start) * 1000
         logger.debug(
             "[STREAM-STATS] Scanned %s provider streams (%s provider-stale) in %.1fms",

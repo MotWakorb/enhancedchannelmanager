@@ -1174,11 +1174,13 @@ async def _fetch_all_channels(client) -> list[dict]:
     fetched a single ``page_size=10000`` page, silently truncating fleets
     larger than 10000 channels -- ``total_channels`` then misreported the true
     fleet size (code-review nit #4, bead vznut.1 -> vznut.6). This walks every
-    page using the same paged-scan shape as the stale-ids endpoint
-    (routers/streams.py) and stream_stats.get_stale_streams
-    (routers/stream_stats.py), with a hard page-count stop (precedent:
+    page sequentially, with a hard page-count stop (precedent:
     routers/backup.py's _CHANNELS_MAX_PAGES) so a misbehaving upstream can't
-    loop forever.
+    loop forever. It stays sequential on purpose: it pages channels, not
+    streams, and runs only inside an explicit EPG match or duplicate audit,
+    never on a page load. The provider-stream walks that did run on page
+    loads moved to provider_stream_scan's bounded concurrent scan (bead
+    3s8xh.1).
     """
     channels: list[dict] = []
     fetched = 0
