@@ -27,14 +27,20 @@ jobs:
             machine: aarch64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    # A stopgap, still bounded. The old 60 cancelled a fully green run (bead
-    # enhancedchannelmanager-wf6dq.5); then 75 cancelled PR #1171's amd64 job
-    # at 99% of the suite, about 77 minutes of need. Green jobs in the 29
-    # runs before it took 47-73 min (enhancedchannelmanager-wf6dq.3). 110
-    # keeps about 30% headroom over that 77. This job runs the unchanged,
-    # serial backend gate on the hash-locked wheel set, so the parallel pytest
-    # that sped up Backend Tests would mean changing that reviewed lock.
-    timeout-minutes: 110
+    # A stopgap, still bounded. 60 cancelled a fully green run (bead
+    # enhancedchannelmanager-wf6dq.5), 75 cancelled PR #1171 at 99% of the
+    # suite (wf6dq.3), and 110 cancelled PR #1243's amd64 job after its gate
+    # had passed in 108 minutes: 110.3 minutes of need (khe2e). Over the 60
+    # runs to then, the gate step took 52-108 min on amd64 and 56-99 on arm64,
+    # and its median grew about 2.4 min/day. 180 keeps over 60% headroom on
+    # that 110.3 and stays at half GitHub's 360-minute hosted-runner ceiling.
+    # A time-out cancels the job (grey, "exceeded the maximum execution
+    # time"); it is never auto-rerun, and the always() steps below still
+    # retain the gate's own log and result. This job runs the unchanged,
+    # serial backend gate on the hash-locked wheel set, so the parallel
+    # pytest that sped up Backend Tests would mean changing that reviewed
+    # lock (bead xo5o3).
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4

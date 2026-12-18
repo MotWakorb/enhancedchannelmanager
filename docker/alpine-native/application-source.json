@@ -1110,7 +1110,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "e05bf06501337f6619de79e38587fecd3224cb9b635b638455822e8d425f4433",
+      "sha256": "ab27e9d87f2c661ac2ae6188a9a91470c31134fc8bf5fdf81cc127447b8839b9",
       "type": "file"
     },
     {
@@ -1278,7 +1278,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "95c09fe607483df65a870ddab3e50332552e146486c1b1acddb6c5940e5cd69a",
+      "sha256": "0eac2935f3a49d83055ec2ba2fe0ffc874ccefd7a600b16b73616adde85f5426",
       "type": "file"
     },
     {
@@ -1998,7 +1998,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "8dfa82a7c2aaea96eef652762449d70511731dccdfc5979c69ec92a4c33b7aa9",
+      "sha256": "495b655059fe3e70b6c2859d3514fc2a707a9f3b4ffba3b8e52ef05c6e84d5bd",
       "type": "file"
     },
     {
@@ -11535,5 +11535,20 @@
     "previous_manifest_sha256": "98c2161304bba96f5869e866c6d84f7cbf52bcf3cd8d34db18406eec769b918d",
     "scope": "CI only. In .github/workflows/publish-images.yml the authorize step's check_head counts a compare try as fetched only when gh api --paginate --slurp succeeds and its output is exactly one JSON array; when no try in 3 is fetched it emits an ::error:: naming a compare API failure (not a stale candidate, not a policy refusal) and fails the step, before the wait, at a poll or after the decision, instead of taking the green skip_stale exit. A compare that scripts/image_publish_policy.py docs-only-successor reads and refuses still skips as stale; the policy script, the dev-only and full-SHA guards and the check points are unchanged. Workflow, tests and docs only: only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; scripts, .github, docs, backend/tests and the changelog are not inventoried.",
     "version": "0.18.2-0238"
+  },
+  "alpine_python_time_limit": {
+    "added_files": [],
+    "base_commit": "0741ac174510b69928ef9658211a7ee46715f9cf",
+    "beads": [
+      "enhancedchannelmanager-khe2e"
+    ],
+    "changed_files": {
+      "backend/main.py": "e05bf06501337f6619de79e38587fecd3224cb9b635b638455822e8d425f4433",
+      "backend/routers/backup.py": "95c09fe607483df65a870ddab3e50332552e146486c1b1acddb6c5940e5cd69a",
+      "frontend/package.json": "8dfa82a7c2aaea96eef652762449d70511731dccdfc5979c69ec92a4c33b7aa9"
+    },
+    "previous_manifest_sha256": "fde6e33d4766528e96f668816cc547a912cbcbcb62c0498aa0f52301efecbdd6",
+    "scope": "CI only. In .github/workflows/alpine-python.yml the application job's timeout-minutes rises from 110 to 180, at least 60% headroom over the slowest job observed (110.3 minutes, run 50321074899) and half GitHub's 360-minute hosted-runner ceiling; no step, the backend gate script or pytest.ini sets a shorter deadline. scripts/ci_transient_rerun.py is unchanged: new tests pin that a job cancelled by its time limit is never auto-rerun and is not read as a test failure. Workflow, tests and docs only: only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; scripts, .github, docs, backend/tests and the changelog are not inventoried.",
+    "version": "0.18.2-0239"
   }
 }

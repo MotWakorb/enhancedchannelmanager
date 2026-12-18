@@ -505,10 +505,50 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+ALPINE_PYTHON_TIME_LIMIT_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
+
+
+def _before_alpine_python_time_limit(manifest):
+    key = "alpine_python_time_limit"
+    update = manifest[key]
+    assert update["base_commit"] == "0741ac174510b69928ef9658211a7ee46715f9cf"
+    assert update["beads"] == ["enhancedchannelmanager-khe2e"]
+    assert update["version"] == "0.18.2-0239"
+    assert update["previous_manifest_sha256"] == (
+        "fde6e33d4766528e96f668816cc547a912cbcbcb62c0498aa0f52301efecbdd6"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == ALPINE_PYTHON_TIME_LIMIT_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1227
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_alpine_python_time_limit_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_alpine_python_time_limit(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["alpine_python_time_limit"] == manifest["alpine_python_time_limit"]
+
+
 PUBLISH_COMPARE_FAILURE_FAILS_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
 
 
 def _before_publish_compare_failure_fails(manifest):
+    manifest = _before_alpine_python_time_limit(manifest)
     key = "publish_compare_failure_fails"
     update = manifest[key]
     assert update["base_commit"] == "28c75ce48cc2ec85b713d7e6969b8c628822bed3"

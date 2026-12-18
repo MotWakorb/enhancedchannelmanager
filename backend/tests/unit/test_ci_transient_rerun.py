@@ -623,6 +623,80 @@ def test_alpine_python_run_does_not_accept_the_tests_only_signature(rerun):
     assert not decision.rerun
 
 
+# A job that hits its timeout-minutes is cancelled by GitHub, not failed.
+# Recorded from Stable Alpine Native Python Acceptance 50321074899 (PR #1243,
+# head d9a61796f): the amd64 job's backend gate passed (26532 passed in
+# 1:47:37), then the job hit its 110-minute limit while retaining evidence.
+# GitHub's annotation on it: "The job has exceeded the maximum execution time
+# of 1h50m0s". The run concluded cancelled and its Request Transient Rerun
+# Evaluation job was skipped (bead enhancedchannelmanager-khe2e).
+TIMED_OUT_AMD64 = {
+    "id": 155223818867,
+    "name": "Alpine Python application (amd64, not whole-image acceptance)",
+    "conclusion": "cancelled",
+}
+GREEN_ARM64 = {
+    "id": 155223816902,
+    "name": "Alpine Python application (arm64, not whole-image acceptance)",
+    "conclusion": "success",
+}
+SKIPPED_REQUEST = {
+    "id": 155297295752,
+    "name": "Request Transient Rerun Evaluation",
+    "conclusion": "skipped",
+}
+TIMED_OUT_GATE_LOG = _line(
+    "================ 26532 passed, 150 skipped in 6457.89s (1:47:37) ================"
+) + _line("##[error]The job has exceeded the maximum execution time of 1h50m0s")
+
+
+def test_alpine_python_run_cancelled_by_its_time_limit_is_not_rerun(rerun):
+    # Rerunning would only meet the same limit again.
+    run = _alpine_python_run(id=50321074899, conclusion="cancelled")
+    decision = _decide(
+        rerun,
+        run,
+        runs=[run],
+        jobs=[GREEN_ARM64, TIMED_OUT_AMD64, SKIPPED_REQUEST],
+        logs={TIMED_OUT_AMD64["id"]: TIMED_OUT_GATE_LOG},
+    )
+    assert not decision.rerun
+    assert "cancelled" in decision.reason
+    assert "test-failure" not in decision.reason
+    assert rerun.targets(run, [run]) == []
+
+
+@pytest.mark.parametrize("run_conclusion", ["failure", "cancelled"])
+def test_timed_out_job_beside_a_failed_job_is_not_rerun(rerun, run_conclusion):
+    # One architecture fails on a transient quota while the other hits its
+    # time limit: the request job does fire (a need failed), and the time-out
+    # still blocks the rerun, reported as a cancel, not a test failure.
+    run = _alpine_python_run(conclusion=run_conclusion)
+    failed_arm64 = dict(GREEN_ARM64, conclusion="failure")
+    decision = _decide(
+        rerun,
+        run,
+        runs=[run],
+        jobs=[failed_arm64, TIMED_OUT_AMD64],
+        logs={
+            failed_arm64["id"]: _fixture("mirror_gcr_blob_quota.log"),
+            TIMED_OUT_AMD64["id"]: TIMED_OUT_GATE_LOG,
+        },
+    )
+    assert not decision.rerun
+    assert "cancelled" in decision.reason
+    assert "test-failure" not in decision.reason
+    if run_conclusion == "failure":
+        assert decision.reason == f"{TIMED_OUT_AMD64['name']} concluded cancelled"
+
+
+def test_a_time_limit_annotation_is_not_a_transient_signature(rerun):
+    # Even read as a log, a time-out is neither transient nor a test failure.
+    result = rerun.classify_log(TIMED_OUT_GATE_LOG)
+    assert not result.transient
+    assert result.signatures == () and result.blockers == ()
+
+
 # ─── Targets: which runs a trigger evaluates ────────────────────────────
 
 
