@@ -3,6 +3,7 @@ Stats router — channel stats, enhanced stats, and popularity endpoints.
 
 Extracted from main.py (Phase 3 of v0.13.0 backend refactor).
 """
+import asyncio
 import logging
 import time
 from datetime import datetime, timedelta, timezone
@@ -25,6 +26,7 @@ from dispatcharr_client import get_client, validate_stop_identifier
 from log_utils import redact_exception, redact_exception_text
 from models import SessionTelemetry, UniqueClientConnection, User
 from observability import get_metric
+from provider_stream_scan import STREAM_SCAN_CONCURRENCY
 from routers.streams import _get_stream_channel_index
 
 logger = logging.getLogger(__name__)
@@ -2866,6 +2868,176 @@ async def get_providers_bitrate(
 PROVIDER_STREAM_USAGE_CACHE_KEY = "provider_stream_usage"
 PROVIDER_STREAM_USAGE_TTL_SECONDS = 300
 
+# Bead enhancedchannelmanager-3s8xh.2: on a large instance this endpoint took
+# 13.9s. Every upstream call ran one after another (one count per provider,
+# then one by-ids lookup per 100 assigned streams), concurrent page loads each
+# recomputed it, and every miss made the caller wait for the whole thing. Now
+# it follows the stale-ids shape (routers/streams.py, bead 3s8xh.1):
+# - upstream calls run with at most PROVIDER_STREAM_USAGE_CONCURRENCY in flight;
+# - one computation at a time (single flight: concurrent callers share it);
+# - every success also writes a "last good" copy, kept up to
+#   PROVIDER_STREAM_USAGE_MAX_AGE_SECONDS; once the fresh entry expires,
+#   callers get the last good copy at once while one background refresh runs;
+# - a caller with nothing to serve waits up to PROVIDER_STREAM_USAGE_WAIT_SECONDS
+#   (under the 30s middleware budget), then gets 503 + Retry-After while the
+#   computation keeps going and fills the cache for the next call;
+# - the background computation is bounded by PROVIDER_STREAM_USAGE_TIMEOUT_SECONDS.
+PROVIDER_STREAM_USAGE_LAST_GOOD_KEY = "provider_stream_usage_last_good"
+PROVIDER_STREAM_USAGE_MAX_AGE_SECONDS = 24 * 60 * 60
+PROVIDER_STREAM_USAGE_WAIT_SECONDS = 20.0
+PROVIDER_STREAM_USAGE_RETRY_AFTER_SECONDS = 15
+PROVIDER_STREAM_USAGE_TIMEOUT_SECONDS = 600.0
+PROVIDER_STREAM_USAGE_CONCURRENCY = STREAM_SCAN_CONCURRENCY
+PROVIDER_STREAM_USAGE_BATCH_SIZE = 100
+
+# The one in-flight stream-usage computation, if any. Held here (a strong
+# reference) so the event loop cannot garbage-collect a running task.
+_stream_usage_refresh_task: Optional[asyncio.Task] = None
+
+
+async def _compute_provider_stream_usage() -> dict:
+    """Build the stream-usage envelope from Dispatcharr (no caching here)."""
+    client = get_client()
+    start = time.time()
+    gate = asyncio.Semaphore(PROVIDER_STREAM_USAGE_CONCURRENCY)
+
+    accounts = await client.get_m3u_accounts()
+    providers: dict = {}
+    for acc in accounts:
+        pid = acc.get("id")
+        providers[pid] = {
+            "provider_id": pid,
+            "provider_name": acc.get("name") or f"Provider {pid}",
+            "total_streams": 0,
+            "assigned_streams": 0,
+            "total_assignments": 0,
+        }
+
+    # Total catalog size per provider: one cheap count-only call each
+    # (page_size=1 — only the pagination envelope's `count` is read, not the
+    # actual stream rows). A failed count leaves that provider at 0.
+    async def _count(acc: dict) -> None:
+        pid = acc.get("id")
+        try:
+            async with gate:
+                result = await client.get_streams(m3u_account=pid, page_size=1)
+            providers[pid]["total_streams"] = result.get("count", 0) or 0
+        except Exception as e:
+            logger.warning(
+                "[STATS] Failed to fetch stream count for provider %s (%s): %s",
+                pid, acc.get("name"), redact_exception(e),
+            )
+
+    # Reuse the cached reverse stream->channel index (routers.streams) rather
+    # than re-sweeping every channel ourselves. Built alongside the counts:
+    # neither depends on the other.
+    count_results = await asyncio.gather(
+        _get_stream_channel_index(),
+        *(_count(acc) for acc in accounts),
+    )
+    index = count_results[0]
+    assigned_ids = list(index.keys())
+
+    # Resolve each assigned stream's m3u_account in batches of 100 (same
+    # batching convention as the CSV export / debug-bundle by-ids callers in
+    # routers/channels.py) — only the ASSIGNED subset is fetched, not the full
+    # catalog. A failed batch is logged and skipped; its streams fall into the
+    # Unknown bucket below.
+    id_to_provider: dict = {}
+
+    async def _resolve(batch: list) -> None:
+        try:
+            async with gate:
+                stream_details = await client.get_streams_by_ids(batch)
+        except Exception as e:
+            logger.warning(
+                "[STATS] Failed to resolve provider for a stream batch: %s",
+                redact_exception(e),
+            )
+            return
+        for s in stream_details:
+            id_to_provider[s.get("id")] = s.get("m3u_account")
+
+    await asyncio.gather(*(
+        _resolve(assigned_ids[i:i + PROVIDER_STREAM_USAGE_BATCH_SIZE])
+        for i in range(0, len(assigned_ids), PROVIDER_STREAM_USAGE_BATCH_SIZE)
+    ))
+
+    for sid, channel_ids in index.items():
+        pid = id_to_provider.get(sid)
+        entry = providers.get(pid)
+        if entry is None:
+            # A stream whose m3u_account isn't in the current accounts
+            # list (deleted provider) or is None (no upstream match) —
+            # surface it rather than silently dropping the count.
+            entry = {
+                "provider_id": pid,
+                "provider_name": "Unknown" if pid is None else f"Provider {pid}",
+                "total_streams": 0,
+                "assigned_streams": 0,
+                "total_assignments": 0,
+            }
+            providers[pid] = entry
+        entry["assigned_streams"] += 1
+        entry["total_assignments"] += len(channel_ids)
+
+    data = list(providers.values())
+    for entry in data:
+        total = entry["total_streams"]
+        entry["utilization_pct"] = (
+            round(100.0 * entry["assigned_streams"] / total, 1) if total else 0.0
+        )
+    # Most-utilized providers first; name breaks ties for stable ordering
+    # across cache misses.
+    data.sort(key=lambda e: (-e["assigned_streams"], e["provider_name"]))
+
+    logger.debug(
+        "[STATS] Computed provider stream usage: %d providers, %d assigned streams in %.1fms",
+        len(data), len(assigned_ids), (time.time() - start) * 1000,
+    )
+    return {
+        "data": data,
+        "meta": {"total_rows": len(data)},
+        "pagination": None,
+    }
+
+
+async def _refresh_provider_stream_usage() -> dict:
+    """One bounded computation; on success writes the fresh and last-good entries."""
+    async with asyncio.timeout(PROVIDER_STREAM_USAGE_TIMEOUT_SECONDS):
+        envelope = await _compute_provider_stream_usage()
+    cache = get_cache()
+    cache.set(PROVIDER_STREAM_USAGE_CACHE_KEY, envelope)
+    cache.set(PROVIDER_STREAM_USAGE_LAST_GOOD_KEY, envelope)
+    return envelope
+
+
+def _on_stream_usage_refresh_done(task: asyncio.Task) -> None:
+    global _stream_usage_refresh_task
+    if _stream_usage_refresh_task is task:
+        _stream_usage_refresh_task = None
+    if task.cancelled():
+        logger.warning("[STATS] Provider stream-usage refresh was cancelled")
+        return
+    error = task.exception()  # also marks a background failure as retrieved
+    if error is not None:
+        logger.warning("[STATS] Provider stream-usage refresh failed: %s", redact_exception(error))
+
+
+def _start_stream_usage_refresh() -> asyncio.Task:
+    """Return the in-flight stream-usage computation, starting one if none runs.
+
+    Single flight: every caller that arrives while one is running shares it,
+    so N page loads cost one computation, not N.
+    """
+    global _stream_usage_refresh_task
+    task = _stream_usage_refresh_task
+    if task is None or task.done():
+        task = asyncio.create_task(_refresh_provider_stream_usage())
+        task.add_done_callback(_on_stream_usage_refresh_done)
+        _stream_usage_refresh_task = task
+    return task
+
 
 @router.get("/providers/stream-usage")
 async def get_provider_stream_usage(bypass_cache: bool = False):
@@ -2884,101 +3056,58 @@ async def get_provider_stream_usage(bypass_cache: bool = False):
 
     Reuses the cached reverse stream->channel index built by
     ``routers.streams._get_stream_channel_index`` instead of re-sweeping
-    every channel. Response is itself cached
-    PROVIDER_STREAM_USAGE_TTL_SECONDS.
+    every channel.
+
+    Caching (bead enhancedchannelmanager-3s8xh.2, same shape as
+    ``GET /api/streams/stale-ids``):
+
+    - within PROVIDER_STREAM_USAGE_TTL_SECONDS of a computation: the cached result;
+    - after that: the last good result immediately, while one shared
+      background computation refreshes it (a failed refresh keeps the last good);
+    - with nothing cached: wait for the shared computation up to
+      PROVIDER_STREAM_USAGE_WAIT_SECONDS. Past that, 503 with ``Retry-After``;
+      the computation carries on and the next call is served from its result.
+    - ``bypass_cache=True``: never served from cache. Waits for a computation
+      (joining one already running) under the same budget; a failure is a
+      500, never the last good.
     """
     cache = get_cache()
     if not bypass_cache:
         cached = cache.get(PROVIDER_STREAM_USAGE_CACHE_KEY, ttl=PROVIDER_STREAM_USAGE_TTL_SECONDS)
         if cached is not None:
             return cached
+        last_good = cache.get(
+            PROVIDER_STREAM_USAGE_LAST_GOOD_KEY, ttl=PROVIDER_STREAM_USAGE_MAX_AGE_SECONDS
+        )
+        if last_good is not None:
+            _start_stream_usage_refresh()
+            logger.debug("[STATS] Serving last good provider stream usage while refreshing")
+            return last_good
 
-    client = get_client()
+    task = _start_stream_usage_refresh()
     try:
-        accounts = await client.get_m3u_accounts()
-        providers: dict = {}
-        for acc in accounts:
-            pid = acc.get("id")
-            providers[pid] = {
-                "provider_id": pid,
-                "provider_name": acc.get("name") or f"Provider {pid}",
-                "total_streams": 0,
-                "assigned_streams": 0,
-                "total_assignments": 0,
-            }
-
-        # Total catalog size per provider: one cheap count-only call each
-        # (page_size=1 — only the pagination envelope's `count` is read,
-        # not the actual stream rows).
-        for acc in accounts:
-            pid = acc.get("id")
-            try:
-                result = await client.get_streams(m3u_account=pid, page_size=1)
-                providers[pid]["total_streams"] = result.get("count", 0) or 0
-            except Exception as e:
-                logger.warning(
-                    "[STATS] Failed to fetch stream count for provider %s (%s): %s",
-                    pid, acc.get("name"), redact_exception(e),
-                )
-
-        # Reuse the cached reverse stream->channel index (routers.streams)
-        # rather than re-sweeping every channel ourselves.
-        index = await _get_stream_channel_index()
-        assigned_ids = list(index.keys())
-
-        # Resolve each assigned stream's m3u_account, batched by 100 (same
-        # batching convention as the CSV export / debug-bundle by-ids
-        # callers in routers/channels.py) — only the ASSIGNED subset is
-        # fetched, not the full catalog.
-        id_to_provider: dict = {}
-        for i in range(0, len(assigned_ids), 100):
-            batch = assigned_ids[i:i + 100]
-            try:
-                stream_details = await client.get_streams_by_ids(batch)
-            except Exception as e:
-                logger.warning(
-                    "[STATS] Failed to resolve provider for a stream batch: %s",
-                    redact_exception(e),
-                )
-                continue
-            for s in stream_details:
-                id_to_provider[s.get("id")] = s.get("m3u_account")
-
-        for sid, channel_ids in index.items():
-            pid = id_to_provider.get(sid)
-            entry = providers.get(pid)
-            if entry is None:
-                # A stream whose m3u_account isn't in the current accounts
-                # list (deleted provider) or is None (no upstream match) —
-                # surface it rather than silently dropping the count.
-                entry = {
-                    "provider_id": pid,
-                    "provider_name": "Unknown" if pid is None else f"Provider {pid}",
-                    "total_streams": 0,
-                    "assigned_streams": 0,
-                    "total_assignments": 0,
-                }
-                providers[pid] = entry
-            entry["assigned_streams"] += 1
-            entry["total_assignments"] += len(channel_ids)
-
-        data = list(providers.values())
-        for entry in data:
-            total = entry["total_streams"]
-            entry["utilization_pct"] = (
-                round(100.0 * entry["assigned_streams"] / total, 1) if total else 0.0
+        # shield: when this request gives up (our wait, or the middleware's
+        # 30s budget cancelling the handler) the shared computation keeps running.
+        return await asyncio.wait_for(
+            asyncio.shield(task), timeout=PROVIDER_STREAM_USAGE_WAIT_SECONDS
+        )
+    except asyncio.TimeoutError:
+        if task.done() and not task.cancelled() and task.exception() is not None:
+            # The computation's own timeout, not our wait: a failure.
+            logger.error(
+                "[STATS] Failed to get provider stream usage: %s",
+                redact_exception(task.exception()),
             )
-        # Most-utilized providers first; name breaks ties for stable
-        # ordering across cache misses.
-        data.sort(key=lambda e: (-e["assigned_streams"], e["provider_name"]))
-
-        envelope = {
-            "data": data,
-            "meta": {"total_rows": len(data)},
-            "pagination": None,
-        }
-        cache.set(PROVIDER_STREAM_USAGE_CACHE_KEY, envelope)
-        return envelope
+            raise HTTPException(status_code=500, detail="Internal server error")
+        logger.warning(
+            "[STATS] Provider stream usage still computing after %.0fs; returning 503",
+            PROVIDER_STREAM_USAGE_WAIT_SECONDS,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Provider stream usage is being computed; retry shortly",
+            headers={"Retry-After": str(PROVIDER_STREAM_USAGE_RETRY_AFTER_SECONDS)},
+        )
     except Exception as e:
         logger.error("[STATS] Failed to get provider stream usage: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
