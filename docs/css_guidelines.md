@@ -692,7 +692,11 @@ number.
   while the Dashboard and Settings `aria-live` regions rendered it, so those
   announcements were visible text until that tab was opened
   (bead `enhancedchannelmanager-zncyv`). Use either name; prefer
-  `.visually-hidden` in new markup.
+  `.visually-hidden` in new markup. The utility zeroes `min-width` and
+  `min-height` as well as setting the 1px box, because a minimum size wins
+  over `height`: App.css's 18rem floor on `.main` children once made the
+  created-channel-profiles announcer 1x288 (bead
+  `enhancedchannelmanager-3bxzn`).
 - `.file-info` / `.file-name` / `.file-size`: the picked-file chip (§ 17)
 - `.search-box`: icon + input search field
 - `.action-btn`: icon-only row action button, 32x32

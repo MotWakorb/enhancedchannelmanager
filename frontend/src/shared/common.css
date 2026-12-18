@@ -96,7 +96,7 @@
 
    `.sr-only` IS THIS UTILITY UNDER A SECOND NAME, not a sibling of it. Its
    only declaration lived in ConditionEditor.css and was property-for-property
-   identical to the block below — same nine declarations, same values, same
+   identical to the block below — same nine declarations (the block now has eleven), same values, same
    order, differing only by the `!important`s. It ships as an alias rather
    than a second block because two blocks in one file is the same duplicate
    shape beads 6z299 and 87o0c spent two passes deleting; and as an alias
@@ -118,22 +118,35 @@
    render-site sitting in different chunks, which those tiers do not model.
 
    WHY `!important` IS SAFE FOR THE `.sr-only` SITES, measured not assumed:
-   all nine properties are hiding properties, so promoting them can only make
+   all eleven properties are hiding properties, so promoting them can only make
    an element MORE hidden — a layout rule beating a visually-hidden utility is
    the bug, never the intent. Of the five call sites, exactly one
    (ActionEditor.tsx:683) sits under a higher-specificity rule,
    `.action-field label` (0,1,1 vs 0,1,0). That rule declares only
-   font-size/font-weight/color, which are disjoint from the nine below, so it
+   font-size/font-weight/color, which are disjoint from the eleven below, so it
    contends with nothing here: that label measured `font-size: 13px` on a 1x1
    clipped box before this change and must still measure exactly that after.
    A site that genuinely needs to override still can, via the higher-
    specificity + `!important` hatch already used by
-   `.chart-data-table.visually-hidden` in StatsTab.css. */
+   `.chart-data-table.visually-hidden` in StatsTab.css.
+
+   WHY `min-width` AND `min-height` ARE ZEROED (bead enhancedchannelmanager-
+   3bxzn): a minimum size wins over `width`/`height`, even an `!important` one,
+   so the 1px box is only 1px if no floor applies. App.css gives every
+   non-header child of `.main` `min-height: 18rem`, and the created-channel-
+   profiles announcer (CreatedChannelProfilesNotice.tsx) renders as a direct
+   child of `.main`, so it measured 1px wide and 288px tall on every route.
+   The clip still hid it, so nothing showed, but the box was not the 1x1 this
+   utility promises. Zeroing both floors here covers every element that wears
+   the utility, whatever layout rule sits above it.
+   cssAudits/visuallyHiddenSizeFloors.audit.test.ts holds this. */
 .visually-hidden,
 .sr-only {
   position: absolute !important;
   width: 1px !important;
   height: 1px !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
   padding: 0 !important;
   margin: -1px !important;
   overflow: hidden !important;
