@@ -15,7 +15,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 TRIVY = "aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25"
-DOWNLOAD = "actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0"
+# Candidates arrive through the size/digest-checked download (bead wf6dq.30).
+DOWNLOAD = "./.github/actions/fetch-candidate"
 UPLOAD = "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"
 CHECKOUT = "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803"
 
@@ -96,7 +97,7 @@ def check_contract(workflow):
             "ubuntu-latest" if arch == "amd64" else "ubuntu-24.04-arm"
         )
         assert job["needs"] == [f"build-{arch}"]
-        assert job["permissions"] == {"contents": "read"}
+        assert job["permissions"] == {"actions": "read", "contents": "read"}
         assert "if" not in job
         assert not job.get("continue-on-error") and not job.get("env")
         steps = job["steps"]
@@ -121,7 +122,7 @@ def check_contract(workflow):
         assert set(scan) == {"name", "runs-on", "needs", "permissions", "steps"}
         assert scan["runs-on"] == scan_runner
         assert scan["needs"] == [f"build-{arch}"]
-        assert scan["permissions"] == {"contents": "read"}
+        assert scan["permissions"] == {"actions": "read", "contents": "read"}
         assert not scan.get("continue-on-error") and not scan.get("if")
         assert not scan.get("env")
         steps = scan["steps"]

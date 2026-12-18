@@ -6,16 +6,19 @@ image was ~12 GB, so PR runs evicted entries that other runs were still
 writing, and builds failed at their very end with "failed to copy: cache entry
 no longer exists". The policy pinned here:
 
-* only pushes to dev write cache; pull requests and main pushes never do;
-* the export is mode=min (final image layers only), never mode=max;
-* the export carries ignore-error=true, so a lost cache entry cannot fail a
-  build whose OCI archive is already written;
-* each ECM build reads and writes the same per-architecture scope;
+* no image build reads or writes the BuildKit GitHub Actions cache;
+* the ECM builds dropped it (bead enhancedchannelmanager-wf6dq.26): since the
+  per-run ECM_ALPINE_UPGRADE_NONCE (bead wf6dq.24, release 0217) every
+  final-stage layer sits on a freshly rebuilt runtime base, so the mode=min
+  export could never be reused. Dev Build logs from 0217 on show the cache
+  import running and matching nothing (no `CACHED` step), while each dev push
+  still wrote about 1.8 GB per architecture into the 10 GB repository cache;
 * the MCP builds use no layer cache at all (bead enhancedchannelmanager-wf6dq.23):
   BuildKit keys their `apk upgrade` layer on the base digest and the RUN text,
   never on the Alpine package index, so a cached layer skipped Alpine security
   fixes until a scan blocked the publish;
-* the cache settings never reach the archive, build args or digest capture.
+* any gha cache export elsewhere stays mode=min and limited to dev pushes;
+* no cache setting reaches the archive, build args or digest capture.
 
 Run: python -m pytest --no-cov tests/unit/test_build_cache_policy.py
 """
@@ -33,14 +36,14 @@ ROOT = Path(__file__).resolve().parents[3]
 WORKFLOWS = ROOT / ".github/workflows"
 BUILD_PUSH = "docker/build-push-action@"
 
-# job id -> (cache scope, OCI archive path); a None scope builds uncached.
+# job id -> (whether `no-cache: true` is required, OCI archive path). No build
+# sets cache-from or cache-to.
 EXPECTED_BUILDS = {
-    "build-amd64": ("amd64", "/tmp/ecm-amd64.oci.tar"),
-    "build-arm64": ("arm64", "/tmp/ecm-arm64.oci.tar"),
-    "build-mcp-amd64": (None, "/tmp/mcp-amd64.oci.tar"),
-    "build-mcp-arm64": (None, "/tmp/mcp-arm64.oci.tar"),
+    "build-amd64": (False, "/tmp/ecm-amd64.oci.tar"),
+    "build-arm64": (False, "/tmp/ecm-arm64.oci.tar"),
+    "build-mcp-amd64": (True, "/tmp/mcp-amd64.oci.tar"),
+    "build-mcp-arm64": (True, "/tmp/mcp-arm64.oci.tar"),
 }
-CACHED_BUILDS = {job for job, (scope, _) in EXPECTED_BUILDS.items() if scope}
 
 # (event_name, ref, whether this run may write cache)
 EVENTS = [
@@ -102,11 +105,6 @@ def step_runs(condition: object, event_name: str, ref: str) -> bool:
     return bool(_evaluate_raw(str(condition), event_name, ref, bare=True))
 
 
-def _spec(value: str) -> dict[str, str]:
-    fields = [field for field in value.split(",") if field]
-    return dict(field.split("=", 1) for field in fields)
-
-
 def build_steps(workflow: dict) -> dict[str, dict]:
     steps = {}
     for job_id, job in workflow["jobs"].items():
@@ -123,27 +121,13 @@ def policy_violations(workflow: dict) -> list[str]:
     if set(steps) != set(EXPECTED_BUILDS):
         violations.append(f"build-push jobs changed: {sorted(steps)}")
     for job_id, step in steps.items():
-        scope, archive = EXPECTED_BUILDS.get(job_id, (None, None))
+        no_cache, archive = EXPECTED_BUILDS.get(job_id, (False, None))
         settings = step.get("with", {})
-        if scope is None:
-            if settings.get("no-cache") is not True:
-                violations.append(f"{job_id}: must build with no-cache: true")
-            for key in ("cache-from", "cache-to"):
-                if key in settings:
-                    violations.append(f"{job_id}: uncached build sets {key}")
-        elif settings.get("cache-from") != f"type=gha,scope={scope}":
-            violations.append(f"{job_id}: cache-from must read scope {scope}")
-        cache_to = str(settings.get("cache-to", ""))
-        for event_name, ref, may_write in EVENTS:
-            written = evaluate(cache_to, event_name, ref)
-            if not may_write or scope is None:
-                if written:
-                    violations.append(f"{job_id}: {event_name} {ref} writes cache")
-                continue
-            spec = _spec(written)
-            expected = {"type": "gha", "mode": "min", "scope": scope, "ignore-error": "true"}
-            if spec != expected:
-                violations.append(f"{job_id}: dev push writes {spec}, expected {expected}")
+        if no_cache and settings.get("no-cache") is not True:
+            violations.append(f"{job_id}: must build with no-cache: true")
+        for key in ("cache-from", "cache-to"):
+            if key in settings:
+                violations.append(f"{job_id}: build sets {key}")
         if settings.get("outputs") != f"type=oci,dest={archive}":
             violations.append(f"{job_id}: archive output changed")
         for key in ("outputs", "build-args", "platforms", "context"):
@@ -162,10 +146,10 @@ def test_build_workflow_follows_cache_policy(build_workflow):
 
 
 @pytest.mark.parametrize("event_name,ref,may_write", EVENTS)
-def test_only_dev_pushes_write_cache(build_workflow, event_name, ref, may_write):
+def test_no_image_build_writes_cache_on_any_event(build_workflow, event_name, ref, may_write):
     for job_id, step in build_steps(build_workflow).items():
         written = evaluate(str(step["with"].get("cache-to", "")), event_name, ref)
-        assert bool(written) is (may_write and job_id in CACHED_BUILDS), job_id
+        assert not written, (job_id, event_name, ref)
 
 
 def test_digest_is_captured_from_the_archive_the_build_wrote(build_workflow):
@@ -318,6 +302,14 @@ def _mutate(workflow: dict, job_id: str, key: str, value: object) -> dict:
             "${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && 'type=gha,mode=min,scope=amd64,ignore-error=true' || '' }}",
         ),
         ("build-amd64", "cache-from", "type=gha,scope=arm64"),
+        # the ECM builds reading or writing cache again (bead wf6dq.26)
+        ("build-amd64", "cache-from", "type=gha,scope=amd64"),
+        ("build-arm64", "cache-from", "type=registry,ref=ghcr.io/example/cache"),
+        (
+            "build-amd64",
+            "cache-to",
+            "${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && 'type=gha,mode=min,scope=amd64,ignore-error=true' || '' }}",
+        ),
         ("build-amd64", "outputs", "type=oci,dest=/tmp/ecm-amd64.oci.tar,cache=gha"),
         # the MCP builds reading or writing cache again (bead wf6dq.23)
         ("build-mcp-amd64", "cache-from", "type=gha,scope=mcp-amd64"),

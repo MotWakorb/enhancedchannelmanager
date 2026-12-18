@@ -301,14 +301,16 @@ def check_workflow(workflow):
         job = workflow["jobs"][job_id]
         assert job["runs-on"] == runner
         assert job["needs"] == [f"build-mcp-{arch}"]
-        assert set(job) == {"name", "runs-on", "needs", "steps"}
+        assert set(job) == {"name", "runs-on", "needs", "permissions", "steps"}
+        # Listing the run's artifacts for the checked download (bead wf6dq.30).
+        assert job["permissions"] == {"actions": "read", "contents": "read"}
         steps = job["steps"]
         assert len(steps) == 5
         assert steps[0] == {
             "uses": "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803"
         }
         assert steps[1] == {
-            "uses": "actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0",
+            "uses": "./.github/actions/fetch-candidate",
             "with": {"name": f"mcp-{arch}-candidate", "path": "/tmp"},
         }
         assert set(steps[2]) == {"name", "run"}

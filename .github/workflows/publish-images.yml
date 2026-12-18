@@ -266,12 +266,18 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.authorize.outputs.sha }}
-      - name: Download exact verified OCI candidates
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh run download '${{ needs.authorize.outputs.build_run_id }}' --repo "$GITHUB_REPOSITORY" --name ecm-amd64-candidate --dir /tmp/candidates
-          gh run download '${{ needs.authorize.outputs.build_run_id }}' --repo "$GITHUB_REPOSITORY" --name mcp-amd64-candidate --dir /tmp/candidates
+      - name: Download the exact verified ECM candidate
+        uses: ./.github/actions/fetch-candidate
+        with:
+          name: ecm-amd64-candidate
+          path: /tmp/candidates
+          run-id: ${{ needs.authorize.outputs.build_run_id }}
+      - name: Download the exact verified MCP candidate
+        uses: ./.github/actions/fetch-candidate
+        with:
+          name: mcp-amd64-candidate
+          path: /tmp/candidates
+          run-id: ${{ needs.authorize.outputs.build_run_id }}
       - name: Verify and promote exact candidates
         id: promote
         env:
@@ -321,12 +327,18 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.authorize.outputs.sha }}
-      - name: Download exact verified OCI candidates
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh run download '${{ needs.authorize.outputs.build_run_id }}' --repo "$GITHUB_REPOSITORY" --name ecm-arm64-candidate --dir /tmp/candidates
-          gh run download '${{ needs.authorize.outputs.build_run_id }}' --repo "$GITHUB_REPOSITORY" --name mcp-arm64-candidate --dir /tmp/candidates
+      - name: Download the exact verified ECM candidate
+        uses: ./.github/actions/fetch-candidate
+        with:
+          name: ecm-arm64-candidate
+          path: /tmp/candidates
+          run-id: ${{ needs.authorize.outputs.build_run_id }}
+      - name: Download the exact verified MCP candidate
+        uses: ./.github/actions/fetch-candidate
+        with:
+          name: mcp-arm64-candidate
+          path: /tmp/candidates
+          run-id: ${{ needs.authorize.outputs.build_run_id }}
       - name: Verify and promote exact candidates
         id: promote
         env:
