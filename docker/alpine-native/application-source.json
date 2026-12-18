@@ -1110,7 +1110,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "47a15eaaf2b371550c429421dd489315e6c25c48318dd2fa4f53c3a56b1c0928",
+      "sha256": "e05bf06501337f6619de79e38587fecd3224cb9b635b638455822e8d425f4433",
       "type": "file"
     },
     {
@@ -1278,7 +1278,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "48edba56e34a069f58bb48dcda4d0808c05a7f2f324f7e18c234fe789a462775",
+      "sha256": "95c09fe607483df65a870ddab3e50332552e146486c1b1acddb6c5940e5cd69a",
       "type": "file"
     },
     {
@@ -1998,7 +1998,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "cc9335b9c7f555151283a223fad6bfe035f6939e08380987c44d46ca384d82a5",
+      "sha256": "8dfa82a7c2aaea96eef652762449d70511731dccdfc5979c69ec92a4c33b7aa9",
       "type": "file"
     },
     {
@@ -11520,5 +11520,20 @@
     "previous_manifest_sha256": "9f2b7bcbe5d3322a149375f9849a05aba4a65f273dca35292ecf49b04e549372",
     "scope": "CI only. In .github/workflows/publish-images.yml the authorize step's check_head also accepts, on dev only, a branch head whose every change after the candidate is documentation: it fetches the compare API for candidate...head with gh api --paginate --slurp and no --jq or --template, and scripts/image_publish_policy.py docs-only-successor requires a strict ancestor (status ahead, behind_by 0, base and merge base the candidate), a complete commit list containing the head, a file list below the 300-file cap, and scripts/classify_changed_paths.py's own code_paths_changed=false over every filename and rename source; the publish decision re-judges the same compare file, the head is re-checked before, during and after the wait, and any doubt skips as stale. main still requires its exact head. scripts/check_mcp_supply_chain.py counts the two decision calls. Workflow, scripts, tests and docs only: only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; scripts, .github, docs, backend/tests and the changelog are not inventoried.",
     "version": "0.18.2-0237"
+  },
+  "publish_compare_failure_fails": {
+    "added_files": [],
+    "base_commit": "28c75ce48cc2ec85b713d7e6969b8c628822bed3",
+    "beads": [
+      "enhancedchannelmanager-748v0"
+    ],
+    "changed_files": {
+      "backend/main.py": "47a15eaaf2b371550c429421dd489315e6c25c48318dd2fa4f53c3a56b1c0928",
+      "backend/routers/backup.py": "48edba56e34a069f58bb48dcda4d0808c05a7f2f324f7e18c234fe789a462775",
+      "frontend/package.json": "cc9335b9c7f555151283a223fad6bfe035f6939e08380987c44d46ca384d82a5"
+    },
+    "previous_manifest_sha256": "98c2161304bba96f5869e866c6d84f7cbf52bcf3cd8d34db18406eec769b918d",
+    "scope": "CI only. In .github/workflows/publish-images.yml the authorize step's check_head counts a compare try as fetched only when gh api --paginate --slurp succeeds and its output is exactly one JSON array; when no try in 3 is fetched it emits an ::error:: naming a compare API failure (not a stale candidate, not a policy refusal) and fails the step, before the wait, at a poll or after the decision, instead of taking the green skip_stale exit. A compare that scripts/image_publish_policy.py docs-only-successor reads and refuses still skips as stale; the policy script, the dev-only and full-SHA guards and the check points are unchanged. Workflow, tests and docs only: only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; scripts, .github, docs, backend/tests and the changelog are not inventoried.",
+    "version": "0.18.2-0238"
   }
 }

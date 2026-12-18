@@ -11,7 +11,7 @@ import stat
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFEST_SHA256 = "98c2161304bba96f5869e866c6d84f7cbf52bcf3cd8d34db18406eec769b918d"
+MANIFEST_SHA256 = "fde6e33d4766528e96f668816cc547a912cbcbcb62c0498aa0f52301efecbdd6"
 IGNORED_DIRECTORIES = frozenset(
     {
         "node_modules",
@@ -308,6 +308,9 @@ def verify(root: Path, manifest: dict) -> dict:
         "visually_hidden_size_floors": manifest.get("visually_hidden_size_floors"),
         "publish_past_docs_only_commits": manifest.get(
             "publish_past_docs_only_commits"
+        ),
+        "publish_compare_failure_fails": manifest.get(
+            "publish_compare_failure_fails"
         ),
         "legacy_full_restore_round_trip": manifest.get(
             "legacy_full_restore_round_trip"

@@ -505,10 +505,53 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+PUBLISH_COMPARE_FAILURE_FAILS_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
+
+
+def _before_publish_compare_failure_fails(manifest):
+    key = "publish_compare_failure_fails"
+    update = manifest[key]
+    assert update["base_commit"] == "28c75ce48cc2ec85b713d7e6969b8c628822bed3"
+    assert update["beads"] == ["enhancedchannelmanager-748v0"]
+    assert update["version"] == "0.18.2-0238"
+    assert update["previous_manifest_sha256"] == (
+        "98c2161304bba96f5869e866c6d84f7cbf52bcf3cd8d34db18406eec769b918d"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == PUBLISH_COMPARE_FAILURE_FAILS_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1227
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_publish_compare_failure_fails_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_publish_compare_failure_fails(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["publish_compare_failure_fails"]
+        == manifest["publish_compare_failure_fails"]
+    )
+
+
 PUBLISH_PAST_DOCS_ONLY_COMMITS_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
 
 
 def _before_publish_past_docs_only_commits(manifest):
+    manifest = _before_publish_compare_failure_fails(manifest)
     key = "publish_past_docs_only_commits"
     update = manifest[key]
     assert update["base_commit"] == "d2c98dcf05e6459276463e1ff58fbb9345a3d8d9"
