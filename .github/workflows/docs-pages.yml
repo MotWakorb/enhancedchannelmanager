@@ -36,6 +36,7 @@ jobs:
       code_paths_changed: ${{ steps.classify.outputs.code_paths_changed }}
       docs_paths_changed: ${{ steps.classify.outputs.docs_paths_changed }}
       docs_site_affected: ${{ steps.classify.outputs.docs_site_affected }}
+      browser_specs_affected: ${{ steps.classify.outputs.browser_specs_affected }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6

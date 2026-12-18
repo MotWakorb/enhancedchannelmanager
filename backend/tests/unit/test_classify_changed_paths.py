@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import shlex
 import shutil
@@ -432,6 +433,90 @@ class TestClassifyDocsSite:
             assert (code_paths_changed, affected) == expected, paths
 
 
+# --- Paths the backend-free browser specs are built from -------------------
+# Bead enhancedchannelmanager-wf6dq.31. The fourth verdict,
+# `browser_specs_affected`, decides whether the non-required
+# `Playwright Browser Specs (no backend)` job in test.yml runs.
+
+
+class TestBrowserSpecPaths:
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "frontend/src/App.tsx",
+            "frontend/src/components/SettingsTab.css",
+            "frontend/package.json",
+            "frontend/package-lock.json",
+            "frontend/vite.config.ts",
+            "e2e/desktop-visual-repairs.spec.ts",
+            "e2e/fixtures/base.ts",
+            "e2e/visual/heatmap.spec.ts",
+            "package.json",
+            "package-lock.json",
+            "playwright.config.ts",
+            "playwright.verification.config.ts",
+            "playwright.visual.config.ts",
+            "playwright-base-url.mjs",
+            ".github/workflows/test.yml",
+        ],
+    )
+    def test_recognised_as_browser_spec_input(self, script, path):
+        assert script.is_browser_spec_path(path) is True
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "backend/main.py",
+            "backend/routers/backup.py",
+            "mcp-server/server.py",
+            "docs/testing.md",
+            "CHANGELOG.md",
+            "docs/images/user_guide/dashboard.png",
+            ".beads/issues.jsonl",
+            ".github/workflows/build.yml",
+            "scripts/classify_changed_paths.py",
+            # Prefix lookalikes: the match is on a path boundary.
+            "frontends/src/App.tsx",
+            "e2e-old/x.spec.ts",
+            "docs/playwright.config.ts",
+            "backend/package.json",
+        ],
+    )
+    def test_recognised_as_not_browser_spec_input(self, script, path):
+        assert script.is_browser_spec_path(path) is False
+
+    @pytest.mark.parametrize("path", ["", " frontend/x.ts", "./frontend/x.ts", "frontend//x.ts"])
+    def test_noncanonical_paths_are_never_recognised(self, script, path):
+        assert script.is_browser_spec_path(path) is False
+
+
+class TestClassifyBrowserSpecs:
+    def test_a_frontend_change_affects_the_browser_specs(self, script):
+        affected, paths = script.classify_browser_specs(
+            ["backend/main.py", "frontend/src/App.tsx"]
+        )
+        assert affected is True
+        assert paths == ["frontend/src/App.tsx"]
+
+    def test_a_backend_only_change_does_not(self, script):
+        assert script.classify_browser_specs(["backend/main.py"]) == (False, [])
+
+    def test_a_docs_only_change_does_not(self, script):
+        """The docs-only lane never runs the browser job."""
+        assert script.classify_browser_specs(["docs/testing.md", "CHANGELOG.md"]) == (
+            False,
+            [],
+        )
+
+    def test_empty_set_fails_open_to_affected(self, script):
+        """A wrong ``false`` skips the browser specs; a wrong ``true`` costs minutes."""
+        assert script.classify_browser_specs([]) == (True, [])
+
+    def test_noncanonical_path_fails_open_to_affected(self, script):
+        affected, _ = script.classify_browser_specs(["backend/main.py", "./x"])
+        assert affected is True
+
+
 # --- End-to-end CLI contract ------------------------------------------------
 
 
@@ -462,6 +547,7 @@ FAIL_OPEN_OUTPUTS = {
     "code_paths_changed": "true",
     "docs_paths_changed": "true",
     "docs_site_affected": "true",
+    "browser_specs_affected": "true",
 }
 
 
@@ -473,6 +559,7 @@ class TestCommandLine:
             "code_paths_changed": "false",
             "docs_paths_changed": "true",
             "docs_site_affected": "false",
+            "browser_specs_affected": "false",
         }
         assert "docs-only lane" in result.stderr
 
@@ -508,7 +595,7 @@ class TestCommandLine:
         assert _outputs(result) == FAIL_OPEN_OUTPUTS
         assert "::warning::" in result.stderr
 
-    def test_output_is_exactly_the_three_github_output_keys(self):
+    def test_output_is_exactly_the_four_github_output_keys(self):
         """The workflow appends stdout straight to $GITHUB_OUTPUT, so every
         stdout line must be a well-formed key=value pair and nothing else.
 
@@ -517,7 +604,10 @@ class TestCommandLine:
         reason."""
         result = _run_cli([], json.dumps(["backend/main.py"]))
         assert set(_outputs(result)) == {
-            "code_paths_changed", "docs_paths_changed", "docs_site_affected"
+            "code_paths_changed",
+            "docs_paths_changed",
+            "docs_site_affected",
+            "browser_specs_affected",
         }
         assert all("=" in line for line in result.stdout.splitlines())
 
@@ -527,6 +617,7 @@ class TestCommandLine:
             "code_paths_changed": "false",
             "docs_paths_changed": "true",
             "docs_site_affected": "true",
+            "browser_specs_affected": "false",
         }
 
     def test_site_verdict_on_an_internal_doc(self):
@@ -535,6 +626,7 @@ class TestCommandLine:
             "code_paths_changed": "false",
             "docs_paths_changed": "true",
             "docs_site_affected": "false",
+            "browser_specs_affected": "false",
         }
 
     @pytest.mark.parametrize(
@@ -562,6 +654,7 @@ class TestCommandLine:
             "code_paths_changed": "false",
             "docs_paths_changed": "false",
             "docs_site_affected": "false",
+            "browser_specs_affected": "false",
         }
 
     @pytest.mark.parametrize(
@@ -756,7 +849,12 @@ class TestWorkflowContract:
 
 ACTION_USE = "./.github/actions/classify-changed-paths"
 ACTION_FILE = REPO_ROOT / ".github/actions/classify-changed-paths/action.yml"
-RESERVED_OUTPUTS = {"code_paths_changed", "docs_paths_changed", "docs_site_affected"}
+RESERVED_OUTPUTS = {
+    "code_paths_changed",
+    "docs_paths_changed",
+    "docs_site_affected",
+    "browser_specs_affected",
+}
 RESERVED_IDENTIFIERS = ("classify_changed_paths", "classify-changed-paths")
 KEY_MARKER = "<key>"
 
@@ -874,6 +972,31 @@ def _expected_verdict_manifest():
     expected.add(
         ("test.yml", ("jobs", "docs-link-check", "steps", 5, "if"), site_always)
     )
+    # `Playwright Browser Specs (no backend)` (bead wf6dq.31) is NOT a
+    # required context. It keeps the always-run, step-gated shape anyway, as
+    # Docs Link Check does, so a skip never reads as a pass. Step 0 is the
+    # no-op on the negative verdict; 1..4 set up on the positive one; 5..10
+    # chain off those steps' outcomes and read no verdict; 11 summarizes
+    # under `always()` and 12 uploads the report on `failure()`. It needs
+    # BOTH verdicts, written `!= 'false'` so a dead `detect` still runs it:
+    # the docs-only lane reports `code_paths_changed=false` and never runs it.
+    browser_true = (
+        code_true + " && needs.detect.outputs.browser_specs_affected != 'false'"
+    )
+    browser_false = (
+        code_false + " || needs.detect.outputs.browser_specs_affected == 'false'"
+    )
+    expected.add(("test.yml", ("jobs", "browser-specs", "steps", 0, "if"), browser_false))
+    for index in range(1, 5):
+        expected.add(
+            ("test.yml", ("jobs", "browser-specs", "steps", index, "if"), browser_true)
+        )
+    expected.add(
+        ("test.yml", ("jobs", "browser-specs", "steps", 11, "if"), "always() && " + browser_true)
+    )
+    expected.add(
+        ("test.yml", ("jobs", "browser-specs", "steps", 12, "if"), "failure() && " + browser_true)
+    )
     return expected
 
 
@@ -889,16 +1012,19 @@ EXPECTED_JOB_OUTPUTS = {
         "code_paths_changed": "${{ steps.classify.outputs.code_paths_changed }}",
         "docs_paths_changed": "${{ steps.classify.outputs.docs_paths_changed }}",
         "docs_site_affected": "${{ steps.classify.outputs.docs_site_affected }}",
+        "browser_specs_affected": "${{ steps.classify.outputs.browser_specs_affected }}",
     },
     ("docs-pages.yml", "detect"): {
         "code_paths_changed": "${{ steps.classify.outputs.code_paths_changed }}",
         "docs_paths_changed": "${{ steps.classify.outputs.docs_paths_changed }}",
         "docs_site_affected": "${{ steps.classify.outputs.docs_site_affected }}",
+        "browser_specs_affected": "${{ steps.classify.outputs.browser_specs_affected }}",
     },
     ("build.yml", "detect"): {
         "code_paths_changed": "${{ steps.classify.outputs.code_paths_changed }}",
         "docs_paths_changed": "${{ steps.classify.outputs.docs_paths_changed }}",
         "docs_site_affected": "${{ steps.classify.outputs.docs_site_affected }}",
+        "browser_specs_affected": "${{ steps.classify.outputs.browser_specs_affected }}",
     },
     **{
         ("build.yml", job): {"digest": "${{ steps.digest.outputs.digest }}"}
@@ -1069,6 +1195,7 @@ def _workflow_action_contract(directory=None) -> None:
                 "code_paths_changed": "${{ steps.classify.outputs.code_paths_changed }}",
                 "docs_paths_changed": "${{ steps.classify.outputs.docs_paths_changed }}",
                 "docs_site_affected": "${{ steps.classify.outputs.docs_site_affected }}",
+                "browser_specs_affected": "${{ steps.classify.outputs.browser_specs_affected }}",
             }
             for output in RESERVED_OUTPUTS:
                 expected_verdicts.add(
@@ -1128,6 +1255,7 @@ def _workflow_action_contract(directory=None) -> None:
             "code_paths_changed": "${{ steps.classify.outputs.code_paths_changed }}",
             "docs_paths_changed": "${{ steps.classify.outputs.docs_paths_changed }}",
             "docs_site_affected": "${{ steps.classify.outputs.docs_site_affected }}",
+            "browser_specs_affected": "${{ steps.classify.outputs.browser_specs_affected }}",
         }
 
 
@@ -1155,6 +1283,10 @@ def _validate_action_contract(action):
         "docs_site_affected": {
             "description": "Whether the published documentation site must rebuild.",
             "value": "${{ steps.classify.outputs.docs_site_affected }}",
+        },
+        "browser_specs_affected": {
+            "description": "Whether the backend-free Playwright browser specs must run.",
+            "value": "${{ steps.classify.outputs.browser_specs_affected }}",
         },
     }
     assert action.get("outputs") == expected_outputs
@@ -1297,11 +1429,14 @@ def _jq_calls(workflow: Path) -> list[tuple[str, str]]:
         tokens = shlex.split(line)
         api = tokens.index("api")
         endpoint = next((token for token in tokens[api + 1 :] if token.startswith("repos/")), None)
-        expression = tokens[tokens.index("--jq") + 1] if "--jq" in tokens else None
+        expression = None
+        if "|" in tokens and tokens[tokens.index("|") + 1 :][:1] == ["jq"]:
+            jq_args = tokens[tokens.index("|") + 2 :]
+            expression = next((token for token in jq_args if not token.startswith("-")), None)
         assert endpoint and expression, f"{workflow.name}: unrecognised changed-file API producer"
         calls.append((endpoint, expression))
     assert calls, (
-        f"{workflow.name}:detect no longer passes `--jq` to `gh api`. If the "
+        f"{workflow.name}:detect no longer pipes `gh api` into `jq`. If the "
         f"changed-file set is now built some other way, this guard has to be "
         f"rewritten against it rather than deleted. See bead "
         f"enhancedchannelmanager-9ogyd."
@@ -1554,6 +1689,255 @@ class TestRenameSourcesReachTheClassifier:
         assert _run_jq_slurped(expression, pages)["complete"] is True
 
 
+# --- The acquisition shell, executed against a gh that behaves like the runner's ---
+#
+# Bead enhancedchannelmanager-nd06f. Every test above pins the action's text or
+# runs its jq expression in isolation, so none of them noticed that the
+# runner's gh refuses `--slurp` combined with `--jq`: the step fell back to
+# `[]` on every event and path gating never engaged. These tests execute the
+# action's real `run:` body under the runner's own bash flags, with a fake `gh`
+# first on PATH that enforces the same flag rules the real one does.
+
+FAKE_GH = r'''#!{python}
+import json, os, sys
+
+args = sys.argv[1:]
+with open(os.environ["FAKE_GH_LOG"], "a", encoding="utf-8") as log:
+    log.write(json.dumps(args) + "\n")
+if args[:1] != ["api"]:
+    sys.stderr.write("fake gh: only `gh api` is emulated\n")
+    sys.exit(2)
+slurp = "--slurp" in args
+paginate = "--paginate" in args
+query = any(flag in args for flag in ("--jq", "-q", "--template", "-t"))
+if slurp and query:
+    # Verbatim from the GitHub runner's gh (job 154855702906).
+    sys.stderr.write("the `--slurp` option is not supported with `--jq` or `--template`\n")
+    sys.exit(1)
+if slurp and not paginate:
+    sys.stderr.write("`--paginate` required when passing `--slurp`\n")
+    sys.exit(1)
+if query:
+    sys.stderr.write("fake gh: --jq without --slurp is not emulated\n")
+    sys.exit(2)
+with open(os.environ["FAKE_GH_CONFIG"], encoding="utf-8") as handle:
+    config = json.load(handle)
+if "raw_stdout" in config:
+    sys.stdout.write(config["raw_stdout"])
+elif slurp:
+    sys.stdout.write(json.dumps(config["pages"]))
+else:
+    sys.stdout.write("".join(json.dumps(page) for page in config["pages"]))
+sys.stdout.flush()
+sys.exit(config.get("exit", 0))
+'''
+
+DOCS_ONLY_PATHS = ["docs/api.md", "CHANGELOG.md"]
+INCOMPLETE_WARNING = "changed-path input was incomplete"
+
+
+def _run_acquisition(tmp_path, *, event, config):
+    """Run the action's classify step as the runner would, against a fake gh."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake_gh = bin_dir / "gh"
+    fake_gh.write_text(FAKE_GH.replace("{python}", sys.executable), encoding="utf-8")
+    fake_gh.chmod(0o755)
+    work = tmp_path / "work"
+    (work / "scripts").mkdir(parents=True)
+    shutil.copy2(SCRIPT_PATH, work / "scripts" / SCRIPT_PATH.name)
+    script = tmp_path / "classify.sh"
+    script.write_text(_classify_step_run(ACTION_FILE), encoding="utf-8")
+    config_path = tmp_path / "gh-config.json"
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+    output = tmp_path / "github_output"
+    output.write_text("", encoding="utf-8")
+    log = tmp_path / "gh-calls.jsonl"
+    env = {
+        "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
+        "HOME": str(tmp_path),
+        "GH_TOKEN": "fake-not-a-real-value",
+        "REPO": "example/repo",
+        "EVENT_NAME": event,
+        "PR_NUMBER": "1238" if event == "pull_request" else "",
+        "BEFORE_SHA": "a" * 40 if event == "push" else "",
+        "AFTER_SHA": "b" * 40,
+        "GITHUB_OUTPUT": str(output),
+        "FAKE_GH_CONFIG": str(config_path),
+        "FAKE_GH_LOG": str(log),
+    }
+    # The runner's shell line for `shell: bash` steps, as printed in job logs.
+    result = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", str(script)],
+        cwd=work,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    outputs = {}
+    for line in output.read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            key, _, value = line.partition("=")
+            outputs[key] = value
+    calls = [
+        json.loads(line)
+        for line in (log.read_text(encoding="utf-8").splitlines() if log.exists() else [])
+    ]
+    return outputs, result.stdout + result.stderr, calls
+
+
+def _pr_pages(paths, per_page=100):
+    files = [{"filename": path, "status": "modified"} for path in paths]
+    return [files[index : index + per_page] for index in range(0, len(files), per_page)]
+
+
+def _compare_pages(paths):
+    return [
+        {"status": "ahead", "commits": [], "files": [
+            {"filename": path, "status": "modified"} for path in paths
+        ]},
+    ]
+
+
+class TestFakeGhMatchesTheRunner:
+    """Smoke-test the instrument before trusting it: the fake must reject the
+    flag combination the real runner gh rejects, and serve the one it accepts."""
+
+    def _fake(self, tmp_path, *args):
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir()
+        gh = bin_dir / "gh"
+        gh.write_text(FAKE_GH.replace("{python}", sys.executable), encoding="utf-8")
+        gh.chmod(0o755)
+        config = tmp_path / "config.json"
+        config.write_text(json.dumps({"pages": [[{"filename": "a"}], [{"filename": "b"}]]}))
+        return subprocess.run(
+            [str(gh), *args],
+            env={"FAKE_GH_CONFIG": str(config), "FAKE_GH_LOG": str(tmp_path / "log")},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    @pytest.mark.parametrize("flag", ("--jq", "-q", "--template", "-t"))
+    def test_rejects_slurp_with_query(self, tmp_path, flag):
+        result = self._fake(tmp_path, "api", "--paginate", "--slurp", "repos/x", flag, ".")
+        assert result.returncode == 1
+        assert "not supported with `--jq` or `--template`" in result.stderr
+        assert result.stdout == ""
+
+    def test_paginate_slurp_prints_one_array_of_pages(self, tmp_path):
+        result = self._fake(tmp_path, "api", "--paginate", "--slurp", "repos/x")
+        assert result.returncode == 0
+        assert json.loads(result.stdout) == [[{"filename": "a"}], [{"filename": "b"}]]
+
+
+class TestAcquisitionShellExecutes:
+    def test_pull_request_docs_only_engages_the_docs_lane(self, tmp_path):
+        outputs, log, calls = _run_acquisition(
+            tmp_path, event="pull_request", config={"pages": _pr_pages(DOCS_ONLY_PATHS)}
+        )
+        assert outputs["code_paths_changed"] == "false"
+        assert outputs["docs_paths_changed"] == "true"
+        assert INCOMPLETE_WARNING not in log
+        assert "could not list PR files" not in log
+        assert len(calls) == 1
+        assert "repos/example/repo/pulls/1238/files" in calls[0]
+
+    def test_pull_request_code_change_lists_real_paths(self, tmp_path):
+        outputs, log, _calls = _run_acquisition(
+            tmp_path,
+            event="pull_request",
+            config={"pages": _pr_pages(["backend/main.py", "docs/api.md"])},
+        )
+        assert outputs["code_paths_changed"] == "true"
+        assert INCOMPLETE_WARNING not in log
+        assert "backend/main.py" in log
+
+    def test_pull_request_multi_page_below_cap_is_complete(self, tmp_path):
+        paths = [f"docs/page-{index}.md" for index in range(2999)]
+        outputs, log, _calls = _run_acquisition(
+            tmp_path, event="pull_request", config={"pages": _pr_pages(paths)}
+        )
+        assert outputs["code_paths_changed"] == "false"
+        assert INCOMPLETE_WARNING not in log
+
+    def test_push_compare_docs_only_engages_the_docs_lane(self, tmp_path):
+        outputs, log, calls = _run_acquisition(
+            tmp_path, event="push", config={"pages": _compare_pages(DOCS_ONLY_PATHS)}
+        )
+        assert outputs["code_paths_changed"] == "false"
+        assert outputs["docs_paths_changed"] == "true"
+        assert INCOMPLETE_WARNING not in log
+        assert "could not compare event revisions" not in log
+        assert len(calls) == 1
+        assert f"repos/example/repo/compare/{'a' * 40}...{'b' * 40}" in calls[0]
+
+    @pytest.mark.parametrize("event", ("pull_request", "push"))
+    @pytest.mark.parametrize(
+        "config",
+        (
+            # gh's HTTP-error shape: error body on stdout, exit 1.
+            {"raw_stdout": '{"message": "Not Found", "documentation_url": "x"}', "exit": 1},
+            # Success-shaped docs-only output but a failing gh. Only pipefail
+            # stops jq's exit 0 from masking this.
+            {"pages": "SUCCESS_SHAPED", "exit": 1},
+            {"raw_stdout": "", "exit": 1},
+        ),
+        ids=("error-body", "success-shaped-then-exit-1", "no-output"),
+    )
+    def test_gh_failure_is_conservative(self, tmp_path, event, config):
+        config = dict(config)
+        if config.get("pages") == "SUCCESS_SHAPED":
+            config["pages"] = (
+                _pr_pages(DOCS_ONLY_PATHS) if event == "pull_request"
+                else _compare_pages(DOCS_ONLY_PATHS)
+            )
+        outputs, _log, _calls = _run_acquisition(tmp_path, event=event, config=config)
+        assert outputs == FAIL_OPEN_OUTPUTS
+
+    @pytest.mark.parametrize("event", ("pull_request", "push"))
+    @pytest.mark.parametrize(
+        "config",
+        (
+            {"pages": [{"message": "Not Found", "documentation_url": "x"}]},
+            {"pages": [{"message": "API rate limit exceeded", "documentation_url": "x"}, {"commits": []}]},
+            {"pages": []},
+            {"raw_stdout": "not json at all"},
+            {"raw_stdout": ""},
+        ),
+        ids=("error-page", "error-then-page", "no-pages", "garbage", "empty-success"),
+    )
+    def test_error_or_malformed_payload_is_conservative(self, tmp_path, event, config):
+        outputs, _log, _calls = _run_acquisition(tmp_path, event=event, config=config)
+        assert outputs == FAIL_OPEN_OUTPUTS
+
+    @pytest.mark.parametrize(
+        ("event", "pages"),
+        (
+            ("pull_request", _pr_pages([f"docs/page-{index}.md" for index in range(3000)])),
+            ("push", _compare_pages([f"docs/page-{index}.md" for index in range(300)])),
+        ),
+        ids=("pull-request-3000", "compare-300"),
+    )
+    def test_endpoint_cap_is_conservative(self, tmp_path, event, pages):
+        outputs, log, _calls = _run_acquisition(tmp_path, event=event, config={"pages": pages})
+        assert outputs == FAIL_OPEN_OUTPUTS
+        assert INCOMPLETE_WARNING in log
+
+    def test_push_compare_below_cap_is_complete(self, tmp_path):
+        outputs, log, _calls = _run_acquisition(
+            tmp_path,
+            event="push",
+            config={"pages": _compare_pages([f"docs/page-{index}.md" for index in range(299)])},
+        )
+        assert outputs["code_paths_changed"] == "false"
+        assert INCOMPLETE_WARNING not in log
+
+
 def test_detect_workflows_use_lossless_json_transport():
     for workflow in DETECT_WORKFLOWS:
         run = _classify_step_run(workflow)
@@ -1561,9 +1945,15 @@ def test_detect_workflows_use_lossless_json_transport():
         assert "changed_files.txt" not in run
         for line in _changed_file_api_lines(workflow):
             tokens = shlex.split(line)
-            assert "--paginate" in tokens
-            assert "--slurp" in tokens
-            assert tokens[tokens.index("--jq") + 1].startswith("(")
+            gh_tokens = tokens[: tokens.index("|")]
+            assert "--paginate" in gh_tokens
+            assert "--slurp" in gh_tokens
+            # The runner's gh rejects --slurp with --jq/--template (bead
+            # enhancedchannelmanager-nd06f); the filter runs in standalone jq.
+            assert not {"--jq", "-q", "--template", "-t"} & set(gh_tokens)
+            jq_tokens = tokens[tokens.index("|") + 1 :]
+            assert jq_tokens[0] == "jq"
+            assert next(t for t in jq_tokens[1:] if not t.startswith("-")).startswith("(")
 
 
 def test_classifier_workflow_discovery_includes_yaml(tmp_path):
@@ -1595,6 +1985,7 @@ def _write_action_workflow(
         "      code_paths_changed: ${{ steps.classify.outputs.code_paths_changed }}\n"
         "      docs_paths_changed: ${{ steps.classify.outputs.docs_paths_changed }}\n"
         "      docs_site_affected: ${{ steps.classify.outputs.docs_site_affected }}\n"
+        "      browser_specs_affected: ${{ steps.classify.outputs.browser_specs_affected }}\n"
     )
     path.write_text(
         f"jobs:\n  {job_id}:\n    outputs:\n{outputs}    steps:\n"

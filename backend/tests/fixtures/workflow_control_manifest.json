@@ -945,6 +945,158 @@
       "file": "test.yml",
       "path": [
         "jobs",
+        "browser-specs",
+        "if"
+      ],
+      "value": "${{ !cancelled() }}"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "browser-specs",
+        "steps",
+        0,
+        "if"
+      ],
+      "value": "needs.detect.outputs.code_paths_changed == 'false' || needs.detect.outputs.browser_specs_affected == 'false'"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "browser-specs",
+        "steps",
+        1,
+        "if"
+      ],
+      "value": "needs.detect.outputs.code_paths_changed != 'false' && needs.detect.outputs.browser_specs_affected != 'false'"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "browser-specs",
+        "steps",
+        2,
+        "if"
+      ],
+      "value": "needs.detect.outputs.code_paths_changed != 'false' && needs.detect.outputs.browser_specs_affected != 'false'"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "browser-specs",
+        "steps",
+        3,
+        "if"
+      ],
+      "value": "needs.detect.outputs.code_paths_changed != 'false' && needs.detect.outputs.browser_specs_affected != 'false'"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "browser-specs",
+        "steps",
+        4,
+        "if"
+      ],
+      "value": "needs.detect.outputs.code_paths_changed != 'false' && needs.detect.outputs.browser_specs_affected != 'false'"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "browser-specs",
+        "steps",
+        5,
+        "if"
+      ],
+      "value": "steps.playwright.outcome == 'success'"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "browser-specs",
+        "steps",
+        6,
+        "if"
+      ],
+      "value": "steps.playwright.outcome == 'success'"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "browser-specs",
+        "steps",
+        7,
+        "if"
+      ],
+      "value": "steps.browsers.outcome == 'success' && steps.browser-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/dev'"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "browser-specs",
+        "steps",
+        8,
+        "if"
+      ],
+      "value": "${{ !cancelled() && steps.browsers.outcome == 'success' }}"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "browser-specs",
+        "steps",
+        9,
+        "if"
+      ],
+      "value": "${{ !cancelled() && steps.browsers.outcome == 'success' }}"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "browser-specs",
+        "steps",
+        10,
+        "if"
+      ],
+      "value": "${{ !cancelled() && steps.browsers.outcome == 'success' }}"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "browser-specs",
+        "steps",
+        11,
+        "if"
+      ],
+      "value": "always() && needs.detect.outputs.code_paths_changed != 'false' && needs.detect.outputs.browser_specs_affected != 'false'"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "browser-specs",
+        "steps",
+        12,
+        "if"
+      ],
+      "value": "failure() && needs.detect.outputs.code_paths_changed != 'false' && needs.detect.outputs.browser_specs_affected != 'false'"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
         "docs-link-check",
         "if"
       ],
@@ -1105,6 +1257,17 @@
         "frontend",
         "steps",
         7,
+        "continue-on-error"
+      ],
+      "value": true
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "browser-specs",
+        "steps",
+        11,
         "continue-on-error"
       ],
       "value": true

@@ -505,10 +505,90 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+CLASSIFIER_ACQUISITION_FIX_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
+
+
+def _before_classifier_acquisition_fix(manifest):
+    key = "classifier_acquisition_fix"
+    update = manifest[key]
+    assert update["base_commit"] == "ed4cb19611d3edbe7c84d9d1b1b8e4019427483c"
+    assert update["beads"] == ["enhancedchannelmanager-nd06f"]
+    assert update["version"] == "0.18.2-0235"
+    assert update["previous_manifest_sha256"] == (
+        "880c33b073c426f6925fcd0a490927ce6159055365619ed45ac2cec25bd16d6b"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == CLASSIFIER_ACQUISITION_FIX_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1226
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_classifier_acquisition_fix_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_classifier_acquisition_fix(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["classifier_acquisition_fix"] == manifest["classifier_acquisition_fix"]
+
+
+BROWSER_SPECS_CI_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
+
+
+def _before_browser_specs_ci(manifest):
+    manifest = _before_classifier_acquisition_fix(manifest)
+    key = "browser_specs_ci"
+    update = manifest[key]
+    assert update["base_commit"] == "d324a5d2e7218d5947c7465620460a14e3eae93f"
+    assert update["beads"] == ["enhancedchannelmanager-wf6dq.31"]
+    assert update["version"] == "0.18.2-0234"
+    assert update["previous_manifest_sha256"] == (
+        "d53eb07669704c05b504866c33d5d3da797e77bc376d4611cd256be83bae8d59"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == BROWSER_SPECS_CI_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1226
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_browser_specs_ci_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_browser_specs_ci(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["browser_specs_ci"] == manifest["browser_specs_ci"]
+
+
 DOCS_ONLY_LANE_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
 
 
 def _before_docs_only_lane(manifest):
+    manifest = _before_browser_specs_ci(manifest)
     key = "docs_only_lane"
     update = manifest[key]
     assert update["base_commit"] == "3322cd4ae6d53831e4484ace9481d2d032a731d1"

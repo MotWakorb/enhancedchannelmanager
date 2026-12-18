@@ -10,6 +10,9 @@ outputs:
   docs_site_affected:
     description: Whether the published documentation site must rebuild.
     value: ${{ steps.classify.outputs.docs_site_affected }}
+  browser_specs_affected:
+    description: Whether the backend-free Playwright browser specs must run.
+    value: ${{ steps.classify.outputs.browser_specs_affected }}
 runs:
   using: composite
   steps:
@@ -32,8 +35,11 @@ runs:
           pull_request)
             # GitHub documents a 3,000-file maximum for this endpoint. At the
             # exact cap there may be unseen files, so completeness is false.
+            # gh refuses `--slurp` together with `--jq`, so the slurped pages
+            # go through standalone jq. pipefail makes a gh failure fail the
+            # pipeline even when jq succeeds on whatever gh printed.
             gh api --paginate --slurp "repos/$REPO/pulls/$PR_NUMBER/files" \
-              --jq '(length > 0 and all(.[]; type == "array")) as $valid | ([.[][]?] | {complete: ($valid and length < 3000), paths: [.[] | .filename, (.previous_filename // empty)]})' > changed_files.json \
+              | jq -c '(length > 0 and all(.[]; type == "array")) as $valid | ([.[][]?] | {complete: ($valid and length < 3000), paths: [.[] | .filename, (.previous_filename // empty)]})' > changed_files.json \
               || { echo "::warning::could not list PR files"; printf '[]' > changed_files.json; }
             ;;
           push)
@@ -43,7 +49,7 @@ runs:
               # Compare exposes at most 300 files for the entire comparison,
               # on its first page only. Exact-cap input is therefore unknown.
               gh api --paginate --slurp "repos/$REPO/compare/$BEFORE_SHA...$AFTER_SHA" \
-                --jq '(.[0]? // null) as $first | ((length > 0) and (($first | type) == "object") and ($first | ((has("message") or has("documentation_url") or has("errors")) | not)) and (($first.files? | type) == "array") and all(.[1:][]; if type == "object" then ((((has("message") or has("documentation_url") or has("errors")) | not)) and (has("files") | not) and ((.commits? | type) == "array")) else false end)) as $valid | (if (($first | type) == "object") and (($first.files? | type) == "array") then $first.files else [] end) | {complete: ($valid and length < 300), paths: [.[] | .filename, (.previous_filename // empty)]}' > changed_files.json \
+                | jq -c '(.[0]? // null) as $first | ((length > 0) and (($first | type) == "object") and ($first | ((has("message") or has("documentation_url") or has("errors")) | not)) and (($first.files? | type) == "array") and all(.[1:][]; if type == "object" then ((((has("message") or has("documentation_url") or has("errors")) | not)) and (has("files") | not) and ((.commits? | type) == "array")) else false end)) as $valid | (if (($first | type) == "object") and (($first.files? | type) == "array") then $first.files else [] end) | {complete: ($valid and length < 300), paths: [.[] | .filename, (.previous_filename // empty)]}' > changed_files.json \
                 || { echo "::warning::could not compare event revisions"; printf '[]' > changed_files.json; }
             fi
             ;;
