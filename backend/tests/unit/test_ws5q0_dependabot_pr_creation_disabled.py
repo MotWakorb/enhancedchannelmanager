@@ -30,6 +30,7 @@ def test_no_dependabot_config_is_committed(name):
     )
 
 
+@pytest.mark.docs_content
 def test_governance_doc_does_not_describe_dependabot_prs_as_active():
     """Narrow negative check only: the doc must not claim, as it once did,
     that Dependabot runs on a weekly schedule or that automated security fixes

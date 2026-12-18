@@ -64,6 +64,7 @@ def test_relay_resource_cap_accepts_1024_unique_urls_and_rejects_1025th():
         relay._register("https://media.example/one-too-many.ts")
 
 
+@pytest.mark.docs_content
 def test_build_0120_docs_match_pinned_relay_and_direct_transport_residual():
     root = Path(__file__).resolve().parents[3]
     changelog = (root / "CHANGELOG.md").read_text()

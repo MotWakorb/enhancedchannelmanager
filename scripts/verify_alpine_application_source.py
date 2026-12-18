@@ -11,7 +11,7 @@ import stat
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFEST_SHA256 = "cf9331863a101e4c7e031db0cccafd9285a77832f86f022199c4cd73a8a7384c"
+MANIFEST_SHA256 = "d53eb07669704c05b504866c33d5d3da797e77bc376d4611cd256be83bae8d59"
 IGNORED_DIRECTORIES = frozenset(
     {
         "node_modules",
@@ -302,6 +302,7 @@ def verify(root: Path, manifest: dict) -> dict:
         "candidate_download_retry_and_ecm_cache_drop": manifest.get(
             "candidate_download_retry_and_ecm_cache_drop"
         ),
+        "docs_only_lane": manifest.get("docs_only_lane"),
         "legacy_full_restore_round_trip": manifest.get(
             "legacy_full_restore_round_trip"
         ),

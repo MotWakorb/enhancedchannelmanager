@@ -505,12 +505,52 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+DOCS_ONLY_LANE_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
+
+
+def _before_docs_only_lane(manifest):
+    key = "docs_only_lane"
+    update = manifest[key]
+    assert update["base_commit"] == "3322cd4ae6d53831e4484ace9481d2d032a731d1"
+    assert update["beads"] == ["enhancedchannelmanager-wf6dq.29"]
+    assert update["version"] == "0.18.2-0233"
+    assert update["previous_manifest_sha256"] == (
+        "cf9331863a101e4c7e031db0cccafd9285a77832f86f022199c4cd73a8a7384c"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == DOCS_ONLY_LANE_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1226
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_docs_only_lane_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_docs_only_lane(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["docs_only_lane"] == manifest["docs_only_lane"]
+
+
 CANDIDATE_DOWNLOAD_RETRY_AND_ECM_CACHE_DROP_CHANGED_FILES = frozenset(
     VERSION_TOUCHPOINTS
 )
 
 
 def _before_candidate_download_retry_and_ecm_cache_drop(manifest):
+    manifest = _before_docs_only_lane(manifest)
     key = "candidate_download_retry_and_ecm_cache_drop"
     update = manifest[key]
     assert update["base_commit"] == "3af7214e75ad2fd8c0335d14e1bdcba133e885db"

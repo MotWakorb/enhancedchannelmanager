@@ -243,6 +243,7 @@ def test_every_route_an_mcp_tool_is_refused_on_has_a_bullet() -> None:
     )
 
 
+@pytest.mark.docs_content
 def test_every_documented_bullet_is_a_sentence_the_guide_actually_carries() -> None:
     """The mapping's keys are guide text, not private labels.
 
@@ -300,6 +301,7 @@ def test_the_mcp_key_still_reaches_ordinary_channel_automation() -> None:
     assert is_mcp_route_allowed("DELETE", "/api/channels/{channel_id}") is True
 
 
+@pytest.mark.docs_content
 def test_docs_state_the_three_credential_model() -> None:
     """The guide's table has one row per credential the system actually has.
 
@@ -325,6 +327,7 @@ def test_docs_state_the_three_credential_model() -> None:
     assert "the backend refuses it outright" in guide
 
 
+@pytest.mark.docs_content
 def test_destructive_mcp_tool_confirmation_ttl_matches_the_documented_five_minutes() -> None:
     """The guide promises a 5-minute window; the sidecar defines the number."""
     policy = (ROOT / "mcp-server" / "tools" / "_safety_policy.py").read_text(encoding="utf-8")
@@ -341,6 +344,7 @@ def _enforces_when_auth_disabled(dependency) -> bool:
     return closure["enforce_when_auth_disabled"]
 
 
+@pytest.mark.docs_content
 def test_the_guide_qualifies_the_capability_list_by_auth_mode() -> None:
     """Most of the reserved list is only reserved while auth is required.
 
@@ -371,6 +375,7 @@ def test_the_guide_qualifies_the_capability_list_by_auth_mode() -> None:
     assert "Four things hold in every mode" in guide
 
 
+@pytest.mark.docs_content
 def test_outbound_connection_tests_survive_auth_being_disabled() -> None:
     """The credential-oracle limit is the one that DOES hold with auth off.
 
@@ -419,6 +424,7 @@ def test_outbound_connection_tests_survive_auth_being_disabled() -> None:
     # exists there.
 
 
+@pytest.mark.docs_content
 def test_administrator_administration_is_claimed_only_for_who_it_holds_against() -> None:
     """The admin-administration guarantee, stated to exactly its real extent.
 
@@ -474,6 +480,7 @@ def test_administrator_administration_is_claimed_only_for_who_it_holds_against()
 # --------------------------------------------------------------------------
 
 
+@pytest.mark.docs_content
 def test_tls_versus_mcp_transport_is_explicit_everywhere_it_matters() -> None:
     """Two listeners, two ports, one of which ECM's TLS setting never touches.
 
@@ -504,6 +511,7 @@ def test_tls_versus_mcp_transport_is_explicit_everywhere_it_matters() -> None:
 # --------------------------------------------------------------------------
 
 
+@pytest.mark.docs_content
 def test_runbook_runs_no_ecm_api_call_against_the_retired_8080_port() -> None:
     """ECM has never served on 8080; the runbook used to say it five times."""
     commands = _commands(RUNBOOK)
@@ -511,6 +519,7 @@ def test_runbook_runs_no_ecm_api_call_against_the_retired_8080_port() -> None:
     assert "dispatcharr:8080" not in commands
 
 
+@pytest.mark.docs_content
 def test_runbook_does_not_tell_the_operator_to_exec_curl_in_the_ecm_container() -> None:
     """The ECM image ships no curl; `docker exec ecm-ecm-1 curl` cannot work."""
     commands = _commands(RUNBOOK)
@@ -538,6 +547,7 @@ def test_every_ecm_endpoint_the_runbook_tells_you_to_call_exists(method, path) -
     assert (method, path) in registered
 
 
+@pytest.mark.docs_content
 def test_runbook_uses_the_default_ecm_port_for_those_endpoints() -> None:
     commands = _commands(RUNBOOK)
     assert "http://localhost:6100/api/tasks/dbas_backup/run" in commands
@@ -545,6 +555,7 @@ def test_runbook_uses_the_default_ecm_port_for_those_endpoints() -> None:
     assert "http://localhost:6100/api/tasks/m3u_refresh/run" in commands
 
 
+@pytest.mark.docs_content
 def test_runbook_names_the_dispatcharr_channel_group_route_dispatcharr_actually_has() -> None:
     """A mistyped Dispatcharr API path returns the SPA with 200, not 404.
 
@@ -565,6 +576,7 @@ def test_runbook_names_the_dispatcharr_channel_group_route_dispatcharr_actually_
 # --------------------------------------------------------------------------
 
 
+@pytest.mark.docs_content
 def test_restored_accounts_really_are_forced_non_privileged() -> None:
     """The runbook promises every flag off; the importer's defaults decide."""
     assert _CONSERVATIVE_PRIVILEGE_DEFAULTS == {
@@ -579,6 +591,7 @@ def test_restored_accounts_really_are_forced_non_privileged() -> None:
     assert "skipped, never overwritten" in runbook
 
 
+@pytest.mark.docs_content
 def test_legacy_zip_tls_coverage_is_stated_as_the_code_has_it() -> None:
     """A legacy artifact can carry ``tls/`` and a legacy restore writes it back.
 

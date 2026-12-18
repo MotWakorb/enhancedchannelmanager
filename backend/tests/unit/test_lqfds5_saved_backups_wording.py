@@ -19,6 +19,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[3]
 TAKE_A_BACKUP = REPO / "docs" / "user_guide" / "backup-restore" / "take-a-backup.md"
 
@@ -31,6 +33,7 @@ def _section(text: str, heading: str) -> str:
     return text[start:min(stops)] if stops else text[start:]
 
 
+@pytest.mark.docs_content
 def test_listing_section_names_every_producer():
     section = _section(TAKE_A_BACKUP.read_text(), "### Listing saved backups")
     assert "still reads" not in section
@@ -41,12 +44,14 @@ def test_listing_section_names_every_producer():
     assert "`.yaml`" in section
 
 
+@pytest.mark.docs_content
 def test_sidecar_is_not_claimed_for_every_zip():
     section = _section(TAKE_A_BACKUP.read_text(), "## Where backups are stored")
     assert "written alongside each `.zip`" not in section
     assert "POST /api/backup/save" in section
 
 
+@pytest.mark.docs_content
 def test_status_bullet_does_not_call_the_list_dbas_only():
     section = _section(TAKE_A_BACKUP.read_text(), "## Checking backup status")
     assert "lists the DBAS `.zip` artifacts themselves" not in section

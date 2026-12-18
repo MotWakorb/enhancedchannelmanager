@@ -2,13 +2,22 @@
 """Classify a changed-file set for the CI gates that read it.
 
 Origin: bead enhancedchannelmanager-5rwzy. Extended for the published
-user-guide site in bead enhancedchannelmanager-t4d5w.
+user-guide site in bead enhancedchannelmanager-t4d5w, and for the docs-only
+lane in bead enhancedchannelmanager-wf6dq.29.
 
-Two independent verdicts come out of one changed-file set:
+Three verdicts come out of one changed-file set:
 
     code_paths_changed   at least one changed path is an input to a code gate
+    docs_paths_changed   at least one changed path is on the audited docs
+                         allowlist, so the tests that read docs must run
     docs_site_affected   something the mkdocs user-guide site is built from
                          changed, so the site needs rebuilding and republishing
+
+Together the first two pick one of three lanes:
+
+    code_paths_changed=true                          full gates (docs tests included)
+    code_paths_changed=false, docs_paths_changed=true   docs-only lane
+    code_paths_changed=false, docs_paths_changed=false  inert, nothing to run
 
 ## Why this exists
 
@@ -30,10 +39,44 @@ inert machine-state change can take the cheap no-op path.
 
 ## The code_paths_changed rule
 
-The verdict is false only when EVERY changed path is an approved root
-machine-generated beads state file. Every other path is code-gate input,
-regardless of suffix, case, location, or intended use. Anything absent,
-unknown, or ambiguous is treated as code.
+The verdict is false only when EVERY changed path is either an approved root
+machine-generated beads state file or on the docs allowlist below. Every
+other path is code-gate input, regardless of suffix, case, location, or
+intended use. Anything absent, unknown, or ambiguous is treated as code.
+
+## The docs allowlist (bead enhancedchannelmanager-wf6dq.29)
+
+A path is on the docs allowlist only when it is one of:
+
+    CHANGELOG.md                     the root changelog
+    docs/**/*.md                     Markdown anywhere under docs/, except
+                                     under docs/design/evidence/
+    docs/images/**/*.{png,jpg,jpeg,gif,webp}   pictures under docs/images/
+
+Matching is exact and case-sensitive: `docs/X.MD`, `docs/x.markdown`, an
+`.svg`, and an image outside docs/images/ all fail toward code. Everything
+excluded is excluded because something executes or inventories it:
+
+    mkdocs.yml                  the site definition; its `!!python/name:` tags
+                                execute Python during the build
+    docs/requirements-docs.txt  the docs toolchain pin
+    docs/design/evidence/**     copied into the image by the Dockerfile and
+                                read by the source preparers
+    docs/sre/prometheus_rules.yaml, docs/schemas/*.json,
+    docs/validation/*.py and *.json
+                                machine-read data and code that live in docs/
+    README.md, any other *.md   read by product tests (README.md by the MCP
+                                container-contract test) or inventoried in the
+                                application seal (backend/CLAUDE.md,
+                                frontend/CLAUDE.md)
+
+None of the allowlisted files is in the application seal
+(docker/alpine-native/application-source.json inventories only backend/,
+frontend/ and mcp-server/), in sbom/dev, or in the image, and no application
+code reads them at runtime. Tests DO read them, so the docs-only lane still
+runs every test that reads an allowlisted path: the backend tests marked
+`docs_content`, a set the `tests/_docs_lane_guard.py` plugin keeps complete
+by failing any unmarked test that opens one.
 
 ## The docs_site_affected rule
 
@@ -56,9 +99,9 @@ here now, and that workflow reads this output, so there is one definition.
 The two verdicts fail open in OPPOSITE directions, because their dangerous
 answers are opposite.
 
-For `code_paths_changed`, misclassifying code as inert turns a required check
-green without running the work it is named for; misclassifying documentation
-as code only costs runner minutes. So every ambiguous input (empty file list,
+For `code_paths_changed`, misclassifying code as inert or docs turns a
+required check green without running the work it is named for;
+misclassifying documentation as code only costs runner minutes. So every ambiguous input (empty file list,
 unreadable input) resolves to `code_paths_changed=true`, and callers gate work on
 `code_paths_changed != 'false'` so an absent or empty output still runs the real work.
 
@@ -66,6 +109,10 @@ For `docs_site_affected`, the dangerous answer is a `false` that skips a site
 rebuild and leaves the published site stale behind the merged content. So
 ambiguous input resolves to `docs_site_affected=true`, and `docs-pages.yml`
 gates on `!= 'false'` so an absent or empty output still builds.
+
+`docs_paths_changed` fails open to `true` for the same reason: its dangerous
+answer is a `false` that skips the doc-content tests. Ambiguous input is
+also code, so in practice the full gates run and include those tests.
 
 Either way the script exits 0 unconditionally: a classifier hiccup must never
 be able to skip a dependent job by dying.
@@ -76,10 +123,11 @@ be able to skip a dependent job by dying.
     git diff --name-only --no-renames -z origin/dev...HEAD | \
         python scripts/classify_changed_paths.py --input-format nul
 
-Writes two `key=value` lines to stdout in the form GitHub Actions
+Writes three `key=value` lines to stdout in the form GitHub Actions
 `$GITHUB_OUTPUT` consumes:
 
     code_paths_changed=true|false
+    docs_paths_changed=true|false
     docs_site_affected=true|false
 
 Consumers must read the key they care about by name, not by line position.
@@ -131,6 +179,32 @@ def normalise_path(path: str) -> str:
     return path
 
 
+# The docs-only lane allowlist. See "The docs allowlist" in the module
+# docstring for why each excluded neighbour is excluded.
+DOCS_LANE_FILES = ("CHANGELOG.md",)
+DOCS_LANE_EXCLUDED_PREFIXES = ("docs/design/evidence/",)
+DOCS_LANE_IMAGE_PREFIX = "docs/images/"
+DOCS_LANE_IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
+
+
+def is_docs_lane_path(path: str) -> bool:
+    """True only for audited documentation that no build, seal or runtime reads."""
+    normalised = normalise_path(path)
+    if not normalised:
+        return False
+    if normalised in DOCS_LANE_FILES:
+        return True
+    if not normalised.startswith("docs/"):
+        return False
+    if normalised.startswith(DOCS_LANE_EXCLUDED_PREFIXES):
+        return False
+    if normalised.endswith(".md"):
+        return True
+    return normalised.startswith(DOCS_LANE_IMAGE_PREFIX) and normalised.endswith(
+        DOCS_LANE_IMAGE_SUFFIXES
+    )
+
+
 def is_inert_path(path: str) -> bool:
     """True only for explicitly audited paths that cannot affect code gates."""
     normalised = normalise_path(path)
@@ -152,8 +226,22 @@ def classify(paths: list[str]) -> tuple[bool, list[str]]:
     """
     if not paths:
         return True, []
-    code_paths = [p for p in paths if not is_inert_path(p)]
+    code_paths = [p for p in paths if not is_inert_path(p) and not is_docs_lane_path(p)]
     return bool(code_paths), code_paths
+
+
+def classify_docs_lane(paths: list[str]) -> tuple[bool, list[str]]:
+    """Return (docs_paths_changed, docs_paths) for a changed-file set.
+
+    Fails open to True on an empty or undetermined set: a wrong False skips
+    the doc-content tests, whereas a wrong True runs them needlessly.
+    """
+    if not paths:
+        return True, []
+    if any(not normalise_path(path) for path in paths):
+        return True, []
+    docs_paths = [p for p in paths if is_docs_lane_path(p)]
+    return bool(docs_paths), docs_paths
 
 
 def is_docs_site_path(path: str) -> bool:
@@ -230,8 +318,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
             "Classify a changed-file set for the CI gates, and emit "
-            "code_paths_changed=true|false and docs_site_affected=true|false for "
-            "GitHub Actions."
+            "code_paths_changed, docs_paths_changed and docs_site_affected "
+            "(each true|false) for GitHub Actions."
         )
     )
     parser.add_argument(
@@ -277,6 +365,7 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             print("code_paths_changed=true")
+            print("docs_paths_changed=true")
             print("docs_site_affected=true")
             return 0
     if paths is None:
@@ -286,12 +375,22 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         print("code_paths_changed=true")
+        print("docs_paths_changed=true")
         print("docs_site_affected=true")
         return 0
     code_paths_changed, code_paths = classify(paths)
+    docs_paths_changed, docs_paths = classify_docs_lane(paths)
     docs_site_affected, site_paths = classify_docs_site(paths)
 
-    if not code_paths_changed:
+    if not code_paths_changed and docs_paths_changed:
+        print(
+            f"{len(paths)} changed path(s), all on the docs or inert allowlists, "
+            f"{len(docs_paths)} of them documentation. This is the docs-only lane: "
+            f"code gates and image builds have nothing to analyse, the "
+            f"doc-content tests and the strict site build run.",
+            file=sys.stderr,
+        )
+    elif not code_paths_changed:
         print(
             f"{len(paths)} changed path(s), all on the explicit inert allowlist. "
             f"Code gates have nothing to analyse.",
@@ -322,6 +421,7 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     print(f"code_paths_changed={'true' if code_paths_changed else 'false'}")
+    print(f"docs_paths_changed={'true' if docs_paths_changed else 'false'}")
     print(f"docs_site_affected={'true' if docs_site_affected else 'false'}")
     return 0
 

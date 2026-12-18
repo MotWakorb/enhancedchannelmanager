@@ -206,6 +206,7 @@ async def test_force_with_no_changes_sends_a_test_digest(receiver, test_session)
     assert result.success is True
 
 
+@pytest.mark.docs_content
 def test_the_guide_example_is_what_the_builder_produces():
     """The operator guide's m3u_digest example is real builder output."""
     import re

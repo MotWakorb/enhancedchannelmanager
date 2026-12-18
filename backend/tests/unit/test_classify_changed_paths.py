@@ -116,6 +116,7 @@ class TestCodePaths:
         assert script.is_inert_path(".beads/issues.jsonl") is True
 
 
+@pytest.mark.docs_content
 def test_classifier_consumers_use_only_positive_output_name():
     positive_consumers = [
         REPO_ROOT / ".github/workflows/test.yml",
@@ -146,26 +147,38 @@ class TestClassify:
         assert code_paths_changed is False
         assert code_paths == []
 
-    def test_all_markdown_runs_code_gates(self, script):
-        code_paths_changed, code_paths = script.classify(["CHANGELOG.md", "docs/api.md"])
-        assert code_paths_changed is True
-        assert code_paths == ["CHANGELOG.md", "docs/api.md"]
+    def test_allowlisted_docs_only_change_is_not_code(self, script):
+        """Bead enhancedchannelmanager-wf6dq.29: the docs-only lane.
 
-    def test_markdown_makes_machine_beads_change_code(self, script):
+        A change confined to the audited docs allowlist no longer runs the
+        code gates; it runs the doc-content tests instead (docs_paths_changed)."""
+        code_paths_changed, code_paths = script.classify(["CHANGELOG.md", "docs/api.md"])
+        assert code_paths_changed is False
+        assert code_paths == []
+
+    def test_docs_plus_machine_beads_state_is_not_code(self, script):
         code_paths_changed, code_paths = script.classify(
             [".beads/enhancedchannelmanager.jsonl", "docs/api.md"]
         )
-        assert code_paths_changed is True
-        assert code_paths == ["docs/api.md"]
+        assert code_paths_changed is False
+        assert code_paths == []
 
     def test_mixed_change_is_code(self, script):
-        """The defect this bead closes: a PR touching code AND Markdown.
+        """The defect bead 5rwzy closed: a PR touching code AND Markdown.
 
         Every shipped change carries a CHANGELOG entry, so this is the shape
-        of nearly every PR in the repo. It must classify as code."""
+        of nearly every PR in the repo. It must classify as code, and only
+        the code path is evidence for that verdict."""
         code_paths_changed, code_paths = script.classify(["CHANGELOG.md", "backend/main.py"])
         assert code_paths_changed is True
-        assert code_paths == ["CHANGELOG.md", "backend/main.py"]
+        assert code_paths == ["backend/main.py"]
+
+    def test_unlisted_docs_path_makes_a_docs_change_code(self, script):
+        code_paths_changed, code_paths = script.classify(
+            ["docs/user_guide/index.md", "mkdocs.yml"]
+        )
+        assert code_paths_changed is True
+        assert code_paths == ["mkdocs.yml"]
 
     def test_code_only_is_code(self, script):
         code_paths_changed, code_paths = script.classify(["backend/main.py"])
@@ -184,6 +197,148 @@ class TestClassify:
     def test_blank_only_set_fails_open_to_code(self, script):
         code_paths_changed, _ = script.classify(["", "   ", "\t"])
         assert code_paths_changed is True
+
+
+# --- The docs-only lane allowlist (bead enhancedchannelmanager-wf6dq.29) -----
+
+
+class TestDocsLanePaths:
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "CHANGELOG.md",
+            "docs/index.md",
+            "docs/user_guide/index.md",
+            "docs/user_guide/backup-restore/run-a-restore-drill.md",
+            "docs/user_guide/README.md",
+            "docs/images/user_guide/dashboard.png",
+            "docs/images/user_guide/sub/dir/shot.jpg",
+            "docs/images/event_sync/diagram.png",
+            "docs/runbooks/restore.md",
+            "docs/shipping.md",
+            "docs/testing.md",
+            "docs/adr/ADR-005-code-security-gating-strategy.md",
+            "docs/security/threat_model_dbas_import.md",
+            "docs/sre/slos.md",
+            "docs/design/some-plan.md",
+            "docs/validation/report.md",
+        ],
+    )
+    def test_recognised_as_docs_lane(self, script, path):
+        assert script.is_docs_lane_path(path) is True
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            # Executable or build inputs that live beside the docs.
+            "mkdocs.yml",  # site definition; `!!python/name:` tags execute
+            "docs/requirements-docs.txt",  # the docs toolchain pin
+            ".github/workflows/docs-pages.yml",
+            # Copied into the image by the Dockerfile and read by the source
+            # preparers, so an edit changes what the build consumes.
+            "docs/design/evidence/stable-alpine-musllinux-gnu-20261108.json.gz",
+            "docs/design/evidence/notes.md",
+            # Machine-read data and code under docs/.
+            "docs/sre/prometheus_rules.yaml",
+            "docs/schemas/ecm.alert.v1.json",
+            "docs/validation/test_mcp_pipeline_tool_auth.py",
+            "docs/validation/evidence/a0ekz-layout-settling-runs.json",
+            # Markdown outside docs/ is read by product tests or inventoried.
+            "README.md",
+            "backend/CLAUDE.md",
+            "frontend/CLAUDE.md",
+            "nested/notes.md",
+            "docs.md/handler.py",
+            # Case and suffix lookalikes fail toward code.
+            "docs/UPPER.MD",
+            "docs/Mixed.Md",
+            "docs/index.markdown",
+            "changelog.md",
+            "CHANGELOG.md.bak",
+            "docs/notes.md.py",
+            # Images only count inside docs/images/, and only as images.
+            "docs/user_guide/diagram.png",
+            "docs/images/user_guide/diagram.svg",
+            "docs/images/user_guide/script.js",
+            # Prefix lookalikes: matching is on a path boundary.
+            "docsx/page.md",
+            "documentation/page.md",
+            # Machine beads state is inert, not docs.
+            ".beads/issues.jsonl",
+        ],
+    )
+    def test_recognised_as_not_docs_lane(self, script, path):
+        assert script.is_docs_lane_path(path) is False
+
+    @pytest.mark.parametrize(
+        "path",
+        ["docs/line\nbreak.md", r"docs\shipping.md", " docs/shipping.md",
+         "docs/shipping.md ", "./docs/shipping.md", "/docs/shipping.md",
+         "docs//shipping.md", "docs/../backend/main.py", "docs/./shipping.md", ""],
+    )
+    def test_noncanonical_paths_are_never_docs_lane(self, script, path):
+        assert script.is_docs_lane_path(path) is False
+
+    def test_every_tracked_docs_lane_file_is_markdown_or_an_image(self, script):
+        """The allowlist is audited against the real tree: nothing tracked
+        that it admits is anything but prose or a picture."""
+        tracked = subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "ls-files", "-z"],
+            capture_output=True, check=False,
+        )
+        if tracked.returncode != 0:
+            pytest.skip("not a git checkout")
+        paths = [p for p in tracked.stdout.decode("utf-8").split("\0") if p]
+        admitted = [p for p in paths if script.is_docs_lane_path(p)]
+        assert admitted, "the docs allowlist admits no tracked file"
+        odd = [p for p in admitted
+               if not p.endswith(".md") and not p.endswith(script.DOCS_LANE_IMAGE_SUFFIXES)]
+        assert odd == []
+
+
+class TestClassifyDocsLane:
+    def test_docs_only_change_takes_the_docs_lane(self, script):
+        changed, docs_paths = script.classify_docs_lane(
+            ["docs/user_guide/index.md", "CHANGELOG.md"]
+        )
+        assert changed is True
+        assert docs_paths == ["docs/user_guide/index.md", "CHANGELOG.md"]
+
+    def test_code_only_change_has_no_docs_paths(self, script):
+        changed, docs_paths = script.classify_docs_lane(["backend/main.py"])
+        assert changed is False
+        assert docs_paths == []
+
+    def test_inert_only_change_has_no_docs_paths(self, script):
+        changed, _ = script.classify_docs_lane([".beads/issues.jsonl"])
+        assert changed is False
+
+    def test_empty_set_fails_open_to_docs_changed(self, script):
+        """The dangerous answer is a false that skips the doc-content tests."""
+        changed, _ = script.classify_docs_lane([])
+        assert changed is True
+
+    def test_noncanonical_path_fails_open_to_docs_changed(self, script):
+        changed, _ = script.classify_docs_lane(["backend/main.py", " x"])
+        assert changed is True
+
+    @pytest.mark.parametrize(
+        ("paths", "expected"),
+        [
+            # (code_paths_changed, docs_paths_changed): the three lanes.
+            ((".beads/issues.jsonl",), (False, False)),  # inert: nothing runs
+            (("docs/runbooks/restore.md",), (False, True)),  # docs lane
+            (("docs/runbooks/restore.md", ".beads/x.jsonl"), (False, True)),
+            (("CHANGELOG.md", "backend/main.py"), (True, True)),  # full gates
+            (("backend/main.py",), (True, False)),  # full gates
+            (("docs/user_guide/a.md", "mkdocs.yml"), (True, True)),  # full gates
+            (("docs/design/evidence/x.json.gz",), (True, False)),  # full gates
+        ],
+    )
+    def test_lane_matrix(self, script, paths, expected):
+        code, _ = script.classify(list(paths))
+        docs, _ = script.classify_docs_lane(list(paths))
+        assert (code, docs) == expected
 
 
 # --- Paths the published user-guide site is built from ----------------------
@@ -265,8 +420,8 @@ class TestClassifyDocsSite:
         The four combinations are all reachable, so neither output may be
         derived from the other."""
         combinations = {
-            ("docs/user_guide/index.md",): (True, True),
-            ("docs/testing.md",): (True, False),
+            ("docs/user_guide/index.md",): (False, True),
+            ("docs/testing.md",): (False, False),
             ("mkdocs.yml",): (True, True),
             ("backend/main.py",): (True, False),
             (".beads/issues.jsonl",): (False, False),
@@ -303,11 +458,29 @@ def _outputs(result) -> dict[str, str]:
     return parsed
 
 
+FAIL_OPEN_OUTPUTS = {
+    "code_paths_changed": "true",
+    "docs_paths_changed": "true",
+    "docs_site_affected": "true",
+}
+
+
 class TestCommandLine:
-    def test_stdin_code_paths_changed(self):
+    def test_stdin_docs_only_change(self):
         result = _run_cli([], json.dumps(["docs/api.md", "CHANGELOG.md"]))
         assert result.returncode == 0
+        assert _outputs(result) == {
+            "code_paths_changed": "false",
+            "docs_paths_changed": "true",
+            "docs_site_affected": "false",
+        }
+        assert "docs-only lane" in result.stderr
+
+    def test_stdin_code_paths_changed(self):
+        result = _run_cli([], json.dumps(["docs/api.md", "mkdocs.yml"]))
+        assert result.returncode == 0
         assert _outputs(result)["code_paths_changed"] == "true"
+        assert "mkdocs.yml" in result.stderr
 
     def test_stdin_mixed(self):
         result = _run_cli([], json.dumps(["docs/api.md", "backend/main.py"]))
@@ -317,7 +490,7 @@ class TestCommandLine:
 
     def test_files_from(self, tmp_path):
         listing = tmp_path / "changed.txt"
-        listing.write_text(json.dumps(["docs/api.md", ".beads/x.jsonl"]), encoding="utf-8")
+        listing.write_text(json.dumps(["docs/api.md", "backend/x.py"]), encoding="utf-8")
         result = _run_cli(["--files-from", str(listing)])
         assert result.returncode == 0
         assert _outputs(result)["code_paths_changed"] == "true"
@@ -326,16 +499,16 @@ class TestCommandLine:
         """A classifier hiccup must never skip a dependent job."""
         result = _run_cli(["--files-from", str(tmp_path / "nope.txt")])
         assert result.returncode == 0
-        assert _outputs(result) == {"code_paths_changed": "true", "docs_site_affected": "true"}
+        assert _outputs(result) == FAIL_OPEN_OUTPUTS
         assert "::warning::" in result.stderr
 
     def test_empty_input_exits_zero_and_fails_open(self):
         result = _run_cli([], "")
         assert result.returncode == 0
-        assert _outputs(result) == {"code_paths_changed": "true", "docs_site_affected": "true"}
+        assert _outputs(result) == FAIL_OPEN_OUTPUTS
         assert "::warning::" in result.stderr
 
-    def test_output_is_exactly_the_two_github_output_keys(self):
+    def test_output_is_exactly_the_three_github_output_keys(self):
         """The workflow appends stdout straight to $GITHUB_OUTPUT, so every
         stdout line must be a well-formed key=value pair and nothing else.
 
@@ -343,16 +516,26 @@ class TestCommandLine:
         the order would make adding an output a breaking change for no
         reason."""
         result = _run_cli([], json.dumps(["backend/main.py"]))
-        assert set(_outputs(result)) == {"code_paths_changed", "docs_site_affected"}
+        assert set(_outputs(result)) == {
+            "code_paths_changed", "docs_paths_changed", "docs_site_affected"
+        }
         assert all("=" in line for line in result.stdout.splitlines())
 
     def test_site_verdict_on_a_published_page(self):
         result = _run_cli([], json.dumps(["docs/user_guide/stats/bandwidth.md"]))
-        assert _outputs(result) == {"code_paths_changed": "true", "docs_site_affected": "true"}
+        assert _outputs(result) == {
+            "code_paths_changed": "false",
+            "docs_paths_changed": "true",
+            "docs_site_affected": "true",
+        }
 
     def test_site_verdict_on_an_internal_doc(self):
         result = _run_cli([], json.dumps(["docs/testing.md"]))
-        assert _outputs(result) == {"code_paths_changed": "true", "docs_site_affected": "false"}
+        assert _outputs(result) == {
+            "code_paths_changed": "false",
+            "docs_paths_changed": "true",
+            "docs_site_affected": "false",
+        }
 
     @pytest.mark.parametrize(
         "path",
@@ -365,7 +548,7 @@ class TestCommandLine:
     @pytest.mark.parametrize("payload", ["not json", "{}", '["docs/a.md", 1]', '["a\\u0000b"]'])
     def test_malformed_or_ambiguous_payload_fails_open(self, payload):
         result = _run_cli([], payload)
-        assert _outputs(result) == {"code_paths_changed": "true", "docs_site_affected": "true"}
+        assert _outputs(result) == FAIL_OPEN_OUTPUTS
 
     def test_git_z_transport_preserves_rename_source_destination_and_delete(self):
         raw = "backend/source.py\0docs/destination.md\0backend/deleted.py\0"
@@ -377,6 +560,7 @@ class TestCommandLine:
         result = _run_cli(["--input-format", "envelope"], json.dumps(payload))
         assert _outputs(result) == {
             "code_paths_changed": "false",
+            "docs_paths_changed": "false",
             "docs_site_affected": "false",
         }
 
@@ -391,10 +575,7 @@ class TestCommandLine:
     )
     def test_incomplete_or_malformed_envelope_fails_safe(self, payload):
         result = _run_cli(["--input-format", "envelope"], json.dumps(payload))
-        assert _outputs(result) == {
-            "code_paths_changed": "true",
-            "docs_site_affected": "true",
-        }
+        assert _outputs(result) == FAIL_OPEN_OUTPUTS
         assert "undetermined" in result.stderr.lower()
         assert ".beads/state.jsonl" not in result.stderr
 
@@ -575,7 +756,7 @@ class TestWorkflowContract:
 
 ACTION_USE = "./.github/actions/classify-changed-paths"
 ACTION_FILE = REPO_ROOT / ".github/actions/classify-changed-paths/action.yml"
-RESERVED_OUTPUTS = {"code_paths_changed", "docs_site_affected"}
+RESERVED_OUTPUTS = {"code_paths_changed", "docs_paths_changed", "docs_site_affected"}
 RESERVED_IDENTIFIERS = ("classify_changed_paths", "classify-changed-paths")
 KEY_MARKER = "<key>"
 
@@ -624,16 +805,40 @@ def _expected_verdict_manifest():
     )
     step_contracts = {
         # (no-op index, first gated, last gated, last always()).
-        # Backend step 0 is an ungated runner-CPU log (nproc/lscpu) that runs
-        # on both verdicts, so the shape is shifted by one
-        # (enhancedchannelmanager-4tckk): 1 no-op, 2..7 gated, 8..10 always().
-        "backend": (1, 2, 7, 10),
         # 1..4 gated on the classifier, 5..7 additionally on always(). The
         # MCP isolation gate and its image build moved to build.yml's
         # mcp-isolation-amd64 job, on the exact Build candidates (bead bt3p3).
         "mcp-server": (0, 1, 4, 7),
         "frontend": (0, 1, 6, 9),
     }
+    # Backend (bead enhancedchannelmanager-wf6dq.29): step 0 is the ungated
+    # runner-CPU log, 1 the no-code notice, 2..6 the setup any non-inert
+    # change needs, 7 the full suite, 8 the docs-only lane's doc-content
+    # tests, 9 and 10 their summaries, 11 and 12 the full suite's artifacts.
+    any_change = code_true + " || needs.detect.outputs.docs_paths_changed != 'false'"
+    docs_lane = (
+        "needs.detect.outputs.code_paths_changed == 'false' "
+        "&& needs.detect.outputs.docs_paths_changed != 'false'"
+    )
+    backend_steps = (
+        code_false, any_change, any_change, any_change, any_change, any_change,
+        code_true, docs_lane, code_always, "always() && " + docs_lane,
+        code_always, code_always,
+    )
+    for index, value in enumerate(backend_steps, start=1):
+        expected.add(("test.yml", ("jobs", "backend", "steps", index, "if"), value))
+    # Publication rides only on a change that built images.
+    expected.add(
+        (
+            "test.yml",
+            ("jobs", "publish-verified-dev-images", "if"),
+            "always() && github.event_name == 'push' && github.ref == 'refs/heads/dev' "
+            "&& !contains(needs.*.result, 'failure') "
+            "&& !contains(needs.*.result, 'cancelled') "
+            "&& !contains(needs.*.result, 'skipped') "
+            "&& " + code_true,
+        )
+    )
     for job, (noop, first_true, last_true, last_always) in step_contracts.items():
         expected.add(("test.yml", ("jobs", job, "steps", noop, "if"), code_false))
         for index in range(first_true, last_true + 1):
@@ -649,9 +854,18 @@ def _expected_verdict_manifest():
     # and the same `!= 'false'` fail-open direction. The job is advisory, not
     # a required context; the shape is here so a skipped job can never render
     # as a green check that built nothing.
-    site_false = "needs.detect.outputs.docs_site_affected == 'false'"
-    site_true = "needs.detect.outputs.docs_site_affected != 'false'"
-    site_always = "always() && " + site_true
+    # The docs-only lane also builds the site strictly (bead wf6dq.29), so
+    # the gate is "site input changed, OR this is the docs-only lane".
+    site_false = (
+        "needs.detect.outputs.docs_site_affected == 'false' "
+        "&& (needs.detect.outputs.code_paths_changed != 'false' "
+        "|| needs.detect.outputs.docs_paths_changed == 'false')"
+    )
+    site_true = (
+        "needs.detect.outputs.docs_site_affected != 'false' "
+        "|| (" + docs_lane + ")"
+    )
+    site_always = "always() && (" + site_true + ")"
     expected.add(("test.yml", ("jobs", "docs-link-check", "steps", 0, "if"), site_false))
     for index in range(1, 5):
         expected.add(
@@ -673,14 +887,17 @@ EXPECTED_JOB_OUTPUTS = {
     },
     ("test.yml", "detect"): {
         "code_paths_changed": "${{ steps.classify.outputs.code_paths_changed }}",
+        "docs_paths_changed": "${{ steps.classify.outputs.docs_paths_changed }}",
         "docs_site_affected": "${{ steps.classify.outputs.docs_site_affected }}",
     },
     ("docs-pages.yml", "detect"): {
         "code_paths_changed": "${{ steps.classify.outputs.code_paths_changed }}",
+        "docs_paths_changed": "${{ steps.classify.outputs.docs_paths_changed }}",
         "docs_site_affected": "${{ steps.classify.outputs.docs_site_affected }}",
     },
     ("build.yml", "detect"): {
         "code_paths_changed": "${{ steps.classify.outputs.code_paths_changed }}",
+        "docs_paths_changed": "${{ steps.classify.outputs.docs_paths_changed }}",
         "docs_site_affected": "${{ steps.classify.outputs.docs_site_affected }}",
     },
     **{
@@ -850,6 +1067,7 @@ def _workflow_action_contract(directory=None) -> None:
         for path, job_id in authority_jobs:
             expected_job_outputs[(path.name, job_id)] = {
                 "code_paths_changed": "${{ steps.classify.outputs.code_paths_changed }}",
+                "docs_paths_changed": "${{ steps.classify.outputs.docs_paths_changed }}",
                 "docs_site_affected": "${{ steps.classify.outputs.docs_site_affected }}",
             }
             for output in RESERVED_OUTPUTS:
@@ -908,6 +1126,7 @@ def _workflow_action_contract(directory=None) -> None:
         }
         assert job.get("outputs") == {
             "code_paths_changed": "${{ steps.classify.outputs.code_paths_changed }}",
+            "docs_paths_changed": "${{ steps.classify.outputs.docs_paths_changed }}",
             "docs_site_affected": "${{ steps.classify.outputs.docs_site_affected }}",
         }
 
@@ -928,6 +1147,10 @@ def _validate_action_contract(action):
         "code_paths_changed": {
             "description": "Whether code gates must run.",
             "value": "${{ steps.classify.outputs.code_paths_changed }}",
+        },
+        "docs_paths_changed": {
+            "description": "Whether the tests that read documentation must run.",
+            "value": "${{ steps.classify.outputs.docs_paths_changed }}",
         },
         "docs_site_affected": {
             "description": "Whether the published documentation site must rebuild.",
@@ -1274,10 +1497,7 @@ class TestRenameSourcesReachTheClassifier:
         envelope = _run_jq_slurped(expression, pages)
         assert envelope["complete"] is False
         result = _run_cli(["--input-format", "envelope"], json.dumps(envelope))
-        assert _outputs(result) == {
-            "code_paths_changed": "true",
-            "docs_site_affected": "true",
-        }
+        assert _outputs(result) == FAIL_OPEN_OUTPUTS
         assert ".beads/a.jsonl" not in result.stderr
 
     def test_compare_accepts_documented_later_commit_page_without_files(self):
@@ -1318,10 +1538,7 @@ class TestRenameSourcesReachTheClassifier:
         envelope = _run_jq_slurped(expression, [first, later])
         assert envelope["complete"] is False
         result = _run_cli(["--input-format", "envelope"], json.dumps(envelope))
-        assert _outputs(result) == {
-            "code_paths_changed": "true",
-            "docs_site_affected": "true",
-        }
+        assert _outputs(result) == FAIL_OPEN_OUTPUTS
         assert ".beads/a.jsonl" not in result.stderr
 
     def test_compare_legitimate_status_field_is_not_an_error_marker(self):
@@ -1376,6 +1593,7 @@ def _write_action_workflow(
 ) -> None:
     outputs = outputs or (
         "      code_paths_changed: ${{ steps.classify.outputs.code_paths_changed }}\n"
+        "      docs_paths_changed: ${{ steps.classify.outputs.docs_paths_changed }}\n"
         "      docs_site_affected: ${{ steps.classify.outputs.docs_site_affected }}\n"
     )
     path.write_text(
@@ -1800,6 +2018,7 @@ class TestDocsSiteWorkflowContract:
             f"the file to DOCS_SITE_FILES."
         )
 
+    @pytest.mark.docs_content
     def test_declared_site_files_exist_in_the_repo(self, script):
         """A renamed file would silently drop out of the site's path list."""
         for relative in script.DOCS_SITE_FILES:

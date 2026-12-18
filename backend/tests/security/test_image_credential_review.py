@@ -53,6 +53,7 @@ def _tracked_images() -> dict[str, bytes]:
     return {p: (ROOT / p).read_bytes() for p in paths if (ROOT / p).is_file()}
 
 
+@pytest.mark.docs_content
 def test_every_tracked_image_has_a_review_record_row():
     try:
         images = _tracked_images()
@@ -68,6 +69,7 @@ def test_every_tracked_image_has_a_review_record_row():
     )
 
 
+@pytest.mark.docs_content
 def test_record_rows_parse():
     reviewed = reviewed_blob_shas(RECORD.read_text(encoding="utf-8"))
     # 211 blobs were reviewed in the initial sweep; the table only grows.
