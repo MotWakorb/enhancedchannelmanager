@@ -1110,7 +1110,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "dd757b8b11cb2ac549a57dede1d93d4359bc6d6ab328d207ce942e6ed09e6d2a",
+      "sha256": "e590c8a21407683227bba30f340150baa02bb2df376f32f97472a152fabebb94",
       "type": "file"
     },
     {
@@ -1284,7 +1284,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "cd2c93f91be3c20434e8a1cafc5e84d80110263510e65499ad1d06cf2167f976",
+      "sha256": "2bec62037d42b0b106f18e39fd3d4fa4c2dfb63d822770f84bab9683e88194bd",
       "type": "file"
     },
     {
@@ -2004,7 +2004,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "153ac98fde95c87b5fd3d57c249a18b58c3fd30f968406e34786972cad29fef0",
+      "sha256": "9216666417605daab2c8e627f804e8b5cafe193e028a7283d44d25529643ba5a",
       "type": "file"
     },
     {
@@ -11576,5 +11576,20 @@
     "previous_manifest_sha256": "f8af7a9d988c82aa0fa7ecac5e1824035bd731794fed81dcc5923def86d42bc7",
     "scope": "GET /api/streams/stale-ids no longer times out uncached on large instances. backend/provider_stream_scan.py (added) walks Dispatcharr's stream list with page 1 alone, then the remaining pages at most 4 in flight, sized on the page size actually served, with a 1000-page stop; Dispatcharr 0.34.1 has no stale-only filter (is_stale is ignored, hide_stale excludes), so the walk stays a full scan. backend/routers/streams.py runs that scan as one shared in-flight refresh, keeps a 24h last-good copy that is served at once after the 300s entry expires and survives a failed refresh, and with nothing cached waits up to 20s on a shielded task, then answers 503 with Retry-After while the scan continues; bypass_cache never serves cache. backend/routers/stream_stats.py uses the same bounded scan; backend/routers/epg.py changes a docstring only. Plus the version touchpoints. One file is added and none removed. Changed files are listed explicitly; scripts, .github, docs, backend/tests and the changelog are not inventoried.",
     "version": "0.18.2-0240"
+  },
+  "source_fetch_retries": {
+    "added_files": [],
+    "base_commit": "243453e17611c7201c5f4eef4ab27a0ed35ae8f5",
+    "beads": [
+      "enhancedchannelmanager-ljqo4"
+    ],
+    "changed_files": {
+      "backend/main.py": "dd757b8b11cb2ac549a57dede1d93d4359bc6d6ab328d207ce942e6ed09e6d2a",
+      "backend/routers/backup.py": "cd2c93f91be3c20434e8a1cafc5e84d80110263510e65499ad1d06cf2167f976",
+      "frontend/package.json": "153ac98fde95c87b5fd3d57c249a18b58c3fd30f968406e34786972cad29fef0"
+    },
+    "previous_manifest_sha256": "7fefa464d0be3a06c1ea63a37c1338f937b9710cbca88dadfdbd1c41f1635d58",
+    "scope": "scripts/prepare_alpine_external_sources.py retries every APKBUILD source route (distfiles v3.24, a pin, distfiles edge, the recipe's upstream URL) on HTTP 408, 418, 425, 429, any 5xx and transient transport errors: up to 5 attempts per URL, exponential backoff from 2s capped at 30s plus up to 1s of jitter, Retry-After honoured up to 60s, and a 240s budget per source across all routes with each request's timeout cut to what is left; a 404 is still never retried and still moves to the next route, and which statuses fall through is unchanged. Its aports git commands retry a network failure named in git's stderr, never a certificate, authentication, other 4xx or not-our-ref answer, up to 4 attempts within 300s per command. Every retry starts from an empty file and every route's bytes must still match the signed recipe's sha512sums row. A final failure prints one ::error:: line naming the source, every URL with its status and attempt count, and whether it is an upstream fetch failure or an integrity failure. scripts/ci_transient_rerun.py adds the alpine-gitlab-upstream-418 signature. Build-script, CI, test and docs only: only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; scripts, .github, docs, backend/tests and the changelog are not inventoried.",
+    "version": "0.18.2-0241"
   }
 }
