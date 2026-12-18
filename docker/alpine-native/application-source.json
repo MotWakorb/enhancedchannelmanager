@@ -1110,7 +1110,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "c4058f02e3555967ab3bd77380649d0335e3d247ff7b940cc87e4377f95df152",
+      "sha256": "bb3ebaed0a7fecb58f2a52a465a33f66a6a36873d98483bc96087236c6d201f6",
       "type": "file"
     },
     {
@@ -1278,7 +1278,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "e73a672ffa9f9638e40508354637cc35a206340c55174625c17b3256ec7b2002",
+      "sha256": "2fb45be34833355962698d687bd8a9eb84570926a68d0ae2d8c3a96cb6951ea1",
       "type": "file"
     },
     {
@@ -1998,7 +1998,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "9db7af9e9d2ed7bed7f142ad9117271b6a183f0c5a3cebb69b14ec4fefbe4700",
+      "sha256": "9b9cb78162758834df3abd77f74fedc8ac08c0fe9e2448daad1cdabc939c4cc3",
       "type": "file"
     },
     {
@@ -11436,5 +11436,20 @@
     "previous_manifest_sha256": "84b72cb6c26b9a63e63d9334c6a68b06e4bc6ab32d71e518d88c926edf1346c3",
     "scope": "CI only. .github/workflows/build.yml: the eight image candidate downloads (native runtime, MCP isolation, ECM and MCP Trivy scans) use the new composite action .github/actions/fetch-candidate instead of actions/download-artifact, and those jobs grant actions: read; .github/workflows/publish-images.yml: the publish jobs' gh run download calls use the same action. It runs the new scripts/candidate_download.py, which downloads the artifact zip through the REST API, checks it against the artifact's recorded size_in_bytes and sha256 digest, retries a short or corrupted download with a fresh request (three attempts), extracts only the one expected OCI archive, and fails with an error naming the download rather than the candidate. build.yml also drops cache-from and cache-to from the two ECM image builds, whose per-run apk upgrade nonce made the layer cache unreusable; the MCP builds keep no-cache: true. Build-workflow, script and test only: only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; scripts, .github, docs, backend/tests and the changelog are not inventoried.",
     "version": "0.18.2-0232"
+  },
+  "docs_only_lane": {
+    "added_files": [],
+    "base_commit": "3322cd4ae6d53831e4484ace9481d2d032a731d1",
+    "beads": [
+      "enhancedchannelmanager-wf6dq.29"
+    ],
+    "changed_files": {
+      "backend/main.py": "c4058f02e3555967ab3bd77380649d0335e3d247ff7b940cc87e4377f95df152",
+      "backend/routers/backup.py": "e73a672ffa9f9638e40508354637cc35a206340c55174625c17b3256ec7b2002",
+      "frontend/package.json": "9db7af9e9d2ed7bed7f142ad9117271b6a183f0c5a3cebb69b14ec4fefbe4700"
+    },
+    "previous_manifest_sha256": "cf9331863a101e4c7e031db0cccafd9285a77832f86f022199c4cd73a8a7384c",
+    "scope": "CI only. scripts/classify_changed_paths.py gains a third verdict, docs_paths_changed, and stops counting the audited docs allowlist (CHANGELOG.md, *.md under docs/ outside docs/design/evidence/, and png, jpg, jpeg, gif and webp pictures under docs/images/) as code; .github/actions/classify-changed-paths and the detect jobs of test.yml, build.yml and docs-pages.yml expose it. test.yml: on the docs-only lane Backend Tests runs only pytest -m docs_content, Docs Link Check runs mkdocs build --strict, and Publish Verified Dev Images is skipped when no code path changed. backend/tests/_docs_lane_guard.py, loaded by backend/tests/conftest.py, fails any test that opens, lists or stats an allowlisted path without the docs_content marker; 33 backend tests carry it. Docs, workflow, script and test only: only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; scripts, .github, docs, backend/tests and the changelog are not inventoried.",
+    "version": "0.18.2-0233"
   }
 }
