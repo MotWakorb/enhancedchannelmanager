@@ -432,6 +432,90 @@ class TestClassifyDocsSite:
             assert (code_paths_changed, affected) == expected, paths
 
 
+# --- Paths the backend-free browser specs are built from -------------------
+# Bead enhancedchannelmanager-wf6dq.31. The fourth verdict,
+# `browser_specs_affected`, decides whether the non-required
+# `Playwright Browser Specs (no backend)` job in test.yml runs.
+
+
+class TestBrowserSpecPaths:
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "frontend/src/App.tsx",
+            "frontend/src/components/SettingsTab.css",
+            "frontend/package.json",
+            "frontend/package-lock.json",
+            "frontend/vite.config.ts",
+            "e2e/desktop-visual-repairs.spec.ts",
+            "e2e/fixtures/base.ts",
+            "e2e/visual/heatmap.spec.ts",
+            "package.json",
+            "package-lock.json",
+            "playwright.config.ts",
+            "playwright.verification.config.ts",
+            "playwright.visual.config.ts",
+            "playwright-base-url.mjs",
+            ".github/workflows/test.yml",
+        ],
+    )
+    def test_recognised_as_browser_spec_input(self, script, path):
+        assert script.is_browser_spec_path(path) is True
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "backend/main.py",
+            "backend/routers/backup.py",
+            "mcp-server/server.py",
+            "docs/testing.md",
+            "CHANGELOG.md",
+            "docs/images/user_guide/dashboard.png",
+            ".beads/issues.jsonl",
+            ".github/workflows/build.yml",
+            "scripts/classify_changed_paths.py",
+            # Prefix lookalikes: the match is on a path boundary.
+            "frontends/src/App.tsx",
+            "e2e-old/x.spec.ts",
+            "docs/playwright.config.ts",
+            "backend/package.json",
+        ],
+    )
+    def test_recognised_as_not_browser_spec_input(self, script, path):
+        assert script.is_browser_spec_path(path) is False
+
+    @pytest.mark.parametrize("path", ["", " frontend/x.ts", "./frontend/x.ts", "frontend//x.ts"])
+    def test_noncanonical_paths_are_never_recognised(self, script, path):
+        assert script.is_browser_spec_path(path) is False
+
+
+class TestClassifyBrowserSpecs:
+    def test_a_frontend_change_affects_the_browser_specs(self, script):
+        affected, paths = script.classify_browser_specs(
+            ["backend/main.py", "frontend/src/App.tsx"]
+        )
+        assert affected is True
+        assert paths == ["frontend/src/App.tsx"]
+
+    def test_a_backend_only_change_does_not(self, script):
+        assert script.classify_browser_specs(["backend/main.py"]) == (False, [])
+
+    def test_a_docs_only_change_does_not(self, script):
+        """The docs-only lane never runs the browser job."""
+        assert script.classify_browser_specs(["docs/testing.md", "CHANGELOG.md"]) == (
+            False,
+            [],
+        )
+
+    def test_empty_set_fails_open_to_affected(self, script):
+        """A wrong ``false`` skips the browser specs; a wrong ``true`` costs minutes."""
+        assert script.classify_browser_specs([]) == (True, [])
+
+    def test_noncanonical_path_fails_open_to_affected(self, script):
+        affected, _ = script.classify_browser_specs(["backend/main.py", "./x"])
+        assert affected is True
+
+
 # --- End-to-end CLI contract ------------------------------------------------
 
 
@@ -462,6 +546,7 @@ FAIL_OPEN_OUTPUTS = {
     "code_paths_changed": "true",
     "docs_paths_changed": "true",
     "docs_site_affected": "true",
+    "browser_specs_affected": "true",
 }
 
 
@@ -473,6 +558,7 @@ class TestCommandLine:
             "code_paths_changed": "false",
             "docs_paths_changed": "true",
             "docs_site_affected": "false",
+            "browser_specs_affected": "false",
         }
         assert "docs-only lane" in result.stderr
 
@@ -508,7 +594,7 @@ class TestCommandLine:
         assert _outputs(result) == FAIL_OPEN_OUTPUTS
         assert "::warning::" in result.stderr
 
-    def test_output_is_exactly_the_three_github_output_keys(self):
+    def test_output_is_exactly_the_four_github_output_keys(self):
         """The workflow appends stdout straight to $GITHUB_OUTPUT, so every
         stdout line must be a well-formed key=value pair and nothing else.
 
@@ -517,7 +603,10 @@ class TestCommandLine:
         reason."""
         result = _run_cli([], json.dumps(["backend/main.py"]))
         assert set(_outputs(result)) == {
-            "code_paths_changed", "docs_paths_changed", "docs_site_affected"
+            "code_paths_changed",
+            "docs_paths_changed",
+            "docs_site_affected",
+            "browser_specs_affected",
         }
         assert all("=" in line for line in result.stdout.splitlines())
 
@@ -527,6 +616,7 @@ class TestCommandLine:
             "code_paths_changed": "false",
             "docs_paths_changed": "true",
             "docs_site_affected": "true",
+            "browser_specs_affected": "false",
         }
 
     def test_site_verdict_on_an_internal_doc(self):
@@ -535,6 +625,7 @@ class TestCommandLine:
             "code_paths_changed": "false",
             "docs_paths_changed": "true",
             "docs_site_affected": "false",
+            "browser_specs_affected": "false",
         }
 
     @pytest.mark.parametrize(
@@ -562,6 +653,7 @@ class TestCommandLine:
             "code_paths_changed": "false",
             "docs_paths_changed": "false",
             "docs_site_affected": "false",
+            "browser_specs_affected": "false",
         }
 
     @pytest.mark.parametrize(
@@ -756,7 +848,12 @@ class TestWorkflowContract:
 
 ACTION_USE = "./.github/actions/classify-changed-paths"
 ACTION_FILE = REPO_ROOT / ".github/actions/classify-changed-paths/action.yml"
-RESERVED_OUTPUTS = {"code_paths_changed", "docs_paths_changed", "docs_site_affected"}
+RESERVED_OUTPUTS = {
+    "code_paths_changed",
+    "docs_paths_changed",
+    "docs_site_affected",
+    "browser_specs_affected",
+}
 RESERVED_IDENTIFIERS = ("classify_changed_paths", "classify-changed-paths")
 KEY_MARKER = "<key>"
 
@@ -874,6 +971,31 @@ def _expected_verdict_manifest():
     expected.add(
         ("test.yml", ("jobs", "docs-link-check", "steps", 5, "if"), site_always)
     )
+    # `Playwright Browser Specs (no backend)` (bead wf6dq.31) is NOT a
+    # required context. It keeps the always-run, step-gated shape anyway, as
+    # Docs Link Check does, so a skip never reads as a pass. Step 0 is the
+    # no-op on the negative verdict; 1..4 set up on the positive one; 5..10
+    # chain off those steps' outcomes and read no verdict; 11 summarizes
+    # under `always()` and 12 uploads the report on `failure()`. It needs
+    # BOTH verdicts, written `!= 'false'` so a dead `detect` still runs it:
+    # the docs-only lane reports `code_paths_changed=false` and never runs it.
+    browser_true = (
+        code_true + " && needs.detect.outputs.browser_specs_affected != 'false'"
+    )
+    browser_false = (
+        code_false + " || needs.detect.outputs.browser_specs_affected == 'false'"
+    )
+    expected.add(("test.yml", ("jobs", "browser-specs", "steps", 0, "if"), browser_false))
+    for index in range(1, 5):
+        expected.add(
+            ("test.yml", ("jobs", "browser-specs", "steps", index, "if"), browser_true)
+        )
+    expected.add(
+        ("test.yml", ("jobs", "browser-specs", "steps", 11, "if"), "always() && " + browser_true)
+    )
+    expected.add(
+        ("test.yml", ("jobs", "browser-specs", "steps", 12, "if"), "failure() && " + browser_true)
+    )
     return expected
 
 
@@ -889,16 +1011,19 @@ EXPECTED_JOB_OUTPUTS = {
         "code_paths_changed": "${{ steps.classify.outputs.code_paths_changed }}",
         "docs_paths_changed": "${{ steps.classify.outputs.docs_paths_changed }}",
         "docs_site_affected": "${{ steps.classify.outputs.docs_site_affected }}",
+        "browser_specs_affected": "${{ steps.classify.outputs.browser_specs_affected }}",
     },
     ("docs-pages.yml", "detect"): {
         "code_paths_changed": "${{ steps.classify.outputs.code_paths_changed }}",
         "docs_paths_changed": "${{ steps.classify.outputs.docs_paths_changed }}",
         "docs_site_affected": "${{ steps.classify.outputs.docs_site_affected }}",
+        "browser_specs_affected": "${{ steps.classify.outputs.browser_specs_affected }}",
     },
     ("build.yml", "detect"): {
         "code_paths_changed": "${{ steps.classify.outputs.code_paths_changed }}",
         "docs_paths_changed": "${{ steps.classify.outputs.docs_paths_changed }}",
         "docs_site_affected": "${{ steps.classify.outputs.docs_site_affected }}",
+        "browser_specs_affected": "${{ steps.classify.outputs.browser_specs_affected }}",
     },
     **{
         ("build.yml", job): {"digest": "${{ steps.digest.outputs.digest }}"}
@@ -1069,6 +1194,7 @@ def _workflow_action_contract(directory=None) -> None:
                 "code_paths_changed": "${{ steps.classify.outputs.code_paths_changed }}",
                 "docs_paths_changed": "${{ steps.classify.outputs.docs_paths_changed }}",
                 "docs_site_affected": "${{ steps.classify.outputs.docs_site_affected }}",
+                "browser_specs_affected": "${{ steps.classify.outputs.browser_specs_affected }}",
             }
             for output in RESERVED_OUTPUTS:
                 expected_verdicts.add(
@@ -1128,6 +1254,7 @@ def _workflow_action_contract(directory=None) -> None:
             "code_paths_changed": "${{ steps.classify.outputs.code_paths_changed }}",
             "docs_paths_changed": "${{ steps.classify.outputs.docs_paths_changed }}",
             "docs_site_affected": "${{ steps.classify.outputs.docs_site_affected }}",
+            "browser_specs_affected": "${{ steps.classify.outputs.browser_specs_affected }}",
         }
 
 
@@ -1155,6 +1282,10 @@ def _validate_action_contract(action):
         "docs_site_affected": {
             "description": "Whether the published documentation site must rebuild.",
             "value": "${{ steps.classify.outputs.docs_site_affected }}",
+        },
+        "browser_specs_affected": {
+            "description": "Whether the backend-free Playwright browser specs must run.",
+            "value": "${{ steps.classify.outputs.browser_specs_affected }}",
         },
     }
     assert action.get("outputs") == expected_outputs
@@ -1595,6 +1726,7 @@ def _write_action_workflow(
         "      code_paths_changed: ${{ steps.classify.outputs.code_paths_changed }}\n"
         "      docs_paths_changed: ${{ steps.classify.outputs.docs_paths_changed }}\n"
         "      docs_site_affected: ${{ steps.classify.outputs.docs_site_affected }}\n"
+        "      browser_specs_affected: ${{ steps.classify.outputs.browser_specs_affected }}\n"
     )
     path.write_text(
         f"jobs:\n  {job_id}:\n    outputs:\n{outputs}    steps:\n"

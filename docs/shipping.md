@@ -160,7 +160,7 @@ git fetch origin
 git diff --name-only --no-renames -z origin/dev...HEAD | python3 scripts/classify_changed_paths.py --input-format nul
 ```
 
-The classifier prints three verdicts. Read `code_paths_changed` and `docs_paths_changed` together:
+The classifier prints four verdicts. For the bump decision, read `code_paths_changed` and `docs_paths_changed` together (`docs_site_affected` and `browser_specs_affected` only decide whether the docs site rebuilds and whether the backend-free browser specs run):
 
 | Verdict | What it means |
 | --- | --- |
