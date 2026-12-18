@@ -394,7 +394,16 @@ def check_repository(root: Path) -> list[str]:
         failures.append("MCP vulnerable-fixture matcher is output-format brittle")
     if "workflows: [Tests, Build and Push Docker Image]" not in publish:
         failures.append("publication is not triggered by both verification workflows")
-    if publish.count("image_publish_policy.py") != 2:
+    # Both phases of the publish decision (run evidence, then the Build
+    # attestation) go through the policy script. The docs-only successor
+    # check (bead fapr2) is a third call: it only decides whether a moved
+    # branch head leaves the candidate current, which both decision calls
+    # re-judge themselves from the same compare evidence.
+    decision_calls = re.findall(
+        r"decision=\$\(python scripts/image_publish_policy\.py \\\n\s+--trigger ",
+        publish,
+    )
+    if len(decision_calls) != 2:
         failures.append("publication does not enforce the exact-SHA policy")
 
     jobs = _workflow_jobs(build)

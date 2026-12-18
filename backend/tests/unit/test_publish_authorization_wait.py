@@ -45,22 +45,34 @@ CEILING_SECONDS = 120 * 60
 OBSERVED_MAX_BUILD_SECONDS = 76 * 60
 
 # A stand-in for `gh` that returns what the REST API returns (raw response
-# bodies, one per page) and applies `--paginate` and `--jq` the way gh does:
-# without --paginate only the first page; --jq runs on each page separately,
-# printing raw strings. The filter runs in the real `jq` binary, so dropping
-# `--jq '.workflow_runs'` or the downstream slurp changes what the step sees.
+# bodies, one per page) and applies `--paginate`, `--slurp` and `--jq` the way
+# gh does: without --paginate only the first page; --jq runs on each page
+# separately, printing raw strings; --slurp prints one JSON array of every
+# page. Like the runner's gh it refuses `--slurp` with `--jq` or `--template`
+# (bead enhancedchannelmanager-nd06f: that refusal silently disabled path
+# gating for four months), and `--slurp` without `--paginate`. The filter runs
+# in the real `jq` binary, so dropping `--jq '.workflow_runs'` or the
+# downstream slurp changes what the step sees.
 FAKE_GH = """#!{python}
-import json, os, pathlib, subprocess, sys
+import json, os, pathlib, re, subprocess, sys
 
 state = pathlib.Path(os.environ["FAKE_GH_STATE"])
 scenario = json.loads((state / "scenario.json").read_text())
 polls = scenario["polls"]
 failures = scenario.get("failures", {{}})
+compares = scenario.get("compares", {{}})
 counter = state / "polls"
 served = int(counter.read_text()) if counter.exists() else 0
 args = sys.argv[1:]
 with (state / "calls.log").open("a") as log:
     log.write(json.dumps(args) + "\\n")
+
+if "--slurp" in args and ("--jq" in args or "-q" in args or "--template" in args or "-t" in args):
+    sys.stderr.write("the `--slurp` option is not supported with `--jq` or `--template`\\n")
+    sys.exit(1)
+if "--slurp" in args and "--paginate" not in args:
+    sys.stderr.write("`--paginate` required when passing `--slurp`\\n")
+    sys.exit(1)
 
 
 def poll(index):
@@ -80,6 +92,9 @@ def maybe_fail(kind):
 def emit(bodies):
     if "--paginate" not in args:
         bodies = bodies[:1]
+    if "--slurp" in args:
+        print(json.dumps(bodies))
+        return
     jq_filter = args[args.index("--jq") + 1] if "--jq" in args else None
     for body in bodies:
         text = json.dumps(body)
@@ -108,6 +123,16 @@ elif args[:1] == ["api"] and any("actions/runs?head_sha=" in a for a in args):
     pages = current.get("pages") or [current["runs"]]
     total = sum(len(page) for page in pages if isinstance(page, list))
     emit([{{"total_count": total, "workflow_runs": page}} for page in pages])
+elif args[:1] == ["api"] and any("/compare/" in a for a in args):
+    maybe_fail("compare")
+    (endpoint,) = [a for a in args if "/compare/" in a]
+    match = re.fullmatch(r"repos/[^/]+/[^/]+/compare/([0-9a-f]{{40}})\\.\\.\\.([0-9a-f]{{40}})\\?per_page=100", endpoint)
+    response = compares.get(match.group(1) + "..." + match.group(2)) if match else None
+    if response is None:
+        print(json.dumps({{"message": "Not Found", "status": "404"}}))
+        print("gh: Not Found (HTTP 404)", file=sys.stderr)
+        sys.exit(1)
+    emit(response)
 elif args[:2] == ["run", "download"]:
     current = poll(served - 1)
     attestation = current.get("attestation")
@@ -199,11 +224,14 @@ class Result:
         return sum(1 for call in self.calls if any(fragment in a for a in call))
 
 
-def _authorize(tmp_path, polls, *, branch="dev", trigger=None, failures=None) -> Result:
+def _authorize(
+    tmp_path, polls, *, branch="dev", trigger=None, failures=None, compares=None
+) -> Result:
     """Run the authorize step. ``trigger`` set means the main workflow_run path.
 
-    ``failures`` maps "ref" or "runs" to the 0-based call numbers that fail
-    with an HTTP 502, or to "all".
+    ``failures`` maps "ref", "runs" or "compare" to the 0-based call numbers
+    that fail with an HTTP 502, or to "all". ``compares`` maps
+    "<base>...<head>" to the compare API's response pages.
     """
     bin_dir = tmp_path / "bin"
     state = tmp_path / "state"
@@ -220,7 +248,10 @@ def _authorize(tmp_path, polls, *, branch="dev", trigger=None, failures=None) ->
         path.chmod(0o755)
     (bin_dir / "python").symlink_to(sys.executable)
     (state / "scenario.json").write_text(
-        json.dumps({"polls": polls, "failures": failures or {}}), encoding="utf-8"
+        json.dumps(
+            {"polls": polls, "failures": failures or {}, "compares": compares or {}}
+        ),
+        encoding="utf-8",
     )
     clock = state / "clock"
     clock.write_text(str(CLOCK_START), encoding="utf-8")
@@ -617,8 +648,9 @@ def test_publish_jobs_run_only_on_a_publishable_authorization():
     assert script.index('echo "publishable=true"') > script.index("done")
     # The skip is reserved for staleness: the helper is called only where the
     # branch ref differs from the candidate.
+    # Before the wait, on every poll, and once more after it (bead fapr2).
     calls = [line.strip() for line in script.splitlines() if "skip_stale \"" in line]
-    assert calls == ['skip_stale "$branch_sha"'] * 2
+    assert calls == ['skip_stale "$branch_sha"'] * 3
 
 
 # ─── Static bounds ─────────────────────────────────────────────────────────
@@ -636,3 +668,236 @@ def test_ceiling_is_well_above_observed_builds_and_below_the_job_timeout():
     # The fixed poll count is gone: it, not Build, was ending the wait.
     assert "seq 1 60" not in script
     assert 'test "$attempt" = 60' not in script
+
+
+# ─── Past newer docs-only commits (bead enhancedchannelmanager-fapr2) ──────
+# A docs-only merge builds and publishes nothing. When one lands while an
+# earlier code merge is still being authorized, that code merge must still
+# publish: it stays current while every commit after it on dev is
+# documentation, judged from the compare API by the classifier itself. Every
+# doubt (code path, not a strict ancestor, incomplete file set, API error,
+# head moving onto code at any check) skips it as stale, never publishes.
+
+DOCS_HEAD = "d" * 40
+CODE_HEAD = "c" * 40
+DOCS_FILES = [
+    {"filename": "docs/shipping.md", "status": "modified"},
+    {"filename": "CHANGELOG.md", "status": "modified"},
+]
+
+
+def _compare(head, files=None, **overrides):
+    page = {
+        "status": "ahead",
+        "ahead_by": 1,
+        "behind_by": 0,
+        "total_commits": 1,
+        "base_commit": {"sha": SHA},
+        "merge_base_commit": {"sha": SHA},
+        "commits": [{"sha": head}],
+        "files": DOCS_FILES if files is None else files,
+    }
+    page.update(overrides)
+    return {f"{SHA}...{head}": [page]}
+
+
+CODE_COMPARE = _compare(CODE_HEAD, [{"filename": "backend/main.py", "status": "modified"}])
+
+
+def _assert_skipped_for(result: Result, head: str, *, downloads: int = 0):
+    assert result.process.returncode == 0, result.log
+    assert f"Candidate {SHA} is stale; refs/heads/dev is {head}" in result.log
+    assert "::error::" not in result.log
+    assert result.outputs == {"publishable": "false"}
+    # After the wait the evidence was already fetched; nothing is published.
+    assert result.count("download") == downloads
+
+
+def test_head_equal_to_candidate_never_asks_for_a_compare(tmp_path):
+    result = _authorize(tmp_path, [_build_poll()])
+    _assert_published(result)
+    assert result.count("/compare/") == 0
+
+
+def test_docs_only_successor_publishes_the_candidate(tmp_path):
+    result = _authorize(
+        tmp_path, [_build_poll(branch_sha=DOCS_HEAD)], compares=_compare(DOCS_HEAD)
+    )
+    _assert_published(result)
+    # The image, its tags and labels are the candidate's, not the head's.
+    assert result.outputs["sha"] == SHA
+    assert (
+        f"::notice title=Publishing past documentation-only commits::" in result.log
+    )
+    assert DOCS_HEAD in result.log
+
+
+def test_docs_only_head_arriving_during_the_wait_publishes(tmp_path):
+    polls = [_build_poll("in_progress") for _ in range(3)]
+    polls += [_build_poll("in_progress", branch_sha=DOCS_HEAD) for _ in range(3)]
+    polls.append(_build_poll(branch_sha=DOCS_HEAD))
+    result = _authorize(tmp_path, polls, compares=_compare(DOCS_HEAD))
+    _assert_published(result)
+    # One compare per distinct head: the answer for two fixed SHAs is fixed.
+    assert result.count("/compare/") == 1
+
+
+def test_compare_uses_paginated_slurp_without_jq(tmp_path):
+    result = _authorize(
+        tmp_path, [_build_poll(branch_sha=DOCS_HEAD)], compares=_compare(DOCS_HEAD)
+    )
+    _assert_published(result)
+    (call,) = [call for call in result.calls if any("/compare/" in a for a in call)]
+    assert "--paginate" in call and "--slurp" in call
+    assert not {"--jq", "-q", "--template", "-t"} & set(call)
+    assert f"repos/{REPOSITORY}/compare/{SHA}...{DOCS_HEAD}?per_page=100" in call
+
+
+def test_code_successor_skips_before_polling(tmp_path):
+    result = _authorize(tmp_path, [_build_poll(branch_sha=CODE_HEAD)], compares=CODE_COMPARE)
+    _assert_skipped_for(result, CODE_HEAD)
+    assert result.polls == 0
+    assert "not documentation-only" in result.log
+
+
+def test_docs_and_code_successor_skips(tmp_path):
+    files = DOCS_FILES + [{"filename": "frontend/package.json", "status": "modified"}]
+    result = _authorize(
+        tmp_path, [_build_poll(branch_sha=CODE_HEAD)], compares=_compare(CODE_HEAD, files)
+    )
+    _assert_skipped_for(result, CODE_HEAD)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        pytest.param({"status": "diverged", "behind_by": 1}, id="diverged"),
+        pytest.param({"status": "behind", "ahead_by": 0, "behind_by": 1}, id="behind"),
+        pytest.param({"merge_base_commit": {"sha": OTHER_SHA}}, id="other-merge-base"),
+    ],
+)
+def test_head_that_is_not_a_descendant_skips(tmp_path, overrides):
+    result = _authorize(
+        tmp_path,
+        [_build_poll(branch_sha=DOCS_HEAD)],
+        compares=_compare(DOCS_HEAD, **overrides),
+    )
+    _assert_skipped_for(result, DOCS_HEAD)
+
+
+def test_compare_at_the_file_cap_skips(tmp_path):
+    files = [{"filename": f"docs/p{index}.md", "status": "added"} for index in range(300)]
+    result = _authorize(
+        tmp_path, [_build_poll(branch_sha=DOCS_HEAD)], compares=_compare(DOCS_HEAD, files)
+    )
+    _assert_skipped_for(result, DOCS_HEAD)
+    assert "300-file cap" in result.log
+
+
+def test_compare_api_error_skips_after_retries(tmp_path):
+    result = _authorize(
+        tmp_path,
+        [_build_poll(branch_sha=DOCS_HEAD)],
+        compares=_compare(DOCS_HEAD),
+        failures={"compare": "all"},
+    )
+    _assert_skipped_for(result, DOCS_HEAD)
+    assert result.count("/compare/") == 3
+
+
+def test_compare_transient_error_is_retried(tmp_path):
+    result = _authorize(
+        tmp_path,
+        [_build_poll(branch_sha=DOCS_HEAD)],
+        compares=_compare(DOCS_HEAD),
+        failures={"compare": [0]},
+    )
+    _assert_published(result)
+
+
+@pytest.mark.parametrize("head", ["../../../user", "D" * 40, "d" * 39, ""])
+def test_malformed_head_never_reaches_the_compare_api(tmp_path, head):
+    result = _authorize(tmp_path, [_build_poll(branch_sha=head)])
+    assert result.process.returncode == 0, result.log
+    assert result.outputs == {"publishable": "false"}
+    assert result.count("/compare/") == 0
+
+
+def test_compare_not_found_skips(tmp_path):
+    result = _authorize(tmp_path, [_build_poll(branch_sha=DOCS_HEAD)])
+    _assert_skipped_for(result, DOCS_HEAD)
+
+
+def test_head_moving_from_docs_to_code_during_the_wait_skips(tmp_path):
+    polls = [_build_poll("in_progress", branch_sha=DOCS_HEAD) for _ in range(4)]
+    polls.append(_build_poll(branch_sha=CODE_HEAD))
+    result = _authorize(tmp_path, polls, compares={**_compare(DOCS_HEAD), **CODE_COMPARE})
+    _assert_skipped_for(result, CODE_HEAD)
+    assert "Candidate became stale while awaiting verification" in result.log
+    assert result.polls == 4
+
+
+def test_head_moving_to_code_after_the_wait_skips(tmp_path):
+    """The last poll decides on a docs-only head; the head then moves to code
+    before the outputs are written. The re-check after the wait catches it."""
+    polls = [_build_poll(branch_sha=DOCS_HEAD), _build_poll(branch_sha=CODE_HEAD)]
+    result = _authorize(tmp_path, polls, compares={**_compare(DOCS_HEAD), **CODE_COMPARE})
+    _assert_skipped_for(result, CODE_HEAD, downloads=1)
+    assert "Candidate became stale after verification" in result.log
+
+
+def test_exact_head_moving_to_code_after_the_wait_skips(tmp_path):
+    polls = [_build_poll(), _build_poll(branch_sha=CODE_HEAD)]
+    result = _authorize(tmp_path, polls, compares=CODE_COMPARE)
+    _assert_skipped_for(result, CODE_HEAD, downloads=1)
+    assert "Candidate became stale after verification" in result.log
+
+
+def test_main_never_publishes_past_newer_commits(tmp_path):
+    """Release tags still require the exact main head, and main asks nothing."""
+    trigger = _run("Tests", head_branch="main")
+    result = _authorize(
+        tmp_path,
+        [_build_poll(branch="main", branch_sha=DOCS_HEAD)],
+        branch="main",
+        trigger=trigger,
+        compares=_compare(DOCS_HEAD),
+    )
+    assert result.process.returncode == 0, result.log
+    assert result.outputs == {"publishable": "false"}
+    assert result.count("/compare/") == 0
+
+
+class TestFakeGhMatchesTheRunner:
+    """Smoke-test the instrument: the fake refuses what the runner's gh does."""
+
+    def _fake(self, tmp_path, *args):
+        state = tmp_path / "state"
+        state.mkdir()
+        (state / "scenario.json").write_text(
+            json.dumps({"polls": [_build_poll()], "compares": _compare(DOCS_HEAD)}),
+            encoding="utf-8",
+        )
+        fake = tmp_path / "gh"
+        fake.write_text(FAKE_GH.format(python=sys.executable), encoding="utf-8")
+        fake.chmod(0o755)
+        return subprocess.run(
+            [str(fake), *args],
+            env={**os.environ, "FAKE_GH_STATE": str(state)},
+            capture_output=True,
+            text=True,
+        )
+
+    @pytest.mark.parametrize("flag", ["--jq", "--template"])
+    def test_rejects_slurp_with_a_query(self, tmp_path, flag):
+        endpoint = f"repos/{REPOSITORY}/compare/{SHA}...{DOCS_HEAD}?per_page=100"
+        result = self._fake(tmp_path, "api", "--paginate", "--slurp", endpoint, flag, ".")
+        assert result.returncode != 0
+        assert "not supported with `--jq` or `--template`" in result.stderr
+
+    def test_slurp_prints_one_array_of_pages(self, tmp_path):
+        endpoint = f"repos/{REPOSITORY}/compare/{SHA}...{DOCS_HEAD}?per_page=100"
+        result = self._fake(tmp_path, "api", "--paginate", "--slurp", endpoint)
+        assert result.returncode == 0, result.stderr
+        pages = json.loads(result.stdout)
+        assert isinstance(pages, list) and pages[0]["status"] == "ahead"
