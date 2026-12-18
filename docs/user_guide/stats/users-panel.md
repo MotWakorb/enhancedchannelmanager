@@ -47,8 +47,8 @@ Clicking a user row (or navigating to the per-user detail view) shows a channel-
 
 Both views support a date-range filter. The available windows are:
 
-- **7 days**: last 7 days of data (default)
-- **30 days**: last 30 days
+- **7 days**: last 7 days of data
+- **30 days**: last 30 days (default)
 - **90 days**: last 90 days
 
 Selecting a range restricts all rows to observations within that window. Watch time, times watched, and last-watched all reflect only observations inside the chosen range.

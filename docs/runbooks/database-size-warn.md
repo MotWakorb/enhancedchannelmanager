@@ -120,7 +120,7 @@ When the manual checkpoint truncates the WAL but it grows back within minutes, a
 
 Inspect ECM's task status:
 ```bash
-curl -s http://localhost:${ECM_PORT}/api/tasks/status | jq '.[] | select(.status == "running")'
+curl -s http://localhost:${ECM_PORT}/api/tasks | jq '.tasks[] | select(.status == "running")'
 ```
 
 Cross-reference the timestamps of WAL re-growth bursts against task start times in the logs:
@@ -135,10 +135,10 @@ If nothing in ECM accounts for the held transaction, the writer is likely the SQ
 If `ECMDatabaseSizeGrowthAnomaly` keeps firing despite the operator believing the cleanup runs automatically, verify the schedule via the API:
 
 ```bash
-curl -s http://localhost:${ECM_PORT}/api/tasks/status | jq '.[] | select(.task_id == "cleanup")'
+curl -s http://localhost:${ECM_PORT}/api/tasks/cleanup | jq '{enabled, effective_enabled, schedules}'
 ```
 
-Look at `.schedule.schedule_type`: if it's `"manual"`, the operator is on a pre-bd-ygoqr persisted config (the bd-ygoqr CRON default applies only to fresh installs that have no `ScheduledTask` row yet). To enable scheduling without losing the operator's other config:
+Look at `schedules[].schedule_type`: if it's `"manual"`, the operator is on a pre-bd-ygoqr persisted config (the bd-ygoqr CRON default applies only to fresh installs that have no `ScheduledTask` row yet). To enable scheduling without losing the operator's other config:
 
 1. Open Settings → Tasks → Database Cleanup in the UI.
 2. Change schedule type from "Manual" to "Cron" with expression `0 2 * * 0` (Sunday 02:00 UTC).
