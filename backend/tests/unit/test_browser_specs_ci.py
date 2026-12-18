@@ -281,6 +281,16 @@ def test_every_action_is_pinned_to_a_full_sha():
         assert re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", reference), reference
 
 
+def test_job_runs_on_a_runner_the_pinned_playwright_supports():
+    """`ubuntu-latest` moved to Ubuntu 26.04, which Playwright 1.59.1 refuses
+    ("Playwright does not support chromium on ubuntu26.04-x64"; the first run
+    of this job on PR #1239 died in the install step). Pin a supported image
+    until the root lockfile's Playwright supports the newer one."""
+    lock = json.loads((REPO_ROOT / "package-lock.json").read_text(encoding="utf-8"))
+    version = lock["packages"]["node_modules/@playwright/test"]["version"]
+    assert _job()["runs-on"] == "ubuntu-24.04", version
+
+
 def test_job_and_browser_install_are_time_bounded():
     assert 0 < _job()["timeout-minutes"] <= 45
     install = _step("browsers")

@@ -1205,7 +1205,10 @@ temporary output as the `playwright-browser-specs` artifact. The browser
 install has its own 10-minute timeout, because `playwright install
 --with-deps` once hung for 2h35m on a dev run; the job's is 45 minutes.
 Chromium is cached by the Playwright version the root lockfile pins, written
-only by dev pushes.
+only by dev pushes. The job runs on `ubuntu-24.04`, not `ubuntu-latest`:
+`ubuntu-latest` is Ubuntu 26.04, where Playwright 1.59.1 refuses to install
+Chromium. That is how its first run on a pull request failed, in the install
+step. Move it back once the pinned Playwright supports the newer image.
 
 **How the set was chosen.** Every spec in `e2e/` was run on an exact build
 inside a throwaway `node:22` container (npm 10) where nothing listened on

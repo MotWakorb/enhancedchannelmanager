@@ -592,9 +592,13 @@ jobs:
   # `npx playwright install --with-deps chromium` once hung for 2h35m on a
   # dev run (see the Frontend Tests note above), so the install step and the
   # job both carry their own timeout.
+  #
+  # Pinned to ubuntu-24.04, not ubuntu-latest: ubuntu-latest is Ubuntu 26.04,
+  # and Playwright 1.59.1 (the root lockfile's pin) refuses to install
+  # Chromium there. Move back once the pinned Playwright supports it.
   browser-specs:
     name: Playwright Browser Specs (no backend)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [detect]
     if: ${{ !cancelled() }}
     timeout-minutes: 45
