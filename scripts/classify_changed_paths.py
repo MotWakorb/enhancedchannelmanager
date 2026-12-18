@@ -2,16 +2,20 @@
 """Classify a changed-file set for the CI gates that read it.
 
 Origin: bead enhancedchannelmanager-5rwzy. Extended for the published
-user-guide site in bead enhancedchannelmanager-t4d5w, and for the docs-only
-lane in bead enhancedchannelmanager-wf6dq.29.
+user-guide site in bead enhancedchannelmanager-t4d5w, for the docs-only
+lane in bead enhancedchannelmanager-wf6dq.29, and for the backend-free
+browser specs in bead enhancedchannelmanager-wf6dq.31.
 
-Three verdicts come out of one changed-file set:
+Four verdicts come out of one changed-file set:
 
     code_paths_changed   at least one changed path is an input to a code gate
     docs_paths_changed   at least one changed path is on the audited docs
                          allowlist, so the tests that read docs must run
     docs_site_affected   something the mkdocs user-guide site is built from
                          changed, so the site needs rebuilding and republishing
+    browser_specs_affected
+                         something the backend-free Playwright browser specs
+                         build or run changed, so those specs must run
 
 Together the first two pick one of three lanes:
 
@@ -94,9 +98,24 @@ site-affecting when ANY changed path is one the site build reads:
 That list used to live in the `paths:` filter of `docs-pages.yml`. It lives
 here now, and that workflow reads this output, so there is one definition.
 
+## The browser_specs_affected rule
+
+The non-required `Playwright Browser Specs (no backend)` job in test.yml
+builds the frontend and runs the Playwright specs that need no live backend.
+A change affects them when ANY changed path is one they build or run:
+
+    frontend/**                       the application they render
+    e2e/**                            the specs and their fixtures
+    package.json, package-lock.json   the root Playwright toolchain pin
+    playwright*  (repository root)    the Playwright configs and their helper
+    .github/workflows/test.yml        the workflow that runs them
+
+A backend-only change, and every docs-only or inert change, is not. The job
+also requires `code_paths_changed`, so the docs-only lane never runs it.
+
 ## Fail-open, never fail-closed
 
-The two verdicts fail open in OPPOSITE directions, because their dangerous
+The verdicts fail open in OPPOSITE directions, because their dangerous
 answers are opposite.
 
 For `code_paths_changed`, misclassifying code as inert or docs turns a
@@ -114,6 +133,9 @@ gates on `!= 'false'` so an absent or empty output still builds.
 answer is a `false` that skips the doc-content tests. Ambiguous input is
 also code, so in practice the full gates run and include those tests.
 
+`browser_specs_affected` fails open to `true` too: a wrong `false` skips the
+browser specs, a wrong `true` costs runner minutes.
+
 Either way the script exits 0 unconditionally: a classifier hiccup must never
 be able to skip a dependent job by dying.
 
@@ -123,12 +145,13 @@ be able to skip a dependent job by dying.
     git diff --name-only --no-renames -z origin/dev...HEAD | \
         python scripts/classify_changed_paths.py --input-format nul
 
-Writes three `key=value` lines to stdout in the form GitHub Actions
+Writes four `key=value` lines to stdout in the form GitHub Actions
 `$GITHUB_OUTPUT` consumes:
 
     code_paths_changed=true|false
     docs_paths_changed=true|false
     docs_site_affected=true|false
+    browser_specs_affected=true|false
 
 Consumers must read the key they care about by name, not by line position.
 Diagnostics go to stderr so stdout stays machine-parseable.
@@ -271,6 +294,44 @@ def classify_docs_site(paths: list[str]) -> tuple[bool, list[str]]:
     return bool(site_paths), site_paths
 
 
+# The inputs the backend-free Playwright browser specs build or run (bead
+# enhancedchannelmanager-wf6dq.31). Root-level `playwright*` files are the
+# configs and their base-URL helper; a `playwright*` file anywhere else is not.
+BROWSER_SPEC_PREFIXES = ("frontend/", "e2e/")
+BROWSER_SPEC_FILES = (
+    "package.json",
+    "package-lock.json",
+    ".github/workflows/test.yml",
+)
+BROWSER_SPEC_ROOT_STEM = "playwright"
+
+
+def is_browser_spec_path(path: str) -> bool:
+    """True when changing `path` can change what the browser specs see."""
+    normalised = normalise_path(path)
+    if not normalised:
+        return False
+    if normalised in BROWSER_SPEC_FILES:
+        return True
+    if "/" not in normalised and normalised.startswith(BROWSER_SPEC_ROOT_STEM):
+        return True
+    return normalised.startswith(BROWSER_SPEC_PREFIXES)
+
+
+def classify_browser_specs(paths: list[str]) -> tuple[bool, list[str]]:
+    """Return (browser_specs_affected, browser_paths) for a changed-file set.
+
+    Fails open to True on an empty or undetermined set: a wrong False skips
+    the browser specs, whereas a wrong True costs runner minutes.
+    """
+    if not paths:
+        return True, []
+    if any(not normalise_path(path) for path in paths):
+        return True, []
+    browser_paths = [p for p in paths if is_browser_spec_path(p)]
+    return bool(browser_paths), browser_paths
+
+
 def _parse_json_paths(raw: bytes) -> list[str] | None:
     try:
         payload = json.loads(raw.decode("utf-8"))
@@ -318,8 +379,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
             "Classify a changed-file set for the CI gates, and emit "
-            "code_paths_changed, docs_paths_changed and docs_site_affected "
-            "(each true|false) for GitHub Actions."
+            "code_paths_changed, docs_paths_changed, docs_site_affected and "
+            "browser_specs_affected (each true|false) for GitHub Actions."
         )
     )
     parser.add_argument(
@@ -367,6 +428,7 @@ def main(argv: list[str] | None = None) -> int:
             print("code_paths_changed=true")
             print("docs_paths_changed=true")
             print("docs_site_affected=true")
+            print("browser_specs_affected=true")
             return 0
     if paths is None:
         print(
@@ -377,10 +439,12 @@ def main(argv: list[str] | None = None) -> int:
         print("code_paths_changed=true")
         print("docs_paths_changed=true")
         print("docs_site_affected=true")
+        print("browser_specs_affected=true")
         return 0
     code_paths_changed, code_paths = classify(paths)
     docs_paths_changed, docs_paths = classify_docs_lane(paths)
     docs_site_affected, site_paths = classify_docs_site(paths)
+    browser_specs_affected, browser_paths = classify_browser_specs(paths)
 
     if not code_paths_changed and docs_paths_changed:
         print(
@@ -420,9 +484,25 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
 
+    if browser_paths:
+        browser_preview = ", ".join(browser_paths[:10])
+        if len(browser_paths) > 10:
+            browser_preview += f", and {len(browser_paths) - 10} more"
+        print(
+            f"{len(browser_paths)} path(s) feed the backend-free browser specs: "
+            f"{browser_preview}",
+            file=sys.stderr,
+        )
+    else:
+        print(
+            "No changed path feeds the backend-free browser specs.",
+            file=sys.stderr,
+        )
+
     print(f"code_paths_changed={'true' if code_paths_changed else 'false'}")
     print(f"docs_paths_changed={'true' if docs_paths_changed else 'false'}")
     print(f"docs_site_affected={'true' if docs_site_affected else 'false'}")
+    print(f"browser_specs_affected={'true' if browser_specs_affected else 'false'}")
     return 0
 
 

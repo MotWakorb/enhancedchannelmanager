@@ -62,6 +62,7 @@ jobs:
       code_paths_changed: ${{ steps.classify.outputs.code_paths_changed }}
       docs_paths_changed: ${{ steps.classify.outputs.docs_paths_changed }}
       docs_site_affected: ${{ steps.classify.outputs.docs_site_affected }}
+      browser_specs_affected: ${{ steps.classify.outputs.browser_specs_affected }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -566,6 +567,166 @@ jobs:
           # flake-pr-comment aggregator.
           retention-days: 30
 
+  # ─── Backend-free Playwright browser specs (NOT required) ─────────────
+  # Bead enhancedchannelmanager-wf6dq.31. Runs the Playwright specs that need
+  # no live ECM: each one builds the checked-out frontend, serves it on a
+  # private port, and answers or blocks every API request itself. Before this
+  # job no workflow ran any browser spec, and regressions in them merged
+  # unseen (two in release 0220; a desktop-visual-repairs case was red for
+  # about 190 releases). The spec lists live in the root package.json
+  # scripts `test:e2e:verification`, `test:e2e:backend-free` and
+  # `test:visual:backend-free`; backend/tests/unit/test_browser_specs_ci.py
+  # pins them and this job.
+  #
+  # NOT a branch-protection required context, and deliberately NOT in
+  # `publish-verified-dev-images`' `needs:`. It is not a required context
+  # yet: it becomes one only after it has run green and stable, by a
+  # separate decision. Its name shares no prefix with a required context.
+  #
+  # Same always-run, step-gated shape as Docs Link Check, for the same
+  # reason: a job-level skip renders as a pass in the rollup. Gated on BOTH
+  # verdicts, written `!= 'false'` so a dead `detect` still runs it:
+  # `code_paths_changed` keeps it off the docs-only lane and inert changes,
+  # `browser_specs_affected` keeps it off backend-only changes.
+  #
+  # `npx playwright install --with-deps chromium` once hung for 2h35m on a
+  # dev run (see the Frontend Tests note above), so the install step and the
+  # job both carry their own timeout.
+  browser-specs:
+    name: Playwright Browser Specs (no backend)
+    runs-on: ubuntu-latest
+    needs: [detect]
+    if: ${{ !cancelled() }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: No browser-spec input changed, the specs do not run
+        if: needs.detect.outputs.code_paths_changed == 'false' || needs.detect.outputs.browser_specs_affected == 'false'
+        run: |
+          echo "No changed path is an input to the backend-free browser specs"
+          echo "(frontend/, e2e/, the root Playwright configs and lockfile, or"
+          echo "this workflow), or this is the docs-only lane."
+          echo "**Playwright Browser Specs (no backend)**: no browser-spec input changed, the specs were NOT run." \
+            >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Checkout repository
+        if: needs.detect.outputs.code_paths_changed != 'false' && needs.detect.outputs.browser_specs_affected != 'false'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 1
+
+      - name: Setup Node.js
+        if: needs.detect.outputs.code_paths_changed != 'false' && needs.detect.outputs.browser_specs_affected != 'false'
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            frontend/package-lock.json
+
+      - name: Install dependencies
+        if: needs.detect.outputs.code_paths_changed != 'false' && needs.detect.outputs.browser_specs_affected != 'false'
+        run: |
+          npm ci --no-audit --no-fund
+          npm ci --no-audit --no-fund --prefix frontend
+
+      - name: Resolve the pinned Playwright version
+        id: playwright
+        if: needs.detect.outputs.code_paths_changed != 'false' && needs.detect.outputs.browser_specs_affected != 'false'
+        run: |
+          version=$(node -p "require('./package-lock.json').packages['node_modules/@playwright/test'].version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # The browser cache is keyed on the exact Playwright version the root
+      # lockfile pins, so a bump downloads the matching Chromium once. It is
+      # written only by dev pushes (the scope every pull request to dev can
+      # read) and holds one Chromium build, well under 1% of the 10 GB
+      # repository cache.
+      - name: Restore Playwright browsers
+        id: browser-cache
+        if: steps.playwright.outcome == 'success'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+
+      - name: Install Chromium and its system dependencies
+        id: browsers
+        if: steps.playwright.outcome == 'success'
+        timeout-minutes: 10
+        run: npx playwright install --with-deps chromium
+
+      - name: Save Playwright browsers
+        if: steps.browsers.outcome == 'success' && steps.browser-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/dev'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+
+      # Three separate runs, each `!cancelled()` after a good browser install,
+      # so one red config does not hide the other two.
+      - name: Verification config (synthetic routed backend state)
+        id: verification
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        timeout-minutes: 15
+        env:
+          TMPDIR: ${{ runner.temp }}/pw-verification
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/verification
+          PLAYWRIGHT_HTML_OPEN: never
+        run: |
+          mkdir -p "$TMPDIR"
+          npm run test:e2e:verification -- --reporter=list,html
+
+      - name: Isolated exact-build specs
+        id: isolated
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        timeout-minutes: 20
+        env:
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/isolated
+          PLAYWRIGHT_HTML_OPEN: never
+        run: npm run test:e2e:backend-free -- --reporter=list,html
+
+      - name: Visual fixture specs
+        id: visual
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        timeout-minutes: 10
+        env:
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/visual
+          PLAYWRIGHT_HTML_OPEN: never
+        run: npm run test:visual:backend-free -- --reporter=list,html
+
+      - name: Summarize what this check did
+        continue-on-error: true
+        if: always() && needs.detect.outputs.code_paths_changed != 'false' && needs.detect.outputs.browser_specs_affected != 'false'
+        env:
+          BROWSERS: ${{ steps.browsers.outcome }}
+          VERIFICATION: ${{ steps.verification.outcome }}
+          ISOLATED: ${{ steps.isolated.outcome }}
+          VISUAL: ${{ steps.visual.outcome }}
+        run: |
+          {
+            echo "**Playwright Browser Specs (no backend)** (not a required context):"
+            echo "- Chromium install: ${BROWSERS:-did not run}"
+            echo "- verification config: ${VERIFICATION:-did not run}"
+            echo "- isolated exact-build specs: ${ISOLATED:-did not run}"
+            echo "- visual fixture specs: ${VISUAL:-did not run}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the Playwright report and failure artifacts
+        if: failure() && needs.detect.outputs.code_paths_changed != 'false' && needs.detect.outputs.browser_specs_affected != 'false'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: playwright-browser-specs
+          path: |
+            playwright-report/
+            test-results/
+            test-results-visual/
+            ${{ runner.temp }}/pw-verification/
+          if-no-files-found: ignore
+          retention-days: 14
+
   # ─── Docs link check (advisory) ────────────────────────────────────────
   # ADVISORY BY PO DECISION: a release blocks on the app being broken, not on
   # a bad link. `Docs Link Check` is deliberately NOT a branch-protection
@@ -705,6 +866,7 @@ jobs:
       - backend
       - mcp-server
       - frontend
+      - browser-specs
       - docs-link-check
       - publish-verified-dev-images
     if: >-

@@ -469,15 +469,18 @@ Two further browser guards, `control-box-size.spec.ts` and
 `test:css-guard:filter-select`) but no row in the table above. That gap predates
 this section's last revision and is recorded here rather than left invisible.
 
-**CI status: read this before assuming coverage. Every browser guard below
-is now manual-only.**
+**CI status: read this before assuming coverage. Every browser guard in the
+table above is manual-only.**
 
 The CI gate reduction removed every Playwright job from
 `.github/workflows/test.yml` (`Visual Regression`, `Operator Workspace Release
 Matrix`, `Screen-Reader-Only Rendering Guard`, `Edit Mode Immediacy Surfaces
 Guard`, `Edit Mode Numbering Guards`, `Edit Mode Session Restore Guard`) and
 the two Playwright steps that had been bolted onto the `Frontend Tests` job.
-No surviving workflow installs a browser or invokes `playwright`.
+One Playwright job has since come back, `Playwright Browser Specs (no
+backend)`, and it runs none of the guards in the table above; see
+[Backend-free browser specs in CI](#backend-free-browser-specs-in-ci) for
+what it does run.
 
 - `sr-only-hidden.spec.ts`, `edit-mode-immediacy-surfaces.spec.ts`,
   `edit-mode-numbering-guards.spec.ts` and `edit-mode-session-restore.spec.ts`
@@ -486,11 +489,18 @@ No surviving workflow installs a browser or invokes `playwright`.
   with `E2E_START_SERVER=true E2E_EXACT_BUILD=true`, which builds the
   checked-out source and serves it on an isolated preview port with no
   backend. Nothing runs them for you, and nothing reports when they go red.
-- `e2e/visual/modal-typography-inventory.spec.ts` and
-  `e2e/visual/heatmap.spec.ts` are likewise manual-only, via
-  `npm run test:visual` (`playwright.visual.config.ts`). There is no `npm`
-  script for the modal-typography inventory on its own; invoke it through the
-  config directly.
+  **All four are red on `dev` as of build 0.18.2-0234** (measured with no
+  backend, one worker, no retries), which is why the new job does not run
+  them yet: `sr-only-hidden` finds the `created-channel-profiles-announcer`
+  `.sr-only` element rendering 288px tall on a cold Dashboard, and the three
+  Edit Mode guards time out waiting for `.channels-pane` to mount.
+- `e2e/visual/heatmap.spec.ts` runs in the new job
+  (`npm run test:visual:backend-free`). `e2e/visual/modal-typography-inventory.spec.ts`
+  and `e2e/visual/modal-responsive-contract.spec.ts` stay manual-only, via
+  `npm run test:visual` (`playwright.visual.config.ts`), because both are red
+  on `dev`: the harness catalog has 92 entries against the 84 the inventory
+  expects, and the `cp-event-sync-review-discard` dialog no longer renders in
+  the harness.
 - `frozen-chrome.spec.ts`, `route-typography-scale.spec.ts`,
   `contrast-aa.spec.ts`, `cross-route-css-leak.spec.ts` and
   `control-typeface.spec.ts` are **manual-only**.
@@ -731,7 +741,10 @@ Do **not** lower the threshold in the config.
 
 - **Backend tests**: MANDATORY for any backend code changes
 - **Frontend tests**: MANDATORY for any frontend code changes
-- **E2E tests**: Run on merge to main only (CI/CD pipeline)
+- **E2E tests**: the backend-free subset runs in CI on every pull request
+  that changes a browser-spec input (see
+  [Backend-free browser specs in CI](#backend-free-browser-specs-in-ci)). The
+  rest need a live ECM and run only by hand.
 
 ## One source of truth per required check
 
@@ -865,6 +878,15 @@ repository root is not counted.
 `docs_paths_changed` fails open to `true`, like `docs_site_affected`. Every
 undetermined input is also code, so in practice an ambiguous change runs the
 full suite, which includes the doc-content tests.
+
+### The fourth verdict: `browser_specs_affected`
+
+Bead `enhancedchannelmanager-wf6dq.31`. True when a changed path is an input
+to the backend-free Playwright specs: anything under `frontend/` or `e2e/`,
+the root `package.json` or `package-lock.json`, a root `playwright*` file, or
+`.github/workflows/test.yml`. It fails open to `true`, like the others. Only
+the non-required `Playwright Browser Specs (no backend)` job reads it; see
+[Backend-free browser specs in CI](#backend-free-browser-specs-in-ci).
 
 ### What a green required check actually ran
 
@@ -1138,6 +1160,78 @@ Remove the relevant `--deselect` once a flake/drift bead closes.
 > did not take effect; if a plain gate run reports 4, something is deselecting
 > tests that this table does not name. Either way, find out before reading the
 > run as green.
+
+## Backend-free browser specs in CI
+
+Bead `enhancedchannelmanager-wf6dq.31`. The `Playwright Browser Specs (no
+backend)` job in `.github/workflows/test.yml` runs the Playwright specs that
+need no live ECM. Each of them builds the checked-out frontend, serves it on
+a private port, and answers or blocks every API request itself. Before this
+job no workflow ran any browser spec, so their regressions merged unseen: two
+in release 0220, and a `desktop-visual-repairs` case that stayed red for
+about 190 releases.
+
+It runs three `npm` scripts from the repository root, each a separate step so
+one red config does not hide the others:
+
+| Script | What it runs |
+| --- | --- |
+| `npm run test:e2e:verification` | `playwright.verification.config.ts`: the eight specs in its `testMatch`, against per-test synthetic routed backend state (see the next section) |
+| `npm run test:e2e:backend-free` | `desktop-visual-repairs.spec.ts` and `edit-mode-checkbox-bounds.spec.ts` on an exact build (`E2E_START_SERVER=true E2E_EXACT_BUILD=true`), one worker, no retries |
+| `npm run test:visual:backend-free` | `e2e/visual/heatmap.spec.ts` under `playwright.visual.config.ts` |
+
+**When it runs.** On a pull request or push whose changed paths include a
+browser-spec input: anything under `frontend/` or `e2e/`, the root
+`package.json` or `package-lock.json`, a root `playwright*` file, or
+`.github/workflows/test.yml`. That is the classifier's fourth verdict,
+`browser_specs_affected` (`scripts/classify_changed_paths.py`). The job also
+requires `code_paths_changed`, so the docs-only lane never runs it, and a
+backend-only change does not either. Both gates are written `!= 'false'`, so
+a dead `detect` job still runs the specs. It has the always-run, step-gated
+shape of `Docs Link Check`: on a change that does not affect the specs it
+reports success after a no-op step whose summary says the specs were NOT run.
+
+**It is not a required check.** It is not in branch protection, no other job
+emits its name, and `Publish Verified Dev Images` does not wait for it. It
+becomes required only after it has run green and stable, by a separate
+decision. `backend/tests/unit/test_browser_specs_ci.py` pins the job: its
+gate (evaluated against the real classifier's output for docs-only,
+backend-only and frontend change sets), its name, its SHA-pinned actions, its
+timeouts, its browser cache and its report upload, and the three spec lists.
+
+**On failure** it uploads the HTML reports (`playwright-report/<script>/`),
+`test-results/`, `test-results-visual/` and the verification config's
+temporary output as the `playwright-browser-specs` artifact. The browser
+install has its own 10-minute timeout, because `playwright install
+--with-deps` once hung for 2h35m on a dev run; the job's is 45 minutes.
+Chromium is cached by the Playwright version the root lockfile pins, written
+only by dev pushes.
+
+**How the set was chosen.** Every spec in `e2e/` was run on an exact build
+inside a throwaway `node:22` container (npm 10) where nothing listened on
+`:8000` or `:6100`, with no retries. The default config ran 1089 tests in 68
+files (`channel-name-mappings.spec.ts` excluded, since it refuses to load
+without an `ECM_PYTHON` fixture backend). Only six files passed in full;
+two of them, `task-notification-lifecycle` and `verification-helpers`,
+already run under the verification config. Of the other four, the job
+runs the two that are designed to run with no backend:
+`desktop-visual-repairs` (236 tests) and `edit-mode-checkbox-bounds` (3).
+`frozen-chrome` and `control-typeface` also passed, but they are built to
+measure a live app and let `/api` fail rather than answering it, so a pass
+without a backend is not yet known to mean what it means with one; they stay
+manual. The verification config passed 71 of 71. Everything else either
+timed out waiting for data, needs a running app (`export`, `dummy-epg`,
+`operator-shell`, `settings-nav-groups` among them), or is red on `dev` as
+recorded in the CI status list above.
+
+To run the job's set by hand:
+
+```bash
+npm ci && npm ci --prefix frontend && npx playwright install --with-deps chromium
+npm run test:e2e:verification
+npm run test:e2e:backend-free
+npm run test:visual:backend-free
+```
 
 ## Verification-Signal E2E Lane (rdnia.2 / rdnia.3)
 

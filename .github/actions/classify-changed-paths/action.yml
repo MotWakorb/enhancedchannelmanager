@@ -10,6 +10,9 @@ outputs:
   docs_site_affected:
     description: Whether the published documentation site must rebuild.
     value: ${{ steps.classify.outputs.docs_site_affected }}
+  browser_specs_affected:
+    description: Whether the backend-free Playwright browser specs must run.
+    value: ${{ steps.classify.outputs.browser_specs_affected }}
 runs:
   using: composite
   steps:
