@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1228
+    assert len(manifest["files"]) == 1230
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -511,8 +511,17 @@ STREAM_USAGE_CONCURRENCY_CHANGED_FILES = frozenset(
         "backend/provider_stream_scan.py",
         "backend/routers/stats.py",
         "backend/routers/streams.py",
+        "frontend/src/components/ChannelsPane.tsx",
+        "frontend/src/components/tabs/ProviderStreamUsagePanel.tsx",
+        "frontend/src/services/api.test.ts",
+        "frontend/src/services/api.ts",
+        "frontend/src/services/httpClient.ts",
     }
 )
+STREAM_USAGE_CONCURRENCY_ADDED_FILES = [
+    "frontend/src/components/tabs/ProviderStreamUsagePanel.retry.test.tsx",
+    "frontend/src/services/httpClient.retry503.test.ts",
+]
 
 
 def _before_stream_usage_concurrency(manifest):
@@ -524,11 +533,13 @@ def _before_stream_usage_concurrency(manifest):
     assert update["previous_manifest_sha256"] == (
         "9a02d45aec564b947330d5944711fee0bfd6860463d5ab8f0084df2916f580d7"
     )
-    assert update["added_files"] == []
+    assert update["added_files"] == STREAM_USAGE_CONCURRENCY_ADDED_FILES
     assert set(update["changed_files"]) == STREAM_USAGE_CONCURRENCY_CHANGED_FILES
     previous = {name: value for name, value in manifest.items() if name != key}
     previous["files"] = []
     for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
         prior_sha256 = update["changed_files"].get(row["path"])
         if prior_sha256 is not None:
             assert prior_sha256 != row["sha256"]

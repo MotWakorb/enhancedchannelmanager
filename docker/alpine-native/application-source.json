@@ -2454,7 +2454,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/ChannelsPane.tsx",
-      "sha256": "c2953cd16b82586291f50e41b859061cc37bbcd03f504f8a7eacef3a44c2b81f",
+      "sha256": "25dcfbd51d480d4a59f3f6ef3a2350b9ae380ecaa4c5da328a63a46917480c12",
       "type": "file"
     },
     {
@@ -5189,6 +5189,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/tabs/ProviderStreamUsagePanel.retry.test.tsx",
+      "sha256": "c50359898f77c628585eccf5db001ed8359ac4bc3844f1e7aceeb4ae893bf9f6",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/tabs/ProviderStreamUsagePanel.test.tsx",
       "sha256": "552e2f19676e7e3c7254fbb4e7060c5a8893cca0c0d2d800b91586abd7637bed",
       "type": "file"
@@ -5196,7 +5202,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/ProviderStreamUsagePanel.tsx",
-      "sha256": "5e15c4bf56bef08b6f7aa65d954f41189696f9ccdb6eba5fbc57fa89a3607323",
+      "sha256": "0c4b3558097697b3346a2271156be579e434e09f054b2dd0046372c2a0d1e1ef",
       "type": "file"
     },
     {
@@ -5958,13 +5964,13 @@
     {
       "executable": false,
       "path": "frontend/src/services/api.test.ts",
-      "sha256": "3d33623a7178bb65796b000e7389d71d01e7f36602c5e1b35ea54d0ca5f01e22",
+      "sha256": "8a33916a60aa27188ca5818f1fb1a8fcb4612dafa46c4911c7041a269cf55649",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/services/api.ts",
-      "sha256": "e4f709eeec05ead67b9762b28dd9faa0bee42e151651561544437d4ff497a3cb",
+      "sha256": "df57d768c6b64499d88ec6cdaeea8c4550f5d7a8dc01112c4ef35d18aca0ab2e",
       "type": "file"
     },
     {
@@ -6047,6 +6053,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/services/httpClient.retry503.test.ts",
+      "sha256": "40ecbdd38208e2750c70711fa3857b72e39ba266554f90afa292f6c07faa04db",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/services/httpClient.test.ts",
       "sha256": "85241adcc93c44c40bd4ee6611766f8bcae6d25b63da39a3269934e316e1850e",
       "type": "file"
@@ -6054,7 +6066,7 @@
     {
       "executable": false,
       "path": "frontend/src/services/httpClient.ts",
-      "sha256": "2865380f05207cdc97c643187f97fdcdbaf0ef87030e7de9dcb1e980c5d7feeb",
+      "sha256": "09631de0b85c51d9cbd9a776b6c3037b2a024f1a859d4b70bbc6f8a0ed1b9e73",
       "type": "file"
     },
     {
@@ -11593,7 +11605,10 @@
     "version": "0.18.2-0241"
   },
   "stream_usage_concurrency": {
-    "added_files": [],
+    "added_files": [
+      "frontend/src/components/tabs/ProviderStreamUsagePanel.retry.test.tsx",
+      "frontend/src/services/httpClient.retry503.test.ts"
+    ],
     "base_commit": "e48799f5333adf5da660099cbdfa80e3d4c3b81d",
     "beads": [
       "enhancedchannelmanager-3s8xh.2"
@@ -11604,10 +11619,15 @@
       "backend/routers/backup.py": "2bec62037d42b0b106f18e39fd3d4fa4c2dfb63d822770f84bab9683e88194bd",
       "backend/routers/stats.py": "6a9783c9f44b87dc36f4ac4508e02f6cdda514bfba10d7d9964a12e5ec4a353f",
       "backend/routers/streams.py": "c86da458ce97d5e5c6d19b3162073e1dc0caa67f32e8601f6b0e266e34ed59ff",
-      "frontend/package.json": "9216666417605daab2c8e627f804e8b5cafe193e028a7283d44d25529643ba5a"
+      "frontend/package.json": "9216666417605daab2c8e627f804e8b5cafe193e028a7283d44d25529643ba5a",
+      "frontend/src/components/ChannelsPane.tsx": "c2953cd16b82586291f50e41b859061cc37bbcd03f504f8a7eacef3a44c2b81f",
+      "frontend/src/components/tabs/ProviderStreamUsagePanel.tsx": "5e15c4bf56bef08b6f7aa65d954f41189696f9ccdb6eba5fbc57fa89a3607323",
+      "frontend/src/services/api.test.ts": "3d33623a7178bb65796b000e7389d71d01e7f36602c5e1b35ea54d0ca5f01e22",
+      "frontend/src/services/api.ts": "e4f709eeec05ead67b9762b28dd9faa0bee42e151651561544437d4ff497a3cb",
+      "frontend/src/services/httpClient.ts": "2865380f05207cdc97c643187f97fdcdbaf0ef87030e7de9dcb1e980c5d7feeb"
     },
     "previous_manifest_sha256": "9a02d45aec564b947330d5944711fee0bfd6860463d5ab8f0084df2916f580d7",
-    "scope": "GET /api/stats/providers/stream-usage no longer makes every upstream call one after another. backend/provider_stream_scan.py generalises the bounded page walk into scan_pages (page 1 alone, then the remaining pages at most 4 in flight, sized on the page size actually served, 1000-page stop); scan_provider_streams is now a thin wrapper over it. backend/routers/streams.py builds the stream->channel assignment index with scan_pages over channel pages, keeping channel-encounter order. backend/routers/stats.py runs the per-provider counts, the index build and the 100-id by-ids batches with at most 4 upstream calls in flight each, as one shared in-flight refresh with a 24h last-good copy served at once after the 300s entry expires and kept through a failed refresh; with nothing cached it waits up to 20s on a shielded task, then answers 503 with Retry-After 15 while the computation continues; bypass_cache never serves cache. Response shape unchanged. Plus the version touchpoints. No files are added or removed. Changed files are listed explicitly; scripts, .github, docs, backend/tests and the changelog are not inventoried.",
+    "scope": "GET /api/stats/providers/stream-usage no longer makes every upstream call one after another. backend/provider_stream_scan.py generalises the bounded page walk into scan_pages (page 1 alone, then the remaining pages at most 4 in flight, sized on the page size actually served, 1000-page stop); scan_provider_streams is now a thin wrapper over it. backend/routers/streams.py builds the stream->channel assignment index with scan_pages over channel pages, keeping channel-encounter order. backend/routers/stats.py runs the per-provider counts, the index build and the 100-id by-ids batches with at most 4 upstream calls in flight each, as one shared in-flight refresh with a 24h last-good copy served at once after the 300s entry expires and kept through a failed refresh; with nothing cached it waits up to 20s on a shielded task, then answers 503 with Retry-After 15 while the computation continues; bypass_cache never serves cache. Response shape unchanged. Frontend: frontend/src/services/httpClient.ts adds fetchJsonRetrying503, which retries a GET on 503 after Retry-After (clamped 1..30s, 15s when absent or unparseable), at most 4 retries, cancellable through the request's AbortSignal, never retrying any other status; frontend/src/services/api.ts uses it for getProviderStreamUsage and getStaleStreamIds; ProviderStreamUsagePanel.tsx keeps its loading state through the retries and ChannelsPane.tsx's stale-id load both abort on unmount; frontend/src/services/api.test.ts adds wiring tests. Plus the version touchpoints. Two frontend test files are added and none removed. Changed files are listed explicitly; scripts, .github, docs, backend/tests and the changelog are not inventoried.",
     "version": "0.18.2-0242"
   }
 }

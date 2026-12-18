@@ -59,22 +59,29 @@ export function ProviderStreamUsagePanel() {
   const [sortKey, setSortKey] = useState<SortKey>('assigned_streams');
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
 
-  const fetchData = useCallback(async () => {
+  // The API call retries a 503 (server still computing) on its own, so the
+  // loading state stays up through those retries (bead 3s8xh.2). Aborted on
+  // unmount: no retry or state update after the panel is gone.
+  const fetchData = useCallback(async (signal: AbortSignal) => {
     setLoading(true);
     setError(null);
     try {
-      const res = await api.getProviderStreamUsage();
+      const res = await api.getProviderStreamUsage(signal);
+      if (signal.aborted) return;
       setRows(res.data);
     } catch (err) {
+      if (signal.aborted) return;
       setError(err instanceof Error ? err.message : 'Failed to load provider stream usage');
       setRows([]);
     } finally {
-      setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    fetchData();
+    const controller = new AbortController();
+    fetchData(controller.signal);
+    return () => controller.abort();
   }, [fetchData]);
 
   const handleSort = useCallback((key: SortKey) => {

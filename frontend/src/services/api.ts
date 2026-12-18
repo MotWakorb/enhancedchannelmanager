@@ -111,7 +111,7 @@ import type {
 import type { ValidationIssueType } from '../types/editMode';
 import { logger } from '../utils/logger';
 import { voidBackupBannerSnoozeIfScheduled } from '../utils/backupBannerSnooze';
-import { fetchJson, fetchText, buildQuery, HttpError } from './httpClient';
+import { fetchJson, fetchJsonRetrying503, fetchText, buildQuery, HttpError } from './httpClient';
 import {
   type TimezonePreference,
   type NumberSeparator,
@@ -2770,8 +2770,11 @@ export async function getProvidersBitrate(options: {
 // ProviderStreamUsageResponse doc comment in types/index.ts for the
 // assigned_streams vs total_assignments distinction).
 
-export async function getProviderStreamUsage(): Promise<import('../types').ProviderStreamUsageResponse> {
-  return fetchJson(`${API_BASE}/stats/providers/stream-usage`);
+export async function getProviderStreamUsage(
+  signal?: AbortSignal,
+): Promise<import('../types').ProviderStreamUsageResponse> {
+  // 503 + Retry-After while the server computes a first result (bead 3s8xh.2).
+  return fetchJsonRetrying503(`${API_BASE}/stats/providers/stream-usage`, { signal });
 }
 
 // =============================================================================
@@ -2967,8 +2970,15 @@ export async function getStaleStreams(days = 7): Promise<StaleStreamsResponse> {
 // set (cached, cheap paged scan), used as the single source of truth for
 // stale-stream decoration in the Channels/Streams panes — not the richer
 // probe-staleness report that endpoint returns.
-export async function getStaleStreamIds(bypassCache = false): Promise<StaleStreamIdsResponse> {
-  return fetchJson(`${API_BASE}/streams/stale-ids${bypassCache ? '?bypass_cache=true' : ''}`);
+export async function getStaleStreamIds(
+  bypassCache = false,
+  signal?: AbortSignal,
+): Promise<StaleStreamIdsResponse> {
+  // 503 + Retry-After while the first scan runs (beads 3s8xh.1, 3s8xh.2).
+  return fetchJsonRetrying503(
+    `${API_BASE}/streams/stale-ids${bypassCache ? '?bypass_cache=true' : ''}`,
+    { signal },
+  );
 }
 
 export interface SortConfig {
