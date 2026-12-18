@@ -26,6 +26,22 @@ hash/size mismatch fail at once. The registry bearer token used for the Python
 base is never forwarded to a redirect on another origin (such as a pre-signed
 blob storage URL).
 
+One exception (bead `enhancedchannelmanager-ljqo4`): the APKBUILD source routes
+in `scripts/prepare_alpine_external_sources.py` (distfiles v3.24, a pin,
+distfiles edge, and the recipe's own upstream URL) use a wider, still bounded
+policy, `retry_source`. It also retries HTTP 408, 418 and 425 (GitLab's anti-bot
+proxy answered a GitHub runner with 418) and every 5xx, makes up to five attempts
+per URL with exponential backoff from 2s (capped at 30s) plus up to 1s of jitter,
+honours `Retry-After` up to 60s, and gives one source 240s across all of its
+routes, cutting each request's timeout to what is left. A 404 is never retried;
+it moves on to the next route. The aports Git commands that fetch recipe objects
+retry a network failure named in git's stderr up to four times within 300s per
+command; a certificate, authentication, `not our ref` or other 4xx answer is not
+retried. Neither policy changes a verdict: each retry starts from an empty file,
+and the bytes must still match the signed recipe's sha512sums row. A final
+failure prints one `::error::` line that says whether it was an upstream fetch
+failure or an integrity failure.
+
 `scripts/compose_alpine_dockerfile.py` generates the root recipe from
 `Dockerfile.inputs`, the existing component builders, the signed-package builder
 and `Dockerfile.candidate`. After intentionally editing a component recipe, run:

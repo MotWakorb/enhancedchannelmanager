@@ -96,7 +96,7 @@ def test_pinned_route_is_not_taken_for_a_different_recipe_digest(
     )
     calls = []
 
-    def download(url, path):
+    def download(url, path, **_options):
         calls.append(url)
         raise HTTPError(url, 404, "Not Found", {}, None)
 
@@ -130,7 +130,7 @@ def test_no_pinned_route_duplicates_the_edge_distfiles_fallback(producer):
 def test_wrong_source_bytes_never_try_an_alternate_url(producer, tmp_path, monkeypatch):
     calls = []
 
-    def download(url, path):
+    def download(url, path, **_options):
         calls.append(url)
         path.write_bytes(b"wrong source bytes")
         return {
@@ -154,7 +154,7 @@ def test_fetch_failure_names_the_source_and_url_in_the_build_log(
     # The build log shows only the traceback, so the message itself must say
     # which source broke (0190/0191 logged only "HTTP Error 404"), and every
     # URL tried with its status.
-    def download(url, path):
+    def download(url, path, **_options):
         raise HTTPError(url, 404, "Not Found", {}, None)
 
     monkeypatch.setattr(producer, "download_url", download)
@@ -210,7 +210,7 @@ def _failing(calls, failures, data=None):
 def test_unexpected_primary_4xx_has_no_fallback(producer, tmp_path, monkeypatch, status):
     calls = []
 
-    def download(url, path):
+    def download(url, path, **_options):
         calls.append(url)
         raise HTTPError(url, status, "recorded failure", {}, None)
 
@@ -433,7 +433,7 @@ def test_only_recorded404_can_select_an_exact_checksum_bound_upstream_route(
         },
     )
 
-    def download(url, path):
+    def download(url, path, **_options):
         calls.append(url)
         if len(calls) == 1:
             raise HTTPError(url, 404, "Not Found", {}, None)
@@ -469,7 +469,7 @@ def test_even_an_authorized_upstream_route_cannot_hide_authentication_failure(
         },
     )
 
-    def download(url, path):
+    def download(url, path, **_options):
         calls.append(url)
         raise HTTPError(url, status, "denied", {}, None)
 
@@ -544,6 +544,12 @@ def _three_failures(kind, url):
     return [HTTPError(url, 503, f"unavailable {n}", {}, None) for n in range(1, 4)]
 
 
+def _source_failures(kind, url, count):
+    if kind == "reset":
+        return [ConnectionResetError(f"reset {n}") for n in range(1, count + 1)]
+    return [HTTPError(url, 503, f"unavailable {n}", {}, None) for n in range(1, count + 1)]
+
+
 @pytest.mark.parametrize("kind", ["reset", "http-503"])
 def test_exhausted_retries_are_all_recorded_on_the_final_failure(
     producer, tmp_path, monkeypatch, kind
@@ -554,7 +560,9 @@ def test_exhausted_retries_are_all_recorded_on_the_final_failure(
     # here so the run still ends in a failure carrying both attempts.
     primary = producer.DISTFILES + "source.tar.gz"
     edge = producer.EDGE_DISTFILES + "source.tar.gz"
-    errors = _three_failures(kind, primary)
+    # ljqo4: a source route now gets SOURCE_FETCH_ATTEMPTS, not the shared 3.
+    attempts = producer.SOURCE_FETCH_ATTEMPTS
+    errors = _source_failures(kind, primary, attempts)
     calls = []
 
     def urlopen(request, **kwargs):
@@ -569,11 +577,13 @@ def test_exhausted_retries_are_all_recorded_on_the_final_failure(
         producer.fetch_source(
             "component", "source.tar.gz", "a" * 128, tmp_path / "source"
         )
-    assert calls == [primary] * 3 + [edge]
+    assert calls == [primary] * attempts + [edge]
     entry, edge_entry = failure.value.attempts
     assert edge_entry["status"] == 403 and edge_entry["transport_retries"] == []
     assert entry["url"] == primary
-    assert [r["attempt"] for r in entry["transport_retries"]] == [1, 2]
+    assert [r["attempt"] for r in entry["transport_retries"]] == list(
+        range(1, attempts)
+    )
     recorded = [r["error"] for r in entry["transport_retries"]] + [entry["error"]]
     assert recorded == [str(error) for error in errors]
 
@@ -1015,11 +1025,9 @@ def test_edge_connection_error_falls_through_to_the_upstream_fallback(
 def test_mirror_outage_retries_are_bounded_then_fall_through(
     producer, tmp_path, monkeypatch
 ):
-    # The real download_url: each distfiles route gets the shared bounded
-    # transport retry (FETCH_ATTEMPTS), then the next route is tried. Every
-    # retry is recorded on the failed attempt.
-    import build_native_runtime
-
+    # The real download_url: each distfiles route gets the bounded source
+    # retry (SOURCE_FETCH_ATTEMPTS, ljqo4), then the next route is tried.
+    # Every retry is recorded on the failed attempt.
     data = b"MIT krb5 1.22.4 release tarball"
     name = "krb5-1.22.4.tar.gz"
     primary = producer.DISTFILES + name
@@ -1046,7 +1054,7 @@ def test_mirror_outage_retries_are_bounded_then_fall_through(
         recipe=_apkbuild("krb5-1.22.4-r0"),
         version="1.22.4-r0",
     )
-    attempts = build_native_runtime.FETCH_ATTEMPTS
+    attempts = producer.SOURCE_FETCH_ATTEMPTS
     assert calls == [primary] * attempts + [edge] * attempts + [KRB5_URL]
     assert len(waits) == 2 * (attempts - 1)
     assert result["route"] == "upstream-fallback"
@@ -1341,7 +1349,7 @@ def test_download_record_strips_query_and_keeps_allowlisted_headers(
 
 
 def test_failed_attempt_headers_are_allowlisted_too(producer, tmp_path, monkeypatch):
-    def download(url, path):
+    def download(url, path, **_options):
         raise HTTPError(
             url,
             404,
@@ -1550,6 +1558,9 @@ def test_only_the_upstream_fallback_route_restricts_redirects(producer, tmp_path
         "krb5", name, expected, tmp_path / "s",
         recipe=_apkbuild("krb5-1.22.4-r0"), version="1.22.4-r0",
     )
+    # ljqo4: every route of one source shares one deadline (one budget).
+    deadlines = {options.pop("deadline") for _url, options in seen}
+    assert len(deadlines) == 1
     assert seen == [
         (primary, {}),
         (edge, {}),
@@ -1705,3 +1716,516 @@ def test_unresolvable_variable_names_the_line_of_the_statement(producer):
             version="3.54.1-r0",
         )
     assert str(refused.value).startswith("recipe variable _ver: recipe variable _b: " + _OPAQUE)
+
+
+# ─── enhancedchannelmanager-ljqo4: bounded source-fetch retries ─────────
+#
+# Image builds failed when GitLab's anti-bot proxy answered the apk-tools
+# upstream fallback with HTTP 418 (runs 50346418344, 50375860488 AMD64) and
+# when a lazy promisor fetch for an aports recipe failed (run 50375860488
+# ARM64). Every source route now retries 408/418/425/429/5xx and transport
+# failures with exponential backoff and jitter inside a per-source time
+# budget; git network failures likewise. Integrity is untouched: every retry
+# starts from an empty file and every route's bytes must still match the
+# signed recipe's sha512sums row.
+
+APK_TOOLS = "apk-tools-v3.0.13.tar.gz"
+APK_TOOLS_GITLAB = (
+    "https://gitlab.alpinelinux.org/alpine/apk-tools/-/archive/v3.0.13/" + APK_TOOLS
+)
+
+
+def _apk_tools_recipe():
+    return (
+        "pkgname=apk-tools\npkgver=3.0.13\npkgrel=0\n"
+        'source="https://gitlab.alpinelinux.org/alpine/apk-tools/-/archive/'
+        'v$pkgver/apk-tools-v$pkgver.tar.gz"\n'
+    )
+
+
+class _Clock:
+    """Fake monotonic clock: only sleeps and request durations move it."""
+
+    def __init__(self):
+        self.now = 1000.0
+        self.waits = []
+        self.started = []
+
+    def sleep(self, seconds):
+        self.waits.append(seconds)
+        self.now += seconds
+
+
+def _http_error(url, status, retry_after=None):
+    from email.message import Message
+
+    headers = Message()
+    if retry_after is not None:
+        headers["Retry-After"] = retry_after
+    return HTTPError(url, status, "recorded", headers, None)
+
+
+def _upstream(producer, monkeypatch, responses, *, request_seconds=0.0):
+    """Real download_url and fetch_source over a scripted urlopen.
+
+    ``responses`` maps URL to a list consumed per request: an int is an
+    HTTP status raised as HTTPError, an exception is raised, bytes are
+    served, and a (status, retry_after) tuple is a status with Retry-After.
+    A URL absent from ``responses`` answers 404.
+    """
+    clock = _Clock()
+    calls, timeouts = [], []
+
+    def urlopen(request, **kwargs):
+        url = request.full_url
+        calls.append(url)
+        timeouts.append(kwargs.get("timeout"))
+        clock.started.append(clock.now)
+        clock.now += request_seconds
+        queue = responses.get(url)
+        if not queue:
+            raise _http_error(url, 404)
+        item = queue.pop(0) if len(queue) > 1 else queue[0]
+        if isinstance(item, tuple):
+            raise _http_error(url, item[0], item[1])
+        if isinstance(item, int):
+            raise _http_error(url, item)
+        if isinstance(item, BaseException):
+            raise item
+        if isinstance(item, list):
+            return _Source(url, item)
+        return _Source(url, [item])
+
+    monkeypatch.setattr(producer, "UPSTREAM_ROUTES", {})
+    monkeypatch.setattr(producer, "urlopen", urlopen)
+    monkeypatch.setattr(producer, "_now", lambda: clock.now)
+    monkeypatch.setattr("time.sleep", clock.sleep)
+    monkeypatch.setattr("random.uniform", lambda _low, _high: 0.0)
+    return clock, calls, timeouts
+
+
+def _fetch_apk_tools(producer, tmp_path, data):
+    return producer.fetch_source(
+        "apk-tools",
+        APK_TOOLS,
+        hashlib.sha512(data).hexdigest(),
+        tmp_path / "source",
+        recipe=_apk_tools_recipe(),
+        version="3.0.13-r0",
+    )
+
+
+def test_upstream_418_is_retried_with_backoff_then_verified(
+    producer, tmp_path, monkeypatch
+):
+    data = b"apk-tools 3.0.13 release archive"
+    clock, calls, _ = _upstream(
+        producer, monkeypatch, {APK_TOOLS_GITLAB: [418, 418, data]}
+    )
+    result = _fetch_apk_tools(producer, tmp_path, data)
+    primary = producer.DISTFILES + APK_TOOLS
+    edge = producer.EDGE_DISTFILES + APK_TOOLS
+    # 404 on both distfiles routes is a fall-through, never retried.
+    assert calls == [primary, edge] + [APK_TOOLS_GITLAB] * 3
+    assert clock.waits == [2.0, 4.0]
+    assert result["route"] == "upstream-fallback"
+    assert (tmp_path / "source").read_bytes() == data
+    retries = result["attempts"][-1]["transport_retries"]
+    assert [(r["attempt"], r["status"]) for r in retries] == [(1, 418), (2, 418)]
+    assert [r["wait_seconds"] for r in retries] == [2.0, 4.0]
+
+
+@pytest.mark.parametrize("status", [408, 418, 425, 429, 500, 502, 503, 504])
+def test_every_transient_status_is_retried_on_the_source_route(
+    producer, tmp_path, monkeypatch, status
+):
+    data = b"apk-tools 3.0.13 release archive"
+    _, calls, _ = _upstream(producer, monkeypatch, {APK_TOOLS_GITLAB: [status, data]})
+    assert _fetch_apk_tools(producer, tmp_path, data)["route"] == "upstream-fallback"
+    assert calls.count(APK_TOOLS_GITLAB) == 2
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 410, 451])
+def test_other_4xx_on_the_upstream_route_is_not_retried(
+    producer, tmp_path, monkeypatch, status
+):
+    _, calls, _ = _upstream(producer, monkeypatch, {APK_TOOLS_GITLAB: [status]})
+    with pytest.raises(producer.SourceFetchError, match=f"status {status}"):
+        _fetch_apk_tools(producer, tmp_path, b"never served")
+    assert calls.count(APK_TOOLS_GITLAB) == 1
+
+
+def test_distfiles_404_is_a_single_request_per_route(producer, tmp_path, monkeypatch):
+    data = b"edge bytes"
+    edge = producer.EDGE_DISTFILES + APK_TOOLS
+    clock, calls, _ = _upstream(producer, monkeypatch, {edge: [data]})
+    assert _fetch_apk_tools(producer, tmp_path, data)["route"] == "edge-fallback"
+    assert calls == [producer.DISTFILES + APK_TOOLS, edge]
+    assert clock.waits == []
+
+
+def test_a_distfiles_418_is_retried_but_still_has_no_alternate_route(
+    producer, tmp_path, monkeypatch
+):
+    # zazmk.9 kept every non-404/5xx 4xx on a distfiles route fatal (it may
+    # be a block, not a missing file). Retrying does not change that.
+    primary = producer.DISTFILES + APK_TOOLS
+    _, calls, _ = _upstream(producer, monkeypatch, {primary: [418]})
+    with pytest.raises(producer.SourceFetchError, match="no alternate route"):
+        _fetch_apk_tools(producer, tmp_path, b"never served")
+    assert calls == [primary] * producer.SOURCE_FETCH_ATTEMPTS
+
+
+def test_retry_after_is_honoured_and_capped(producer, tmp_path, monkeypatch):
+    data = b"apk-tools 3.0.13 release archive"
+    clock, _, _ = _upstream(
+        producer,
+        monkeypatch,
+        {APK_TOOLS_GITLAB: [(429, "7"), (503, "3600"), data]},
+    )
+    _fetch_apk_tools(producer, tmp_path, data)
+    # 7s exceeds the 2s backoff and is honoured; 3600s is cut to the cap.
+    assert clock.waits == [7.0, producer.RETRY_AFTER_CAP_SECONDS]
+
+
+def test_retry_after_http_date_is_honoured(producer, tmp_path, monkeypatch):
+    from email.utils import format_datetime
+    from datetime import datetime, timedelta, timezone
+
+    data = b"apk-tools 3.0.13 release archive"
+    when = format_datetime(
+        datetime.now(timezone.utc) + timedelta(seconds=20), usegmt=True
+    )
+    clock, _, _ = _upstream(
+        producer, monkeypatch, {APK_TOOLS_GITLAB: [(503, when), data]}
+    )
+    _fetch_apk_tools(producer, tmp_path, data)
+    assert len(clock.waits) == 1 and 15.0 <= clock.waits[0] <= 20.0
+
+
+@pytest.mark.parametrize("value", ["soon", "-5", "1e9", "", "0"])
+def test_unusable_or_short_retry_after_falls_back_to_backoff(
+    producer, tmp_path, monkeypatch, value
+):
+    data = b"apk-tools 3.0.13 release archive"
+    clock, _, _ = _upstream(
+        producer, monkeypatch, {APK_TOOLS_GITLAB: [(429, value), data]}
+    )
+    _fetch_apk_tools(producer, tmp_path, data)
+    assert clock.waits == [2.0]
+
+
+def test_persistent_418_fails_within_the_budget_naming_every_url(
+    producer, tmp_path, monkeypatch
+):
+    clock, calls, _ = _upstream(
+        producer, monkeypatch, {APK_TOOLS_GITLAB: [418]}, request_seconds=1.0
+    )
+    start = clock.now
+    with pytest.raises(producer.SourceFetchError) as failure:
+        _fetch_apk_tools(producer, tmp_path, b"never served")
+    assert clock.now - start <= producer.SOURCE_FETCH_BUDGET_SECONDS
+    assert calls.count(APK_TOOLS_GITLAB) == producer.SOURCE_FETCH_ATTEMPTS
+    message = str(failure.value)
+    for url in [
+        producer.DISTFILES + APK_TOOLS,
+        producer.EDGE_DISTFILES + APK_TOOLS,
+        APK_TOOLS_GITLAB,
+    ]:
+        assert url in message
+    assert f"(status 418, {producer.SOURCE_FETCH_ATTEMPTS} attempts)" in message
+    assert not failure.value.integrity
+    annotation = producer.failure_annotation(failure.value)
+    assert annotation.startswith("::error::")
+    assert "upstream fetch failure, not an integrity failure" in annotation
+    assert "apk-tools" in annotation and APK_TOOLS_GITLAB in annotation
+    assert "\n" not in annotation
+
+
+def test_slow_upstream_stops_retrying_when_the_budget_is_spent(
+    producer, tmp_path, monkeypatch
+):
+    # Each 503 takes 100s to arrive: the budget, not the attempt count, ends
+    # the run, and no wait is started that would cross the deadline.
+    clock, calls, timeouts = _upstream(
+        producer, monkeypatch, {APK_TOOLS_GITLAB: [503]}, request_seconds=100.0
+    )
+    start = clock.now
+    with pytest.raises(producer.SourceFetchError):
+        _fetch_apk_tools(producer, tmp_path, b"never served")
+    assert calls.count(APK_TOOLS_GITLAB) < producer.SOURCE_FETCH_ATTEMPTS
+    budget = producer.SOURCE_FETCH_BUDGET_SECONDS
+    assert clock.now - start <= budget + 100.0
+    assert all(0 < t <= producer.SOURCE_REQUEST_TIMEOUT_SECONDS for t in timeouts)
+    # A request's timeout never exceeds what is left of the budget, and here
+    # the last one had less than a full request timeout left.
+    deadline = start + budget
+    assert all(
+        at + t <= deadline + 1e-6 for at, t in zip(clock.started, timeouts)
+    )
+    assert timeouts[-1] < producer.SOURCE_REQUEST_TIMEOUT_SECONDS
+
+
+def test_corrupted_body_after_a_retry_is_still_rejected(
+    producer, tmp_path, monkeypatch
+):
+    data = b"apk-tools 3.0.13 release archive"
+    clock, calls, _ = _upstream(
+        producer, monkeypatch, {APK_TOOLS_GITLAB: [418, b"tampered archive bytes"]}
+    )
+    with pytest.raises(producer.SourceFetchError, match="SHA512 mismatch") as failure:
+        _fetch_apk_tools(producer, tmp_path, data)
+    # Wrong bytes are never retried: one 418 retry, then the verified failure.
+    assert calls.count(APK_TOOLS_GITLAB) == 2 and clock.waits == [2.0]
+    assert failure.value.integrity
+    annotation = producer.failure_annotation(failure.value)
+    assert "integrity failure" in annotation and "not an integrity" not in annotation
+
+
+def test_partial_body_then_retry_restarts_from_an_empty_file(
+    producer, tmp_path, monkeypatch
+):
+    data = b"apk-tools 3.0.13 release archive"
+    _upstream(
+        producer,
+        monkeypatch,
+        {
+            APK_TOOLS_GITLAB: [
+                [b"apk-tools 3.0.13 rel", ConnectionResetError(104, "reset")],
+                data,
+            ]
+        },
+    )
+    result = _fetch_apk_tools(producer, tmp_path, data)
+    assert (tmp_path / "source").read_bytes() == data
+    assert result["sha512"] == hashlib.sha512(data).hexdigest()
+
+
+def test_truncated_body_after_a_retry_is_rejected_not_accepted(
+    producer, tmp_path, monkeypatch
+):
+    # A short body that ends cleanly is not a transport error; the SHA512
+    # check is what refuses it, after the retry, and it is not retried.
+    data = b"apk-tools 3.0.13 release archive"
+    _, calls, _ = _upstream(
+        producer, monkeypatch, {APK_TOOLS_GITLAB: [503, data[:-4]]}
+    )
+    with pytest.raises(producer.SourceFetchError, match="SHA512 mismatch"):
+        _fetch_apk_tools(producer, tmp_path, data)
+    assert calls.count(APK_TOOLS_GITLAB) == 2
+
+
+def test_apk_and_index_downloads_keep_the_shared_transport_policy(
+    producer, tmp_path, monkeypatch
+):
+    # download_url without a deadline (APKINDEX and APK files) is unchanged:
+    # a 418 there is fatal at once, as build_native_runtime decides.
+    calls = []
+
+    def urlopen(request, **kwargs):
+        calls.append(request.full_url)
+        raise _http_error(request.full_url, 418)
+
+    monkeypatch.setattr(producer, "urlopen", urlopen)
+    monkeypatch.setattr("time.sleep", lambda *_a: pytest.fail("418 retried"))
+    with pytest.raises(HTTPError):
+        producer.download_url("https://dl-cdn.example/x.apk", tmp_path / "x.apk")
+    assert len(calls) == 1
+
+
+# ─── git: the exact original object retrieval ───────────────────────────
+
+
+def _git_runner(results):
+    """subprocess.run stand-in: per call, (returncode, stdout, stderr) or an
+    exception instance to raise."""
+    import subprocess
+
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append((command, kwargs))
+        item = results.pop(0) if len(results) > 1 else results[0]
+        if isinstance(item, BaseException):
+            raise item
+        code, stdout, stderr = item
+        return subprocess.CompletedProcess(command, code, stdout, stderr)
+
+    return run, calls
+
+
+PROMISOR_FAILURE = (
+    b"error: RPC failed; HTTP 502 curl 22 The requested URL returned error: 502\n"
+    b"fatal: could not fetch 3f1c0ffee from promisor remote\n"
+)
+
+
+def _git(producer, monkeypatch, results):
+    run, calls = _git_runner(results)
+    clock = _Clock()
+    monkeypatch.setattr(producer.subprocess, "run", run)
+    monkeypatch.setattr(producer, "_now", lambda: clock.now)
+    monkeypatch.setattr("time.sleep", clock.sleep)
+    monkeypatch.setattr("random.uniform", lambda _low, _high: 0.0)
+    return clock, calls
+
+
+ARCHIVE = ["archive", "--format=tar", "abc123:main/libvorbis"]
+
+
+def test_transient_git_failure_is_retried_and_returns_only_the_good_output(
+    producer, tmp_path, monkeypatch
+):
+    clock, calls = _git(
+        producer,
+        monkeypatch,
+        [(128, b"partial", PROMISOR_FAILURE), (128, b"", PROMISOR_FAILURE),
+         (0, b"exact tar bytes", b"")],
+    )
+    log = tmp_path / "git-fetch.log"
+    out = producer.git_command(tmp_path, ARCHIVE, {}, log)
+    assert out == b"exact tar bytes"
+    assert len(calls) == 3 and clock.waits == [2.0, 4.0]
+    text = log.read_text()
+    assert text.count("exit=128") == 2 and text.count("exit=0") == 1
+    assert "retry 1/" in text and "retry 2/" in text
+
+
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        b"fatal: unable to access 'https://github.com/alpinelinux/aports/': "
+        b"Could not resolve host: github.com\n",
+        b"fatal: the remote end hung up unexpectedly\nfatal: early EOF\n",
+        b"error: RPC failed; curl 92 HTTP/2 stream 5 was not closed cleanly\n",
+        b"fatal: unable to access 'https://github.com/alpinelinux/aports/': "
+        b"Failed to connect to github.com port 443 after 130000 ms: "
+        b"Connection timed out\n",
+        b"fatal: unable to access 'https://github.com/alpinelinux/aports/': "
+        b"The requested URL returned error: 429\n",
+        b"fetch-pack: unexpected disconnect while reading sideband packet\n",
+    ],
+)
+def test_git_network_failures_are_transient(producer, stderr):
+    assert producer.git_failure_is_transient(stderr)
+
+
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        b"fatal: not a valid object name abc123:main/libvorbis\n",
+        b"fatal: unable to access 'https://github.com/alpinelinux/aports/': "
+        b"SSL certificate problem: unable to get local issuer certificate\n",
+        b"fatal: unable to access 'https://github.com/alpinelinux/aports/': "
+        b"The requested URL returned error: 403\n",
+        b"fatal: remote error: upload-pack: not our ref 3f1c0ffee\n"
+        b"fatal: could not fetch 3f1c0ffee from promisor remote\n",
+        b"fatal: Authentication failed for 'https://github.com/alpinelinux/aports/'\n",
+        b"",
+    ],
+)
+def test_git_local_and_identity_failures_are_not_transient(producer, stderr):
+    assert not producer.git_failure_is_transient(stderr)
+
+
+def test_non_transient_git_failure_is_not_retried(producer, tmp_path, monkeypatch):
+    clock, calls = _git(
+        producer, monkeypatch, [(128, b"", b"fatal: not a valid object name x\n")]
+    )
+    with pytest.raises(producer.InputError, match="not a valid object name") as failure:
+        producer.git_command(tmp_path, ARCHIVE, {}, tmp_path / "git-fetch.log")
+    assert len(calls) == 1 and clock.waits == []
+    assert not isinstance(failure.value, producer.GitFetchError)
+
+
+def test_git_timeout_is_retried(producer, tmp_path, monkeypatch):
+    import subprocess
+
+    _, calls = _git(
+        producer,
+        monkeypatch,
+        [subprocess.TimeoutExpired(["git"], 120), (0, b"tar", b"")],
+    )
+    assert producer.git_command(tmp_path, ARCHIVE, {}, tmp_path / "log") == b"tar"
+    assert len(calls) == 2
+    assert all(
+        0 < kwargs["timeout"] <= producer.GIT_ATTEMPT_TIMEOUT_SECONDS
+        for _, kwargs in calls
+    )
+
+
+def test_persistent_git_failure_is_bounded_and_named_as_an_upstream_failure(
+    producer, tmp_path, monkeypatch
+):
+    clock, calls = _git(producer, monkeypatch, [(128, b"", PROMISOR_FAILURE)])
+    with pytest.raises(producer.GitFetchError) as failure:
+        producer.git_command(tmp_path, ARCHIVE, {}, tmp_path / "git-fetch.log")
+    assert len(calls) == producer.GIT_ATTEMPTS
+    assert sum(clock.waits) <= producer.GIT_BUDGET_SECONDS
+    message = str(failure.value)
+    assert message.startswith("exact original Git object retrieval failed")
+    assert f"after {producer.GIT_ATTEMPTS} attempts" in message
+    assert "could not fetch 3f1c0ffee from promisor remote" in message
+    assert "main/libvorbis" in message
+    annotation = producer.failure_annotation(failure.value)
+    assert annotation.startswith("::error::")
+    assert "upstream fetch failure, not an integrity failure" in annotation
+    assert "\n" not in annotation
+
+
+def test_git_attempt_timeouts_never_exceed_the_remaining_budget(
+    producer, tmp_path, monkeypatch
+):
+    import subprocess
+
+    clock = _Clock()
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append(kwargs["timeout"])
+        clock.now += kwargs["timeout"]
+        raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+
+    monkeypatch.setattr(producer.subprocess, "run", run)
+    monkeypatch.setattr(producer, "_now", lambda: clock.now)
+    monkeypatch.setattr("time.sleep", clock.sleep)
+    monkeypatch.setattr("random.uniform", lambda _low, _high: 0.0)
+    start = clock.now
+    with pytest.raises(producer.GitFetchError):
+        producer.git_command(tmp_path, ARCHIVE, {}, tmp_path / "log")
+    assert clock.now - start <= producer.GIT_BUDGET_SECONDS + 1e-6
+
+
+def test_main_prints_one_error_annotation_and_still_fails(
+    producer, tmp_path, monkeypatch, capsys
+):
+    error = producer.SourceFetchError(
+        "upstream-fallback source retrieval failed",
+        [{"url": APK_TOOLS_GITLAB, "status": 418, "transport_retries": []}],
+        origin="apk-tools",
+        filename=APK_TOOLS,
+    )
+
+    def prepare(*_args):
+        raise error
+
+    monkeypatch.setattr(producer, "prepare", prepare)
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "prepare",
+            "--runtime-inventory", str(tmp_path / "i.json"),
+            "--architecture", "x86_64",
+            "--output-dir", str(tmp_path / "o"),
+            "--work-dir", str(tmp_path / "w"),
+            "--receipt-file", str(tmp_path / "r.json"),
+        ],
+    )
+    with pytest.raises(producer.SourceFetchError):
+        producer.main()
+    lines = [l for l in capsys.readouterr().out.splitlines() if l.startswith("::error::")]
+    assert len(lines) == 1 and "upstream fetch failure" in lines[0]
+
+
+def test_other_input_errors_get_no_fetch_annotation(producer):
+    assert producer.failure_annotation(producer.InputError("bad inventory")) is None
