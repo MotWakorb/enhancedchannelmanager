@@ -456,7 +456,16 @@ TRIGGERS_SHA256 = "ef2ba0aca9d2b8589ea4d01812edbc8dc131b8f0f1b739a1f0f14ffdc1aee
 # wait, and any doubt skips as stale. main still needs its exact head.
 # Behaviour is pinned in test_publish_authorization_wait.py and
 # test_publish_docs_only_successor.py (previous hash 68693b06...8bf5d5a).
-JOBS_SHA256 = "3379078e4a81cc7efd974ba4e71dde6d59ceddc645ac3ecfea559c7189df55f0"
+# Re-pinned for bead 748v0: the parsed-YAML diff is exactly the authorize
+# step's script (triggers, concurrency, the authorize `if`, permissions and
+# every other step unchanged). check_head now counts a compare try as fetched
+# only when gh succeeds and its output is exactly one JSON array; a compare
+# not fetched in 3 tries fails the run with an ::error:: naming a compare API
+# failure instead of the green stale skip, whose "the newer commit's own run
+# publishes it" is false for a docs-only head. A compare the policy reads and
+# refuses still skips as stale. Pinned in test_publish_authorization_wait.py
+# (previous hash 3379078e...89df55f0).
+JOBS_SHA256 = "41c5d8f69f138be44013e4de4d9c5f24650eefb18979ef94ff6bcd100e64fe4a"
 
 
 # Set to `true` only after every authorization check passed; `false` only for

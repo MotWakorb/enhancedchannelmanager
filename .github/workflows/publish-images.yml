@@ -125,16 +125,23 @@ jobs:
           # (strict ancestor, complete file set, the changed-path classifier's
           # own verdict) and re-judges it in the publish decision below.
           # Sets head_current (true|false) and successor_args, the evidence
-          # the decision needs. Every doubt, an API error included, leaves
-          # head_current=false: the candidate skips as stale, never publishes.
-          # The answer for two fixed SHAs cannot change, so a head already
-          # judged is not fetched again.
+          # the decision needs. Every doubt the policy raises about a compare
+          # it could read leaves head_current=false: the candidate skips as
+          # stale, never publishes. A compare that cannot be fetched or parsed
+          # in 3 tries is not such a doubt: the head may well be docs-only,
+          # and a docs-only merge never runs the publisher, so a stale skip's
+          # "the newer commit's own run publishes it" would be false and :dev
+          # would stay behind unseen. That fails the run as an API failure
+          # (bead enhancedchannelmanager-748v0), at whichever check it happens
+          # (before the wait, at a poll, or after the decision); a rerun is
+          # cheap and safe. The answer for two fixed SHAs cannot change, so a
+          # head already judged is not fetched again.
           checked_head=""
           head_current=false
           successor_args=()
           compare_count=0
           check_head() {
-            local head="$1" try compare
+            local head="$1" try compare fetched
             if test "$head" = "$checked_head"; then
               return 0
             fi
@@ -147,11 +154,16 @@ jobs:
               # Only a full commit SHA reaches the API path below.
               compare_count=$((compare_count + 1))
               compare="$RUNNER_TEMP/successor-compare-$compare_count.json"
+              fetched=false
               for try in 1 2 3; do
                 # Every page as one JSON array, written as-is: the runner's gh
                 # refuses --slurp with --jq or --template (bead nd06f), so no
-                # filter is passed here; the policy script parses the file.
-                if gh api --paginate --slurp "repos/$REPO/compare/$SHA...$head?per_page=100" > "$compare"; then
+                # filter is passed here; the policy script judges the file.
+                # Output that is not exactly one JSON array (truncated, an
+                # error page, empty) is a failed try, not an answer.
+                if gh api --paginate --slurp "repos/$REPO/compare/$SHA...$head?per_page=100" > "$compare" \
+                  && jq -se 'length == 1 and (.[0] | type) == "array"' "$compare" > /dev/null 2>&1; then
+                  fetched=true
                   break
                 fi
                 rm -f "$compare"
@@ -160,7 +172,11 @@ jobs:
                   sleep 5
                 fi
               done
-              if test -s "$compare" && python scripts/image_publish_policy.py docs-only-successor \
+              if test "$fetched" != true; then
+                echo "::error::Refusing publication of $SHA: the compare API call $SHA...$head for refs/heads/$BRANCH failed 3 times; this is an API failure, not a stale candidate and not a policy refusal. Rerun this workflow."
+                exit 1
+              fi
+              if python scripts/image_publish_policy.py docs-only-successor \
                 --branch "$BRANCH" --candidate "$SHA" --head "$head" --compare "$compare"; then
                 head_current=true
                 successor_args=(--successor-compare "$compare")

@@ -348,12 +348,17 @@ wait, on every poll, and once more after the decision, and a head the check
 does not accept at any of those points ends publication.
 
 Any other moved head does not publish, but it is not a failure either: the
-newer commit carries code, and its own run publishes. Any doubt about the
-compare answer (an API error after 3 tries, an error payload, a malformed or
-incomplete answer, the 300-file cap) is treated the same way, deliberately:
-when such a doubt hits a head that really is docs-only, nothing publishes the
-candidate until the next code merge, and `check_publish.py --commit <the code
-merge>` reports the lag. The step then
+newer commit carries code, and its own run publishes. Any doubt the policy
+raises about a compare answer it could read (an error payload, an incomplete
+answer, the 300-file cap) is treated the same way, deliberately: when such a
+doubt hits a head that really is docs-only, nothing publishes the candidate
+until the next code merge, and `check_publish.py --commit <the code merge>`
+reports the lag. A compare that cannot be fetched or parsed at all (3 failed
+tries, or output that is not one JSON array of pages) is different: it fails
+the run with an `::error::` naming a compare API failure, at whichever check
+it happens, because the head may well be docs-only and a docs-only merge never
+runs the publisher (bead `enhancedchannelmanager-748v0`). Rerun the failed
+run; the compare for two fixed SHAs is safe to ask again. A stale skip then
 ends green with a `Publication skipped: stale candidate` notice ("Candidate X
 is stale; refs/heads/dev is Y") and output `publishable=false`, and the
 **Publish Images** and manifest jobs skip, because they run only on

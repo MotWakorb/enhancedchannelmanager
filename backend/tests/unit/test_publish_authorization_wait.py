@@ -128,6 +128,11 @@ elif args[:1] == ["api"] and any("/compare/" in a for a in args):
     (endpoint,) = [a for a in args if "/compare/" in a]
     match = re.fullmatch(r"repos/[^/]+/[^/]+/compare/([0-9a-f]{{40}})\\.\\.\\.([0-9a-f]{{40}})\\?per_page=100", endpoint)
     response = compares.get(match.group(1) + "..." + match.group(2)) if match else None
+    if isinstance(response, str):
+        # A raw body: gh succeeded but printed something that is not the
+        # slurped page array (truncated output, an HTML error page, ...).
+        sys.stdout.write(response)
+        sys.exit(0)
     if response is None:
         print(json.dumps({{"message": "Not Found", "status": "404"}}))
         print("gh: Not Found (HTTP 404)", file=sys.stderr)
@@ -607,17 +612,25 @@ def _assert_skipped_stale(result: Result):
     assert result.count("download") == 0
 
 
+def _superseded_by_code():
+    """The compare answer for a code merge after the candidate: a stale skip
+    needs the compare to have answered (bead enhancedchannelmanager-748v0)."""
+    return _compare(OTHER_SHA, [{"filename": "backend/main.py", "status": "modified"}])
+
+
 def test_candidate_superseded_while_waiting_skips(tmp_path):
     polls = [_build_poll("in_progress") for _ in range(5)]
     polls.append(_build_poll(branch_sha=OTHER_SHA))
-    result = _authorize(tmp_path, polls)
+    result = _authorize(tmp_path, polls, compares=_superseded_by_code())
     _assert_skipped_stale(result)
     assert "Candidate became stale while awaiting verification" in result.log
     assert result.polls == 5
 
 
 def test_stale_candidate_skips_before_polling(tmp_path):
-    result = _authorize(tmp_path, [_build_poll(branch_sha=OTHER_SHA)])
+    result = _authorize(
+        tmp_path, [_build_poll(branch_sha=OTHER_SHA)], compares=_superseded_by_code()
+    )
     _assert_skipped_stale(result)
     assert result.polls == 0
 
@@ -675,8 +688,12 @@ def test_ceiling_is_well_above_observed_builds_and_below_the_job_timeout():
 # earlier code merge is still being authorized, that code merge must still
 # publish: it stays current while every commit after it on dev is
 # documentation, judged from the compare API by the classifier itself. Every
-# doubt (code path, not a strict ancestor, incomplete file set, API error,
-# head moving onto code at any check) skips it as stale, never publishes.
+# doubt the policy raises about a compare it could read (code path, not a
+# strict ancestor, incomplete file set, head moving onto code at any check)
+# skips it as stale, never publishes. A compare that could not be fetched or
+# parsed is an API failure, not a policy answer: it fails the run (bead
+# enhancedchannelmanager-748v0), because a docs-only head never runs the
+# publisher, so "the newer commit's own run publishes it" would be false.
 
 DOCS_HEAD = "d" * 40
 CODE_HEAD = "c" * 40
@@ -794,15 +811,36 @@ def test_compare_at_the_file_cap_skips(tmp_path):
     assert "300-file cap" in result.log
 
 
-def test_compare_api_error_skips_after_retries(tmp_path):
+STALE_NOTICE_CLAIM = "The newer commit's own run publishes it"
+
+
+def _assert_compare_failed(result: Result, head: str):
+    """The run fails naming a compare API failure, never a stale skip."""
+    assert result.process.returncode != 0, result.log
+    assert "::error::" in result.log, result.log
+    (error,) = [line for line in result.log.splitlines() if "::error::" in line]
+    assert "compare" in error and "API failure" in error, error
+    assert f"{SHA}...{head}" in error, error
+    assert "not a stale candidate" in error, error
+    assert STALE_NOTICE_CLAIM not in result.log
+    assert "Publication skipped" not in result.log
+    assert "publishable" not in result.outputs
+    assert result.outputs == {}
+    assert result.count("download") == 0
+    # The token is never echoed into the log.
+    assert "fake-token" not in result.log
+
+
+def test_compare_api_error_fails_after_retries(tmp_path):
     result = _authorize(
         tmp_path,
         [_build_poll(branch_sha=DOCS_HEAD)],
         compares=_compare(DOCS_HEAD),
         failures={"compare": "all"},
     )
-    _assert_skipped_for(result, DOCS_HEAD)
+    _assert_compare_failed(result, DOCS_HEAD)
     assert result.count("/compare/") == 3
+    assert result.polls == 0
 
 
 def test_compare_transient_error_is_retried(tmp_path):
@@ -815,6 +853,91 @@ def test_compare_transient_error_is_retried(tmp_path):
     _assert_published(result)
 
 
+def test_compare_failing_twice_then_answering_publishes(tmp_path):
+    result = _authorize(
+        tmp_path,
+        [_build_poll(branch_sha=DOCS_HEAD)],
+        compares=_compare(DOCS_HEAD),
+        failures={"compare": [0, 1]},
+    )
+    _assert_published(result)
+    assert result.count("/compare/") == 3
+    assert "::error::" not in result.log
+
+
+def test_compare_failing_twice_then_refused_still_skips_green(tmp_path):
+    result = _authorize(
+        tmp_path,
+        [_build_poll(branch_sha=CODE_HEAD)],
+        compares=CODE_COMPARE,
+        failures={"compare": [0, 1]},
+    )
+    _assert_skipped_for(result, CODE_HEAD)
+    assert STALE_NOTICE_CLAIM in result.log
+
+
+def test_refused_compare_keeps_the_green_stale_skip(tmp_path):
+    result = _authorize(tmp_path, [_build_poll(branch_sha=CODE_HEAD)], compares=CODE_COMPARE)
+    _assert_skipped_for(result, CODE_HEAD)
+    assert f"::notice title=Publication skipped: stale candidate::Candidate {SHA} is stale; refs/heads/dev is {CODE_HEAD}. {STALE_NOTICE_CLAIM}." in result.log
+    assert result.count("/compare/") == 1
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param("", id="empty"),
+        pytest.param("not json{", id="garbage"),
+        pytest.param('[{"status": "ahead"}', id="truncated"),
+        pytest.param("<html>502 Bad Gateway</html>", id="html"),
+        pytest.param('{"message": "Server Error"}', id="object-not-page-array"),
+        pytest.param("[1][2]", id="two-documents"),
+    ],
+)
+def test_unparseable_compare_fails_not_skips(tmp_path, body):
+    result = _authorize(
+        tmp_path,
+        [_build_poll(branch_sha=DOCS_HEAD)],
+        compares={f"{SHA}...{DOCS_HEAD}": body},
+    )
+    _assert_compare_failed(result, DOCS_HEAD)
+    # An unparseable answer is retried like a failed call.
+    assert result.count("/compare/") == 3
+
+
+def test_compare_failing_for_a_new_head_during_the_wait_fails(tmp_path):
+    """A docs-only head judged earlier does not excuse a later head whose
+    compare cannot be fetched: any check that cannot get a compare fails."""
+    other_docs = "e" * 40
+    polls = [_build_poll("in_progress", branch_sha=DOCS_HEAD) for _ in range(3)]
+    polls.append(_build_poll(branch_sha=other_docs))
+    result = _authorize(
+        tmp_path,
+        polls,
+        compares={**_compare(DOCS_HEAD), **_compare(other_docs)},
+        failures={"compare": [1, 2, 3]},
+    )
+    _assert_compare_failed(result, other_docs)
+    assert result.count("/compare/") == 4
+
+
+def test_compare_failing_after_the_wait_fails(tmp_path):
+    """The re-check after the decision is held to the same rule."""
+    other_docs = "e" * 40
+    polls = [_build_poll(branch_sha=DOCS_HEAD), _build_poll(branch_sha=other_docs)]
+    result = _authorize(
+        tmp_path,
+        polls,
+        compares={**_compare(DOCS_HEAD), **_compare(other_docs)},
+        failures={"compare": [1, 2, 3]},
+    )
+    assert result.process.returncode != 0, result.log
+    assert result.outputs == {}
+    assert STALE_NOTICE_CLAIM not in result.log
+    (error,) = [line for line in result.log.splitlines() if "::error::" in line]
+    assert "API failure" in error and f"{SHA}...{other_docs}" in error
+
+
 @pytest.mark.parametrize("head", ["../../../user", "D" * 40, "d" * 39, ""])
 def test_malformed_head_never_reaches_the_compare_api(tmp_path, head):
     result = _authorize(tmp_path, [_build_poll(branch_sha=head)])
@@ -823,9 +946,10 @@ def test_malformed_head_never_reaches_the_compare_api(tmp_path, head):
     assert result.count("/compare/") == 0
 
 
-def test_compare_not_found_skips(tmp_path):
+def test_compare_not_found_fails(tmp_path):
+    """gh exits non-zero on a 404 too: no answer is an API failure."""
     result = _authorize(tmp_path, [_build_poll(branch_sha=DOCS_HEAD)])
-    _assert_skipped_for(result, DOCS_HEAD)
+    _assert_compare_failed(result, DOCS_HEAD)
 
 
 def test_head_moving_from_docs_to_code_during_the_wait_skips(tmp_path):
