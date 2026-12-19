@@ -176,6 +176,43 @@ def test_418_from_a_host_other_than_alpine_gitlab_is_not_transient(rerun):
     assert not rerun.classify_log(_line(line)).transient
 
 
+_GITLAB_418_THEN_GIT = (
+    "#62 66.42 SourceFetchError: upstream-fallback source retrieval failed after "
+    "primary HTTP 404 and edge HTTP 404; gitlab-git-archive rebuild failed "
+    "(origin apk-tools, source apk-tools-v3.0.13.tar.gz, tried "
+    "https://distfiles.alpinelinux.org/distfiles/v3.24/apk-tools-v3.0.13.tar.gz "
+    "(status 404); "
+    "https://distfiles.alpinelinux.org/distfiles/edge/apk-tools-v3.0.13.tar.gz "
+    "(status 404); "
+    "https://gitlab.alpinelinux.org/alpine/apk-tools/-/archive/v3.0.13/"
+    "apk-tools-v3.0.13.tar.gz (status 418, 5 attempts); "
+    "https://gitlab.alpinelinux.org/alpine/apk-tools.git (git {outcome}))"
+)
+
+
+def test_gitlab_418_then_a_git_network_failure_is_still_transient(rerun):
+    # k0fcq: after the 418 the fetcher rebuilds the archive from GitLab's Git
+    # objects; when that fetch also fails on the network, one rerun applies.
+    line = _GITLAB_418_THEN_GIT.format(outcome="network failure")
+    result = rerun.classify_log(_line(line))
+    assert result.transient and "alpine-gitlab-upstream-418" in result.signatures
+
+
+def test_gitlab_418_then_a_refused_git_rebuild_is_not_transient(rerun):
+    # A refused Git fetch (a missing ref, a 403) may be a moved or deleted
+    # tag: a person decides.
+    line = _GITLAB_418_THEN_GIT.format(outcome="refused")
+    assert not rerun.classify_log(_line(line)).transient
+
+
+def test_a_git_rebuild_failure_from_another_host_is_not_transient(rerun):
+    line = _GITLAB_418_THEN_GIT.format(outcome="network failure").replace(
+        "https://gitlab.alpinelinux.org/alpine/apk-tools.git",
+        "https://gitlab.example.org/alpine/apk-tools.git",
+    )
+    assert not rerun.classify_log(_line(line)).transient
+
+
 def test_gitlab_418_with_a_sha512_mismatch_is_not_rerun(rerun):
     # A wrong-bytes failure is an integrity failure even beside a 418.
     text = _line(_GITLAB_418.format(status="418")) + _line(

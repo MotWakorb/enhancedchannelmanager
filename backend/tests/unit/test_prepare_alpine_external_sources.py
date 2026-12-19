@@ -2355,3 +2355,396 @@ def test_a_kept_partial_is_never_the_verified_source(producer, tmp_path, monkeyp
     )
     with pytest.raises(producer.SourceFetchError, match="SHA512 mismatch"):
         _fetch_apk_tools(producer, tmp_path, data)
+
+
+# ─── k0fcq: rebuild a GitLab archive from its exact Git objects ─────────────
+# GitLab's anti-bot proxy (go-away) serves HTTP 418, its challenge status, to
+# some GitHub runners for the apk-tools 3.0.13 archive URL. Eight AMD64 builds
+# failed that way on 2026-12-18 (every retry of a blocked runner was a 418;
+# every passing runner got 200 first try), while distfiles lacked the tarball
+# until 2026-12-19 01:00Z. GitLab builds that archive as
+# ``git archive --format=tar --prefix=<project>-<ref>/ <ref> | gzip -n``: on
+# 2026-12-19 that pipeline over the v3.0.13 tag fetched from
+# gitlab.alpinelinux.org/alpine/apk-tools.git reproduced the recipe's sha512
+# (f8eaf545...db754) byte for byte, with GNU gzip and with BusyBox gzip.
+
+APK_TOOLS_REPOSITORY = "https://gitlab.alpinelinux.org/alpine/apk-tools.git"
+GIT_ROUTE = {
+    "repository": APK_TOOLS_REPOSITORY,
+    "ref": "v3.0.13",
+    "prefix": "apk-tools-v3.0.13/",
+}
+
+
+def test_the_apk_tools_archive_url_maps_to_its_git_repository_and_prefix(producer):
+    assert producer.gitlab_archive_route(APK_TOOLS_GITLAB, APK_TOOLS) == GIT_ROUTE
+
+
+def test_a_nested_gitlab_namespace_keeps_its_full_path(producer):
+    url = "https://gitlab.alpinelinux.org/alpine/infra/abuild/-/archive/3.15.0/abuild-3.15.0.tar.gz"
+    assert producer.gitlab_archive_route(url, "abuild-3.15.0.tar.gz") == {
+        "repository": "https://gitlab.alpinelinux.org/alpine/infra/abuild.git",
+        "ref": "3.15.0",
+        "prefix": "abuild-3.15.0/",
+    }
+
+
+@pytest.mark.parametrize(
+    "url,filename",
+    [
+        # Another host, even another GitLab, is never rebuilt.
+        ("https://gitlab.example.org/alpine/apk-tools/-/archive/v3.0.13/" + APK_TOOLS, APK_TOOLS),
+        ("https://gitlab.alpinelinux.org.example.org/alpine/apk-tools/-/archive/v3.0.13/" + APK_TOOLS, APK_TOOLS),
+        ("http://gitlab.alpinelinux.org/alpine/apk-tools/-/archive/v3.0.13/" + APK_TOOLS, APK_TOOLS),
+        # The archive name must be <project>-<ref>.tar.gz and the source filename.
+        ("https://gitlab.alpinelinux.org/alpine/apk-tools/-/archive/v3.0.13/apk-tools-v3.0.12.tar.gz", "apk-tools-v3.0.12.tar.gz"),
+        ("https://gitlab.alpinelinux.org/alpine/apk-tools/-/archive/v3.0.13/" + APK_TOOLS, "other.tar.gz"),
+        ("https://gitlab.alpinelinux.org/alpine/apk-tools/-/archive/v3.0.13/apk-tools-v3.0.13.zip", "apk-tools-v3.0.13.zip"),
+        ("https://gitlab.alpinelinux.org/alpine/apk-tools/-/archive/v3.0.13/apk-tools-v3.0.13.tar.bz2", "apk-tools-v3.0.13.tar.bz2"),
+        # A ref that git could read as an option or a range is refused.
+        ("https://gitlab.alpinelinux.org/alpine/apk-tools/-/archive/-v3/apk-tools--v3.tar.gz", "apk-tools--v3.tar.gz"),
+        ("https://gitlab.alpinelinux.org/alpine/apk-tools/-/archive/v3..v4/apk-tools-v3..v4.tar.gz", "apk-tools-v3..v4.tar.gz"),
+        # No project namespace, a query, a fragment, a port or credentials.
+        ("https://gitlab.alpinelinux.org/apk-tools/-/archive/v3.0.13/" + APK_TOOLS, APK_TOOLS),
+        ("https://gitlab.alpinelinux.org/alpine/apk-tools/-/archive/v3.0.13/" + APK_TOOLS + "?x=1", APK_TOOLS),
+        ("https://gitlab.alpinelinux.org/alpine/apk-tools/-/archive/v3.0.13/" + APK_TOOLS + "#x", APK_TOOLS),
+        ("https://gitlab.alpinelinux.org:8443/alpine/apk-tools/-/archive/v3.0.13/" + APK_TOOLS, APK_TOOLS),
+        ("https://u@gitlab.alpinelinux.org/alpine/apk-tools/-/archive/v3.0.13/" + APK_TOOLS, APK_TOOLS),
+        ("https://gitlab.alpinelinux.org/alpine/../apk-tools/-/archive/v3.0.13/" + APK_TOOLS, APK_TOOLS),
+    ],
+)
+def test_anything_but_an_alpine_gitlab_tar_gz_archive_url_is_not_rebuilt(
+    producer, url, filename
+):
+    assert producer.gitlab_archive_route(url, filename) is None
+
+
+def _git_route(producer, monkeypatch, outcome):
+    """Script reconstruct_gitlab_archive: bytes written, or an exception."""
+    calls = []
+
+    def reconstruct(route, target, **git):
+        calls.append((route, target, git))
+        if isinstance(outcome, BaseException):
+            raise outcome
+        target.write_bytes(outcome)
+        return {
+            "url": route["repository"],
+            "ref": route["ref"],
+            "prefix": route["prefix"],
+            "commit": "28ba9a2d54d9f0cb3397b05a727067b7bbc23c0a",
+            "status": None,
+            "size": len(outcome),
+            "sha256": hashlib.sha256(outcome).hexdigest(),
+            "transport_retries": [],
+        }
+
+    monkeypatch.setattr(producer, "reconstruct_gitlab_archive", reconstruct)
+    return calls
+
+
+def _fetch_apk_tools_with_git(producer, tmp_path, data):
+    return producer.fetch_source(
+        "apk-tools",
+        APK_TOOLS,
+        hashlib.sha512(data).hexdigest(),
+        tmp_path / "source",
+        recipe=_apk_tools_recipe(),
+        version="3.0.13-r0",
+        git={"work": tmp_path, "env": {}, "log": tmp_path / "git-fetch.log"},
+    )
+
+
+def test_persistent_gitlab_418_is_rebuilt_from_git_and_verified(
+    producer, tmp_path, monkeypatch
+):
+    data = b"apk-tools 3.0.13 release archive"
+    _, calls, _ = _upstream(producer, monkeypatch, {APK_TOOLS_GITLAB: [418]})
+    rebuilt = _git_route(producer, monkeypatch, data)
+    result = _fetch_apk_tools_with_git(producer, tmp_path, data)
+    assert calls.count(APK_TOOLS_GITLAB) == producer.SOURCE_FETCH_ATTEMPTS
+    assert result["route"] == "gitlab-git-archive"
+    assert result["sha512"] == hashlib.sha512(data).hexdigest()
+    assert (tmp_path / "source").read_bytes() == data
+    assert [route for route, _, _ in rebuilt] == [GIT_ROUTE]
+    assert rebuilt[0][2] == {"work": tmp_path, "env": {}, "log": tmp_path / "git-fetch.log"}
+    assert [a["route"] for a in result["attempts"]] == [
+        "primary", "edge-fallback", "upstream-fallback", "gitlab-git-archive",
+    ]
+    assert result["attempts"][-1]["url"] == APK_TOOLS_REPOSITORY
+    assert result["attempts"][-1]["commit"] == "28ba9a2d54d9f0cb3397b05a727067b7bbc23c0a"
+
+
+@pytest.mark.parametrize("status", [418, 429, 503])
+def test_every_transient_upstream_failure_falls_through_to_the_git_rebuild(
+    producer, tmp_path, monkeypatch, status
+):
+    data = b"apk-tools 3.0.13 release archive"
+    _upstream(producer, monkeypatch, {APK_TOOLS_GITLAB: [status]})
+    _git_route(producer, monkeypatch, data)
+    assert _fetch_apk_tools_with_git(producer, tmp_path, data)["route"] == "gitlab-git-archive"
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 410, 451])
+def test_a_refusal_on_the_upstream_route_is_never_rebuilt(
+    producer, tmp_path, monkeypatch, status
+):
+    _upstream(producer, monkeypatch, {APK_TOOLS_GITLAB: [status]})
+    rebuilt = _git_route(producer, monkeypatch, b"never used")
+    with pytest.raises(producer.SourceFetchError, match=f"status {status}"):
+        _fetch_apk_tools_with_git(producer, tmp_path, b"never served")
+    assert rebuilt == []
+
+
+def test_upstream_bytes_that_arrive_are_used_and_git_is_not_touched(
+    producer, tmp_path, monkeypatch
+):
+    data = b"apk-tools 3.0.13 release archive"
+    _upstream(producer, monkeypatch, {APK_TOOLS_GITLAB: [418, data]})
+    rebuilt = _git_route(producer, monkeypatch, b"never used")
+    assert _fetch_apk_tools_with_git(producer, tmp_path, data)["route"] == "upstream-fallback"
+    assert rebuilt == []
+
+
+def test_without_a_git_store_the_upstream_failure_stays_final(
+    producer, tmp_path, monkeypatch
+):
+    _upstream(producer, monkeypatch, {APK_TOOLS_GITLAB: [418]})
+    rebuilt = _git_route(producer, monkeypatch, b"never used")
+    with pytest.raises(producer.SourceFetchError, match="status 418"):
+        _fetch_apk_tools(producer, tmp_path, b"never served")
+    assert rebuilt == []
+
+
+def test_a_non_gitlab_upstream_418_is_never_rebuilt(producer, tmp_path, monkeypatch):
+    url = "https://downloads.example.org/apk-tools-v3.0.13.tar.gz"
+    recipe = (
+        "pkgname=apk-tools\npkgver=3.0.13\n"
+        'source="https://downloads.example.org/apk-tools-v$pkgver.tar.gz"\n'
+    )
+    _upstream(producer, monkeypatch, {url: [418]})
+    rebuilt = _git_route(producer, monkeypatch, b"never used")
+    with pytest.raises(producer.SourceFetchError, match="status 418"):
+        producer.fetch_source(
+            "apk-tools", APK_TOOLS, "0" * 128, tmp_path / "source",
+            recipe=recipe, version="3.0.13-r0",
+            git={"work": tmp_path, "env": {}, "log": tmp_path / "log"},
+        )
+    assert rebuilt == []
+
+
+def test_rebuilt_bytes_that_differ_are_an_integrity_failure(
+    producer, tmp_path, monkeypatch
+):
+    _upstream(producer, monkeypatch, {APK_TOOLS_GITLAB: [418]})
+    _git_route(producer, monkeypatch, b"a different compressor's bytes")
+    with pytest.raises(producer.SourceFetchError) as failure:
+        _fetch_apk_tools_with_git(producer, tmp_path, b"apk-tools 3.0.13 release archive")
+    assert failure.value.integrity
+    assert str(failure.value).startswith(
+        "gitlab-git-archive source SHA512 mismatch against the APKBUILD sha512sums row"
+    )
+    assert producer.failure_error_line(failure.value).startswith("::error::integrity failure")
+
+
+def test_a_git_network_failure_names_both_routes_as_an_upstream_failure(
+    producer, tmp_path, monkeypatch
+):
+    _upstream(producer, monkeypatch, {APK_TOOLS_GITLAB: [418]})
+    _git_route(
+        producer,
+        monkeypatch,
+        producer.GitFetchError("exact original Git object retrieval failed after 4 attempts"),
+    )
+    with pytest.raises(producer.SourceFetchError) as failure:
+        _fetch_apk_tools_with_git(producer, tmp_path, b"never served")
+    message = str(failure.value)
+    assert not failure.value.integrity
+    assert message.startswith(
+        "upstream-fallback source retrieval failed after primary HTTP 404 and "
+        "edge HTTP 404; gitlab-git-archive rebuild failed"
+    )
+    assert message.endswith(
+        f"{APK_TOOLS_GITLAB} (status 418, {producer.SOURCE_FETCH_ATTEMPTS} attempts); "
+        f"{APK_TOOLS_REPOSITORY} (git network failure))"
+    )
+    assert failure.value.attempts[-1]["route"] == "gitlab-git-archive"
+    assert "after 4 attempts" in failure.value.attempts[-1]["error"]
+    line = producer.failure_error_line(failure.value)
+    assert "upstream fetch failure, not an integrity failure" in line
+
+
+def test_a_refused_git_rebuild_is_named_refused(producer, tmp_path, monkeypatch):
+    _upstream(producer, monkeypatch, {APK_TOOLS_GITLAB: [418]})
+    _git_route(
+        producer,
+        monkeypatch,
+        producer.InputError("exact original Git object retrieval failed: not our ref"),
+    )
+    with pytest.raises(producer.SourceFetchError) as failure:
+        _fetch_apk_tools_with_git(producer, tmp_path, b"never served")
+    assert str(failure.value).endswith(f"{APK_TOOLS_REPOSITORY} (git refused))")
+    assert not failure.value.integrity
+
+
+def test_a_partial_upstream_body_is_set_aside_before_the_rebuild(
+    producer, tmp_path, monkeypatch
+):
+    data = b"apk-tools 3.0.13 release archive"
+    _upstream(
+        producer,
+        monkeypatch,
+        {APK_TOOLS_GITLAB: [[b"partial", ConnectionResetError(104, "reset")]]},
+    )
+    _git_route(producer, monkeypatch, data)
+    result = _fetch_apk_tools_with_git(producer, tmp_path, data)
+    assert result["route"] == "gitlab-git-archive"
+    assert (tmp_path / "source.partial-upstream-fallback").read_bytes() == b"partial"
+    assert (tmp_path / "source").read_bytes() == data
+
+
+def test_the_rebuild_runs_the_gitlab_archive_pipeline(producer, tmp_path, monkeypatch):
+    # Scripted git: the fetch names the GitLab repository and the ref (never
+    # GIT_ORIGIN), the archive is of the fetched commit under the prefix, and
+    # gzip -c -n compresses it (no name, no timestamp: GitLab's own flags).
+    import subprocess
+
+    commit = "28ba9a2d54d9f0cb3397b05a727067b7bbc23c0a"
+    commands = []
+
+    def git_command(repo, args, env, log, *, origin=producer.GIT_ORIGIN):
+        commands.append((args, origin))
+        if args[0] == "rev-parse":
+            return (commit + "\n").encode()
+        if args[0] == "archive":
+            return b"tar stream"
+        return b""
+
+    def run(command, **kwargs):
+        if command[:3] == ["git", "init", "--bare"]:
+            Path(command[3]).mkdir(exist_ok=True)
+            return subprocess.CompletedProcess(command, 0, b"", b"")
+        assert command == ["gzip", "-c", "-n"]
+        assert kwargs["stdin"].read() == b"tar stream"
+        kwargs["stdout"].write(b"gzipped tar stream")
+        return subprocess.CompletedProcess(command, 0, None, b"")
+
+    monkeypatch.setattr(producer, "git_command", git_command)
+    monkeypatch.setattr(producer.subprocess, "run", run)
+    target = tmp_path / "source"
+    record = producer.reconstruct_gitlab_archive(
+        GIT_ROUTE, target, work=tmp_path, env={}, log=tmp_path / "git-fetch.log"
+    )
+    assert [args for args, _ in commands] == [
+        ["fetch", "--no-tags", "--depth=1", APK_TOOLS_REPOSITORY, "v3.0.13"],
+        ["rev-parse", "--verify", "FETCH_HEAD^{commit}"],
+        ["archive", "--format=tar", "--prefix=apk-tools-v3.0.13/", commit],
+    ]
+    assert {origin for _, origin in commands} == {APK_TOOLS_REPOSITORY}
+    assert target.read_bytes() == b"gzipped tar stream"
+    assert record["url"] == APK_TOOLS_REPOSITORY and record["commit"] == commit
+    assert record["sha256"] == hashlib.sha256(b"gzipped tar stream").hexdigest()
+
+
+def test_a_failed_gzip_is_refused(producer, tmp_path, monkeypatch):
+    import subprocess
+
+    def git_command(repo, args, env, log, *, origin=producer.GIT_ORIGIN):
+        return b"28ba9a2d54d9f0cb3397b05a727067b7bbc23c0a\n" if args[0] == "rev-parse" else b"tar"
+
+    def run(command, **kwargs):
+        if command[0] == "git":
+            Path(command[3]).mkdir(exist_ok=True)
+            return subprocess.CompletedProcess(command, 0, b"", b"")
+        return subprocess.CompletedProcess(command, 1, None, b"gzip: write error")
+
+    monkeypatch.setattr(producer, "git_command", git_command)
+    monkeypatch.setattr(producer.subprocess, "run", run)
+    with pytest.raises(producer.InputError, match="gzip: write error"):
+        producer.reconstruct_gitlab_archive(
+            GIT_ROUTE, tmp_path / "source", work=tmp_path, env={}, log=tmp_path / "log"
+        )
+
+
+def test_git_network_failure_names_the_repository_it_fetched(
+    producer, tmp_path, monkeypatch
+):
+    clock, _ = _git(producer, monkeypatch, [(128, b"", PROMISOR_FAILURE)])
+    with pytest.raises(producer.GitFetchError) as failure:
+        producer.git_command(
+            tmp_path, ["fetch"], {}, tmp_path / "log", origin=APK_TOOLS_REPOSITORY
+        )
+    assert "(origin " + APK_TOOLS_REPOSITORY + ")" in str(failure.value)
+    assert producer.GIT_ORIGIN not in str(failure.value)
+
+
+# A tagged commit with fixed identities and dates, so its Git ids and its
+# GitLab-style archive bytes are the same on every machine. The digest was
+# measured with GNU gzip 1.14 and with BusyBox 1.37 gzip (identical output),
+# the two gzip builds a developer machine and the Alpine builder carry.
+_FIXED_REPO_ENV = {
+    "GIT_AUTHOR_NAME": "ECM test",
+    "GIT_AUTHOR_EMAIL": "test@example.invalid",
+    "GIT_AUTHOR_DATE": "2026-12-19T00:00:00Z",
+    "GIT_COMMITTER_NAME": "ECM test",
+    "GIT_COMMITTER_EMAIL": "test@example.invalid",
+    "GIT_COMMITTER_DATE": "2026-12-19T00:00:00Z",
+}
+FIXED_COMMIT = "a3796142942ba64f0d460426d30a4565409eff76"
+FIXED_ARCHIVE_SHA512 = (
+    "20b3f417c343ef6eb66d726009818e6d5b6d45478b90b1c68b5d2222e3940f9e"
+    "7435f4109837ada11b43802191d6be45d7beb6855fedc4cd63b0ef2842750968"
+)
+
+
+@pytest.mark.skipif(
+    __import__("shutil").which("git") is None or __import__("shutil").which("gzip") is None,
+    reason="needs git and gzip (the Alpine builder and the backend test image have both)",
+)
+def test_a_real_git_rebuild_is_byte_stable(producer, tmp_path):
+    import os
+    import subprocess
+
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": str(tmp_path),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "LC_ALL": "C",
+        "TZ": "UTC",
+    }
+    upstream = tmp_path / "apk-tools"
+    (upstream / "src").mkdir(parents=True)
+    (upstream / "README.md").write_text("apk-tools fixture\n")
+    (upstream / "src" / "apk.c").write_text("int main(void) { return 0; }\n")
+    for args in [
+        ["init", "-q", "-b", "master"],
+        ["add", "."],
+        ["commit", "-q", "-m", "fixture"],
+        ["tag", "-a", "v3.0.13", "-m", "v3.0.13"],
+    ]:
+        subprocess.run(
+            ["git", "-C", str(upstream), *args],
+            check=True, capture_output=True, env={**env, **_FIXED_REPO_ENV},
+        )
+    work = tmp_path / "work"
+    work.mkdir()
+    record = producer.reconstruct_gitlab_archive(
+        {**GIT_ROUTE, "repository": upstream.as_uri()},
+        work / "source",
+        work=work,
+        env=env,
+        log=work / "git-fetch.log",
+    )
+    data = (work / "source").read_bytes()
+    assert record["commit"] == FIXED_COMMIT
+    assert hashlib.sha512(data).hexdigest() == FIXED_ARCHIVE_SHA512
+    import gzip
+    import io
+    import tarfile
+
+    with tarfile.open(fileobj=io.BytesIO(gzip.decompress(data))) as archive:
+        assert sorted(archive.getnames()) == [
+            "apk-tools-v3.0.13", "apk-tools-v3.0.13/README.md",
+            "apk-tools-v3.0.13/src", "apk-tools-v3.0.13/src/apk.c",
+        ]
+    assert data[:10] == bytes.fromhex("1f8b0800000000000003")

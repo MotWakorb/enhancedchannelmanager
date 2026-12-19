@@ -16,6 +16,7 @@ import random
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -243,6 +244,8 @@ class SourceFetchError(InputError):
 
 
 def _tried(attempt: dict) -> str:
+    if "git" in attempt:
+        return "git " + attempt["git"]
     shown = f"status {attempt.get('status')}"
     count = len(attempt.get("transport_retries") or []) + 1
     if count > 1:
@@ -1017,6 +1020,7 @@ def fetch_source(
     *,
     recipe: str | None = None,
     version: str | None = None,
+    git: dict | None = None,
 ) -> dict:
     """Fetch one APKBUILD source; ``expected`` is its signed-recipe SHA512.
 
@@ -1027,7 +1031,11 @@ def fetch_source(
     ``expected``) or else ``edge-fallback`` (distfiles/edge, same filename);
     when edge is unavailable too, ``upstream-fallback``: the URL that
     ``recipe`` (the signed APKBUILD text, at signed package ``version``) names
-    for ``filename``, resolved only then. Any other failure on a distfiles
+    for ``filename``, resolved only then. When that upstream fetch fails
+    transiently on a gitlab.alpinelinux.org archive URL and ``git`` (the
+    ``work``, ``env`` and ``log`` of the Git object store) is given,
+    ``gitlab-git-archive``: the archive rebuilt from the exact Git objects
+    (``reconstruct_gitlab_archive``). Any other failure on a distfiles
     route, a failed pin and a failed upstream fetch are final. Every route
     must yield bytes whose SHA512 is ``expected``; wrong bytes are never
     retried or rerouted.
@@ -1036,7 +1044,7 @@ def fetch_source(
     name = quote(filename, safe="")
     deadline = _now() + SOURCE_FETCH_BUDGET_SECONDS
 
-    def attempt(route: str, url: str, **options) -> BaseException | None:
+    def set_aside_partial() -> None:
         # An earlier route's last attempt may have left a partial file at the
         # target (review finding 3). Keep it aside as evidence; it is never
         # read again, and only this route's complete bytes are SHA512-checked.
@@ -1048,6 +1056,9 @@ def fetch_source(
             )
             target.rename(kept)
             attempts[-1]["partial_kept_as"] = kept.name
+
+    def attempt(route: str, url: str, **options) -> BaseException | None:
+        set_aside_partial()
         try:
             attempts.append(
                 {
@@ -1117,7 +1128,41 @@ def fetch_source(
                 route = "upstream-fallback"
                 failed = attempt(route, url, allowlisted_redirects=True)
                 if failed is not None:
-                    raise fail(route + " source retrieval failed" + after, failed)
+                    rebuild = (
+                        gitlab_archive_route(url, filename)
+                        if git is not None and source_failure_is_transient(failed)
+                        else None
+                    )
+                    if rebuild is None:
+                        raise fail(route + " source retrieval failed" + after, failed)
+                    upstream_failed = route + " source retrieval failed" + after
+                    route = GITLAB_GIT_ROUTE
+                    set_aside_partial()
+                    try:
+                        attempts.append(
+                            {
+                                **reconstruct_gitlab_archive(rebuild, target, **git),
+                                "route": route,
+                            }
+                        )
+                    except (InputError, OSError, subprocess.SubprocessError) as rebuilt:
+                        attempts.append(
+                            {
+                                "url": rebuild["repository"],
+                                "route": route,
+                                "status": None,
+                                "git": (
+                                    "network failure"
+                                    if isinstance(rebuilt, GitFetchError)
+                                    else "refused"
+                                ),
+                                "error": str(rebuilt),
+                                "transport_retries": [],
+                            }
+                        )
+                        raise fail(
+                            upstream_failed + "; " + route + " rebuild failed", rebuilt
+                        )
     with target.open("rb") as stream:
         actual = hashlib.file_digest(stream, "sha512").hexdigest()
     if actual != expected:
@@ -1241,7 +1286,14 @@ def _git_tail(stderr: bytes) -> str:
     return _one_line(stderr[-GIT_STDERR_SHOWN:].decode("utf-8", "replace"))
 
 
-def git_command(repo: Path, args: list[str], env: dict[str, str], log: Path) -> bytes:
+def git_command(
+    repo: Path,
+    args: list[str],
+    env: dict[str, str],
+    log: Path,
+    *,
+    origin: str = GIT_ORIGIN,
+) -> bytes:
     command = ["git", "-C", str(repo), *args]
     deadline = _now() + GIT_BUDGET_SECONDS
     shown = "git " + " ".join(args)
@@ -1283,7 +1335,7 @@ def git_command(repo: Path, args: list[str], env: dict[str, str], log: Path) -> 
                 + ": "
                 + shown
                 + " (origin "
-                + GIT_ORIGIN
+                + origin
                 + "): "
                 + _git_tail(stderr)
             )
@@ -1298,6 +1350,137 @@ def git_command(repo: Path, args: list[str], env: dict[str, str], log: Path) -> 
         )
         time.sleep(wait)
     raise AssertionError("unreachable")  # pragma: no cover
+
+
+# enhancedchannelmanager-k0fcq: GitLab's anti-bot proxy (go-away; 418 is the
+# status it serves with a challenge page) refused the apk-tools 3.0.13 archive
+# URL to some GitHub runners. On 2026-12-18 eight AMD64 builds failed on it
+# while distfiles lacked the tarball (it arrived 2026-12-19 01:00Z): every
+# request from a refused runner got 418, ten retries over two builds and none
+# recovered, while every passing runner got 200 at once. Waiting longer on the
+# same runner is therefore not the fix. GitLab builds an archive URL as
+# ``git archive --format=tar --prefix=<project>-<ref>/ <ref> | gzip -c -n``;
+# that pipeline over the v3.0.13 tag fetched from the project's Git URL on the
+# same host reproduced the recipe's sha512 byte for byte (GNU gzip and BusyBox
+# gzip alike). So when the upstream-fallback route fails transiently on a
+# gitlab.alpinelinux.org archive URL, the archive is rebuilt that way from the
+# exact Git objects. Nothing is trusted on the strength of Git alone: the
+# rebuilt bytes must equal the signed recipe's sha512sums row like every other
+# route's, and a mismatch is an integrity failure. A refusal on the upstream
+# route (any other 4xx) is never rebuilt.
+GITLAB_GIT_ROUTE = "gitlab-git-archive"
+GITLAB_HOST = "gitlab.alpinelinux.org"
+_GITLAB_SEGMENT = r"[A-Za-z0-9_][A-Za-z0-9._-]*"
+_GITLAB_ARCHIVE_PATH = re.compile(
+    r"/((?:" + _GITLAB_SEGMENT + r"/)+)(" + _GITLAB_SEGMENT + r")/-/archive/("
+    + _GITLAB_SEGMENT + r")/(" + _GITLAB_SEGMENT + r")\.tar\.gz"
+)
+GZIP_TIMEOUT_SECONDS = 120.0
+
+
+def gitlab_archive_route(url: str, filename: str) -> dict | None:
+    """The Git repository, ref and prefix behind an Alpine GitLab archive URL.
+
+    None unless ``url`` is exactly ``https://gitlab.alpinelinux.org/<namespace>
+    /<project>/-/archive/<ref>/<project>-<ref>.tar.gz`` and ``filename`` is its
+    last segment: no other host, port, userinfo, query or fragment, and no
+    ref git could read as an option or a range.
+    """
+    parts = urlsplit(url)
+    if (
+        parts.scheme != "https"
+        or parts.netloc != GITLAB_HOST
+        or parts.query
+        or parts.fragment
+        or url != "https://" + GITLAB_HOST + parts.path
+    ):
+        return None
+    match = _GITLAB_ARCHIVE_PATH.fullmatch(parts.path)
+    if match is None:
+        return None
+    namespace, project, ref, stem = match.groups()
+    if ".." in ref or stem != project + "-" + ref or filename != stem + ".tar.gz":
+        return None
+    return {
+        "repository": "https://" + GITLAB_HOST + "/" + namespace + project + ".git",
+        "ref": ref,
+        "prefix": stem + "/",
+    }
+
+
+def reconstruct_gitlab_archive(
+    route: dict, target: Path, *, work: Path, env: dict[str, str], log: Path
+) -> dict:
+    """Rebuild a GitLab archive into a fresh ``target`` from its Git objects.
+
+    The ref is fetched shallow into a fresh bare store under ``work``, the
+    fetched commit is archived under the route's prefix and compressed with
+    ``gzip -c -n``, GitLab's own pipeline. The caller checks the digest.
+    """
+    require(
+        not target.exists() and not target.is_symlink(),
+        "fresh rebuilt archive destination required",
+    )
+    store = Path(tempfile.mkdtemp(prefix="gitlab-archive-", dir=work))
+    result = subprocess.run(
+        ["git", "init", "--bare", str(store)],
+        check=False,
+        capture_output=True,
+        env=env,
+        timeout=30,
+    )
+    require(result.returncode == 0, "cannot create isolated archive Git object store")
+    origin = route["repository"]
+    git_command(
+        store,
+        ["fetch", "--no-tags", "--depth=1", origin, route["ref"]],
+        env,
+        log,
+        origin=origin,
+    )
+    commit = (
+        git_command(
+            store, ["rev-parse", "--verify", "FETCH_HEAD^{commit}"], env, log, origin=origin
+        )
+        .decode()
+        .strip()
+    )
+    require(re.fullmatch(r"[0-9a-f]{40}", commit) is not None, "fetched ref is not a commit")
+    tar = store / "archive.tar"
+    tar.write_bytes(
+        git_command(
+            store,
+            ["archive", "--format=tar", "--prefix=" + route["prefix"], commit],
+            env,
+            log,
+            origin=origin,
+        )
+    )
+    with tar.open("rb") as source, target.open("xb") as output:
+        result = subprocess.run(
+            ["gzip", "-c", "-n"],
+            stdin=source,
+            stdout=output,
+            stderr=subprocess.PIPE,
+            env=env,
+            timeout=GZIP_TIMEOUT_SECONDS,
+            check=False,
+        )
+    require(
+        result.returncode == 0,
+        "gzip of the rebuilt archive failed: "
+        + _one_line((result.stderr or b"").decode("utf-8", "replace")),
+    )
+    return {
+        "url": origin,
+        "ref": route["ref"],
+        "prefix": route["prefix"],
+        "commit": commit,
+        "status": None,
+        "size": target.stat().st_size,
+        "sha256": sha256(target),
+        "transport_retries": [],
+    }
 
 
 def prepare(
@@ -1506,6 +1689,7 @@ def prepare(
                         source,
                         recipe=tree["entries"]["APKBUILD"]["bytes"].decode(),
                         version=group["package_version"],
+                        git={"work": work, "env": env, "log": log},
                     )
                 )
                 sources[filename] = copy_record(

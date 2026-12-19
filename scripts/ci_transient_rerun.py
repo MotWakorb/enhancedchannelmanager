@@ -117,14 +117,19 @@ TRANSIENT_SIGNATURES: tuple[tuple[str, re.Pattern[str]], ...] = (
     # answered the upstream fallback with 418; the rerun passed both times.
     # Only a 418 from gitlab.alpinelinux.org as the last URL tried on the
     # upstream-fallback route matches, with or without the attempt count the
-    # fetcher records since bead ljqo4. A SHA512 mismatch is a different
-    # message and is vetoed as a hash mismatch anyway.
+    # fetcher records since bead ljqo4. Since bead k0fcq the fetcher then
+    # rebuilds the archive from GitLab's Git objects; when that Git fetch
+    # also failed on the network (never when it was refused) the line ends
+    # with the repository's "(git network failure)" entry. A SHA512 mismatch
+    # is a different message and is vetoed as a hash mismatch anyway.
     (
         "alpine-gitlab-upstream-418",
         re.compile(
             r"SourceFetchError: upstream-fallback source retrieval failed .*; "
             r"https://gitlab\.alpinelinux\.org/\S+ "
-            r"\(status 418(?:, \d+ attempts)?\)\)$"
+            r"\(status 418(?:, \d+ attempts)?\)"
+            r"(?:; https://gitlab\.alpinelinux\.org/\S+\.git "
+            r"\(git network failure\))?\)$"
         ),
     ),
     # Tests 48154951189: publication refused because Build had failed. Only a
