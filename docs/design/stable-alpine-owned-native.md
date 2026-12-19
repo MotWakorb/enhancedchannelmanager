@@ -366,8 +366,8 @@ otherwise the same filename under Alpine's `distfiles/edge`. Every route's bytes
 must match that APKBUILD row; a mismatch is a hard failure, never another
 version or filename. A failed alternate fails with the origin, filename and
 every URL tried with its status. The receipt records the serving route
-(`primary`, `pinned`, `edge-fallback` or `upstream-fallback`) per source and per
-attempt.
+(`primary`, `pinned`, `edge-fallback`, `upstream-fallback` or
+`gitlab-git-archive`) per source and per attempt.
 
 What counts as unavailable (`mirror_unavailable`, enhancedchannelmanager-zazmk.9,
 orchestrator decision 2026-12-17) is the same on both distfiles routes: HTTP 404,
@@ -397,6 +397,40 @@ next route is unchanged: a 418 on a distfiles route is retried and then still
 fatal. The aports Git commands that lazily fetch recipe blobs from the
 `blob:none` partial clone retry a network failure (by git's stderr) up to four
 times within 300s per command.
+
+GitLab archive rebuild (`gitlab-git-archive`, bead
+`enhancedchannelmanager-k0fcq`): GitLab's anti-bot proxy (go-away) answers
+some GitHub runners with HTTP 418, its challenge status, on an archive URL.
+On 2026-12-18 eight AMD64 builds failed that way on the apk-tools 3.0.13
+archive while both distfiles directories lacked it (it reached them on
+2026-12-19 at 01:00Z). A refused runner got 418 on every retry, and every
+passing runner got 200 at once, so a longer wait on the same runner is not
+the fix. When the `upstream-fallback` route fails transiently (408, 418, 425,
+429, any 5xx or a transport error, after its retries) on a URL of the exact
+form `https://gitlab.alpinelinux.org/<namespace>/<project>/-/archive/<ref>/<project>-<ref>.tar.gz`,
+`reconstruct_gitlab_archive` fetches `<ref>` shallowly from
+`https://gitlab.alpinelinux.org/<namespace>/<project>.git` into a fresh bare
+store, runs `git archive --format=tar --prefix=<project>-<ref>/` on the
+fetched commit and compresses it with `gzip -c -n`, the same pipeline GitLab
+runs. Measured on 2026-12-19 in Alpine 3.24 (git 2.54.1, BusyBox gzip), this
+reproduced the apk-tools 3.0.13 recipe's SHA512 byte for byte. The rebuilt
+bytes pass the same `sha512sums` check as every other route, and a mismatch
+is an integrity failure. A refusal on the upstream route (any other 4xx) is
+never rebuilt. The rebuild's git speaks HTTPS only and follows no redirect
+(`-c http.followRedirects=false -c protocol.allow=never -c
+protocol.https.allow=always`, the urllib routes' policy) and fetches no
+submodule. It runs inside the same 240s per-source budget: the fetch uses the
+Git retry policy above but ends by the source's deadline, and the local steps
+(`rev-parse`, `archive`, `gzip`) are killed at that deadline, so a real
+outage still fails the source within the budget. The `git archive` output is
+streamed to a file and capped at `MAX_SOURCE_BYTES` (512 MiB, the download
+cap). The per-source Git store is removed afterwards, whatever the outcome.
+In Alpine the live apk-tools rebuild took about 7s. A failed rebuild names
+the repository as `(git network failure)`, `(git refused)`, `(git local step
+timed out)`, `(git archive over the size cap)` or `(git budget spent)`. Only
+the network failure keeps the `alpine-gitlab-upstream-418` automatic rerun
+signature in `scripts/ci_transient_rerun.py`. A SHA512 mismatch on this route
+says the rebuild may not reproduce GitLab's bytes, since that also causes it.
 
 `UPSTREAM_ROUTES` is empty since enhancedchannelmanager-zazmk.9. On
 2026-12-17 each of the eight former pins (dbus 1.16.6, krb5 1.22.3 and 1.22.4,

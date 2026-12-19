@@ -9,6 +9,7 @@ neither tool grants aggregate runtime source, license or advisory clearance.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -16,6 +17,8 @@ import random
 import re
 import shutil
 import subprocess
+import tempfile
+import threading
 import time
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -115,6 +118,8 @@ SOURCE_JITTER_SECONDS = 1.0
 RETRY_AFTER_CAP_SECONDS = 60.0
 SOURCE_FETCH_BUDGET_SECONDS = 240.0
 SOURCE_REQUEST_TIMEOUT_SECONDS = 120.0
+# The most bytes one source, APK or rebuilt archive may be.
+MAX_SOURCE_BYTES = 512 * 1024**2
 # Below this much remaining budget no further request is started.
 SOURCE_MIN_REQUEST_SECONDS = 5.0
 
@@ -243,6 +248,8 @@ class SourceFetchError(InputError):
 
 
 def _tried(attempt: dict) -> str:
+    if "git" in attempt:
+        return "git " + attempt["git"]
     shown = f"status {attempt.get('status')}"
     count = len(attempt.get("transport_retries") or []) + 1
     if count > 1:
@@ -954,7 +961,7 @@ def download_url(
             with path.open("xb") as target:
                 while data := response.read(1024 * 1024):
                     size += len(data)
-                    require(size <= 512 * 1024**2, "oversized source/APK download")
+                    require(size <= MAX_SOURCE_BYTES, "oversized source/APK download")
                     target.write(data)
             return {
                 "url": _redact_url(url),
@@ -1017,6 +1024,7 @@ def fetch_source(
     *,
     recipe: str | None = None,
     version: str | None = None,
+    git: dict | None = None,
 ) -> dict:
     """Fetch one APKBUILD source; ``expected`` is its signed-recipe SHA512.
 
@@ -1027,7 +1035,11 @@ def fetch_source(
     ``expected``) or else ``edge-fallback`` (distfiles/edge, same filename);
     when edge is unavailable too, ``upstream-fallback``: the URL that
     ``recipe`` (the signed APKBUILD text, at signed package ``version``) names
-    for ``filename``, resolved only then. Any other failure on a distfiles
+    for ``filename``, resolved only then. When that upstream fetch fails
+    transiently on a gitlab.alpinelinux.org archive URL and ``git`` (the
+    ``work``, ``env`` and ``log`` of the Git object store) is given,
+    ``gitlab-git-archive``: the archive rebuilt from the exact Git objects
+    (``reconstruct_gitlab_archive``). Any other failure on a distfiles
     route, a failed pin and a failed upstream fetch are final. Every route
     must yield bytes whose SHA512 is ``expected``; wrong bytes are never
     retried or rerouted.
@@ -1036,7 +1048,7 @@ def fetch_source(
     name = quote(filename, safe="")
     deadline = _now() + SOURCE_FETCH_BUDGET_SECONDS
 
-    def attempt(route: str, url: str, **options) -> BaseException | None:
+    def set_aside_partial() -> None:
         # An earlier route's last attempt may have left a partial file at the
         # target (review finding 3). Keep it aside as evidence; it is never
         # read again, and only this route's complete bytes are SHA512-checked.
@@ -1048,6 +1060,9 @@ def fetch_source(
             )
             target.rename(kept)
             attempts[-1]["partial_kept_as"] = kept.name
+
+    def attempt(route: str, url: str, **options) -> BaseException | None:
+        set_aside_partial()
         try:
             attempts.append(
                 {
@@ -1117,14 +1132,56 @@ def fetch_source(
                 route = "upstream-fallback"
                 failed = attempt(route, url, allowlisted_redirects=True)
                 if failed is not None:
-                    raise fail(route + " source retrieval failed" + after, failed)
+                    rebuild = (
+                        gitlab_archive_route(url, filename)
+                        if git is not None and source_failure_is_transient(failed)
+                        else None
+                    )
+                    if rebuild is None:
+                        raise fail(route + " source retrieval failed" + after, failed)
+                    upstream_failed = route + " source retrieval failed" + after
+                    route = GITLAB_GIT_ROUTE
+                    set_aside_partial()
+                    try:
+                        attempts.append(
+                            {
+                                **reconstruct_gitlab_archive(
+                                    rebuild, target, deadline=deadline, **git
+                                ),
+                                "route": route,
+                            }
+                        )
+                    except (InputError, OSError, subprocess.SubprocessError) as rebuilt:
+                        attempts.append(
+                            {
+                                "url": rebuild["repository"],
+                                "route": route,
+                                "status": None,
+                                "git": _rebuild_outcome(rebuilt),
+                                "error": str(rebuilt),
+                                "transport_retries": [],
+                            }
+                        )
+                        raise fail(
+                            upstream_failed + "; " + route + " rebuild failed", rebuilt
+                        )
     with target.open("rb") as stream:
         actual = hashlib.file_digest(stream, "sha512").hexdigest()
     if actual != expected:
+        # A rebuilt archive can also differ because the rebuild no longer
+        # reproduces GitLab's bytes (another compressor or tar layout), not
+        # only because the source changed: either way it is never used.
+        maybe = (
+            " (the rebuild may not reproduce GitLab's archive bytes, or the"
+            " Git objects differ from the archived source)"
+            if route == GITLAB_GIT_ROUTE
+            else ""
+        )
         raise SourceFetchError(
             route
-            + " source SHA512 mismatch against the APKBUILD sha512sums row;"
-            " no alternate on wrong bytes",
+            + " source SHA512 mismatch against the APKBUILD sha512sums row"
+            + maybe
+            + "; no alternate on wrong bytes",
             attempts,
             origin=origin,
             filename=filename,
@@ -1241,9 +1298,23 @@ def _git_tail(stderr: bytes) -> str:
     return _one_line(stderr[-GIT_STDERR_SHOWN:].decode("utf-8", "replace"))
 
 
-def git_command(repo: Path, args: list[str], env: dict[str, str], log: Path) -> bytes:
+def git_command(
+    repo: Path,
+    args: list[str],
+    env: dict[str, str],
+    log: Path,
+    *,
+    origin: str = GIT_ORIGIN,
+    deadline: float | None = None,
+) -> bytes:
+    """Run one git command under the network retry policy.
+
+    Bounded by GIT_BUDGET_SECONDS, or by ``deadline`` when that is sooner
+    (the gitlab-git-archive rebuild passes its source's deadline).
+    """
     command = ["git", "-C", str(repo), *args]
-    deadline = _now() + GIT_BUDGET_SECONDS
+    budget_end = _now() + GIT_BUDGET_SECONDS
+    deadline = budget_end if deadline is None else min(budget_end, deadline)
     shown = "git " + " ".join(args)
     for attempt in range(1, GIT_ATTEMPTS + 1):
         timeout = min(GIT_ATTEMPT_TIMEOUT_SECONDS, deadline - _now())
@@ -1283,7 +1354,7 @@ def git_command(repo: Path, args: list[str], env: dict[str, str], log: Path) -> 
                 + ": "
                 + shown
                 + " (origin "
-                + GIT_ORIGIN
+                + origin
                 + "): "
                 + _git_tail(stderr)
             )
@@ -1298,6 +1369,266 @@ def git_command(repo: Path, args: list[str], env: dict[str, str], log: Path) -> 
         )
         time.sleep(wait)
     raise AssertionError("unreachable")  # pragma: no cover
+
+
+# enhancedchannelmanager-k0fcq: GitLab's anti-bot proxy (go-away; 418 is the
+# status it serves with a challenge page) refused the apk-tools 3.0.13 archive
+# URL to some GitHub runners. On 2026-12-18 eight AMD64 builds failed on it
+# while distfiles lacked the tarball (it arrived 2026-12-19 01:00Z): every
+# request from a refused runner got 418, ten retries over two builds and none
+# recovered, while every passing runner got 200 at once. Waiting longer on the
+# same runner is therefore not the fix. GitLab builds an archive URL as
+# ``git archive --format=tar --prefix=<project>-<ref>/ <ref> | gzip -c -n``;
+# that pipeline over the v3.0.13 tag fetched from the project's Git URL on the
+# same host reproduced the recipe's sha512 byte for byte (GNU gzip and BusyBox
+# gzip alike). So when the upstream-fallback route fails transiently on a
+# gitlab.alpinelinux.org archive URL, the archive is rebuilt that way from the
+# exact Git objects. Nothing is trusted on the strength of Git alone: the
+# rebuilt bytes must equal the signed recipe's sha512sums row like every other
+# route's, and a mismatch is an integrity failure. A refusal on the upstream
+# route (any other 4xx) is never rebuilt.
+GITLAB_GIT_ROUTE = "gitlab-git-archive"
+GITLAB_HOST = "gitlab.alpinelinux.org"
+_GITLAB_SEGMENT = r"[A-Za-z0-9_][A-Za-z0-9._-]*"
+_GITLAB_ARCHIVE_PATH = re.compile(
+    r"/((?:" + _GITLAB_SEGMENT + r"/)+)(" + _GITLAB_SEGMENT + r")/-/archive/("
+    + _GITLAB_SEGMENT + r")/(" + _GITLAB_SEGMENT + r")\.tar\.gz"
+)
+def gitlab_archive_route(url: str, filename: str) -> dict | None:
+    """The Git repository, ref and prefix behind an Alpine GitLab archive URL.
+
+    None unless ``url`` is exactly ``https://gitlab.alpinelinux.org/<namespace>
+    /<project>/-/archive/<ref>/<project>-<ref>.tar.gz`` and ``filename`` is its
+    last segment: no other host, port, userinfo, query or fragment, and no
+    ref git could read as an option or a range.
+    """
+    parts = urlsplit(url)
+    if (
+        parts.scheme != "https"
+        or parts.netloc != GITLAB_HOST
+        or parts.query
+        or parts.fragment
+        or url != "https://" + GITLAB_HOST + parts.path
+    ):
+        return None
+    match = _GITLAB_ARCHIVE_PATH.fullmatch(parts.path)
+    if match is None:
+        return None
+    namespace, project, ref, stem = match.groups()
+    if ".." in ref or stem != project + "-" + ref or filename != stem + ".tar.gz":
+        return None
+    return {
+        "repository": "https://" + GITLAB_HOST + "/" + namespace + project + ".git",
+        "ref": ref,
+        "prefix": stem + "/",
+    }
+
+
+# The rebuild's git may only speak HTTPS and never follows a redirect, the
+# same policy as the urllib routes (which also refuse non-HTTPS hops).
+# Overridable only so a test can serve a fixture over file://.
+GITLAB_GIT_PROTOCOL = "https"
+
+
+def _gitlab_git_config() -> list[str]:
+    return [
+        "-c", "http.followRedirects=false",
+        "-c", "protocol.allow=never",
+        "-c", "protocol." + GITLAB_GIT_PROTOCOL + ".allow=always",
+    ]
+
+
+class RebuildStepError(InputError):
+    """A local rebuild step stopped for a reason that is not the network.
+
+    ``outcome`` names it in the build log: ``local step timed out``,
+    ``archive over the size cap`` or ``budget spent``. None of these is a
+    reason for an automatic rerun.
+    """
+
+    def __init__(self, message: str, outcome: str):
+        super().__init__(message)
+        self.outcome = outcome
+
+
+def _rebuild_outcome(error: BaseException) -> str:
+    if isinstance(error, GitFetchError):
+        return "network failure"
+    if isinstance(error, RebuildStepError):
+        return error.outcome
+    return "refused"
+
+
+def _bounded_step(
+    command: list[str],
+    *,
+    env: dict[str, str] | None,
+    deadline: float,
+    step: str,
+    stdin=None,
+    output: Path | None = None,
+    cap: int = MAX_SOURCE_BYTES,
+) -> bytes:
+    """Run one local rebuild step, killed at ``deadline`` or past ``cap``.
+
+    Stdout is streamed to a fresh ``output`` file, or returned when there is
+    none; more than ``cap`` bytes stops the step. Stderr goes to a temporary
+    file and is named on failure.
+    """
+    remaining = deadline - _now()
+    if remaining <= 0:
+        raise RebuildStepError(
+            step + ": not started, the per-source fetch budget is spent",
+            "budget spent",
+        )
+    fired = threading.Event()
+    oversized = False
+    chunks = []
+    with tempfile.TemporaryFile() as errors:
+        process = subprocess.Popen(
+            command,
+            stdin=stdin if stdin is not None else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=errors,
+            env=env,
+        )
+
+        def stop() -> None:
+            fired.set()
+            process.kill()
+
+        timer = threading.Timer(remaining, stop)
+        timer.start()
+        try:
+            with output.open("xb") if output is not None else contextlib.nullcontext() as sink:
+                size = 0
+                while data := process.stdout.read(1024 * 1024):
+                    size += len(data)
+                    if size > cap:
+                        oversized = True
+                        process.kill()
+                        break
+                    if sink is None:
+                        chunks.append(data)
+                    else:
+                        sink.write(data)
+            code = process.wait()
+        finally:
+            timer.cancel()
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            process.stdout.close()
+        errors.seek(0)
+        stderr = errors.read()[-GIT_STDERR_SHOWN:]
+    if oversized:
+        raise RebuildStepError(
+            f"{step}: output exceeded the {cap}-byte source size cap",
+            "archive over the size cap",
+        )
+    if fired.is_set():
+        raise RebuildStepError(
+            f"{step}: still running at the per-source fetch deadline", "local step timed out"
+        )
+    require(
+        code == 0,
+        f"{step} of the rebuilt archive failed (exit {code}): "
+        + _one_line(stderr.decode("utf-8", "replace")),
+    )
+    return b"".join(chunks)
+
+
+def reconstruct_gitlab_archive(
+    route: dict,
+    target: Path,
+    *,
+    work: Path,
+    env: dict[str, str],
+    log: Path,
+    deadline: float,
+) -> dict:
+    """Rebuild a GitLab archive into a fresh ``target`` from its Git objects.
+
+    The ref is fetched shallow over HTTPS only, with no redirect and no
+    submodule, into a fresh bare store under ``work``; the fetched commit is
+    archived under the route's prefix and compressed with ``gzip -c -n``,
+    GitLab's own pipeline. Every step ends by ``deadline``, what is left of
+    the source's budget; the archive is capped at MAX_SOURCE_BYTES. The
+    store is removed afterwards, whatever the outcome. The caller checks
+    the digest.
+    """
+    require(
+        not target.exists() and not target.is_symlink(),
+        "fresh rebuilt archive destination required",
+    )
+    if deadline - _now() < SOURCE_MIN_REQUEST_SECONDS:
+        raise RebuildStepError(
+            "rebuild not started: the per-source fetch budget is spent", "budget spent"
+        )
+    store = Path(tempfile.mkdtemp(prefix="gitlab-archive-", dir=work))
+    try:
+        config = _gitlab_git_config()
+        _bounded_step(
+            ["git", "init", "--bare", "-q", str(store)], env=env, deadline=deadline, step="init"
+        )
+        origin = route["repository"]
+        git_command(
+            store,
+            [
+                *config,
+                "fetch",
+                "--no-tags",
+                "--no-recurse-submodules",
+                "--depth=1",
+                origin,
+                route["ref"],
+            ],
+            env,
+            log,
+            origin=origin,
+            deadline=deadline,
+        )
+        git = ["git", "-C", str(store), *config]
+        commit = (
+            _bounded_step(
+                [*git, "rev-parse", "--verify", "FETCH_HEAD^{commit}"],
+                env=env,
+                deadline=deadline,
+                step="rev-parse",
+            )
+            .decode()
+            .strip()
+        )
+        require(re.fullmatch(r"[0-9a-f]{40}", commit) is not None, "fetched ref is not a commit")
+        tar = store / "archive.tar"
+        _bounded_step(
+            [*git, "archive", "--format=tar", "--prefix=" + route["prefix"], commit],
+            env=env,
+            deadline=deadline,
+            step="archive",
+            output=tar,
+        )
+        with tar.open("rb") as source:
+            _bounded_step(
+                ["gzip", "-c", "-n"],
+                env=env,
+                deadline=deadline,
+                step="gzip",
+                stdin=source,
+                output=target,
+            )
+    finally:
+        shutil.rmtree(store, ignore_errors=True)
+    return {
+        "url": origin,
+        "ref": route["ref"],
+        "prefix": route["prefix"],
+        "commit": commit,
+        "status": None,
+        "size": target.stat().st_size,
+        "sha256": sha256(target),
+        "transport_retries": [],
+    }
 
 
 def prepare(
@@ -1506,6 +1837,7 @@ def prepare(
                         source,
                         recipe=tree["entries"]["APKBUILD"]["bytes"].decode(),
                         version=group["package_version"],
+                        git={"work": work, "env": env, "log": log},
                     )
                 )
                 sources[filename] = copy_record(
