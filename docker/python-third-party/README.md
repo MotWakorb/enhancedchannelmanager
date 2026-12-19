@@ -109,9 +109,9 @@ rehashes actual wheel archives, every RECORD entry, delivered payloads and
 reused shared notices. With `--site-packages` and `--installed-python`, it also
 checks installed bytes, the exact native ELF set and the two PEP427 header/script
 relocations. This installed consumer passed against the actual AMD64 Alpine
-75-package environment, installed with `--require-hashes` in the pinned
-`python:3.12-alpine3.24` builder base; ARM verification here is archive-only,
-not execution.
+77-package environment, installed with `--require-hashes` in the pinned
+`python:3.12-alpine3.24` builder base (`Dockerfile.backend-test`, xo5o3); ARM
+verification here is archive-only, not execution.
 Unit tests include payload/RECORD/notice/script-tampering denials.
 
 These indexes do **not** establish corresponding sources or advisory clearance
