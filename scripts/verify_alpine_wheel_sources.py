@@ -75,12 +75,23 @@ PURE_PYTHON_REPLACEMENTS = {
 }
 # Added wheel -> (name, version, sha256): a reviewed ELF-free py3-none-any
 # package that the lock gained and the GNU selection never named under any
-# version (fastapi 0.168.0 requires opentelemetry-api).
+# version (fastapi 0.168.0 requires opentelemetry-api; pytest-xdist runs the
+# backend suite in parallel and requires execnet).
 PURE_PYTHON_ADDITIONS = {
     "opentelemetry_api-1.46.1-py3-none-any.whl": (
         "opentelemetry-api",
         "1.46.1",
         "d1250d198381c8e55dc42239e073a9c413cd4149281419971ab766f9e8e2e4b5",
+    ),
+    "pytest_xdist-3.8.0-py3-none-any.whl": (
+        "pytest-xdist",
+        "3.8.0",
+        "202ca578cfeb7370784a8c33d6d05bc6e13b4f25b5053c30a152269fd10f0b88",
+    ),
+    "execnet-2.1.2-py3-none-any.whl": (
+        "execnet",
+        "2.1.2",
+        "67fba928dd5a544b783f6056f449e5e3931a5c378b128bc18501f7ea79e296ec",
     ),
 }
 
@@ -103,9 +114,9 @@ def gnu_members(inventory: dict, manifest: dict, architecture: str) -> list[dict
     )
     rows = inventory["distributions"]
     require(
-        len(rows) == inventory["distribution_count"] == 75
-        and len({row["name"] for row in rows}) == 75
-        and len({row["filename"] for row in rows}) == 75,
+        len(rows) == inventory["distribution_count"] == 77
+        and len({row["name"] for row in rows}) == 77
+        and len({row["filename"] for row in rows}) == 77,
         "complete native wheel selection required",
     )
     selected = {row["filename"]: row["sha256"] for row in rows}
@@ -287,7 +298,7 @@ def verify(root: Path, architecture: str) -> dict:
         },
         "full_runtime_source_acceptance": False,
         "new_source_reproduction_performed": False,
-        "scope": "Final live files of all 75 reviewed wheel payloads, pip's approved RECORD/shebang/headers relocation semantics, complete native/GNU ELF sets and original notices/raw SBOM payloads. All 27 reviewed GNU source/recipe/notice/proof files rehashed in the actual image. GNU correspondence uses the unchanged sealed prior complete-ELF repair/reproduction map; no repair tool, target binary or source is executed here. No claims of new source reproduction, original removed compiler checkout identity, other bundled wheel component/source closure, independent advisories, frontend/MCP or aggregate acceptance.",
+        "scope": "Final live files of all 77 reviewed wheel payloads, pip's approved RECORD/shebang/headers relocation semantics, complete native/GNU ELF sets and original notices/raw SBOM payloads. All 27 reviewed GNU source/recipe/notice/proof files rehashed in the actual image. GNU correspondence uses the unchanged sealed prior complete-ELF repair/reproduction map; no repair tool, target binary or source is executed here. No claims of new source reproduction, original removed compiler checkout identity, other bundled wheel component/source closure, independent advisories, frontend/MCP or aggregate acceptance.",
     }
 
 

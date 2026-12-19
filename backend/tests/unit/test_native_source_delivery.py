@@ -76,18 +76,23 @@ def test_pure_python_lock_rebindings_preserve_complete_native_attribution(arch, 
     assert canonical(index["native_distributions"]) == native_sha256
     update = index["dependency_security_update"]
     assert update["pure_python_evidence"] == [
-        "artifact-index/fastapi-0.168.0.json",
-        "artifact-index/starlette-1.10.0.json",
-        "artifact-index/uvicorn-0.56.0.json",
-        "artifact-index/opentelemetry-api-1.46.1.json",
+        "artifact-index/pytest-xdist-3.8.0.json",
+        "artifact-index/execnet-2.1.2.json",
     ]
-    assert update["previous_lock_sha256"] == "629b817e0dcf38d06462df958eb2aeb6e5b3af5e5d0144014631c23c2af24bd8"
+    assert update["previous_lock_sha256"] == "da00a9b96257bd649677cfe6981a019f0e20b4552a83a07fe771aff158819ec3"
     for evidence in update["pure_python_evidence"]:
         assert (ROOT / "docker/python-third-party" / evidence).is_file()
-    # History is append-only and chronological: DNS, then Mako, stay recorded.
+    # History is append-only and chronological: DNS, Mako, then the
+    # fastapi/starlette/uvicorn/opentelemetry-api update stay recorded.
     assert [row["pure_python_evidence"] for row in update["earlier_updates"]] == [
         "artifact-index/dnspython-2.9.2.json",
         "artifact-index/mako-1.4.2.json",
+        [
+            "artifact-index/fastapi-0.168.0.json",
+            "artifact-index/starlette-1.10.0.json",
+            "artifact-index/uvicorn-0.56.0.json",
+            "artifact-index/opentelemetry-api-1.46.1.json",
+        ],
     ]
 
 
@@ -1042,7 +1047,7 @@ def test_recorded_architecture_indexes_bind_all_installed_native_files(
     install_wheels(tmp_path, gate, monkeypatch, architecture)
     assert gate._python_artifacts(
         tmp_path, "x86_64" if architecture == "amd64" else "aarch64"
-    ) == (75, 22, expected)
+    ) == (77, 22, expected)
 
 
 @pytest.mark.parametrize(

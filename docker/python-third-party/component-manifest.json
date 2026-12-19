@@ -1,7 +1,7 @@
 {
   "generated_utc": "2026-10-24T10:21:14.203598+00:00",
   "status": "Shared x86+expected ARM notice/component coverage complete at file layer; final native ARM CI and whole-image proof remain unperformed.",
-  "lock_sha256": "da00a9b96257bd649677cfe6981a019f0e20b4552a83a07fe771aff158819ec3",
+  "lock_sha256": "ac51f73be7d456849f45b316b12a09fbc9094862751153cab21b6b863b9247de",
   "targeted_updates": {
     "dnspython": {
       "version": "2.9.2",
@@ -32,6 +32,16 @@
       "version": "1.46.1",
       "evidence": "artifact-index/opentelemetry-api-1.46.1.json",
       "scope": "Verified pure-Python added transitive dependency wheel, RECORD and bundled Apache-2.0 license only; historical native architecture/image evidence unchanged."
+    },
+    "pytest-xdist": {
+      "version": "3.8.0",
+      "evidence": "artifact-index/pytest-xdist-3.8.0.json",
+      "scope": "Verified pure-Python added test-tool wheel, RECORD and bundled MIT license only; historical native architecture/image evidence unchanged."
+    },
+    "execnet": {
+      "version": "2.1.2",
+      "evidence": "artifact-index/execnet-2.1.2.json",
+      "scope": "Verified pure-Python added transitive dependency wheel, RECORD and bundled MIT license only; historical native architecture/image evidence unchanged."
     }
   },
   "locked_distributions": [
@@ -118,6 +128,10 @@
     {
       "name": "email-validator",
       "version": "2.3.0"
+    },
+    {
+      "name": "execnet",
+      "version": "2.1.2"
     },
     {
       "name": "fastapi",
@@ -244,6 +258,10 @@
       "version": "7.1.0"
     },
     {
+      "name": "pytest-xdist",
+      "version": "3.8.0"
+    },
+    {
       "name": "python-dateutil",
       "version": "2.9.0.post0"
     },
@@ -353,8 +371,8 @@
     }
   },
   "pure_python": {
-    "distributions": 53,
-    "notice_files_hash_verified": 63,
+    "distributions": 55,
+    "notice_files_hash_verified": 65,
     "index": "artifact-index/pure-python-shared.json",
     "coverage": "byte-agnostic shared notice files; not ARM runtime/payload parity"
   },

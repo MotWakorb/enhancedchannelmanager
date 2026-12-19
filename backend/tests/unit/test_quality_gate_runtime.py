@@ -36,7 +36,7 @@ def gate_tree(tmp_path):
         "import json, os, signal, sys, time\n"
         "if os.environ.get('MISSING_PYTEST'): raise ImportError('missing pytest diagnostic')\n"
         "if __name__ == '__main__':\n"
-        " guard = {k: os.environ.get(k) for k in ('ECM_GATE_ALLOW_LIVE_E2E', 'ECM_GATE_E2E_DIR', 'PYTHONPATH')}\n"
+        " guard = {k: os.environ.get(k) for k in ('ECM_GATE_ALLOW_LIVE_E2E', 'ECM_GATE_E2E_DIR', 'PYTHONPATH', 'COVERAGE_FILE')}\n"
         " with open(os.environ['CALLS'], 'a') as f: f.write(json.dumps([os.getcwd(), sys.executable, sys.argv[1:], guard]) + '\\n')\n"
         " print('pytest diagnostic', file=sys.stderr, flush=True)\n"
         " if os.environ.get('BLOCK'): \n"
@@ -67,7 +67,8 @@ def gate_tree(tmp_path):
     env = {**os.environ, "ECM_PYTHON": sys.executable, "PYTHONPATH": str(root / "modules"),
            "PATH": str(root / "bin"),
            "TMPDIR": str(tmp_path), "CALLS": str(root / "calls.jsonl")}
-    for key in ("SKIP_E2E", "BLOCK", "MISSING_PYTEST", "PYTEST_EXIT", "FAIL_NPM", "PYTEST_ADDOPTS"):
+    for key in ("SKIP_E2E", "BLOCK", "MISSING_PYTEST", "PYTEST_EXIT", "FAIL_NPM", "PYTEST_ADDOPTS",
+                "COVERAGE_FILE"):
         env.pop(key, None)
     return root, env
 
@@ -107,13 +108,34 @@ def test_wrapper_uses_canonical_selection_once_and_explicit_typecheck(gate_tree)
     backend = [call for call in recorded if call[1] != "npm"]
     assert len(backend) == 1
     assert backend[0][2] == ["-p", "ecm_e2e_guard", "--ignore=tests/e2e", "--ignore=tests/performance",
-                              "-m", "not slow", "--tb=short", "--no-header", "-p", "no:warnings"]
+                              "-m", "not slow", "--tb=short", "--no-header", "-p", "no:warnings",
+                              "--numprocesses=logical"]
     _guarded(gate_tree, backend[0], allow="0")
     assert Path(backend[0][0]) == gate_tree[0] / "backend"
     assert backend[0][1] == sys.executable
     assert [call[2] for call in recorded if call[1] == "npm"] == [
         ["run", "typecheck"], ["run", "build"], ["run", "test"], ["run", "test:e2e"]]
     assert receipt(result)["scope"] == "quality"
+
+
+def test_parallel_coverage_data_is_written_outside_the_tree(gate_tree):
+    """xdist workers each write a .coverage.* file; none may land in backend/.
+
+    Without a COVERAGE_FILE the runner points coverage at this invocation's
+    private directory (enhancedchannelmanager-xo5o3); a caller's choice wins.
+    """
+    root = gate_tree[0]
+    result = invoke(gate_tree, script="backend-gate.sh")
+    assert result.returncode == 0, result.stdout + result.stderr
+    data = receipt(result)
+    coverage = Path(calls(gate_tree)[-1][3]["COVERAGE_FILE"])
+    assert coverage == Path(data["receipt"]).parent / "backend.coverage"
+    assert not coverage.resolve().is_relative_to(root.resolve())
+
+    chosen = str(root.parent / "chosen.coverage")
+    result = invoke(gate_tree, script="backend-gate.sh", COVERAGE_FILE=chosen)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert calls(gate_tree)[-1][3]["COVERAGE_FILE"] == chosen
 
 
 @pytest.mark.parametrize("changes, diagnostic", [

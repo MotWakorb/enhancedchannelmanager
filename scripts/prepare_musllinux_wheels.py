@@ -43,7 +43,7 @@ def selection(arch: str) -> list[dict]:
     require(
         payload["architecture"] == arch
         and payload["requirements_sha256"] == sha256(pins_path)
-        and len(rows) == len(pins) == 75
+        and len(rows) == len(pins) == 77
         and {row["name"]: row["version"] for row in rows} == pins,
         "complete unchanged native lock selection required",
     )

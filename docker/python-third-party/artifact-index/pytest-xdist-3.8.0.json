@@ -1,0 +1,30 @@
+{
+  "name": "pytest-xdist",
+  "version": "3.8.0",
+  "bead": "enhancedchannelmanager-xo5o3",
+  "scope": "Public PyPI whole-wheel, RECORD/member and bundled notice verification. New pure-Python direct test-tool dependency (parallel test scheduling for the backend gate) only; no native execution, source correspondence, advisory or whole-image acceptance claim.",
+  "pypi_metadata": {
+    "url": "https://pypi.org/pypi/pytest-xdist/3.8.0/json",
+    "file": "pytest-xdist-3.8.0.pypi.json",
+    "sha256": "3eb2c42361ec5c068cd4677d273c25bd3154c6d35441fb82e6f624c06d813301"
+  },
+  "wheel": {
+    "filename": "pytest_xdist-3.8.0-py3-none-any.whl",
+    "url": "https://files.pythonhosted.org/packages/ca/31/d4e37e9e550c2b92a9cbc2e4d0b7420a27224968580b5a447f420847c975/pytest_xdist-3.8.0-py3-none-any.whl",
+    "sha256": "202ca578cfeb7370784a8c33d6d05bc6e13b4f25b5053c30a152269fd10f0b88",
+    "bytes": 46396,
+    "root_is_purelib": true,
+    "tag": "py3-none-any",
+    "native_files": [],
+    "metadata_sha256": "298f16af52794d340c358fc2eb20b054a29db2922f22fea90a35b459ecbcc18f"
+  },
+  "license": {
+    "expression": "MIT",
+    "wheel_path": "pytest_xdist-3.8.0.dist-info/licenses/LICENSE",
+    "sha256": "36c15bf831b218a24d122e3b30256b3e1ca285716c24937fe6d8475074ee9032",
+    "delivered_path": "artifact-index/musllinux/payloads/36c15bf831b218a24d122e3b30256b3e1ca285716c24937fe6d8475074ee9032",
+    "retained_notice_path": "notices/wheels/pytest_xdist-3.8.0.dist-info/licenses/LICENSE",
+    "equal_to_existing_retained_notices": []
+  },
+  "historical_snapshot": "Adds a new pure-Python row; it replaces nothing. Its MIT LICENSE bytes match no notice already retained, so they are delivered as a new content-addressed payload. The GNU wheel selection and the historical x86 component snapshot never named this package."
+}
