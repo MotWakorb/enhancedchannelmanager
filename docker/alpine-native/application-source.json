@@ -1110,7 +1110,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "8b40981719cc3b4a86fa7823097b2be58ab043357b9c45f19ad81e13aefaeac3",
+      "sha256": "02b51c1aed3361b11a70f182e4bac2488405ae4eb618ee44928838fb2f666d09",
       "type": "file"
     },
     {
@@ -1236,13 +1236,13 @@
     {
       "executable": false,
       "path": "backend/requirements.in",
-      "sha256": "70f5ea30f6d9536401247802dd81afbe6de65be327f22bc8cf04858b2984da70",
+      "sha256": "f62a95b5edecf47e9e9c8ba5e6dc51300ca604f457c396fdefd2d3887407621a",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/requirements.txt",
-      "sha256": "da00a9b96257bd649677cfe6981a019f0e20b4552a83a07fe771aff158819ec3",
+      "sha256": "ac51f73be7d456849f45b316b12a09fbc9094862751153cab21b6b863b9247de",
       "type": "file"
     },
     {
@@ -1284,7 +1284,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "a6d8c419cafd0b911f3aa9df0117c82b8d800debdf646e7bd0d7465fe8e12e31",
+      "sha256": "2720beea0c23ab9b3b59cd3b12a155b1fc832b0ee3fd6176071861fc0d287a49",
       "type": "file"
     },
     {
@@ -2004,7 +2004,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "47c916ead13c6b70abe234123ce5fc7c092033ff6e5de3d3a10f3a0056a76b0f",
+      "sha256": "887c02008d47bafe63fe7a4434ad6f76f8cdda186c904fec2608f124ec3a4d86",
       "type": "file"
     },
     {
@@ -11629,5 +11629,22 @@
     "previous_manifest_sha256": "9a02d45aec564b947330d5944711fee0bfd6860463d5ab8f0084df2916f580d7",
     "scope": "GET /api/stats/providers/stream-usage no longer makes every upstream call one after another. backend/provider_stream_scan.py generalises the bounded page walk into scan_pages (page 1 alone, then the remaining pages at most 4 in flight, sized on the page size actually served, 1000-page stop); scan_provider_streams is now a thin wrapper over it. backend/routers/streams.py builds the stream->channel assignment index with scan_pages over channel pages, keeping channel-encounter order. backend/routers/stats.py runs the per-provider counts, the index build and the 100-id by-ids batches with at most 4 upstream calls in flight each, as one shared in-flight refresh with a 24h last-good copy served at once after the 300s entry expires and kept through a failed refresh; with nothing cached it waits up to 20s on a shielded task, then answers 503 with Retry-After 15 while the computation continues; bypass_cache never serves cache. Response shape unchanged. Frontend: frontend/src/services/httpClient.ts adds fetchJsonRetrying503, which retries a GET on 503 after Retry-After (clamped 1..30s, 15s when absent or unparseable), at most 4 retries, cancellable through the request's AbortSignal, never retrying any other status; frontend/src/services/api.ts uses it for getProviderStreamUsage and getStaleStreamIds; ProviderStreamUsagePanel.tsx keeps its loading state through the retries and ChannelsPane.tsx's stale-id load both abort on unmount; frontend/src/services/api.test.ts adds wiring tests. Plus the version touchpoints. Two frontend test files are added and none removed. Changed files are listed explicitly; scripts, .github, docs, backend/tests and the changelog are not inventoried.",
     "version": "0.18.2-0242"
+  },
+  "parallel_backend_test_tools": {
+    "added_files": [],
+    "base_commit": "a2881191d6cf82f9158959280be53806e815cc32",
+    "beads": [
+      "enhancedchannelmanager-xo5o3"
+    ],
+    "changed_files": {
+      "backend/main.py": "8b40981719cc3b4a86fa7823097b2be58ab043357b9c45f19ad81e13aefaeac3",
+      "backend/requirements.in": "70f5ea30f6d9536401247802dd81afbe6de65be327f22bc8cf04858b2984da70",
+      "backend/requirements.txt": "da00a9b96257bd649677cfe6981a019f0e20b4552a83a07fe771aff158819ec3",
+      "backend/routers/backup.py": "a6d8c419cafd0b911f3aa9df0117c82b8d800debdf646e7bd0d7465fe8e12e31",
+      "frontend/package.json": "47c916ead13c6b70abe234123ce5fc7c092033ff6e5de3d3a10f3a0056a76b0f"
+    },
+    "previous_manifest_sha256": "a1822b218b7817236470a4e3a1eed4920731056c1a536153b3676a9180d45179",
+    "scope": "backend/requirements.in adds the exact pin pytest-xdist==3.8.0, and the compiled backend/requirements.txt adds exactly pytest-xdist 3.8.0 and execnet 2.1.2, its one added requirement (75 to 77 pins); no other version moves. Both are pure-Python py3-none-any MIT wheels, bound by whole-wheel hash in the python third-party inventory and installed into /opt/venv like pytest; ECM does not import them at run time. They let the backend gate run the suite with --numprocesses=logical, including in the Alpine Python application proof. The gate runner, CI workflows, the python third-party inventory, docs and tests also change; none is inventoried. Plus the version touchpoints. No files are added or removed. Changed files are listed explicitly; scripts, .github, docs, backend/tests and the changelog are not inventoried.",
+    "version": "0.18.2-0243"
   }
 }
