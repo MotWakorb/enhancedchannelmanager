@@ -260,3 +260,283 @@ class TestProviderStreamUsageResilience:
         by_id = {row["provider_id"]: row for row in data}
         assert by_id[1]["total_streams"] == 0
         assert by_id[2]["total_streams"] == 7
+
+
+# =============================================================================
+# Bead enhancedchannelmanager-3s8xh.2: stream-usage took 13.9s on a large
+# instance. Every upstream call ran one after another (one count per provider,
+# then one by-ids lookup per 100 assigned streams), nothing shared an
+# in-flight computation, and a miss always made the caller wait for the whole
+# thing. These pin bounded concurrency, single flight and stale-while-
+# revalidate, mirroring GET /api/streams/stale-ids (3s8xh.1).
+# =============================================================================
+
+
+class _DictCache:
+    """Minimal stand-in for cache.Cache: a dict that ignores ``ttl``.
+
+    Expiry is simulated by which keys a test seeds: seeding only the
+    last-good key models "the fresh entry has expired, the last good result
+    has not"."""
+
+    def __init__(self, initial=None):
+        self.data = dict(initial or {})
+
+    def get(self, key, ttl=None):
+        return self.data.get(key)
+
+    def set(self, key, value):
+        self.data[key] = value
+
+
+def _usage_envelope(name):
+    return {
+        "data": [{"provider_id": 1, "provider_name": name, "total_streams": 1,
+                  "assigned_streams": 1, "total_assignments": 1, "utilization_pct": 100.0}],
+        "meta": {"total_rows": 1},
+        "pagination": None,
+    }
+
+
+class _InFlight:
+    """Counts concurrent awaits of an async fake."""
+
+    def __init__(self, delay=0.02):
+        self.delay = delay
+        self.now = 0
+        self.peak = 0
+
+    async def hold(self):
+        import asyncio
+        self.now += 1
+        self.peak = max(self.peak, self.now)
+        try:
+            await asyncio.sleep(self.delay)
+        finally:
+            self.now -= 1
+
+
+@pytest.fixture(autouse=True)
+def _reset_stream_usage_refresh_state():
+    """The stream-usage refresh is a module-level single flight; never let
+    one test's in-flight task leak into the next."""
+    import routers.stats as stats_router
+
+    stats_router._stream_usage_refresh_task = None
+    yield
+    stats_router._stream_usage_refresh_task = None
+
+
+class TestProviderStreamUsageConcurrency:
+    @pytest.mark.asyncio
+    async def test_provider_counts_are_fetched_concurrently_and_bounded(self, async_client):
+        import routers.stats as stats_router
+
+        gauge = _InFlight()
+        accounts = [{"id": i, "name": f"P{i}"} for i in range(1, 18)]
+
+        async def fake_get_streams(m3u_account=None, page_size=None, **kwargs):
+            await gauge.hold()
+            return {"count": 10, "results": []}
+
+        mock_client = AsyncMock()
+        mock_client.get_m3u_accounts.return_value = accounts
+        mock_client.get_streams.side_effect = fake_get_streams
+        mock_client.get_channels.return_value = _channels_page([])
+        mock_cache = _passthrough_cache()
+
+        p1, p2, p3, p4 = _patch_both(mock_client, mock_cache)
+        with p1, p2, p3, p4:
+            response = await async_client.get("/api/stats/providers/stream-usage")
+
+        assert response.status_code == 200
+        assert all(row["total_streams"] == 10 for row in response.json()["data"])
+        assert mock_client.get_streams.call_count == 17
+        assert gauge.peak > 1, "provider counts must not run one after another"
+        assert gauge.peak <= stats_router.PROVIDER_STREAM_USAGE_CONCURRENCY
+
+    @pytest.mark.asyncio
+    async def test_assigned_stream_lookups_are_concurrent_bounded_and_complete(self, async_client):
+        import routers.stats as stats_router
+
+        gauge = _InFlight()
+        # 1050 assigned streams across 3 channels -> 11 by-ids batches of <=100.
+        channels = [
+            {"id": 100, "streams": list(range(0, 500))},
+            {"id": 200, "streams": list(range(500, 1050))},
+            {"id": 300, "streams": [0, 1]},  # reuse: streams 0 and 1 twice
+        ]
+        batches_seen = []
+
+        async def fake_by_ids(ids):
+            batches_seen.append(list(ids))
+            await gauge.hold()
+            return [{"id": i, "m3u_account": 1 if i < 700 else 2} for i in ids]
+
+        mock_client = AsyncMock()
+        mock_client.get_m3u_accounts.return_value = [
+            {"id": 1, "name": "A"}, {"id": 2, "name": "B"},
+        ]
+        mock_client.get_streams.return_value = {"count": 2000, "results": []}
+        mock_client.get_channels.return_value = _channels_page(channels)
+        mock_client.get_streams_by_ids.side_effect = fake_by_ids
+        mock_cache = _passthrough_cache()
+
+        p1, p2, p3, p4 = _patch_both(mock_client, mock_cache)
+        with p1, p2, p3, p4:
+            response = await async_client.get("/api/stats/providers/stream-usage")
+
+        assert response.status_code == 200
+        by_id = {row["provider_id"]: row for row in response.json()["data"]}
+        assert by_id[1]["assigned_streams"] == 700
+        assert by_id[1]["total_assignments"] == 702
+        assert by_id[2]["assigned_streams"] == 350
+        assert by_id[2]["total_assignments"] == 350
+        assert len(batches_seen) == 11
+        assert all(len(b) <= 100 for b in batches_seen)
+        assert sorted(i for b in batches_seen for i in b) == list(range(1050))
+        assert gauge.peak > 1, "by-ids batches must not run one after another"
+        assert gauge.peak <= stats_router.PROVIDER_STREAM_USAGE_CONCURRENCY
+
+
+class TestProviderStreamUsageRefresh:
+    @pytest.mark.asyncio
+    async def test_concurrent_callers_share_one_computation(self, async_client):
+        import asyncio
+        release = asyncio.Event()
+
+        async def slow_accounts():
+            await release.wait()
+            return [{"id": 1, "name": "Shared"}]
+
+        mock_client = AsyncMock()
+        mock_client.get_m3u_accounts.side_effect = slow_accounts
+        mock_client.get_streams.return_value = {"count": 3, "results": []}
+        mock_client.get_channels.return_value = _channels_page([])
+        cache = _DictCache()
+
+        p1, p2, p3, p4 = _patch_both(mock_client, cache)
+        with p1, p2, p3, p4:
+            requests = [
+                asyncio.ensure_future(async_client.get("/api/stats/providers/stream-usage"))
+                for _ in range(3)
+            ]
+            await asyncio.sleep(0.05)
+            release.set()
+            responses = await asyncio.gather(*requests)
+
+        assert [r.status_code for r in responses] == [200, 200, 200]
+        assert all(r.json()["data"][0]["provider_name"] == "Shared" for r in responses)
+        assert mock_client.get_m3u_accounts.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_expired_result_serves_last_good_while_refreshing(self, async_client):
+        import asyncio
+        import routers.stats as stats_router
+        release = asyncio.Event()
+
+        async def slow_accounts():
+            await release.wait()
+            return [{"id": 1, "name": "Fresh"}]
+
+        mock_client = AsyncMock()
+        mock_client.get_m3u_accounts.side_effect = slow_accounts
+        mock_client.get_streams.return_value = {"count": 1, "results": []}
+        mock_client.get_channels.return_value = _channels_page([])
+        cache = _DictCache({
+            stats_router.PROVIDER_STREAM_USAGE_LAST_GOOD_KEY: _usage_envelope("Old"),
+        })
+
+        p1, p2, p3, p4 = _patch_both(mock_client, cache)
+        with p1, p2, p3, p4:
+            response = await asyncio.wait_for(
+                async_client.get("/api/stats/providers/stream-usage"), timeout=2
+            )
+            assert response.status_code == 200
+            assert response.json()["data"][0]["provider_name"] == "Old"
+
+            task = stats_router._stream_usage_refresh_task
+            assert task is not None and not task.done()
+            release.set()
+            await task
+
+        key = stats_router.PROVIDER_STREAM_USAGE_CACHE_KEY
+        last_good = stats_router.PROVIDER_STREAM_USAGE_LAST_GOOD_KEY
+        assert cache.data[key]["data"][0]["provider_name"] == "Fresh"
+        assert cache.data[last_good]["data"][0]["provider_name"] == "Fresh"
+
+    @pytest.mark.asyncio
+    async def test_failed_refresh_keeps_serving_last_good(self, async_client):
+        import asyncio
+        import routers.stats as stats_router
+
+        mock_client = AsyncMock()
+        mock_client.get_m3u_accounts.side_effect = Exception("Dispatcharr unreachable")
+        cache = _DictCache({
+            stats_router.PROVIDER_STREAM_USAGE_LAST_GOOD_KEY: _usage_envelope("Old"),
+        })
+
+        p1, p2, p3, p4 = _patch_both(mock_client, cache)
+        with p1, p2, p3, p4:
+            first = await async_client.get("/api/stats/providers/stream-usage")
+            task = stats_router._stream_usage_refresh_task
+            if task is not None:
+                await asyncio.gather(task, return_exceptions=True)
+            second = await async_client.get("/api/stats/providers/stream-usage")
+
+        assert first.status_code == 200
+        assert second.status_code == 200
+        assert second.json()["data"][0]["provider_name"] == "Old"
+        assert stats_router.PROVIDER_STREAM_USAGE_CACHE_KEY not in cache.data
+
+    @pytest.mark.asyncio
+    async def test_first_call_over_budget_returns_503_then_cache_fills(self, async_client):
+        import asyncio
+        import routers.stats as stats_router
+        release = asyncio.Event()
+
+        async def slow_accounts():
+            await release.wait()
+            return [{"id": 1, "name": "Late"}]
+
+        mock_client = AsyncMock()
+        mock_client.get_m3u_accounts.side_effect = slow_accounts
+        mock_client.get_streams.return_value = {"count": 1, "results": []}
+        mock_client.get_channels.return_value = _channels_page([])
+        cache = _DictCache()
+
+        p1, p2, p3, p4 = _patch_both(mock_client, cache)
+        with p1, p2, p3, p4, \
+                patch.object(stats_router, "PROVIDER_STREAM_USAGE_WAIT_SECONDS", 0.05):
+            first = await async_client.get("/api/stats/providers/stream-usage")
+            assert first.status_code == 503
+            assert first.headers.get("retry-after") == str(
+                stats_router.PROVIDER_STREAM_USAGE_RETRY_AFTER_SECONDS
+            )
+            task = stats_router._stream_usage_refresh_task
+            assert task is not None and not task.done(), "the computation must keep running"
+            release.set()
+            await task
+            second = await async_client.get("/api/stats/providers/stream-usage")
+
+        assert second.status_code == 200
+        assert second.json()["data"][0]["provider_name"] == "Late"
+        assert mock_client.get_m3u_accounts.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_bypass_cache_failure_is_500_not_last_good(self, async_client):
+        import routers.stats as stats_router
+
+        mock_client = AsyncMock()
+        mock_client.get_m3u_accounts.side_effect = Exception("Dispatcharr unreachable")
+        cache = _DictCache({
+            stats_router.PROVIDER_STREAM_USAGE_LAST_GOOD_KEY: _usage_envelope("Old"),
+        })
+
+        p1, p2, p3, p4 = _patch_both(mock_client, cache)
+        with p1, p2, p3, p4:
+            response = await async_client.get(
+                "/api/stats/providers/stream-usage?bypass_cache=true"
+            )
+
+        assert response.status_code == 500

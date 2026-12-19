@@ -16,7 +16,7 @@ from pydantic import BaseModel
 from cache import get_cache
 from dispatcharr_client import get_client
 from log_utils import redact_exception, redact_exception_text
-from provider_stream_scan import scan_provider_streams
+from provider_stream_scan import scan_pages, scan_provider_streams
 from stream_normalization import (
     enrich_stream,
     sort_streams_by_quality,
@@ -35,6 +35,7 @@ router = APIRouter(tags=["Streams"])
 # opt-in (include_assignment) calls cheap without serving badly stale linkage.
 ASSIGNMENT_INDEX_CACHE_KEY = "stream_channel_assignment_index"
 ASSIGNMENT_INDEX_TTL_SECONDS = 45
+ASSIGNMENT_INDEX_PAGE_SIZE = 100
 
 # Cache key + TTL for the provider-stale stream id set (bead
 # enhancedchannelmanager-po78p / GH #696). Dispatcharr flags a stream
@@ -114,15 +115,21 @@ async def _get_stream_channel_index() -> dict[int, list[int]]:
 
     client = get_client()
     start = time.time()
-    all_channels: list[dict] = []
-    page = 1
-    while True:
-        result = await client.get_channels(page=page, page_size=100)
-        page_channels = result.get("results", [])
-        all_channels.extend(page_channels)
-        if len(all_channels) >= result.get("count", 0) or not page_channels:
-            break
-        page += 1
+    # Bounded concurrent walk (bead enhancedchannelmanager-3s8xh.2): the
+    # pages used to be fetched one after another, which on a large instance
+    # put tens of sequential round trips in front of stream-usage. Pages land
+    # out of order, so they are keyed by page number and stitched back in
+    # Dispatcharr's order to keep channel-encounter order below.
+    by_page: dict[int, list[dict]] = {}
+
+    async def _fetch(page: int, size: int) -> dict:
+        return await client.get_channels(page=page, page_size=size)
+
+    def _collect(page: int, channels: list[dict]) -> None:
+        by_page[page] = channels
+
+    await scan_pages(_fetch, _collect, page_size=ASSIGNMENT_INDEX_PAGE_SIZE)
+    all_channels: list[dict] = [ch for page in sorted(by_page) for ch in by_page[page]]
 
     index: dict[int, list[int]] = {}
     for ch in all_channels:

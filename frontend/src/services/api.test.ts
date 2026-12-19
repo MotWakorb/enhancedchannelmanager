@@ -22,6 +22,7 @@ import {
   getStaleStreams,
   // Provider-stale stream ids (enhancedchannelmanager-po78p / GH #696)
   getStaleStreamIds,
+  getProviderStreamUsage,
   // Enhanced stats (v0.11.0)
   getBandwidthStats,
   getUniqueViewersSummary,
@@ -1513,6 +1514,56 @@ describe('API Service', () => {
       );
 
       await expect(getStaleStreamIds()).rejects.toThrow();
+    });
+
+    // Bead enhancedchannelmanager-3s8xh.2: a cold-cache 503 is retried, so
+    // the Channel Manager's stale badges appear once the scan finishes.
+    it('retries a 503 (Retry-After) and resolves with the later result', async () => {
+      vi.useFakeTimers();
+      try {
+        const fetchMock = vi
+          .spyOn(globalThis, 'fetch')
+          .mockResolvedValueOnce(new Response(JSON.stringify({ detail: 'busy' }), {
+            status: 503, headers: { 'Content-Type': 'application/json', 'Retry-After': '3' },
+          }))
+          .mockResolvedValueOnce(new Response(JSON.stringify({
+            stale_stream_ids: [7], last_seen: { '7': null }, count: 1,
+          }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+
+        const promise = getStaleStreamIds();
+        await vi.advanceTimersByTimeAsync(3000);
+
+        await expect(promise).resolves.toMatchObject({ stale_stream_ids: [7] });
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+      }
+    });
+  });
+
+  describe('getProviderStreamUsage', () => {
+    it('retries a 503 (Retry-After) and resolves with the later result', async () => {
+      vi.useFakeTimers();
+      try {
+        const fetchMock = vi
+          .spyOn(globalThis, 'fetch')
+          .mockResolvedValueOnce(new Response(JSON.stringify({ detail: 'busy' }), {
+            status: 503, headers: { 'Content-Type': 'application/json', 'Retry-After': '2' },
+          }))
+          .mockResolvedValueOnce(new Response(JSON.stringify({
+            data: [], meta: { total_rows: 0 }, pagination: null,
+          }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+
+        const promise = getProviderStreamUsage();
+        await vi.advanceTimersByTimeAsync(2000);
+
+        await expect(promise).resolves.toMatchObject({ data: [] });
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+      }
     });
   });
 

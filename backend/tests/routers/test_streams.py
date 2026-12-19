@@ -811,3 +811,47 @@ class TestStaleStreamIdsRefresh:
 
         assert response.status_code == 200
         assert response.json()["stale_stream_ids"] == list(range(8))
+
+
+class TestStreamChannelIndexWalk:
+    """Bead enhancedchannelmanager-3s8xh.2: the stream->channel index behind
+    stream-usage and include_assignment walked every channel page one after
+    another. Pins a bounded concurrent walk that still visits every page once
+    and keeps channel-encounter order in each stream's channel list."""
+
+    @pytest.mark.asyncio
+    async def test_channel_pages_fetched_concurrently_bounded_and_ordered(self):
+        import asyncio
+        import routers.streams as streams_router
+        from provider_stream_scan import STREAM_SCAN_CONCURRENCY
+
+        total = 2550  # 26 pages of 100
+        state = {"now": 0, "peak": 0, "pages": []}
+
+        async def get_channels(page=1, page_size=100, **_kw):
+            state["pages"].append(page)
+            state["now"] += 1
+            state["peak"] = max(state["peak"], state["now"])
+            try:
+                # Later pages answer first, so order must come from page numbers.
+                await asyncio.sleep(0.03 - min(page, 25) * 0.001)
+            finally:
+                state["now"] -= 1
+            start = (page - 1) * page_size
+            ids = range(start, min(start + page_size, total))
+            # Every channel carries stream 1, plus its own stream 10_000 + id.
+            return {"count": total, "results": [{"id": i, "streams": [1, 10_000 + i]} for i in ids]}
+
+        mock_client = AsyncMock()
+        mock_client.get_channels.side_effect = get_channels
+        cache = _DictCache()
+
+        with patch("routers.streams.get_client", return_value=mock_client), \
+             patch("routers.streams.get_cache", return_value=cache):
+            index = await streams_router._get_stream_channel_index()
+
+        assert sorted(state["pages"]) == list(range(1, 27))
+        assert 1 < state["peak"] <= STREAM_SCAN_CONCURRENCY
+        assert index[1] == list(range(total))
+        assert index[10_000 + 2549] == [2549]
+        assert cache.data[streams_router.ASSIGNMENT_INDEX_CACHE_KEY] is index

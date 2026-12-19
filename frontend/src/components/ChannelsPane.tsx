@@ -1876,16 +1876,23 @@ export function ChannelsPane({
   // enhancedchannelmanager-po78p / GH #696). Best-effort decoration — a
   // failure here just means stale streams render undecorated, same posture
   // as the stream-stats preload above.
+  // A cold-cache 503 is retried inside getStaleStreamIds (bead 3s8xh.2), so
+  // the badges appear once the server's first scan finishes; aborted on
+  // unmount so no retry or state update outlives the pane.
   useEffect(() => {
+    const controller = new AbortController();
     const loadStaleStreamIds = async () => {
       try {
-        const response = await api.getStaleStreamIds();
+        const response = await api.getStaleStreamIds(false, controller.signal);
+        if (controller.signal.aborted) return;
         setStaleStreamIds(new Set(response.stale_stream_ids));
       } catch (err) {
+        if (controller.signal.aborted) return;
         logger.debug('Failed to load stale stream ids:', err);
       }
     };
     loadStaleStreamIds();
+    return () => controller.abort();
   }, []);
 
   // Handle probe channel request - probes all streams in a channel

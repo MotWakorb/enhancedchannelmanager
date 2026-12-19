@@ -10,11 +10,14 @@ import { logger } from '../utils/logger';
 export class HttpError extends Error {
   status: number;
   detail: unknown;
-  constructor(message: string, status: number, detail?: unknown) {
+  /** Raw ``Retry-After`` response header, when the server sent one. */
+  retryAfter: string | null;
+  constructor(message: string, status: number, detail?: unknown, retryAfter: string | null = null) {
     super(message);
     this.name = 'HttpError';
     this.status = status;
     this.detail = detail;
+    this.retryAfter = retryAfter;
   }
 }
 
@@ -50,7 +53,7 @@ async function httpErrorFromResponse(response: Response): Promise<HttpError> {
   } catch {
     // Response body isn't JSON or couldn't be parsed
   }
-  return new HttpError(message, response.status, detail);
+  return new HttpError(message, response.status, detail, response.headers.get('Retry-After'));
 }
 
 /**
@@ -309,5 +312,73 @@ export async function fetchText(url: string, options?: RequestInit, logPrefix = 
   } catch (error) {
     logger.exception(`${logPrefix} request failed: ${method} ${url}`, error as Error);
     throw error;
+  }
+}
+
+/** Most retries fetchJsonRetrying503 makes after the first 503. */
+export const RETRY_503_MAX_RETRIES = 4;
+const RETRY_503_DEFAULT_SECONDS = 15;
+const RETRY_503_MIN_SECONDS = 1;
+const RETRY_503_MAX_SECONDS = 30;
+
+/**
+ * Delay before retrying a 503, from its ``Retry-After`` header: whole or
+ * decimal seconds, clamped to 1..30. Absent, negative or unparseable values
+ * (including the HTTP-date form) wait the 15s default.
+ */
+export function retryAfterDelayMs(header: string | null | undefined): number {
+  const trimmed = (header ?? '').trim();
+  const seconds = /^\d+(\.\d+)?$/.test(trimmed) ? Number(trimmed) : RETRY_503_DEFAULT_SECONDS;
+  const clamped = Math.min(RETRY_503_MAX_SECONDS, Math.max(RETRY_503_MIN_SECONDS, seconds));
+  return clamped * 1000;
+}
+
+function abortError(signal: AbortSignal): unknown {
+  return signal.reason ?? new DOMException('The operation was aborted.', 'AbortError');
+}
+
+function waitOrAbort(ms: number, signal?: AbortSignal | null): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(abortError(signal));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(abortError(signal as AbortSignal));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/**
+ * fetchJson for a GET that the server may answer with 503 + ``Retry-After``
+ * while it computes a first result (bead enhancedchannelmanager-3s8xh.2:
+ * GET /api/stats/providers/stream-usage and GET /api/streams/stale-ids).
+ * A 503 is retried after its Retry-After delay (see retryAfterDelayMs), at
+ * most RETRY_503_MAX_RETRIES times; the last 503 is thrown as usual. No other
+ * status is retried here. Pass ``options.signal`` to cancel: an abort stops
+ * both the request and the wait, and rejects with the abort reason.
+ */
+export async function fetchJsonRetrying503<T>(
+  url: string,
+  options?: RequestInit,
+  logPrefix = 'API',
+): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fetchJson<T>(url, options, logPrefix);
+    } catch (error) {
+      if (!(error instanceof HttpError) || error.status !== 503 || attempt >= RETRY_503_MAX_RETRIES) {
+        throw error;
+      }
+      const delayMs = retryAfterDelayMs(error.retryAfter);
+      logger.info(`${logPrefix} 503, retrying in ${delayMs}ms (${attempt + 1}/${RETRY_503_MAX_RETRIES}): ${url}`);
+      await waitOrAbort(delayMs, options?.signal);
+    }
   }
 }
