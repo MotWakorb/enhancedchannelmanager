@@ -505,6 +505,45 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+GITLAB_ARCHIVE_REBUILD_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
+
+
+def _before_gitlab_archive_rebuild(manifest):
+    key = "gitlab_archive_rebuild"
+    update = manifest[key]
+    assert update["base_commit"] == "4a94669446719ceee27ea2a42e39425ffd7867ea"
+    assert update["beads"] == ["enhancedchannelmanager-k0fcq"]
+    assert update["version"] == "0.18.2-0244"
+    assert update["previous_manifest_sha256"] == (
+        "b0846e334d592e8781649a0d7b615789c7625c26cb62e31a68155a1b232479cf"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == GITLAB_ARCHIVE_REBUILD_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1230
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_gitlab_archive_rebuild_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_gitlab_archive_rebuild(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["gitlab_archive_rebuild"] == manifest["gitlab_archive_rebuild"]
+
+
 PARALLEL_BACKEND_TEST_TOOLS_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -515,6 +554,7 @@ PARALLEL_BACKEND_TEST_TOOLS_CHANGED_FILES = frozenset(
 
 
 def _before_parallel_backend_test_tools(manifest):
+    manifest = _before_gitlab_archive_rebuild(manifest)
     key = "parallel_backend_test_tools"
     update = manifest[key]
     assert update["base_commit"] == "a2881191d6cf82f9158959280be53806e815cc32"
