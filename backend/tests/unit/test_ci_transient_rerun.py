@@ -198,10 +198,15 @@ def test_gitlab_418_then_a_git_network_failure_is_still_transient(rerun):
     assert result.transient and "alpine-gitlab-upstream-418" in result.signatures
 
 
-def test_gitlab_418_then_a_refused_git_rebuild_is_not_transient(rerun):
+@pytest.mark.parametrize(
+    "outcome",
+    ["refused", "local step timed out", "archive over the size cap", "budget spent"],
+)
+def test_gitlab_418_then_a_non_network_rebuild_failure_is_not_transient(rerun, outcome):
     # A refused Git fetch (a missing ref, a 403) may be a moved or deleted
-    # tag: a person decides.
-    line = _GITLAB_418_THEN_GIT.format(outcome="refused")
+    # tag, and a local step that timed out or overflowed is no network
+    # hiccup: a person decides.
+    line = _GITLAB_418_THEN_GIT.format(outcome=outcome)
     assert not rerun.classify_log(_line(line)).transient
 
 

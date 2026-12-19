@@ -416,12 +416,21 @@ runs. Measured on 2026-12-19 in Alpine 3.24 (git 2.54.1, BusyBox gzip), this
 reproduced the apk-tools 3.0.13 recipe's SHA512 byte for byte. The rebuilt
 bytes pass the same `sha512sums` check as every other route, and a mismatch
 is an integrity failure. A refusal on the upstream route (any other 4xx) is
-never rebuilt. The Git commands use the 300s-per-command retry policy above,
-so a source that reaches this route can take up to about five more minutes
-on a real outage. A failed rebuild names the repository as `(git network
-failure)` or `(git refused)`. Only the network failure keeps the
-`alpine-gitlab-upstream-418` automatic rerun signature in
-`scripts/ci_transient_rerun.py`.
+never rebuilt. The rebuild's git speaks HTTPS only and follows no redirect
+(`-c http.followRedirects=false -c protocol.allow=never -c
+protocol.https.allow=always`, the urllib routes' policy) and fetches no
+submodule. It runs inside the same 240s per-source budget: the fetch uses the
+Git retry policy above but ends by the source's deadline, and the local steps
+(`rev-parse`, `archive`, `gzip`) are killed at that deadline, so a real
+outage still fails the source within the budget. The `git archive` output is
+streamed to a file and capped at `MAX_SOURCE_BYTES` (512 MiB, the download
+cap). The per-source Git store is removed afterwards, whatever the outcome.
+In Alpine the live apk-tools rebuild took about 7s. A failed rebuild names
+the repository as `(git network failure)`, `(git refused)`, `(git local step
+timed out)`, `(git archive over the size cap)` or `(git budget spent)`. Only
+the network failure keeps the `alpine-gitlab-upstream-418` automatic rerun
+signature in `scripts/ci_transient_rerun.py`. A SHA512 mismatch on this route
+says the rebuild may not reproduce GitLab's bytes, since that also causes it.
 
 `UPSTREAM_ROUTES` is empty since enhancedchannelmanager-zazmk.9. On
 2026-12-17 each of the eight former pins (dbus 1.16.6, krb5 1.22.3 and 1.22.4,
