@@ -103,21 +103,39 @@ def _pip_install_args(run: str) -> list[str]:
 def test_backend_ci_pins_its_workflow_only_test_tools_exactly():
     """CI-only test tools are not in requirements.txt, so the workflow pins them.
 
-    pytest-xdist decides how the required check schedules tests and execnet is
-    its transport (enhancedchannelmanager-wf6dq.3); detect-secrets backs the
-    secret-scan tests. An unpinned or loosened install lets a new release change
-    the required check without a reviewed diff.
+    detect-secrets backs the secret-scan tests. An unpinned or loosened install
+    lets a new release change the required check without a reviewed diff.
     """
     install = next(
         step for step in _backend_job()["steps"]
         if step.get("name") == "Install dependencies"
     )
     args = _pip_install_args(install["run"])
-    for pin in ("pytest-xdist==3.8.0", "execnet==2.1.2", "detect-secrets==1.5.0"):
-        assert pin in args, f"{pin} is not installed with that exact pin"
-    for name in ("pytest-xdist", "execnet", "detect-secrets"):
-        spellings = [arg for arg in args if arg.lower().startswith(name)]
-        assert len(spellings) == 1, f"{name} installed more than once or loosely: {spellings}"
+    assert "detect-secrets==1.5.0" in args, "detect-secrets is not installed with that exact pin"
+    spellings = [arg for arg in args if arg.lower().startswith("detect-secrets")]
+    assert len(spellings) == 1, f"detect-secrets installed more than once or loosely: {spellings}"
+
+
+def test_parallel_test_tools_come_only_from_the_lock():
+    """pytest-xdist and its transport execnet are locked, not workflow installs.
+
+    They decide how the required check and the backend gate schedule tests
+    (enhancedchannelmanager-wf6dq.3). Since enhancedchannelmanager-xo5o3 they
+    are exact pins in requirements.txt, which the Alpine Python application
+    proof also installs offline with --require-hashes. A second workflow
+    install could silently install a different version over the lock's.
+    """
+    install = next(
+        step for step in _backend_job()["steps"]
+        if step.get("name") == "Install dependencies"
+    )
+    args = _pip_install_args(install["run"])
+    for name in ("pytest-xdist", "execnet"):
+        assert not [arg for arg in args if arg.lower().startswith(name)], (
+            f"{name} is installed outside requirements.txt"
+        )
+    lock = (REPO_ROOT / "backend/requirements.txt").read_text().splitlines()
+    assert "pytest-xdist==3.8.0" in lock and "execnet==2.1.2" in lock
 
 
 def test_backend_ci_uploads_the_coverage_file_pytest_writes():

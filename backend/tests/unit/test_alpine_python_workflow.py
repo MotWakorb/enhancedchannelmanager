@@ -130,9 +130,10 @@ def test_job_timeout_leaves_headroom_over_the_slowest_green_run():
     History: 60 cancelled a fully green 57-minute run (bead
     enhancedchannelmanager-wf6dq.5); 75 cancelled PR #1171 at 99% of the
     suite (wf6dq.3); 110 cancelled PR #1243 after its gate had passed in
-    108 minutes (khe2e). The suite runs serially on the hash-locked wheel
-    set; parallelising it (bead xo5o3) is the real fix. Until then the
-    limit stays bounded: no more than half the hosted-runner ceiling.
+    108 minutes (khe2e). Since bead xo5o3 the suite runs in parallel on the
+    hash-locked wheel set; the limit is lowered only once parallel runs are
+    measured on both architectures. It stays bounded: no more than half the
+    hosted-runner ceiling.
     """
     workflow = yaml.load(
         (ROOT / ".github/workflows/alpine-python.yml").read_text(),

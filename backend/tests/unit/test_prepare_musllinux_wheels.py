@@ -22,10 +22,10 @@ def preparer(monkeypatch):
     return module
 
 
-def test_recorded_actual_selection_has_exactly_75_current_pins_per_arch(preparer):
+def test_recorded_actual_selection_has_exactly_77_current_pins_per_arch(preparer):
     for arch in ["amd64", "arm64"]:
         rows = preparer.selection(arch)
-        assert len(rows) == 75 and len({row["name"] for row in rows}) == 75
+        assert len(rows) == 77 and len({row["name"] for row in rows}) == 77
         assert all(
             row["pypi_artifact"]["url"].startswith("https://files.pythonhosted.org/")
             for row in rows
@@ -33,10 +33,14 @@ def test_recorded_actual_selection_has_exactly_75_current_pins_per_arch(preparer
         assert sum(bool(row["native_files"]) for row in rows) == 22
 
 
-# The 69 rows other than the five pure-Python replacements and the one
-# pure-Python addition, hashed from the inventory before the fastapi/starlette/
-# uvicorn update was applied.
-PURE_PYTHON_OVERLAY = {"dnspython", "mako", "fastapi", "starlette", "uvicorn", "opentelemetry-api"}
+# The 69 rows other than the five pure-Python replacements and the three
+# pure-Python additions, hashed from the inventory before the fastapi/starlette/
+# uvicorn update was applied. The pytest-xdist/execnet addition (xo5o3) left
+# this hash unchanged: it adds rows and rewrites none of these.
+PURE_PYTHON_OVERLAY = {
+    "dnspython", "mako", "fastapi", "starlette", "uvicorn", "opentelemetry-api",
+    "pytest-xdist", "execnet",
+}
 
 
 @pytest.mark.parametrize("arch,unchanged_rows_sha256", [
@@ -58,6 +62,8 @@ def test_pure_security_wheel_refreshes_retain_all_other_artifact_bytes(preparer,
     ("starlette", "1.10.0", "478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4"),
     ("uvicorn", "0.56.0", "978b4f27e7959078085df9213cc290aa1e3eb03de47dbee9dc3522dbd861827d"),
     ("opentelemetry-api", "1.46.1", "d1250d198381c8e55dc42239e073a9c413cd4149281419971ab766f9e8e2e4b5"),
+    ("pytest-xdist", "3.8.0", "202ca578cfeb7370784a8c33d6d05bc6e13b4f25b5053c30a152269fd10f0b88"),
+    ("execnet", "2.1.2", "67fba928dd5a544b783f6056f449e5e3931a5c378b128bc18501f7ea79e296ec"),
 ])
 def test_pure_security_wheel_is_bound_to_its_recorded_pypi_artifact(preparer, arch, name, version, wheel_sha256):
     rows = preparer.selection(arch)

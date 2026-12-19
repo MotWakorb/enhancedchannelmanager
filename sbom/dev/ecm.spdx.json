@@ -2,8 +2,8 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "ecm-0.18.2-0242",
-  "documentNamespace": "https://github.com/motwakorb/enhancedchannelmanager/sbom/v0.18.2-0242/ecm-b05b8f035401ee42e1e63c7e023db01c801d9326cf6d0e6f8b574202ffbdada8",
+  "name": "ecm-0.18.2-0243",
+  "documentNamespace": "https://github.com/motwakorb/enhancedchannelmanager/sbom/v0.18.2-0243/ecm-c473bc5ac7e340178559019f997191239dda5b5c6be44d57173ca1b835d240ee",
   "creationInfo": {
     "created": "2026-11-18T20:52:32Z",
     "creators": [
@@ -18,7 +18,7 @@
     {
       "SPDXID": "SPDXRef-Package-ecm",
       "name": "enhanced-channel-manager",
-      "versionInfo": "0.18.2-0242",
+      "versionInfo": "0.18.2-0243",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -7294,6 +7294,24 @@
       ]
     },
     {
+      "SPDXID": "SPDXRef-Package-pypi-execnet-2.1.2",
+      "name": "execnet",
+      "versionInfo": "2.1.2",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:pypi/execnet@2.1.2"
+        }
+      ]
+    },
+    {
       "SPDXID": "SPDXRef-Package-pypi-fastapi-0.168.0",
       "name": "fastapi",
       "versionInfo": "0.168.0",
@@ -7848,6 +7866,24 @@
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
           "referenceLocator": "pkg:pypi/pytest-cov@7.1.0"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-Package-pypi-pytest-xdist-3.8.0",
+      "name": "pytest-xdist",
+      "versionInfo": "3.8.0",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:pypi/pytest-xdist@3.8.0"
         }
       ]
     },
@@ -10188,6 +10224,11 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
+      "spdxElementId": "SPDXRef-Package-pypi-execnet-2.1.2",
+      "relationshipType": "RUNTIME_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
       "spdxElementId": "SPDXRef-Package-pypi-fastapi-0.168.0",
       "relationshipType": "RUNTIME_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
@@ -10339,6 +10380,11 @@
     },
     {
       "spdxElementId": "SPDXRef-Package-pypi-pytest-cov-7.1.0",
+      "relationshipType": "RUNTIME_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-pypi-pytest-xdist-3.8.0",
       "relationshipType": "RUNTIME_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },

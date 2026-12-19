@@ -136,12 +136,10 @@ jobs:
           # pin them here so the CI command is self-documenting.
           pip install pytest pytest-asyncio pytest-cov httpx
           pip install detect-secrets==1.5.0
-          # CI-only, like detect-secrets: the Run pytest step below spreads
-          # the suite over the runner's CPUs (enhancedchannelmanager-wf6dq.3).
-          # Pinned with its one dependency so a release cannot change how the
-          # required check schedules tests. Not in requirements.txt, which is
-          # the image's dependency set and is pinned by sbom/dev/index.json.
-          pip install pytest-xdist==3.8.0 execnet==2.1.2
+          # pytest-xdist and execnet, which the Run pytest step below uses to
+          # spread the suite over the runner's CPUs, come from requirements.txt
+          # above: they are locked there, pinned by sbom/dev/index.json, since
+          # enhancedchannelmanager-xo5o3. Do not install them again here.
 
       - name: Verify required test deps are importable (bd-s8kq3)
         if: needs.detect.outputs.code_paths_changed != 'false' || needs.detect.outputs.docs_paths_changed != 'false'

@@ -505,6 +505,51 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+PARALLEL_BACKEND_TEST_TOOLS_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/requirements.in",
+        "backend/requirements.txt",
+    }
+)
+
+
+def _before_parallel_backend_test_tools(manifest):
+    key = "parallel_backend_test_tools"
+    update = manifest[key]
+    assert update["base_commit"] == "a2881191d6cf82f9158959280be53806e815cc32"
+    assert update["beads"] == ["enhancedchannelmanager-xo5o3"]
+    assert update["version"] == "0.18.2-0243"
+    assert update["previous_manifest_sha256"] == (
+        "a1822b218b7817236470a4e3a1eed4920731056c1a536153b3676a9180d45179"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == PARALLEL_BACKEND_TEST_TOOLS_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1230
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_parallel_backend_test_tools_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_parallel_backend_test_tools(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["parallel_backend_test_tools"] == manifest["parallel_backend_test_tools"]
+
+
 STREAM_USAGE_CONCURRENCY_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -525,6 +570,7 @@ STREAM_USAGE_CONCURRENCY_ADDED_FILES = [
 
 
 def _before_stream_usage_concurrency(manifest):
+    manifest = _before_parallel_backend_test_tools(manifest)
     key = "stream_usage_concurrency"
     update = manifest[key]
     assert update["base_commit"] == "e48799f5333adf5da660099cbdfa80e3d4c3b81d"

@@ -2,9 +2,10 @@
   "architecture": "arm64",
   "dependency_security_update": {
     "added_wheels": {
-      "opentelemetry_api-1.46.1-py3-none-any.whl": "d1250d198381c8e55dc42239e073a9c413cd4149281419971ab766f9e8e2e4b5"
+      "execnet-2.1.2-py3-none-any.whl": "67fba928dd5a544b783f6056f449e5e3931a5c378b128bc18501f7ea79e296ec",
+      "pytest_xdist-3.8.0-py3-none-any.whl": "202ca578cfeb7370784a8c33d6d05bc6e13b4f25b5053c30a152269fd10f0b88"
     },
-    "bead": "enhancedchannelmanager-gflo5.1",
+    "bead": "enhancedchannelmanager-xo5o3",
     "earlier_updates": [
       {
         "bead": "enhancedchannelmanager-w8h34",
@@ -19,24 +20,37 @@
         "previous_requirements_sha256": "c4d19336909ae669f3577fc8da5afd15c265b50b73227c08d7b34eb177151804",
         "previous_wheel_sha256": "a359d9a94a541213958742b2698d0a7757bb83551767bc468a74b9905aba9617",
         "scope": "Pure-Python mako 1.4.1 to 1.4.2 only, CVE-2026-102991. All other 73 distribution rows and all native payloads unchanged. selection_manifest_sha256 retains historical GNU/native selection provenance; this overlay and the earlier dnspython overlay supersede only their own pure-Python wheels. Not native execution, corresponding-source or image acceptance."
+      },
+      {
+        "added_wheels": {
+          "opentelemetry_api-1.46.1-py3-none-any.whl": "d1250d198381c8e55dc42239e073a9c413cd4149281419971ab766f9e8e2e4b5"
+        },
+        "bead": "enhancedchannelmanager-gflo5.1",
+        "previous_inventory_sha256": "874ff5c7362789797e7b38df6f8605917179df82f57925356c9c47a8e5c35c4b",
+        "previous_requirements_sha256": "629b817e0dcf38d06462df958eb2aeb6e5b3af5e5d0144014631c23c2af24bd8",
+        "previous_wheel_sha256s": {
+          "fastapi-0.136.1-py3-none-any.whl": "a6e9d7eeada96c93a4d69cb03836b44fa34e2854accb7244a1ece36cd4781c3f",
+          "starlette-1.6.0-py3-none-any.whl": "a86dd39d14bb45f85a3d18525215a9ef0cfd1f192ac793220e72598c90335f0c",
+          "uvicorn-0.52.4-py3-none-any.whl": "f86e41a149d7d05a9969337e3946a9c171c06a5d42680896daaba624aeac8da1"
+        },
+        "pure_python_evidence": [
+          "artifact-index/fastapi-0.168.0.json",
+          "artifact-index/starlette-1.10.0.json",
+          "artifact-index/uvicorn-0.56.0.json",
+          "artifact-index/opentelemetry-api-1.46.1.json"
+        ],
+        "scope": "Pure-Python dependency currency update, not a security fix: fastapi 0.136.1 to 0.168.0, starlette 1.6.0 to 1.10.0, uvicorn 0.52.4 to 0.56.0, plus the new pure-Python opentelemetry-api 1.46.1 that fastapi 0.168.0 requires (74 to 75 distributions). All other 71 distribution rows and all native payloads unchanged. selection_manifest_sha256 retains historical GNU/native selection provenance; this overlay and the earlier overlays supersede or add only their own pure-Python wheels. Not native execution, corresponding-source or image acceptance."
       }
     ],
-    "previous_inventory_sha256": "874ff5c7362789797e7b38df6f8605917179df82f57925356c9c47a8e5c35c4b",
-    "previous_requirements_sha256": "629b817e0dcf38d06462df958eb2aeb6e5b3af5e5d0144014631c23c2af24bd8",
-    "previous_wheel_sha256s": {
-      "fastapi-0.136.1-py3-none-any.whl": "a6e9d7eeada96c93a4d69cb03836b44fa34e2854accb7244a1ece36cd4781c3f",
-      "starlette-1.6.0-py3-none-any.whl": "a86dd39d14bb45f85a3d18525215a9ef0cfd1f192ac793220e72598c90335f0c",
-      "uvicorn-0.52.4-py3-none-any.whl": "f86e41a149d7d05a9969337e3946a9c171c06a5d42680896daaba624aeac8da1"
-    },
+    "previous_inventory_sha256": "7fe01b6951c74042a226e4825d7629c872fd1117786e408d44a5fbf5c35cf8ec",
+    "previous_requirements_sha256": "da00a9b96257bd649677cfe6981a019f0e20b4552a83a07fe771aff158819ec3",
     "pure_python_evidence": [
-      "artifact-index/fastapi-0.168.0.json",
-      "artifact-index/starlette-1.10.0.json",
-      "artifact-index/uvicorn-0.56.0.json",
-      "artifact-index/opentelemetry-api-1.46.1.json"
+      "artifact-index/pytest-xdist-3.8.0.json",
+      "artifact-index/execnet-2.1.2.json"
     ],
-    "scope": "Pure-Python dependency currency update, not a security fix: fastapi 0.136.1 to 0.168.0, starlette 1.6.0 to 1.10.0, uvicorn 0.52.4 to 0.56.0, plus the new pure-Python opentelemetry-api 1.46.1 that fastapi 0.168.0 requires (74 to 75 distributions). All other 71 distribution rows and all native payloads unchanged. selection_manifest_sha256 retains historical GNU/native selection provenance; this overlay and the earlier overlays supersede or add only their own pure-Python wheels. Not native execution, corresponding-source or image acceptance."
+    "scope": "Pure-Python test-tool addition, not a security fix: pytest-xdist 3.8.0 and execnet 2.1.2, the one requirement it adds (pytest is already locked), so the backend gate can run the suite in parallel (75 to 77 distributions). All other 75 distribution rows and all native payloads unchanged. selection_manifest_sha256 retains historical GNU/native selection provenance; this overlay and the earlier overlays supersede or add only their own pure-Python wheels. Not native execution, corresponding-source or image acceptance."
   },
-  "distribution_count": 75,
+  "distribution_count": 77,
   "distributions": [
     {
       "filename": "aiofiles-25.1.0-py3-none-any.whl",
@@ -16235,6 +16249,149 @@
       "version": "2.3.0"
     },
     {
+      "filename": "execnet-2.1.2-py3-none-any.whl",
+      "members": [
+        {
+          "bytes": 2905,
+          "path": "execnet-2.1.2.dist-info/METADATA",
+          "sha256": "7343015d62b2eaa1841ec06a7c7c132aeb482921f73ab6e0fd18331495684c61"
+        },
+        {
+          "bytes": 1741,
+          "path": "execnet-2.1.2.dist-info/RECORD",
+          "sha256": "22b18aafbfd4df08e3474283065920b8b65e3a8d0f268935514d8388d2b86429"
+        },
+        {
+          "bytes": 87,
+          "path": "execnet-2.1.2.dist-info/WHEEL",
+          "sha256": "aad0b0a12256807936d52d4a6f88a1773236ae527564a688bab4e3fe780e8724"
+        },
+        {
+          "bytes": 1054,
+          "path": "execnet-2.1.2.dist-info/licenses/LICENSE",
+          "sha256": "e89eed1074d3a943198ba139b80844f5b445b860bba74a8aeadc0610566164ea"
+        },
+        {
+          "bytes": 1157,
+          "path": "execnet/__init__.py",
+          "sha256": "3b962eb4963760c96488d0f4efbdbb96ca768b4c121ae7359892db582e6135b0"
+        },
+        {
+          "bytes": 704,
+          "path": "execnet/_version.py",
+          "sha256": "d477d4e57e309c99a2bb395e8cac12aae28cde973abff1d4a000f553df1e08ec"
+        },
+        {
+          "bytes": 7785,
+          "path": "execnet/gateway.py",
+          "sha256": "894230c6d098575c8aa5b8b6f9a3a53a21d28e3b887d743d26ab5e266739f24a"
+        },
+        {
+          "bytes": 59089,
+          "path": "execnet/gateway_base.py",
+          "sha256": "bc91d2c7f6dc7172d4c6c02f9cee49fed743a47f2ad14e8e3cd5d9d7cd0378dc"
+        },
+        {
+          "bytes": 2770,
+          "path": "execnet/gateway_bootstrap.py",
+          "sha256": "728b9d7771e04e7058af037f7b290b15e2c9afcd9f1d6b2494a60c2ded1dc62b"
+        },
+        {
+          "bytes": 8052,
+          "path": "execnet/gateway_io.py",
+          "sha256": "724705d252297c888481135f57fa97fd12158beb932f361f865917c0aa01bb91"
+        },
+        {
+          "bytes": 2956,
+          "path": "execnet/gateway_socket.py",
+          "sha256": "ad04eea5587d5f503030c79866c4e4b6a42d39fc0c42350690e2b369c900ee9f"
+        },
+        {
+          "bytes": 11713,
+          "path": "execnet/multi.py",
+          "sha256": "adb8715003372cdd430179135053093bb7766ea7fea14d4f17c243037a57eaaa"
+        },
+        {
+          "bytes": 0,
+          "path": "execnet/py.typed",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "bytes": 8871,
+          "path": "execnet/rsync.py",
+          "sha256": "caf2232780eb88f648b5be0ed88cdd0bc8e3bb30f3a7a858c8c94e8793c44b95"
+        },
+        {
+          "bytes": 4208,
+          "path": "execnet/rsync_remote.py",
+          "sha256": "b0c5c23f7c3b145b891bf5b21676f5b3e4e18924673fa2f3e050c41e0d2b0440"
+        },
+        {
+          "bytes": 2,
+          "path": "execnet/script/__init__.py",
+          "sha256": "32c4858e22cc2c967b42150fa550562a2c839c2cebcaab91cabdf6f4da020022"
+        },
+        {
+          "bytes": 418,
+          "path": "execnet/script/loop_socketserver.py",
+          "sha256": "4d862f997ac0ef062295c009f6da1b0bf93e7335efc5f9412af975317e5c68ce"
+        },
+        {
+          "bytes": 304,
+          "path": "execnet/script/quitserver.py",
+          "sha256": "e4aedcdc9ccd8cd5cefc13cb5293258b5c35f8c2b5e3567d81f75cfd9bd3604f"
+        },
+        {
+          "bytes": 2605,
+          "path": "execnet/script/shell.py",
+          "sha256": "8453898be0aa8c2b392047c867b9c88711e159624debaa35fa9a795007147f24"
+        },
+        {
+          "bytes": 3934,
+          "path": "execnet/script/socketserver.py",
+          "sha256": "b6a4cc478f3ea93b2c0c139ace638515c87d0570003f85cd7c94d9139e720328"
+        },
+        {
+          "bytes": 3183,
+          "path": "execnet/script/socketserverservice.py",
+          "sha256": "8f56c218fda8298d5cdeb25fc22300eda4589d837d3858efdfa196299f0a5594"
+        },
+        {
+          "bytes": 2256,
+          "path": "execnet/xspec.py",
+          "sha256": "965b8db33ad82a397557dc9084aa6b45327feac3c68bab8fc26cf7c9eb4b6b4e"
+        }
+      ],
+      "metadata_sha256": "7343015d62b2eaa1841ec06a7c7c132aeb482921f73ab6e0fd18331495684c61",
+      "name": "execnet",
+      "native_files": [],
+      "notices": [
+        {
+          "bytes": 1054,
+          "path": "execnet-2.1.2.dist-info/licenses/LICENSE",
+          "retained_identical_notices": [
+            "wheels/execnet-2.1.2.dist-info/licenses/LICENSE"
+          ],
+          "sha256": "e89eed1074d3a943198ba139b80844f5b445b860bba74a8aeadc0610566164ea"
+        }
+      ],
+      "purelib": true,
+      "pypi_artifact": {
+        "metadata_file": "execnet-2.1.2.pypi.json",
+        "metadata_sha256": "07188a4c9ac3b0c37c039fb8dd112f05996c4768b8d5da1171985ada0edfd8c0",
+        "sha256": "67fba928dd5a544b783f6056f449e5e3931a5c378b128bc18501f7ea79e296ec",
+        "url": "https://files.pythonhosted.org/packages/ab/84/02fc1827e8cdded4aa65baef11296a9bbe595c474f0d6d758af082d849fd/execnet-2.1.2-py3-none-any.whl",
+        "yanked": false
+      },
+      "sboms": [],
+      "sha256": "67fba928dd5a544b783f6056f449e5e3931a5c378b128bc18501f7ea79e296ec",
+      "source_status": "NOT_ESTABLISHED_BY_WHEEL_METADATA",
+      "tags": [
+        "py3-none-any"
+      ],
+      "version": "2.1.2"
+    },
+    {
       "filename": "fastapi-0.168.0-py3-none-any.whl",
       "members": [
         {
@@ -27478,6 +27635,159 @@
       "version": "7.1.0"
     },
     {
+      "filename": "pytest_xdist-3.8.0-py3-none-any.whl",
+      "members": [
+        {
+          "bytes": 2988,
+          "path": "pytest_xdist-3.8.0.dist-info/METADATA",
+          "sha256": "298f16af52794d340c358fc2eb20b054a29db2922f22fea90a35b459ecbcc18f"
+        },
+        {
+          "bytes": 1926,
+          "path": "pytest_xdist-3.8.0.dist-info/RECORD",
+          "sha256": "4a65824446fad10f397c52ad8ee9396764b3a1f2f33ae3be344ad5f455ef92db"
+        },
+        {
+          "bytes": 91,
+          "path": "pytest_xdist-3.8.0.dist-info/WHEEL",
+          "sha256": "ff309ddcdd65ebd02bc724dbf2bcc4a0ff53a5b61792a44548d383e4ebb19d3b"
+        },
+        {
+          "bytes": 68,
+          "path": "pytest_xdist-3.8.0.dist-info/entry_points.txt",
+          "sha256": "a1e58a40c9a12dcae385a5c15979a046fdf183a0409f651917d3e8476150dfae"
+        },
+        {
+          "bytes": 1088,
+          "path": "pytest_xdist-3.8.0.dist-info/licenses/LICENSE",
+          "sha256": "36c15bf831b218a24d122e3b30256b3e1ca285716c24937fe6d8475074ee9032"
+        },
+        {
+          "bytes": 6,
+          "path": "pytest_xdist-3.8.0.dist-info/top_level.txt",
+          "sha256": "07d232eab031e94bf2f894c8bbd37b62ffee835f84cc3de75ff081fa87536ab6"
+        },
+        {
+          "bytes": 357,
+          "path": "xdist/__init__.py",
+          "sha256": "164b4229983b8f3db54e8f27e799deb51aee5593b85d4c1b98bab1977f2daabd"
+        },
+        {
+          "bytes": 666,
+          "path": "xdist/_path.py",
+          "sha256": "2bd5a866dd8b2ad0c17159e95d6cca103871bb8653ce6963d16c9f1099758e2a"
+        },
+        {
+          "bytes": 511,
+          "path": "xdist/_version.py",
+          "sha256": "1cd94691c150b24dac11a969f5d0b0dcfe0ae16aa683b2ff1595249aa8d6fce2"
+        },
+        {
+          "bytes": 22727,
+          "path": "xdist/dsession.py",
+          "sha256": "1b78c9e7efe0a1884048e075608fffac56c2c8c5a8e3f9e6a96d9f5137bb387e"
+        },
+        {
+          "bytes": 10143,
+          "path": "xdist/looponfail.py",
+          "sha256": "84971024df50889ecfd562daaf5f13dd64941f901f138c91611b9fa95bc65da4"
+        },
+        {
+          "bytes": 3509,
+          "path": "xdist/newhooks.py",
+          "sha256": "14b53ea2371c243a316924b7c0d1d772d8d62ed9818e0d2fdacadb9f1ac7930c"
+        },
+        {
+          "bytes": 13921,
+          "path": "xdist/plugin.py",
+          "sha256": "62df71dfe342969ab667cb3a4f2280a93be9c11bc9a4c2d9ead271c979d2afd8"
+        },
+        {
+          "bytes": 14693,
+          "path": "xdist/remote.py",
+          "sha256": "86d2f8132b3ef7e190f622c2b3cfd83cde464a4dd07ccd75486b27b161336b3d"
+        },
+        {
+          "bytes": 993,
+          "path": "xdist/report.py",
+          "sha256": "811e5bb28e4bbe6279b34bef5d6832359dd2ac09053467d11f998e08cb2b5c7c"
+        },
+        {
+          "bytes": 521,
+          "path": "xdist/scheduler/__init__.py",
+          "sha256": "858a4d13a95b64fc24ebddbefd7371a8eaa1392be37ef3afe43babcba72a56f3"
+        },
+        {
+          "bytes": 5728,
+          "path": "xdist/scheduler/each.py",
+          "sha256": "7ef6f21911b65afca3a7916b27db671135f0aef8cc93ebce55c0b5bef7224fd1"
+        },
+        {
+          "bytes": 13188,
+          "path": "xdist/scheduler/load.py",
+          "sha256": "51781738dbc5088b26ed0f1a26feb9293a35373935fed436811a51fbf49a4128"
+        },
+        {
+          "bytes": 2308,
+          "path": "xdist/scheduler/loadfile.py",
+          "sha256": "e00d0cfa66ea39caf7af1a4b94dbc5ea635363584c804de3afba181fc24b61cb"
+        },
+        {
+          "bytes": 2273,
+          "path": "xdist/scheduler/loadgroup.py",
+          "sha256": "9ac209b15c0dffffa74ddad508bd6f83393583d27cc4e234844f9f906f36bdef"
+        },
+        {
+          "bytes": 15490,
+          "path": "xdist/scheduler/loadscope.py",
+          "sha256": "1eb3b1031d74b120e0537593a7cfcedc9ca8142d41eda0eb22c3df6dc8dc0951"
+        },
+        {
+          "bytes": 1063,
+          "path": "xdist/scheduler/protocol.py",
+          "sha256": "1416e7389656b8e3e9f99642c03c14628905ed6e2f7b4062739b3b60fff35b74"
+        },
+        {
+          "bytes": 12438,
+          "path": "xdist/scheduler/worksteal.py",
+          "sha256": "af8b131d8668a32aa1bf492e81a89fd49f9334c6dd0af42a4c895476fea5f847"
+        },
+        {
+          "bytes": 18850,
+          "path": "xdist/workermanage.py",
+          "sha256": "efbca7d514fb94bd16ef566862a435dc7a541cb1ffd1d3826fc0cf2026fca3de"
+        }
+      ],
+      "metadata_sha256": "298f16af52794d340c358fc2eb20b054a29db2922f22fea90a35b459ecbcc18f",
+      "name": "pytest-xdist",
+      "native_files": [],
+      "notices": [
+        {
+          "bytes": 1088,
+          "path": "pytest_xdist-3.8.0.dist-info/licenses/LICENSE",
+          "retained_identical_notices": [
+            "wheels/pytest_xdist-3.8.0.dist-info/licenses/LICENSE"
+          ],
+          "sha256": "36c15bf831b218a24d122e3b30256b3e1ca285716c24937fe6d8475074ee9032"
+        }
+      ],
+      "purelib": true,
+      "pypi_artifact": {
+        "metadata_file": "pytest-xdist-3.8.0.pypi.json",
+        "metadata_sha256": "3eb2c42361ec5c068cd4677d273c25bd3154c6d35441fb82e6f624c06d813301",
+        "sha256": "202ca578cfeb7370784a8c33d6d05bc6e13b4f25b5053c30a152269fd10f0b88",
+        "url": "https://files.pythonhosted.org/packages/ca/31/d4e37e9e550c2b92a9cbc2e4d0b7420a27224968580b5a447f420847c975/pytest_xdist-3.8.0-py3-none-any.whl",
+        "yanked": false
+      },
+      "sboms": [],
+      "sha256": "202ca578cfeb7370784a8c33d6d05bc6e13b4f25b5053c30a152269fd10f0b88",
+      "source_status": "NOT_ESTABLISHED_BY_WHEEL_METADATA",
+      "tags": [
+        "py3-none-any"
+      ],
+      "version": "3.8.0"
+    },
+    {
       "filename": "python_dateutil-2.9.0.post0-py2.py3-none-any.whl",
       "members": [
         {
@@ -36657,7 +36967,7 @@
     }
   ],
   "native_ELF_count": 45,
-  "requirements_sha256": "da00a9b96257bd649677cfe6981a019f0e20b4552a83a07fe771aff158819ec3",
+  "requirements_sha256": "ac51f73be7d456849f45b316b12a09fbc9094862751153cab21b6b863b9247de",
   "schema_version": 1,
   "scope": "Whole-wheel/RECORD/native-byte/notice/raw-SBOM attribution. Not corresponding-source, advisory, installed-image or native-execution approval.",
   "selection_manifest_sha256": "609dac61e58e81d074d7996bcc13dff6620cfa2592f35cd97c6e659fbebdf615"

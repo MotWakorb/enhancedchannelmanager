@@ -225,7 +225,7 @@ CI's 14-day evidence artifact; it is not an advisory disposition or attestation.
   vacuously successful check. The actual source texts remain accessible.
 - `/usr/share/doc/ecm/python-third-party/artifact-index/linux-{amd64,arm64}.json`:
   select and verify the approved index for the **running** architecture, bind its
-  lock hash to `/app/requirements.txt`, and require the 75 installed distribution
+  lock hash to `/app/requirements.txt`, and require the 77 installed distribution
   names/versions using `importlib.metadata`. All 22 native distributions must
   have matching installed METADATA and every indexed native file must hash-match
   within `/opt/venv/lib/python3.12/site-packages`, with a matching 64-bit

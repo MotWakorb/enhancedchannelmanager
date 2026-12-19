@@ -1,5 +1,5 @@
 {
-  "scope": "53 purelib wheels: unchanged architecture-agnostic notice bytes only; no claim of freshly downloaded or executed ARM pure-Python wheels.",
+  "scope": "55 purelib wheels: unchanged architecture-agnostic notice bytes only; no claim of freshly downloaded or executed ARM pure-Python wheels.",
   "distributions": [
     {
       "name": "aiofiles",
@@ -237,6 +237,21 @@
         }
       ],
       "new_pure_python_wheel_downloaded": false
+    },
+    {
+      "name": "execnet",
+      "version": "2.1.2",
+      "coverage": "byte-agnostic shared license/notice text, not an ARM-specific binary artifact assertion",
+      "original_wheel_purelib": true,
+      "current_x86_metadata_sha256": "7343015d62b2eaa1841ec06a7c7c132aeb482921f73ab6e0fd18331495684c61",
+      "shared_notices": [
+        {
+          "shared_candidate_path": "notices/wheels/execnet-2.1.2.dist-info/licenses/LICENSE",
+          "sha256": "e89eed1074d3a943198ba139b80844f5b445b860bba74a8aeadc0610566164ea"
+        }
+      ],
+      "new_pure_python_wheel_downloaded": true,
+      "targeted_update_evidence": "artifact-index/execnet-2.1.2.json"
     },
     {
       "name": "fastapi",
@@ -586,6 +601,21 @@
         }
       ],
       "new_pure_python_wheel_downloaded": false
+    },
+    {
+      "name": "pytest-xdist",
+      "version": "3.8.0",
+      "coverage": "byte-agnostic shared license/notice text, not an ARM-specific binary artifact assertion",
+      "original_wheel_purelib": true,
+      "current_x86_metadata_sha256": "298f16af52794d340c358fc2eb20b054a29db2922f22fea90a35b459ecbcc18f",
+      "shared_notices": [
+        {
+          "shared_candidate_path": "notices/wheels/pytest_xdist-3.8.0.dist-info/licenses/LICENSE",
+          "sha256": "36c15bf831b218a24d122e3b30256b3e1ca285716c24937fe6d8475074ee9032"
+        }
+      ],
+      "new_pure_python_wheel_downloaded": true,
+      "targeted_update_evidence": "artifact-index/pytest-xdist-3.8.0.json"
     },
     {
       "name": "python-dateutil",

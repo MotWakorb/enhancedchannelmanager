@@ -2,7 +2,7 @@
 """Verified CI cache of the pinned pre-build source inputs (bead bt3p3).
 
 Build AMD64 and Build ARM64 fetched the same pinned inputs from upstream on
-every run: resdet, the 75 musllinux wheels for the architecture and the GNU
+every run: resdet, the 77 musllinux wheels for the architecture and the GNU
 source closure. This module keeps a copy between runs without ever widening
 what the build trusts:
 

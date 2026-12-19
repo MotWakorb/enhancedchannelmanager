@@ -22,9 +22,18 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 # Compared independently with CI by test_backend_gate_contract.py.
+# --numprocesses=logical: one pytest-xdist worker per logical CPU. pytest-xdist
+# and execnet are locked in backend/requirements.txt (bead
+# enhancedchannelmanager-xo5o3), so every aligned venv, including the Alpine
+# Python application proof's offline one, can run it. It changes scheduling
+# only: pytest-cov combines every worker's data before --cov-fail-under, and a
+# worker that collects a different test list aborts the run. `logical`, not
+# `auto`: without psutil they agree, but if psutil ever arrives `auto` drops
+# to physical cores and silently halves the workers.
 BACKEND_FLAGS = [
     "--ignore=tests/e2e", "--ignore=tests/performance",
     "-m", "not slow", "--tb=short", "--no-header", "-p", "no:warnings",
+    "--numprocesses=logical",
 ]
 # tests/e2e mutates whatever ECM answers on localhost:6100. pytest reads an
 # empty argument as its working directory, and --ignore does not apply to
@@ -278,8 +287,15 @@ def main(args: list[str]) -> int:
             if not subset:
                 print("Default exclusions: tests/e2e (live localhost:6100), "
                       "tests/performance (perf-benchmarks); slow tests named in docs/testing.md", flush=True)
+            env = guard_env(allow_live_e2e)
+            # Each xdist worker writes its own .coverage.* file when it finishes,
+            # while others still run; in backend/ those files would land in the
+            # source tree that test_verify_alpine_application_source walks. Keep
+            # them in this invocation's private directory unless the caller chose.
+            if not env.get("COVERAGE_FILE"):
+                env["COVERAGE_FILE"] = str(directory / "backend.coverage")
             run_command([python, "-m", "pytest", "-p", GUARD_PLUGIN, *flags, *extra],
-                        ROOT / "backend", data["commands"], env=guard_env(allow_live_e2e))
+                        ROOT / "backend", data["commands"], env=env)
         if quality:
             npm = shutil.which("npm")
             if not npm:

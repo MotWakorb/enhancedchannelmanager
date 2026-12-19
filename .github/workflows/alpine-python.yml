@@ -36,10 +36,11 @@ jobs:
     # that 110.3 and stays at half GitHub's 360-minute hosted-runner ceiling.
     # A time-out cancels the job (grey, "exceeded the maximum execution
     # time"); it is never auto-rerun, and the always() steps below still
-    # retain the gate's own log and result. This job runs the unchanged,
-    # serial backend gate on the hash-locked wheel set, so the parallel
-    # pytest that sped up Backend Tests would mean changing that reviewed
-    # lock (bead xo5o3).
+    # retain the gate's own log and result. This job runs the unchanged
+    # backend gate on the hash-locked wheel set; since bead xo5o3 that lock
+    # carries pytest-xdist and the gate runs the suite on one worker per
+    # logical CPU. The limit is unchanged here: lower it once parallel runs
+    # have been measured on both architectures.
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6

@@ -46,7 +46,7 @@ def test_recorded_native_maps_join_all9_gnu_copies_to6_objects_and2_source_famil
         in {"AUTHENTICATED_PROVIDER_SOURCE", "REPRODUCED_CORRESPONDING_SOURCE"}
         for row in result
     )
-    assert len(inventory["distributions"]) == 75
+    assert len(inventory["distributions"]) == 77
 
 
 def test_reviewed_pure_python_overlays_are_exactly_the_lock_changes(consumer, maps):
@@ -62,7 +62,17 @@ def test_reviewed_pure_python_overlays_are_exactly_the_lock_changes(consumer, ma
             "opentelemetry-api",
             "1.46.1",
             "d1250d198381c8e55dc42239e073a9c413cd4149281419971ab766f9e8e2e4b5",
-        )
+        ),
+        "pytest_xdist-3.8.0-py3-none-any.whl": (
+            "pytest-xdist",
+            "3.8.0",
+            "202ca578cfeb7370784a8c33d6d05bc6e13b4f25b5053c30a152269fd10f0b88",
+        ),
+        "execnet-2.1.2-py3-none-any.whl": (
+            "execnet",
+            "2.1.2",
+            "67fba928dd5a544b783f6056f449e5e3931a5c378b128bc18501f7ea79e296ec",
+        ),
     }
 
 
@@ -93,6 +103,14 @@ def test_pure_security_overlay_cannot_rebind_other_or_native_artifacts(consumer,
 
 
 @pytest.mark.parametrize(
+    "package,wheel_prefix",
+    [
+        ("opentelemetry-api", "opentelemetry_api"),
+        ("pytest-xdist", "pytest_xdist"),
+        ("execnet", "execnet"),
+    ],
+)
+@pytest.mark.parametrize(
     "mutation",
     [
         "changed-hash",
@@ -105,18 +123,18 @@ def test_pure_security_overlay_cannot_rebind_other_or_native_artifacts(consumer,
     ],
 )
 def test_pure_addition_overlay_is_exact_and_never_shadows_the_gnu_selection(
-    consumer, maps, mutation
+    consumer, maps, package, wheel_prefix, mutation
 ):
     arch, inventory, manifest = maps
     added = next(
-        row for row in inventory["distributions"] if row["name"] == "opentelemetry-api"
+        row for row in inventory["distributions"] if row["name"] == package
     )
     # The unmutated maps are accepted; each mutation alone must be refused.
     consumer.gnu_members(copy.deepcopy(inventory), copy.deepcopy(manifest), arch)
     if mutation == "changed-hash":
         added["sha256"] = "0" * 64
     elif mutation == "native":
-        added["native_files"] = [{"path": "opentelemetry/hidden.so", "sha256": "0" * 64}]
+        added["native_files"] = [{"path": wheel_prefix + "/hidden.so", "sha256": "0" * 64}]
     elif mutation == "not-pure":
         added["purelib"] = False
     elif mutation == "changed-version":
@@ -128,7 +146,7 @@ def test_pure_addition_overlay_is_exact_and_never_shadows_the_gnu_selection(
     else:
         # A package the GNU selection already names is a replacement, never an
         # addition: it must not slip past the replaced-wheel binding.
-        manifest["wheel_selection"]["opentelemetry_api-1.0.0-py3-none-any.whl"] = "0" * 64
+        manifest["wheel_selection"][wheel_prefix + "-1.0.0-py3-none-any.whl"] = "0" * 64
     with pytest.raises(consumer.AttributionError):
         consumer.gnu_members(inventory, manifest, arch)
 

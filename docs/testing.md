@@ -140,39 +140,38 @@ Historical green runs reported `3 skipped, 2 deselected`; full-tree runs reporte
 9 skipped instead. Counts vary with the tree and environment. They do not prove
 dependency alignment; use the installed-pin check below.
 
-### CI runs the suite in parallel; the local gate runs it serially
+### The gate and CI run the suite in parallel
 
-The required `Backend Tests` check passes one flag the local gate does not:
+The gate and the required `Backend Tests` check both pass
 `--numprocesses=logical` (pytest-xdist, one worker per logical CPU, 4 on
 `ubuntu-latest`). Serially the suite reached the job's time limit on slow
-hosted runners (bead `enhancedchannelmanager-wf6dq.3`). The flag changes only
+hosted runners (bead `enhancedchannelmanager-wf6dq.3`), and the Alpine Python
+application job, which runs the unmodified gate in an offline container, grew
+past 100 minutes (bead `enhancedchannelmanager-xo5o3`). The flag changes only
 how tests are scheduled. The same tests are selected, pytest-cov combines every
 worker's data before `--cov-fail-under` is checked, and a worker that collects
 a different test list aborts the run instead of passing it.
-`test_backend_gate_contract.py` exempts exactly that spelling and no other, so
+`test_backend_gate_contract.py` requires that exact spelling on both sides, so
 any other xdist option still fails the drift check.
 
-pytest-xdist is installed by the workflow, pinned there, not by
-`backend/requirements.txt`. That file is the image's dependency set and is
-pinned by `sbom/dev/index.json`, so the local gate stays serial.
+pytest-xdist 3.8.0 and its one added requirement, execnet 2.1.2, are exact pins
+in `backend/requirements.txt` (pinned in turn by `sbom/dev/index.json`), so
+every aligned venv has them, and like pytest they install into the image's
+`/opt/venv`. An existing private venv needs both installed before
+`scripts/backend-gate.sh --check-deps` passes again.
 
-Two rules for tests, because CI now runs them on several workers at once:
+Two rules for tests, because the suite runs on several workers at once:
 
 - **Parametrize from an ordered sequence, never a bare set.** A set's
   iteration order follows `PYTHONHASHSEED`, which differs per worker, so the
   workers collect different lists and xdist aborts with "Different tests were
   collected". Write `sorted(SOME_SET)`.
-- **Write nothing into the source tree.** CI sets `COVERAGE_FILE` under
-  `runner.temp` for this reason: each worker writes a `.coverage.*` file when
-  it finishes, while the others are still running, and in `backend/` those
-  files appeared in the application-source inventory that
-  `test_verify_alpine_application_source.py` walks.
-
-To reproduce CI's scheduling locally, install `pytest-xdist==3.8.0` into a
-private venv, point `COVERAGE_FILE` outside the checkout, and pass the flag
-as a custom argument:
-`COVERAGE_FILE=$(mktemp -d)/backend.coverage ECM_PYTHON=<venv>/bin/python scripts/backend-gate.sh --numprocesses=logical`.
-The receipt records that as `backend-custom`, not as the gate.
+- **Write nothing into the source tree.** Each worker writes a `.coverage.*`
+  file when it finishes, while the others are still running, and in `backend/`
+  those files appeared in the application-source inventory that
+  `test_verify_alpine_application_source.py` walks. CI sets `COVERAGE_FILE`
+  under `runner.temp`; the gate, when `COVERAGE_FILE` is unset, points it at
+  the invocation's private directory (the one holding `receipt.json`).
 
 ### The interpreter is part of the gate
 

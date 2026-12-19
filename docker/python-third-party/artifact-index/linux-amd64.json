@@ -2,17 +2,15 @@
   "architecture": "linux/amd64",
   "elf_machine": 62,
   "proof_layer": "Existing current x86 local artifacts/receipts reused, not final whole-image proof.",
-  "lock_sha256": "da00a9b96257bd649677cfe6981a019f0e20b4552a83a07fe771aff158819ec3",
+  "lock_sha256": "ac51f73be7d456849f45b316b12a09fbc9094862751153cab21b6b863b9247de",
   "dependency_security_update": {
-    "bead": "enhancedchannelmanager-gflo5.1",
-    "previous_lock_sha256": "629b817e0dcf38d06462df958eb2aeb6e5b3af5e5d0144014631c23c2af24bd8",
+    "bead": "enhancedchannelmanager-xo5o3",
+    "previous_lock_sha256": "da00a9b96257bd649677cfe6981a019f0e20b4552a83a07fe771aff158819ec3",
     "pure_python_evidence": [
-      "artifact-index/fastapi-0.168.0.json",
-      "artifact-index/starlette-1.10.0.json",
-      "artifact-index/uvicorn-0.56.0.json",
-      "artifact-index/opentelemetry-api-1.46.1.json"
+      "artifact-index/pytest-xdist-3.8.0.json",
+      "artifact-index/execnet-2.1.2.json"
     ],
-    "scope": "Only pure-Python fastapi 0.136.1 to 0.168.0, starlette 1.6.0 to 1.10.0, uvicorn 0.52.4 to 0.56.0 and the added opentelemetry-api 1.46.1. All 22 native distribution records and 39 native ELF bindings remain unchanged; no new native execution or image proof. earlier_updates and lock_rebinding are historical.",
+    "scope": "Only the added pure-Python pytest-xdist 3.8.0 and execnet 2.1.2. All 22 native distribution records and 39 native ELF bindings remain unchanged; no new native execution or image proof. earlier_updates and lock_rebinding are historical.",
     "earlier_updates": [
       {
         "bead": "enhancedchannelmanager-w8h34",
@@ -25,6 +23,17 @@
         "previous_lock_sha256": "c4d19336909ae669f3577fc8da5afd15c265b50b73227c08d7b34eb177151804",
         "pure_python_evidence": "artifact-index/mako-1.4.2.json",
         "scope": "Only pure-Python mako 1.4.1 to 1.4.2. All 22 native distribution records and 39 native ELF bindings remain unchanged; no new native execution or image proof. earlier_updates and lock_rebinding are historical."
+      },
+      {
+        "bead": "enhancedchannelmanager-gflo5.1",
+        "previous_lock_sha256": "629b817e0dcf38d06462df958eb2aeb6e5b3af5e5d0144014631c23c2af24bd8",
+        "pure_python_evidence": [
+          "artifact-index/fastapi-0.168.0.json",
+          "artifact-index/starlette-1.10.0.json",
+          "artifact-index/uvicorn-0.56.0.json",
+          "artifact-index/opentelemetry-api-1.46.1.json"
+        ],
+        "scope": "Only pure-Python fastapi 0.136.1 to 0.168.0, starlette 1.6.0 to 1.10.0, uvicorn 0.52.4 to 0.56.0 and the added opentelemetry-api 1.46.1. All 22 native distribution records and 39 native ELF bindings remain unchanged; no new native execution or image proof. earlier_updates and lock_rebinding are historical."
       }
     ]
   },

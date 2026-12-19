@@ -1,0 +1,30 @@
+{
+  "name": "execnet",
+  "version": "2.1.2",
+  "bead": "enhancedchannelmanager-xo5o3",
+  "scope": "Public PyPI whole-wheel, RECORD/member and bundled notice verification. New pure-Python transitive dependency (required by pytest-xdist 3.8.0, its only runtime requirement besides pytest) only; no native execution, source correspondence, advisory or whole-image acceptance claim.",
+  "pypi_metadata": {
+    "url": "https://pypi.org/pypi/execnet/2.1.2/json",
+    "file": "execnet-2.1.2.pypi.json",
+    "sha256": "07188a4c9ac3b0c37c039fb8dd112f05996c4768b8d5da1171985ada0edfd8c0"
+  },
+  "wheel": {
+    "filename": "execnet-2.1.2-py3-none-any.whl",
+    "url": "https://files.pythonhosted.org/packages/ab/84/02fc1827e8cdded4aa65baef11296a9bbe595c474f0d6d758af082d849fd/execnet-2.1.2-py3-none-any.whl",
+    "sha256": "67fba928dd5a544b783f6056f449e5e3931a5c378b128bc18501f7ea79e296ec",
+    "bytes": 40708,
+    "root_is_purelib": true,
+    "tag": "py3-none-any",
+    "native_files": [],
+    "metadata_sha256": "7343015d62b2eaa1841ec06a7c7c132aeb482921f73ab6e0fd18331495684c61"
+  },
+  "license": {
+    "expression": "MIT",
+    "wheel_path": "execnet-2.1.2.dist-info/licenses/LICENSE",
+    "sha256": "e89eed1074d3a943198ba139b80844f5b445b860bba74a8aeadc0610566164ea",
+    "delivered_path": "artifact-index/musllinux/payloads/e89eed1074d3a943198ba139b80844f5b445b860bba74a8aeadc0610566164ea",
+    "retained_notice_path": "notices/wheels/execnet-2.1.2.dist-info/licenses/LICENSE",
+    "equal_to_existing_retained_notices": []
+  },
+  "historical_snapshot": "Adds a new pure-Python row; it replaces nothing. Its MIT LICENSE bytes match no notice already retained, so they are delivered as a new content-addressed payload. The GNU wheel selection and the historical x86 component snapshot never named this package."
+}
