@@ -106,7 +106,7 @@ To download an artifact directly from the card, or to verify one before you need
 When a backup runs, ECM:
 
 1. Checkpoints the SQLite write-ahead log (`PRAGMA wal_checkpoint(TRUNCATE)`) so `journal.db` is self-contained.
-2. Checks available disk space before writing anything.
+2. Checks free space on every volume it writes to before writing anything: the system temp directory, where it works on a copy of `journal.db`, and the backups directory, where the artifact goes. See [If a backup fails with "Insufficient free disk"](#if-a-backup-fails-with-insufficient-free-disk).
 3. Gathers all 12 configuration categories from both ECM's own database and the connected Dispatcharr API, applying credential redaction to every category (non-bypassable). In the same pass it reduces its copy of `journal.db` to the fixed list of configuration tables a standard artifact is allowed to carry, dropping every other table and compacting the file. See [What a standard backup does not carry](backup-overview.md#what-a-standard-backup-does-not-carry).
 4. Streams the artifact to a temp file under `/config/`, never buffering the whole artifact in RAM, since logo files can be large.
 5. Writes a SHA-256 sidecar next to the `.zip`.
@@ -126,12 +126,36 @@ This is deliberate and it is the safe direction. Earlier builds fell back to inc
 
 1. Check ECM's logs for the failure: `docker logs --since 30m ecm-ecm-1 2>&1 | grep BACKUP`. The message names which table or step failed.
 2. Confirm `/config/journal.db` is present, readable, and not truncated. A restore that was interrupted, a full disk, or a volume mounted read-only are the usual causes.
-3. Confirm free space on the `/config` volume. The scrub works on a temporary copy of the database and needs room for it.
+3. Confirm free space on the volume holding the system temp directory (`/tmp` unless `TMPDIR` is set). The scrub works on a temporary copy of the database there and needs room for it.
 4. Retry the backup once the cause is cleared.
 
 The temporary unscrubbed copy is deleted on the way out of a failed scrub, so a failure does not leave an unredacted database sitting in the container's temp directory.
 
 If the database itself is damaged, restore the most recent good backup before taking a new one.
+
+---
+
+## If a backup fails with "Insufficient free disk"
+
+A backup checks free space before it writes anything, and refuses rather than fill a volume. A full `/config` volume stops ECM from saving anything to its database, and a full temp volume breaks whatever else uses it. The message names the volume, what the backup would put there, how much it needs and how much is free, for example:
+
+```
+Insufficient free disk for the backup: it needs about 1530.2 MB free on the volume holding /tmp (temporary copy of the database and its WAL; SQLite temporary files for that copy's VACUUM) and 812.0 MB is free.
+```
+
+The scheduled task shows the same text as its result, and **Create backup** and **Save backup** answer with HTTP 507 and that text. Nothing is written.
+
+What a backup needs, by volume:
+
+- **The system temp directory** (`/tmp` unless `TMPDIR` is set): a copy of `journal.db`, plus up to the database's size after trimming for the space the scrub writes beside the copy, plus that again for SQLite's temporary files when `SQLITE_TMPDIR` is unset or on the same volume. A backup that includes credentials for migration needs only the copy.
+- **The backups directory** (`/config/backups`): the artifact, which is at most the database's size after trimming plus the logo files; twice that for an encrypted backup, which holds the plain and encrypted files side by side until it swaps them.
+- **Every volume** keeps 64 MiB free on top. When the temp directory and the backups directory are on the same volume, their needs add up.
+
+"Size after trimming" leaves out space the database has already freed, so running **Database Cleanup** first does not raise the need.
+
+**What to do:** free space on the named volume, or point `TMPDIR` at a volume with room (in Kubernetes, give the `emptyDir` behind `/tmp` a larger `sizeLimit` or mount a volume there), then run the backup again. Lowering the M3U snapshot, M3U change-log and client-connection retention settings and running **Database Cleanup** shrinks the database, and so the backup's temporary copy.
+
+If a backup still runs out of space while writing (something else filled the volume meanwhile), it removes its partial files, including the temporary database copy, and fails with "Insufficient free disk: the backup ran out of space while writing to the volume holding ...".
 
 ---
 

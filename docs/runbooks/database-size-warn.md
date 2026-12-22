@@ -158,6 +158,20 @@ The prunes before it still ran, so the freed pages are reused by new writes and 
 
 If a VACUUM fails anyway (`VACUUM failed: database or disk is full`), ECM immediately truncates the WAL it left behind and logs `WAL truncated after the failed VACUUM`. If it logs `WAL could not be truncated` or `WAL not truncated ... (busy)` instead, free space on the volume and restart ECM: startup's TRUNCATE checkpoint releases it. Startup itself never VACUUMs (GH #1254).
 
+## Backup refused or failed for lack of free space
+
+Every backup (the scheduled DBAS backup, **Create backup**, **Save backup**) copies `journal.db` into the system temp directory (`TMPDIR`, else `/tmp`), scrubs the copy and VACUUMs it, so a large database needs room on the temp volume as well as on `/config`. Before writing anything the backup checks each volume it writes to and refuses when one is short (bead `enhancedchannelmanager-nh5gb`). The task result, the HTTP 507 answer and the log say:
+
+```
+[BACKUP] Insufficient free disk for the backup: it needs about N MB free on the volume holding /tmp (...) and M MB is free.
+```
+
+The temp volume's need is the database file's size plus twice its live pages (the file minus its freelist): the scrub rewrites the dropped tables' pages into the copy's WAL and the VACUUM writes the kept pages again, with its temporary database in SQLite's temp directory (`SQLITE_TMPDIR`, else the same temp directory). Measured peaks are about 1.7 to 1.8 times the file size; the check allows up to 3 times. The backups directory needs the artifact (the live pages plus logo files), twice that when encrypted. Each volume keeps 64 MiB on top; paths on one volume add up.
+
+To clear it: free space on the named volume, or point `TMPDIR` at a larger volume (Kubernetes: raise the `/tmp` `emptyDir` `sizeLimit`, or mount a volume there). Shrinking the database helps both volumes: lower the retention settings and run Database Cleanup (see the section above). A pruned database whose VACUUM was skipped already counts only its live pages, so the cleanup's freelist does not raise the backup's need.
+
+If a backup runs out of space mid-write anyway, it removes the partial artifact and the temporary database copy with its `-wal` and `-shm` files, and reports `Insufficient free disk: the backup ran out of space while writing to the volume holding ...`. Look for leftovers from older builds with `ls -la /tmp/ecm-backup-journal-*` and remove them while no backup is running.
+
 ## After resolution
 
 - Update `ecm:database_size_bytes:weekly_delta` after the next weekly cleanup completes: the alert auto-clears once the delta drops below 200 MB.
