@@ -11,7 +11,7 @@ import stat
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFEST_SHA256 = "7b984ae5d64c7d7329d3ac8ad2b865691af2380748eeded92c0ae9c10af0a251"
+MANIFEST_SHA256 = "10d38b9ef5ccc1488d54f2bf618cebfbc830e78b763977aecc350bd62fcb72f3"
 IGNORED_DIRECTORIES = frozenset(
     {
         "node_modules",
@@ -329,6 +329,7 @@ def verify(root: Path, manifest: dict) -> dict:
         "vacuum_free_space_and_settings_carry_over": manifest.get(
             "vacuum_free_space_and_settings_carry_over"
         ),
+        "backup_free_space": manifest.get("backup_free_space"),
         "legacy_full_restore_round_trip": manifest.get(
             "legacy_full_restore_round_trip"
         ),

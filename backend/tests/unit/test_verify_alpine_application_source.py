@@ -505,6 +505,51 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+BACKUP_FREE_SPACE_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/database.py",
+        "backend/tasks/dbas_backup.py",
+    }
+)
+
+
+def _before_backup_free_space(manifest):
+    key = "backup_free_space"
+    update = manifest[key]
+    assert update["base_commit"] == "34e5ebee22d6989a88f553f6fb5373bd7a0e95e7"
+    assert update["beads"] == ["enhancedchannelmanager-nh5gb"]
+    assert update["version"] == "0.18.2-0250"
+    assert update["previous_manifest_sha256"] == (
+        "7b984ae5d64c7d7329d3ac8ad2b865691af2380748eeded92c0ae9c10af0a251"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == BACKUP_FREE_SPACE_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1232
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_backup_free_space_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_backup_free_space(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["backup_free_space"] == manifest["backup_free_space"]
+
+
 VACUUM_FREE_SPACE_AND_SETTINGS_CARRY_OVER_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -518,6 +563,7 @@ VACUUM_FREE_SPACE_AND_SETTINGS_CARRY_OVER_CHANGED_FILES = frozenset(
 
 
 def _before_vacuum_free_space_and_settings_carry_over(manifest):
+    manifest = _before_backup_free_space(manifest)
     key = "vacuum_free_space_and_settings_carry_over"
     update = manifest[key]
     assert update["base_commit"] == "08972a4f046d545b0497a8a66017ab1984764f10"
