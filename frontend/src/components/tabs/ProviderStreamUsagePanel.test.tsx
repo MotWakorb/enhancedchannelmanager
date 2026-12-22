@@ -152,4 +152,62 @@ describe('ProviderStreamUsagePanel', () => {
     expect(within(rows[0]).getByText('Zebra')).toBeInTheDocument();
     expect(providerHeader).toHaveAttribute('aria-sort', 'descending');
   });
+
+  // Bead enhancedchannelmanager-pwrjw: when an upstream lookup failed the
+  // backend marks the answer partial; the panel must say so rather than
+  // present the counts as complete.
+  const ROW = {
+    provider_id: 1,
+    provider_name: 'Provider A',
+    total_streams: 100,
+    assigned_streams: 40,
+    total_assignments: 55,
+    utilization_pct: 40.0,
+  };
+
+  it('shows an incomplete-data notice with the unresolved count when partial', async () => {
+    vi.mocked(api.getProviderStreamUsage).mockResolvedValue({
+      data: [ROW],
+      meta: { total_rows: 1, partial: true, unresolved_streams: 1200 },
+      pagination: null,
+    });
+
+    render(<ProviderStreamUsagePanel />);
+
+    const notice = await screen.findByTestId('provider-stream-usage-partial');
+    expect(notice).toHaveTextContent(/incomplete/i);
+    expect(notice).toHaveTextContent('1,200');
+    expect(screen.getByText('Provider A')).toBeInTheDocument();
+  });
+
+  it('shows the notice without a stream count when only provider totals failed', async () => {
+    vi.mocked(api.getProviderStreamUsage).mockResolvedValue({
+      data: [ROW],
+      meta: { total_rows: 1, partial: true, unresolved_streams: 0 },
+      pagination: null,
+    });
+
+    render(<ProviderStreamUsagePanel />);
+
+    const notice = await screen.findByTestId('provider-stream-usage-partial');
+    expect(notice).toHaveTextContent(/incomplete/i);
+    expect(notice).not.toHaveTextContent(/could not be matched/i);
+  });
+
+  it('shows no notice for a complete result or an older response without the field', async () => {
+    vi.mocked(api.getProviderStreamUsage).mockResolvedValue({
+      data: [ROW],
+      meta: { total_rows: 1, partial: false, unresolved_streams: 0 },
+      pagination: null,
+    });
+    const { unmount } = render(<ProviderStreamUsagePanel />);
+    await screen.findByText('Provider A');
+    expect(screen.queryByTestId('provider-stream-usage-partial')).toBeNull();
+    unmount();
+
+    vi.mocked(api.getProviderStreamUsage).mockResolvedValue(buildResponse([ROW]));
+    render(<ProviderStreamUsagePanel />);
+    await screen.findByText('Provider A');
+    expect(screen.queryByTestId('provider-stream-usage-partial')).toBeNull();
+  });
 });

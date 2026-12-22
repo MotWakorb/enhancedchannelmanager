@@ -1507,6 +1507,13 @@ export interface ProviderStreamUsageRow {
 
 export interface ProviderStreamUsageMeta {
   total_rows: number;
+  // Bead enhancedchannelmanager-pwrjw: true when an upstream lookup failed
+  // (a provider's total, or a batch of assigned streams), so the counts are
+  // incomplete. Optional: older backends omit it.
+  partial?: boolean;
+  // Assigned streams whose provider could not be looked up; they are left
+  // out of every row.
+  unresolved_streams?: number;
 }
 
 export interface ProviderStreamUsageResponse {

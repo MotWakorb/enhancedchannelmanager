@@ -2900,6 +2900,11 @@ async def _compute_provider_stream_usage() -> dict:
     client = get_client()
     start = time.time()
     gate = asyncio.Semaphore(PROVIDER_STREAM_USAGE_CONCURRENCY)
+    # Bead enhancedchannelmanager-pwrjw: any upstream lookup that failed makes
+    # the answer partial. The envelope says so (meta.partial), and the
+    # refresh never caches it (see _refresh_provider_stream_usage).
+    failed_counts = 0
+    unresolved: set = set()
 
     accounts = await client.get_m3u_accounts()
     providers: dict = {}
@@ -2915,14 +2920,17 @@ async def _compute_provider_stream_usage() -> dict:
 
     # Total catalog size per provider: one cheap count-only call each
     # (page_size=1 — only the pagination envelope's `count` is read, not the
-    # actual stream rows). A failed count leaves that provider at 0.
+    # actual stream rows). A failed count leaves that provider at 0 and marks
+    # the result partial.
     async def _count(acc: dict) -> None:
+        nonlocal failed_counts
         pid = acc.get("id")
         try:
             async with gate:
                 result = await client.get_streams(m3u_account=pid, page_size=1)
             providers[pid]["total_streams"] = result.get("count", 0) or 0
         except Exception as e:
+            failed_counts += 1
             logger.warning(
                 "[STATS] Failed to fetch stream count for provider %s (%s): %s",
                 pid, acc.get("name"), redact_exception(e),
@@ -2941,8 +2949,9 @@ async def _compute_provider_stream_usage() -> dict:
     # Resolve each assigned stream's m3u_account in batches of 100 (same
     # batching convention as the CSV export / debug-bundle by-ids callers in
     # routers/channels.py) — only the ASSIGNED subset is fetched, not the full
-    # catalog. A failed batch is logged and skipped; its streams fall into the
-    # Unknown bucket below.
+    # catalog. A failed batch is logged and its streams are left out of every
+    # bucket (they are unresolved, not "no upstream provider") and counted in
+    # meta.unresolved_streams.
     id_to_provider: dict = {}
 
     async def _resolve(batch: list) -> None:
@@ -2950,9 +2959,10 @@ async def _compute_provider_stream_usage() -> dict:
             async with gate:
                 stream_details = await client.get_streams_by_ids(batch)
         except Exception as e:
+            unresolved.update(batch)
             logger.warning(
-                "[STATS] Failed to resolve provider for a stream batch: %s",
-                redact_exception(e),
+                "[STATS] Failed to resolve provider for a stream batch of %d: %s",
+                len(batch), redact_exception(e),
             )
             return
         for s in stream_details:
@@ -2964,6 +2974,8 @@ async def _compute_provider_stream_usage() -> dict:
     ))
 
     for sid, channel_ids in index.items():
+        if sid in unresolved:
+            continue
         pid = id_to_provider.get(sid)
         entry = providers.get(pid)
         if entry is None:
@@ -2995,17 +3007,39 @@ async def _compute_provider_stream_usage() -> dict:
         "[STATS] Computed provider stream usage: %d providers, %d assigned streams in %.1fms",
         len(data), len(assigned_ids), (time.time() - start) * 1000,
     )
+    partial = bool(failed_counts or unresolved)
+    if partial:
+        logger.warning(
+            "[STATS] Provider stream usage is partial: %d provider count(s) failed, "
+            "%d assigned stream(s) unresolved",
+            failed_counts, len(unresolved),
+        )
     return {
         "data": data,
-        "meta": {"total_rows": len(data)},
+        "meta": {
+            "total_rows": len(data),
+            "partial": partial,
+            "unresolved_streams": len(unresolved),
+        },
         "pagination": None,
     }
 
 
+def _is_partial_usage(envelope: dict) -> bool:
+    return bool((envelope.get("meta") or {}).get("partial"))
+
+
 async def _refresh_provider_stream_usage() -> dict:
-    """One bounded computation; on success writes the fresh and last-good entries."""
+    """One bounded computation; a complete result writes the fresh and last-good entries.
+
+    A partial result (bead enhancedchannelmanager-pwrjw) is returned but never
+    cached: it must not pass as fresh, nor replace a complete last-good copy.
+    The next request computes again (single flight still bounds it to one).
+    """
     async with asyncio.timeout(PROVIDER_STREAM_USAGE_TIMEOUT_SECONDS):
         envelope = await _compute_provider_stream_usage()
+    if _is_partial_usage(envelope):
+        return envelope
     cache = get_cache()
     cache.set(PROVIDER_STREAM_USAGE_CACHE_KEY, envelope)
     cache.set(PROVIDER_STREAM_USAGE_LAST_GOOD_KEY, envelope)
@@ -3062,6 +3096,9 @@ async def get_provider_stream_usage(bypass_cache: bool = False):
     ``GET /api/streams/stale-ids``):
 
     - within PROVIDER_STREAM_USAGE_TTL_SECONDS of a computation: the cached result;
+    - a partial computation (an upstream lookup failed, ``meta.partial`` true)
+      is never cached. A waiting caller gets the last good copy when there is
+      one, otherwise the partial result, marked (bead enhancedchannelmanager-pwrjw);
     - after that: the last good result immediately, while one shared
       background computation refreshes it (a failed refresh keeps the last good);
     - with nothing cached: wait for the shared computation up to
@@ -3088,7 +3125,7 @@ async def get_provider_stream_usage(bypass_cache: bool = False):
     try:
         # shield: when this request gives up (our wait, or the middleware's
         # 30s budget cancelling the handler) the shared computation keeps running.
-        return await asyncio.wait_for(
+        envelope = await asyncio.wait_for(
             asyncio.shield(task), timeout=PROVIDER_STREAM_USAGE_WAIT_SECONDS
         )
     except asyncio.TimeoutError:
@@ -3111,3 +3148,10 @@ async def get_provider_stream_usage(bypass_cache: bool = False):
     except Exception as e:
         logger.error("[STATS] Failed to get provider stream usage: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
+    if not bypass_cache and _is_partial_usage(envelope):
+        last_good = cache.get(
+            PROVIDER_STREAM_USAGE_LAST_GOOD_KEY, ttl=PROVIDER_STREAM_USAGE_MAX_AGE_SECONDS
+        )
+        if last_good is not None:
+            return last_good
+    return envelope
