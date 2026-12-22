@@ -771,7 +771,7 @@
     {
       "executable": false,
       "path": "backend/cloud_storage/onedrive_adapter.py",
-      "sha256": "8ed625fc70d78c913b9c5b5a0fbbd560b6771b494398b746cb508e307b53b5c1",
+      "sha256": "2be9035eccdbea6d3e5a695dbdb6de390dfaa491f6c11619672c1ba44c53cfdc",
       "type": "file"
     },
     {
@@ -1110,7 +1110,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "8178d5cdea9bcd1b6b9d62636911968ad77b87bc17804d1a61769e899c4c0029",
+      "sha256": "73cba057a8f641bdf977e3dc3a18955a50ef1ffa3cbe43865d4026ebe6ed2399",
       "type": "file"
     },
     {
@@ -1284,7 +1284,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "2747614deb84b9e60eba2ec11488fd73a2c17ec07c67049e67d34705eedc3e25",
+      "sha256": "a9775eca5788bba11e7f64097522faa442556c9d38ce87e78c630d96596a00e1",
       "type": "file"
     },
     {
@@ -2004,7 +2004,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "39c0d006489847e7e6c7a2663402f6c6a9623b4dc467ac0683597af25dbde731",
+      "sha256": "2532f8117ce2f038f4a53a5b47d5a1baa203c62b69c5eb1323a73994ddd329a1",
       "type": "file"
     },
     {
@@ -4583,6 +4583,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/settings/CloudTargetEditor.oneDriveFolder.test.tsx",
+      "sha256": "97df71cde644206d53ba7a20523a1f69792b83df3599924f9f6aa42feb2f3ac0",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/settings/CloudTargetEditor.test.tsx",
       "sha256": "75c31c7679eca08d5fa316499ce70d6fbed49ae582f6103cb97f01889b2390d9",
       "type": "file"
@@ -4590,7 +4596,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/CloudTargetEditor.tsx",
-      "sha256": "0e564b554f0624f5775df6ae8ffb3bfa4978251b12993b1c4e7b525e8be6890d",
+      "sha256": "d961e3cbbfd21afa5e61359dc96701d12fc29bb897b5902f72d03957c78a47c5",
       "type": "file"
     },
     {
@@ -11697,5 +11703,24 @@
     "previous_manifest_sha256": "2f3aeec9f48d23cf7640d4ad8e8fc7eb233509f8a57a6cb6cb4e53e53e21925e",
     "scope": "backend/log_utils.py: a RedactingFormatter wraps a handler's formatter and scrubs its final text (the %-args merged, exc_info and stack_info tracebacks appended) with the ecm.log policy (_redact_persistent_string); a JSON line is scrubbed field by field and re-encoded as JsonFormatter encodes it, so a clean line is unchanged; a format or scrub failure writes a line naming the logger and level with the message withheld and never raises. install_ring_buffer wraps the ring-buffer formatter; install_log_redaction (idempotent) wraps every handler on the root, uvicorn, uvicorn.error and uvicorn.access loggers except the persistent ecm.log handler, which keeps its own scrub; _redact_persistent_string also masks a bare Telegram bot token; _TELEGRAM_BOT_TOKEN_RE takes the id after any non-digit ((?<![0-9]) instead of \\b), a case-insensitive bot prefix and [0-9] instead of \\d. The withheld JSON line uses JsonFormatter's ts form. install_persistent_json_logging wraps the ecm.log JsonFormatter in RedactingFormatter(json_output=True, scrub=False), so a format error writes the withheld line instead of disabling ecm.log (enhancedchannelmanager-0jxpb); a storage error still disables it, and scrubbing stays in _safe_persistent_record. backend/observability.py: install_json_logging wraps the console JSON formatter. backend/main.py: calls install_log_redaction after install_observability. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). New and updated tests (backend/tests/_app_log_capture.py and backend/tests/unit modules) and the changelog are not inventoried. No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0246"
+  },
+  "onedrive_folder_path": {
+    "added_files": [
+      "frontend/src/components/settings/CloudTargetEditor.oneDriveFolder.test.tsx"
+    ],
+    "base_commit": "97e8db08fe8e9265ee00cbf37a860ace8d179c74",
+    "beads": [
+      "enhancedchannelmanager-hn5pn"
+    ],
+    "changed_files": {
+      "backend/cloud_storage/onedrive_adapter.py": "8ed625fc70d78c913b9c5b5a0fbbd560b6771b494398b746cb508e307b53b5c1",
+      "backend/main.py": "8178d5cdea9bcd1b6b9d62636911968ad77b87bc17804d1a61769e899c4c0029",
+      "backend/routers/backup.py": "2747614deb84b9e60eba2ec11488fd73a2c17ec07c67049e67d34705eedc3e25",
+      "frontend/package.json": "39c0d006489847e7e6c7a2663402f6c6a9623b4dc467ac0683597af25dbde731",
+      "frontend/src/components/settings/CloudTargetEditor.tsx": "0e564b554f0624f5775df6ae8ffb3bfa4978251b12993b1c4e7b525e8be6890d"
+    },
+    "previous_manifest_sha256": "4a73474066b818c55f641a3b6c3a94837b81dacf69ffb3012d1e4ee634a914bc",
+    "scope": "backend/cloud_storage/onedrive_adapter.py: OneDriveAdapter reads the upload folder from folder_path, the key CloudTargetEditor.tsx sends, and falls back to upload_folder_path, its original spelling, when folder_path is absent or blank; uploads, deletes and listings use that folder. frontend/src/components/settings/CloudTargetEditor.tsx: a credential box counts as stored when its value is under the legacy spelling the adapter still reads (OneDrive upload_folder_path for Folder Path, WebDAV url for WebDAV URL), so the editor marks it currently set and asks before a replacement set clears it; saving writes the box's own key. Adds frontend/src/components/settings/CloudTargetEditor.oneDriveFolder.test.tsx. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). The new backend test and its fixture (backend/tests) and the changelog are not inventoried. No files are removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0247"
   }
 }
