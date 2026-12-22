@@ -505,6 +505,65 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+VACUUM_FREE_SPACE_AND_SETTINGS_CARRY_OVER_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/config.py",
+        "backend/database.py",
+        "backend/observability.py",
+        "backend/routers/settings.py",
+        "backend/tasks/cleanup.py",
+    }
+)
+
+
+def _before_vacuum_free_space_and_settings_carry_over(manifest):
+    key = "vacuum_free_space_and_settings_carry_over"
+    update = manifest[key]
+    assert update["base_commit"] == "08972a4f046d545b0497a8a66017ab1984764f10"
+    assert update["beads"] == [
+        "enhancedchannelmanager-ykq87",
+        "enhancedchannelmanager-mowyv",
+    ]
+    assert update["version"] == "0.18.2-0249"
+    assert update["previous_manifest_sha256"] == (
+        "1f1fc93f1c7cad55b240e9cf6b7fbf27e163c9aabea1637f1d2d9fae7cd428b1"
+    )
+    assert update["added_files"] == []
+    assert (
+        set(update["changed_files"])
+        == VACUUM_FREE_SPACE_AND_SETTINGS_CARRY_OVER_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1232
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_vacuum_free_space_and_settings_carry_over_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_vacuum_free_space_and_settings_carry_over(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["vacuum_free_space_and_settings_carry_over"]
+        == manifest["vacuum_free_space_and_settings_carry_over"]
+    )
+
+
 STREAM_USAGE_PARTIAL_TOP_WATCHED_INDEX_ADDED_FILES = frozenset(
     {
         "backend/alembic/versions/"
@@ -525,6 +584,7 @@ STREAM_USAGE_PARTIAL_TOP_WATCHED_INDEX_CHANGED_FILES = frozenset(
 
 
 def _before_stream_usage_partial_top_watched_index(manifest):
+    manifest = _before_vacuum_free_space_and_settings_carry_over(manifest)
     key = "stream_usage_partial_top_watched_index"
     update = manifest[key]
     assert update["base_commit"] == "e4c7ff321ac56eb05706eac6a2d98b9477ff6cc4"

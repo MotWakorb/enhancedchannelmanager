@@ -11,7 +11,7 @@ import stat
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFEST_SHA256 = "1f1fc93f1c7cad55b240e9cf6b7fbf27e163c9aabea1637f1d2d9fae7cd428b1"
+MANIFEST_SHA256 = "7b984ae5d64c7d7329d3ac8ad2b865691af2380748eeded92c0ae9c10af0a251"
 IGNORED_DIRECTORIES = frozenset(
     {
         "node_modules",
@@ -325,6 +325,9 @@ def verify(root: Path, manifest: dict) -> dict:
         "onedrive_folder_path": manifest.get("onedrive_folder_path"),
         "stream_usage_partial_top_watched_index": manifest.get(
             "stream_usage_partial_top_watched_index"
+        ),
+        "vacuum_free_space_and_settings_carry_over": manifest.get(
+            "vacuum_free_space_and_settings_carry_over"
         ),
         "legacy_full_restore_round_trip": manifest.get(
             "legacy_full_restore_round_trip"
