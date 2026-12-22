@@ -91,7 +91,11 @@ class OneDriveAdapter(CloudStorageAdapter):
 
     Optional credentials:
         drive_id: Specific drive ID (base64url-style; defaults to app's drive)
-        upload_folder_path: Folder path within the drive (default: "/")
+        folder_path: Folder path within the drive (default: "/"). The key
+            ``CloudTargetEditor.tsx`` sends. ``upload_folder_path``, this
+            adapter's original spelling, is still read for a target saved
+            with it; ``folder_path`` wins when both hold a value (bead
+            enhancedchannelmanager-hn5pn).
 
     Raises:
         ValueError: if ``tenant_id`` or ``drive_id`` fail shape validation.
@@ -106,7 +110,8 @@ class OneDriveAdapter(CloudStorageAdapter):
         # construction. See CodeQL alerts 1361 / 1362.
         self.tenant_id = _validate_tenant_id(credentials["tenant_id"])
         self.drive_id = _validate_drive_id(credentials.get("drive_id") or "")
-        self.folder_path = (credentials.get("upload_folder_path") or "/").strip("/")
+        folder = credentials.get("folder_path") or credentials.get("upload_folder_path")
+        self.folder_path = (folder or "/").strip("/")
         self._token: str | None = None
 
     async def _get_token(self) -> str:
