@@ -849,7 +849,7 @@
     {
       "executable": false,
       "path": "backend/database.py",
-      "sha256": "9bc06a7b1e02b439c62f244eb9c1fc433af8569a697a9fdfc6afc6b964d47b73",
+      "sha256": "771d3ba5de887d914ae688ec7201933bd89f0e7c3beccc4f0358ac5919a3c6e9",
       "type": "file"
     },
     {
@@ -1116,7 +1116,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "478a0df122ecfd78b6f74a8c7d164f7ec989044c147c026396174a43ec327461",
+      "sha256": "d927e5781c4286b5d80452ad7f74a5b4e832d31c7a4cf5f4d6d3919425d1ac6a",
       "type": "file"
     },
     {
@@ -1290,7 +1290,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "a0f1b73dfc4c83e30e0b74014033a9f8f6d31ad71d8b8fc669a6f50ce36e6d5c",
+      "sha256": "ca66d3b84974e4e1b129caf4dc83e8cace80d2038e6df9713871ec72d6b77bf7",
       "type": "file"
     },
     {
@@ -1758,7 +1758,7 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_backup.py",
-      "sha256": "4abe136f778343634e8cc960bc9afdb8174946db8db68e00b05ba42400012492",
+      "sha256": "22307e0211124af08b396717dc5ebab4cd8e654ed8694f997fab9d8db436c500",
       "type": "file"
     },
     {
@@ -2010,7 +2010,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "4ad29bb55f070942dd84d8cd426b8a1ed0c97d6eca8190ba4c8d49207b9abf81",
+      "sha256": "636229236c4b065369c3a29c3118cc257b48fcbc342a2facc176820a2d57955c",
       "type": "file"
     },
     {
@@ -11773,5 +11773,22 @@
     "previous_manifest_sha256": "1f1fc93f1c7cad55b240e9cf6b7fbf27e163c9aabea1637f1d2d9fae7cd428b1",
     "scope": "backend/database.py: startup maintenance (_perform_maintenance) no longer runs VACUUM; it still purges journal and bandwidth rows. New vacuum_if_space_allows(engine, log_prefix) runs VACUUM only when free space on the volume holding the database file (module-level _disk_usage, shutil.disk_usage) is at least vacuum_space_needed: the live pages ((page_count - freelist_count) * page_size), doubled when SQLite's temp directory (SQLITE_TMPDIR, else tempfile.gettempdir()) shares that volume, plus VACUUM_FREE_SPACE_HEADROOM_BYTES (64 MiB); otherwise it logs a warning and returns False. When VACUUM raises, it logs the error, runs PRAGMA wal_checkpoint(TRUNCATE) to release the WAL the failed VACUUM left, logs that outcome, and re-raises. In-memory databases skip the check. backend/tasks/cleanup.py: the VACUUM step calls vacuum_if_space_allows and records 'skipped: not enough free space' when it skips. backend/routers/settings.py: POST /api/settings builds the saved settings from the stored settings with the form's values laid over them (_merge_onto_stored_settings); only the legacy api_key alias (_SETTINGS_NOT_CARRIED_OVER) is not carried over. backend/config.py: comment only (measured m3u_snapshots row size). backend/observability.py: comments and the ecm_database_size_bytes help text no longer describe a startup VACUUM. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0249"
+  },
+  "backup_free_space": {
+    "added_files": [],
+    "base_commit": "34e5ebee22d6989a88f553f6fb5373bd7a0e95e7",
+    "beads": [
+      "enhancedchannelmanager-nh5gb"
+    ],
+    "changed_files": {
+      "backend/database.py": "9bc06a7b1e02b439c62f244eb9c1fc433af8569a697a9fdfc6afc6b964d47b73",
+      "backend/main.py": "478a0df122ecfd78b6f74a8c7d164f7ec989044c147c026396174a43ec327461",
+      "backend/routers/backup.py": "a0f1b73dfc4c83e30e0b74014033a9f8f6d31ad71d8b8fc669a6f50ce36e6d5c",
+      "backend/tasks/dbas_backup.py": "4abe136f778343634e8cc960bc9afdb8174946db8db68e00b05ba42400012492",
+      "frontend/package.json": "4ad29bb55f070942dd84d8cd426b8a1ed0c97d6eca8190ba4c8d49207b9abf81"
+    },
+    "previous_manifest_sha256": "7b984ae5d64c7d7329d3ac8ad2b865691af2380748eeded92c0ae9c10af0a251",
+    "scope": "backend/routers/backup.py: new BackupInsufficientSpaceError (RuntimeError; fixed text naming the volume path, what the backup writes there and need/free in MB). _require_free_space groups (path, bytes, what) needs by st_dev (_volume_id), adds _DISK_HEADROOM_BYTES (64 MiB) per volume, reads free space through database.volume_free_bytes, logs and skips an unreadable volume, and raises when free < need; _check_free_disk delegates to it. _journal_copy_needs: the temp copy of journal.db needs the file size plus its live pages ((file pages - header freelist count) * page size, _sqlite_live_bytes) in tempfile.gettempdir(), plus the live pages in database.sqlite_temp_dir() for the VACUUM; the unscrubbed include_credentials copy needs the file size only. _scrub_journal_db_to_temp preflights before mkstemp, runs the copy and the scrub in one try, removes the copy and its -wal/-shm/-journal (_unlink_sqlite_files) on any failure, and raises BackupInsufficientSpaceError from ENOSPC/EDQUOT or SQLITE_FULL anywhere in the cause chain (_is_disk_full). build_backup_artifact preflights the destination (the artifact estimate, doubled when encrypted; the journal.db part is the live pages unless include_credentials) together with the temp copy before writing, and after removing owned paths maps a disk-full error to BackupInsufficientSpaceError. _estimate_artifact_source_bytes gains include_credentials (default True keeps the file size). _logo_byte_budget reads free space through volume_free_bytes. POST /api/backup/save preflights the in-memory ZIP size on BACKUPS_DIR and maps a disk-full write (after unlinking) to the error; GET /create and POST /save answer 507 with its text. Scrubbed-temp cleanup in the two builders removes -wal/-shm too. backend/database.py: volume_free_bytes(path) (through _disk_usage) and sqlite_temp_dir(), used by _temp_dir_shares_volume and vacuum_if_space_allows; behaviour unchanged. backend/tasks/dbas_backup.py: a BackupInsufficientSpaceError's text is stored in the task result like BackupNotRestorableError. Backup contents and format are unchanged. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0250"
   }
 }

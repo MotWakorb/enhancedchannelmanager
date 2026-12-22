@@ -467,15 +467,32 @@ _disk_usage = shutil.disk_usage
 VACUUM_FREE_SPACE_HEADROOM_BYTES = WAL_JOURNAL_SIZE_LIMIT_BYTES
 
 
-def _temp_dir_shares_volume(db_dir: Path) -> bool:
-    """Whether SQLite's temp directory is on the same filesystem as ``db_dir``.
+def volume_free_bytes(path) -> int:
+    """Free bytes on the volume holding ``path``, read through ``_disk_usage``.
+
+    The one free-space read for every guard that must not fill a volume (the
+    VACUUM here, the backup builders in ``routers/backup.py``), so tests inject
+    free space in one place. Raises ``OSError`` when the volume cannot be read.
+    """
+    return _disk_usage(path).free
+
+
+def sqlite_temp_dir() -> Path:
+    """The directory SQLite puts its temporary files in, a VACUUM's included.
 
     SQLite on Unix uses ``SQLITE_TMPDIR``, then ``TMPDIR``, then ``/var/tmp``,
     ``/usr/tmp``, ``/tmp``. ``tempfile.gettempdir`` follows the same ``TMPDIR``
-    then ``/tmp`` order for the cases that matter here. Unknown counts as
-    shared, which only makes the free-space need larger.
+    then ``/tmp`` order for the cases that matter here.
     """
-    temp_dir = os.environ.get("SQLITE_TMPDIR") or tempfile.gettempdir()
+    return Path(os.environ.get("SQLITE_TMPDIR") or tempfile.gettempdir())
+
+
+def _temp_dir_shares_volume(db_dir: Path) -> bool:
+    """Whether SQLite's temp directory is on the same filesystem as ``db_dir``.
+
+    Unknown counts as shared, which only makes the free-space need larger.
+    """
+    temp_dir = sqlite_temp_dir()
     try:
         return os.stat(temp_dir).st_dev == os.stat(db_dir).st_dev
     except OSError:
@@ -543,7 +560,7 @@ def vacuum_if_space_allows(engine, log_prefix: str = "[DATABASE]") -> bool:
     with engine.connect() as conn:
         if not in_memory:
             needed = vacuum_space_needed(conn, db_path)
-            free = _disk_usage(Path(db_path).parent).free
+            free = volume_free_bytes(Path(db_path).parent)
             if free < needed:
                 logger.warning(
                     "%s VACUUM skipped: it needs about %.1f MB free on the "

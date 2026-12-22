@@ -43,6 +43,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+import database
 import routers.backup as backup_mod
 from tests.security.test_channels_router_log_redaction import (
     REGISTERED,
@@ -106,7 +107,7 @@ def test_scrub_temp_cleanup_failure_is_scrubbed(tmp_path, caplog):
 
 
 def test_free_disk_check_failure_is_scrubbed(tmp_path, caplog):
-    with patch.object(backup_mod.shutil, "disk_usage", side_effect=OSError(SECRET_TEXT)), \
+    with patch.object(database, "_disk_usage", side_effect=OSError(SECRET_TEXT)), \
             caplog.at_level("DEBUG", logger="routers.backup"):
         backup_mod._check_free_disk(tmp_path, 1)
     _assert_logs_clean(caplog, "Could not check free disk")
@@ -129,7 +130,7 @@ class _UnprintableSqliteError(sqlite3.OperationalError):
 
 
 def test_unprintable_exception_does_not_escape_the_free_disk_check(tmp_path, caplog):
-    with patch.object(backup_mod.shutil, "disk_usage", side_effect=_UnprintableOSError()), \
+    with patch.object(database, "_disk_usage", side_effect=_UnprintableOSError()), \
             caplog.at_level("DEBUG", logger="routers.backup"):
         backup_mod._check_free_disk(tmp_path, 1)
     messages = _assert_logs_clean(caplog, "Could not check free disk")

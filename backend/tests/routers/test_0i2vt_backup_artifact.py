@@ -30,6 +30,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 import yaml
 
+import database
 from routers import backup as backup_mod
 from routers.backup import (
     APP_VERSION,
@@ -745,7 +746,7 @@ class TestFreeDiskGuard:
              patch.object(backup_mod, "get_settings", return_value=_mock_settings_with_secrets()), \
              patch.object(backup_mod, "get_session", return_value=session), \
              patch.object(backup_mod, "get_client", return_value=mock_client), \
-             patch.object(backup_mod.shutil, "disk_usage", return_value=fake_usage):
+             patch.object(database, "_disk_usage", return_value=fake_usage):
             with pytest.raises(RuntimeError, match="Insufficient free disk"):
                 asyncio.get_event_loop().run_until_complete(build_backup_artifact())
 
@@ -991,7 +992,7 @@ class TestLogoByteBudgets:
             used = 0
 
         _Usage.free = free
-        monkeypatch.setattr(backup_mod.shutil, "disk_usage", lambda _p: _Usage)
+        monkeypatch.setattr(database, "_disk_usage", lambda _p: _Usage)
         budget = backup_mod._logo_byte_budget(tmp_path, 0)
         assert budget == (free - backup_mod._DISK_HEADROOM_BYTES) // 2
         assert budget < backup_mod._MAX_FETCHED_LOGO_TOTAL_BYTES
@@ -1002,7 +1003,7 @@ class TestLogoByteBudgets:
             used = 1
             free = 0
 
-        monkeypatch.setattr(backup_mod.shutil, "disk_usage", lambda _p: _Usage)
+        monkeypatch.setattr(database, "_disk_usage", lambda _p: _Usage)
         assert backup_mod._logo_byte_budget(tmp_path, 0) == 0
 
     def test_an_artifact_built_at_budget_passes_the_restore_side_guard(self, tmp_path):

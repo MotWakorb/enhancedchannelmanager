@@ -148,6 +148,7 @@ from log_utils import (
     stored_exception_text,
 )
 from routers.backup import (
+    BackupInsufficientSpaceError,
     BackupNotRestorableError,
     build_backup_artifact,
     verify_artifact_sha256,
@@ -682,10 +683,11 @@ class DbasBackupTask(TaskScheduler):
             logger.error("[DBAS_BACKUP] Backup build failed: %s", redact_exception(e))
             _bump_metric("failed")
             # Stored on the history row: the safe mapping, never ``str(e)``
-            # (f88y3.14). The one exception is ECM's own refusal, whose text
-            # names the refused category and is what the operator acts on.
+            # (f88y3.14). The exceptions are ECM's own refusals, whose text is
+            # what the operator acts on: the refused category, or the volume
+            # short of space with what it needs and has free (bead nh5gb).
             stored = (
-                str(e) if isinstance(e, BackupNotRestorableError)  # stored-exception-text: BackupNotRestorableError is fixed text naming the category and limit (routers/backup.py)
+                str(e) if isinstance(e, (BackupNotRestorableError, BackupInsufficientSpaceError))  # stored-exception-text: both are fixed text: the category and limit, or the volume path and MB figures (routers/backup.py)
                 else stored_exception_text(e)
             )
             return TaskResult(

@@ -7,6 +7,7 @@ YAML export: settings + DB tables + Dispatcharr state in a single file.
 """
 import asyncio
 import contextvars
+import errno
 import hashlib
 import io
 import json
@@ -94,7 +95,9 @@ from database import (
     init_db,
     JOURNAL_DB_FILE,
     PRE_BASELINE_UPGRADE_THROUGH_RELEASE,
+    sqlite_temp_dir,
     UnsupportedUpgradePath,
+    volume_free_bytes,
 )
 from dispatcharr_client import get_client, reset_client, upstream_error_detail
 from log_utils import redact_exception, redact_exception_text
@@ -165,7 +168,7 @@ LEGACY_RESTORE_DIRS = ["uploads/logos", "tls", "m3u_uploads"]
 # scripts/check_version_consistency.py that used to fail the PR on divergence
 # were removed. Do NOT rename it, change its shape, or repurpose it. It is an INFORMATIONAL human-readable string ("which
 # ECM build produced this artifact") — it is NOT a compatibility gate.
-APP_VERSION = "0.18.2-0249"
+APP_VERSION = "0.18.2-0250"
 
 # DBAS backup-artifact schema version (ADR-008 D1 / ADR-012 D1). This is a
 # DEDICATED, MONOTONIC INTEGER that is DISTINCT from the human-readable
@@ -588,6 +591,21 @@ class BackupScrubError(RuntimeError):
     the copy's own schema. The sqlite error rides only on ``__cause__`` for the
     server-side log (bead enhancedchannelmanager-f88y3.11), because this text
     is what a failed backup reports.
+    """
+
+
+class BackupInsufficientSpaceError(RuntimeError):
+    """A volume the backup writes to lacks the room for it (bead nh5gb, GH #1254).
+
+    Raised before anything is written when a preflight finds a volume short,
+    and in place of the write error when a write runs out of space anyway
+    (after the partial files are removed). A backup that fills ``/config``
+    wedges the live database the way GH #1254 did, and a full temp volume (a
+    small Kubernetes ``emptyDir``) breaks whatever else shares it.
+
+    The message is fixed text: the volume's path, what the backup puts there,
+    and megabyte figures. The task result and the HTTP routes report it as is,
+    because it is what the operator acts on.
     """
 
 
@@ -1135,32 +1153,55 @@ def _scrub_journal_db_to_temp(src: Path, include_credentials: bool = False) -> P
     usable on the target only with the same export key, else treated as absent on
     restore (checklist 19).
     """
+    # Bead nh5gb: refuse before writing a byte when the temp volume cannot
+    # hold the copy and what the scrub writes beside it.
+    _require_free_space(_journal_copy_needs(src, include_credentials))
     fd, tmp_name = tempfile.mkstemp(prefix="ecm-backup-journal-", suffix=".db")
     os.close(fd)
     tmp_path = Path(tmp_name)
-    shutil.copyfile(src, tmp_path)
-    if include_credentials:
-        # Approved cred-carrying migration path: do NOT scrub.
-        return tmp_path
-
     try:
-        _scrub_journal_db_in_place(tmp_path)
-    except BaseException:
-        # This temp is an UNSCRUBBED copy of the live database sitting in the
-        # system temp dir. A failed scrub must not leave it there — the caller
-        # only unlinks paths this function RETURNED, and it is about to receive
-        # an exception instead. BaseException, not Exception: a cancellation or
-        # a KeyboardInterrupt mid-scrub leaves exactly the same file behind.
-        try:
-            tmp_path.unlink()
-        except OSError as e:
+        shutil.copyfile(src, tmp_path)
+        if not include_credentials:
+            # The approved cred-carrying migration path is NOT scrubbed.
+            _scrub_journal_db_in_place(tmp_path)
+    except BaseException as exc:
+        # This temp is an UNSCRUBBED (or partial) copy of the live database
+        # sitting in the system temp dir. A failed copy or scrub must not leave
+        # it there — the caller only unlinks paths this function RETURNED, and
+        # it is about to receive an exception instead. BaseException, not
+        # Exception: a cancellation or a KeyboardInterrupt mid-scrub leaves
+        # exactly the same file behind. The copy's WAL and shared-memory files
+        # go too: a scrub that died mid-write leaves them (bead nh5gb).
+        for path, e in _unlink_sqlite_files(tmp_path):
             logger.warning(
                 "[BACKUP] Could not remove the unscrubbed journal.db temp copy "
                 "%s after a failed scrub: %s",
-                tmp_path, redact_exception_text(e),
+                path, redact_exception_text(e),
             )
+        if _is_disk_full(exc):
+            raise _out_of_space_error([tmp_path.parent]) from exc
         raise
     return tmp_path
+
+
+def _unlink_sqlite_files(path: Path) -> list[tuple[Path, OSError]]:
+    """Remove a SQLite file and its WAL, shared-memory and rollback journal.
+
+    Returns the ``(path, error)`` pairs that could not be removed, for the
+    caller to log in its own words. Files that are already gone are not errors.
+    """
+    failures: list[tuple[Path, OSError]] = []
+    for candidate in (
+        path,
+        Path(str(path) + "-wal"),
+        Path(str(path) + "-shm"),
+        Path(str(path) + "-journal"),
+    ):
+        try:
+            candidate.unlink(missing_ok=True)
+        except OSError as e:
+            failures.append((candidate, e))
+    return failures
 
 
 def _scrub_cell_value(value: str) -> Optional[str]:
@@ -1567,12 +1608,10 @@ def _create_backup_zip() -> io.BytesIO:
             zf.writestr("ecm_backup.json", json.dumps(manifest, indent=2))
     finally:
         if scrubbed_db_path is not None:
-            try:
-                scrubbed_db_path.unlink()
-            except OSError as e:
+            for path, e in _unlink_sqlite_files(scrubbed_db_path):
                 logger.warning(
                     "[BACKUP] Failed to unlink scrubbed journal temp %s: %s",
-                    scrubbed_db_path, redact_exception_text(e),
+                    path, redact_exception_text(e),
                 )
 
     buf.seek(0)
@@ -1838,17 +1877,22 @@ def _compute_sha256_streaming(path: Path) -> str:
     return h.hexdigest()
 
 
-def _estimate_artifact_source_bytes() -> int:
+def _estimate_artifact_source_bytes(include_credentials: bool = True) -> int:
     """Estimate the on-disk byte cost of the artifact before building.
 
     Sums journal.db plus every file under ``BACKUP_DIRS``. DEFLATE rarely
     shrinks already-compressed logo images, so we treat the raw source size as
-    the floor for the free-disk pre-check.
+    the floor for the free-disk pre-check. A scrubbed journal.db is VACUUMed,
+    so it carries at most the source's live pages, not its freelist (bead
+    nh5gb); the unscrubbed migration copy is the whole file.
     """
     total = 0
     if JOURNAL_DB_FILE.exists():
         try:
-            total += JOURNAL_DB_FILE.stat().st_size
+            total += (
+                JOURNAL_DB_FILE.stat().st_size if include_credentials
+                else _sqlite_live_bytes(JOURNAL_DB_FILE)
+            )
         except OSError:
             pass
     for dir_rel in BACKUP_DIRS:
@@ -1865,30 +1909,139 @@ def _estimate_artifact_source_bytes() -> int:
 
 
 def _check_free_disk(target_dir: Path, required_bytes: int) -> None:
-    """Raise RuntimeError if ``target_dir``'s partition lacks ``required_bytes``
-    of free space (plus a fixed headroom floor).
+    """Raise :class:`BackupInsufficientSpaceError` if ``target_dir``'s partition
+    lacks ``required_bytes`` of free space (plus a fixed headroom floor).
 
     A giant artifact can fill the /config partition and break the live
     journal.db; failing loudly BEFORE we start writing is the safe behavior
     (grooming note / D8).
     """
-    needed = required_bytes + _DISK_HEADROOM_BYTES
+    _require_free_space([(target_dir, required_bytes, "the backup artifact")])
+
+
+_BYTES_PER_MB = 1024 * 1024
+
+
+def _volume_id(path: Path):
+    """Identity of the filesystem holding ``path``; an unreadable path stands alone."""
     try:
-        usage = shutil.disk_usage(str(target_dir))
-    except OSError as e:
-        # If we cannot stat the partition, do not block the backup outright —
-        # log and proceed; the write itself will fail loudly if truly full.
-        logger.warning(
-            "[BACKUP] Could not check free disk on %s: %s",
-            target_dir, redact_exception_text(e),
-        )
-        return
-    if usage.free < needed:
-        raise RuntimeError(
-            "Insufficient free disk to build backup artifact: need ~%d bytes "
-            "(estimate %d + headroom %d), have %d free on %s"
-            % (needed, required_bytes, _DISK_HEADROOM_BYTES, usage.free, target_dir)
-        )
+        return os.stat(path).st_dev
+    except OSError:
+        return ("unknown", str(path))
+
+
+def _sqlite_live_bytes(path: Path) -> int:
+    """Bytes in the live (non-freelist) pages of the SQLite file at ``path``.
+
+    Read from the file's 100-byte header rather than a connection: the backup
+    copies the main file only, so its header describes exactly that copy. A
+    file without a SQLite header counts whole.
+    """
+    size = path.stat().st_size
+    try:
+        with open(path, "rb") as fh:
+            header = fh.read(100)
+    except OSError:
+        return size
+    if len(header) < 100 or not header.startswith(b"SQLite format 3\x00"):
+        return size
+    page_size = int.from_bytes(header[16:18], "big")
+    if page_size == 1:
+        page_size = 65536
+    if page_size < 512:
+        return size
+    freelist_pages = int.from_bytes(header[36:40], "big")
+    return max(size // page_size - freelist_pages, 0) * page_size
+
+
+def _journal_copy_needs(src: Path, include_credentials: bool) -> list[tuple[Path, int, str]]:
+    """What the temp copy of ``src`` writes, as ``(directory, bytes, what)``.
+
+    The copy is the whole file, in the system temp directory. The scrub then
+    drops every non-permitted table with ``secure_delete`` on, which rewrites
+    each freed page into the copy's WAL, and VACUUMs, which writes the kept
+    pages through the same WAL and builds a temporary database of them in
+    SQLite's temp directory. Both are bounded by the source's live pages.
+    Measured: a 320 MB database whose largest dropped table was 246 MB took
+    the temp volume to 1.78 times the database's size. The credential-carrying
+    migration copy is not scrubbed, so it needs only the copy.
+    """
+    temp_dir = Path(tempfile.gettempdir())
+    size = src.stat().st_size
+    if include_credentials:
+        return [(temp_dir, size, "temporary copy of the database")]
+    live = _sqlite_live_bytes(src)
+    return [
+        (temp_dir, size + live, "temporary copy of the database and its WAL"),
+        (sqlite_temp_dir(), live, "SQLite temporary files for that copy's VACUUM"),
+    ]
+
+
+def _require_free_space(needs: list[tuple[Path, int, str]]) -> None:
+    """Raise :class:`BackupInsufficientSpaceError` unless every volume has room.
+
+    ``needs`` is ``(path, bytes, what)``; needs on one volume add up, and each
+    volume also keeps :data:`_DISK_HEADROOM_BYTES` free so the live database
+    and the logs still have room after the backup. A volume whose free space
+    cannot be read does not block the backup: that is logged, and a write that
+    then runs out of space removes its partial files and reports it.
+    """
+    volumes: dict = {}
+    for path, nbytes, what in needs:
+        entry = volumes.setdefault(_volume_id(path), [path, 0, []])
+        entry[1] += nbytes
+        entry[2].append(what)
+    for path, total, whats in volumes.values():
+        needed = total + _DISK_HEADROOM_BYTES
+        try:
+            free = volume_free_bytes(str(path))
+        except OSError as e:
+            logger.warning(
+                "[BACKUP] Could not check free disk on %s: %s",
+                path, redact_exception_text(e),
+            )
+            continue
+        if free < needed:
+            message = (
+                "Insufficient free disk for the backup: it needs about %.1f MB "
+                "free on the volume holding %s (%s) and %.1f MB is free. Free "
+                "space on that volume, then run the backup again."
+                % (needed / _BYTES_PER_MB, path, "; ".join(whats), free / _BYTES_PER_MB)
+            )
+            logger.warning("[BACKUP] %s", message)
+            raise BackupInsufficientSpaceError(message)
+
+
+def _is_disk_full(exc: BaseException) -> bool:
+    """Whether ``exc``, or any exception in its cause chain, is "out of space"."""
+    seen: set[int] = set()
+    current = exc
+    while isinstance(current, BaseException) and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, OSError) and current.errno in (errno.ENOSPC, errno.EDQUOT):
+            return True
+        if isinstance(current, sqlite3.Error):
+            code = getattr(current, "sqlite_errorcode", None)
+            if code is not None and code & 0xFF == sqlite3.SQLITE_FULL:
+                return True
+            try:
+                message = str(current)  # local-exception-text: only compared with SQLite's fixed disk-full text below; never logged, stored or returned
+            except Exception:  # noqa: BLE001 - an unprintable error is not evidence
+                message = ""
+            if "database or disk is full" in message:
+                return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
+def _out_of_space_error(paths: list[Path]) -> BackupInsufficientSpaceError:
+    """The error a backup raises when a write ran out of space anyway."""
+    return BackupInsufficientSpaceError(
+        "Insufficient free disk: the backup ran out of space while writing to "
+        "the volume holding %s. Its partial files were removed. Free space on "
+        "that volume, then run the backup again."
+        % " or ".join(str(p) for p in dict.fromkeys(paths))
+    )
 
 
 def _build_artifact_manifest(
@@ -2843,7 +2996,7 @@ def _logo_byte_budget(spool_dir: Path, committed_bytes: int) -> int:
     """
     headroom = _ARTIFACT_MAX_TOTAL_UNCOMPRESSED - committed_bytes
     try:
-        free = shutil.disk_usage(str(spool_dir)).free
+        free = volume_free_bytes(str(spool_dir))
     except OSError as e:
         logger.warning(
             "[BACKUP] Could not measure free disk for the logo spool: %s",
@@ -3164,7 +3317,19 @@ async def build_backup_artifact(
     # Reclaim any logo spool a previously killed build left behind BEFORE the
     # free-disk check, so an orphan cannot fail the run it did not belong to.
     _sweep_orphaned_logo_spools(dest_dir)
-    _check_free_disk(dest_dir, _estimate_artifact_source_bytes())
+    # Bead nh5gb: every volume this build writes to, before it writes. An
+    # encrypted artifact holds the plaintext ZIP and its encrypted copy side by
+    # side until the swap; the journal.db copy goes to the temp directory, which
+    # is often another volume (a Kubernetes emptyDir) and sometimes this one.
+    artifact_bytes = _estimate_artifact_source_bytes(include_credentials=include_credentials)
+    space_needs = [(
+        dest_dir,
+        artifact_bytes * (2 if encrypt else 1),
+        "the backup artifact and its encrypted copy" if encrypt else "the backup artifact",
+    )]
+    if JOURNAL_DB_FILE.exists():
+        space_needs += _journal_copy_needs(JOURNAL_DB_FILE, include_credentials)
+    _require_free_space(space_needs)
 
     # Re-arm the per-run EPG truncation flag so this build can never inherit a
     # previous one's value (see _EPG_INDEX_TRUNCATED). Same for the recordings
@@ -3439,7 +3604,7 @@ async def build_backup_artifact(
             epg_index_truncated=_EPG_INDEX_TRUNCATED.get(),
             **_recording_exclusion_kwargs(),
         )
-    except BaseException:
+    except BaseException as exc:
         # The encryption worker has terminated before cancellation reaches here.
         for p in owned_paths:
             try:
@@ -3449,6 +3614,8 @@ async def build_backup_artifact(
                     "[BACKUP] Failed to clean up partial artifact %s: %s",
                     p, redact_exception_text(e),
                 )
+        if _is_disk_full(exc) and not isinstance(exc, BackupInsufficientSpaceError):
+            raise _out_of_space_error([dest_dir, Path(tempfile.gettempdir())]) from exc
         raise
     finally:
         if zip_handle is not None:
@@ -3457,12 +3624,10 @@ async def build_backup_artifact(
             except OSError as exc:
                 logger.warning("[BACKUP] Failed to close partial artifact: %s", type(exc).__name__)
         if scrubbed_db_path is not None:
-            try:
-                scrubbed_db_path.unlink()
-            except OSError as e:
+            for path, e in _unlink_sqlite_files(scrubbed_db_path):
                 logger.warning(
                     "[BACKUP] Failed to unlink scrubbed journal temp %s: %s",
-                    scrubbed_db_path, redact_exception_text(e),
+                    path, redact_exception_text(e),
                 )
         if logo_spool_dir is not None:
             # The fetched bytes live only until they are inside the ZIP.
@@ -5448,6 +5613,9 @@ async def create_backup(_admin=RequireAdminIfEnabled):
             media_type="application/zip",
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
+    except BackupInsufficientSpaceError as e:
+        logger.error("[BACKUP] Failed to create backup: %s", redact_exception(e))
+        raise HTTPException(status_code=507, detail=str(e))  # local-exception-text: BackupInsufficientSpaceError is fixed text (volume path and MB figures)
     except Exception as e:
         # Scrubbed chain, not logger.exception (which re-attaches the raw
         # traceback), and a fixed detail (bead enhancedchannelmanager-f88y3.11).
@@ -8318,6 +8486,9 @@ async def save_backup(_admin=RequireAdminIfEnabled):
             path.relative_to(safe_root)
         except (ValueError, OSError):
             raise HTTPException(status_code=400, detail="Invalid filename")
+        # Bead nh5gb: the ZIP is in memory and its size is known; refuse before
+        # writing when the backups volume cannot hold it plus headroom.
+        _require_free_space([(BACKUPS_DIR, len(data), "the saved backup file")])
         # Allocate from the generated basename (not a resolved symlink target).
         # O_EXCL is shared with DBAS so neither producer can truncate the other.
         path, handle = _allocate_backup_file(BACKUPS_DIR / filename)
@@ -8325,8 +8496,10 @@ async def save_backup(_admin=RequireAdminIfEnabled):
         try:
             with handle:
                 handle.write(data)
-        except BaseException:
+        except BaseException as exc:
             path.unlink()
+            if _is_disk_full(exc):
+                raise _out_of_space_error([BACKUPS_DIR]) from exc
             raise
         logger.info("[BACKUP] Saved backup %s (%d bytes)", filename, len(data))
         return {
@@ -8338,6 +8511,9 @@ async def save_backup(_admin=RequireAdminIfEnabled):
         }
     except HTTPException:
         raise
+    except BackupInsufficientSpaceError as e:
+        logger.error("[BACKUP] Failed to save backup: %s", redact_exception(e))
+        raise HTTPException(status_code=507, detail=str(e))  # local-exception-text: BackupInsufficientSpaceError is fixed text (volume path and MB figures)
     except Exception as e:
         # Same as create_backup (bead enhancedchannelmanager-f88y3.11).
         logger.error("[BACKUP] Failed to save backup: %s", redact_exception(e))
