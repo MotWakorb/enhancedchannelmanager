@@ -525,7 +525,7 @@
     {
       "executable": false,
       "path": "backend/alembic/versions/20261222_1200_0066_session_telemetry_top_watched_indexes.py",
-      "sha256": "c2548b45d3950b096e71c95bd0215f10c5472f5f58c555cf3d88c5f3f1912b68",
+      "sha256": "a095bc00ff9f4a6c3a4e023645264e05c9e5f61e56141ae8f8a76214f8dcdc43",
       "type": "file"
     },
     {
@@ -1140,7 +1140,7 @@
     {
       "executable": false,
       "path": "backend/models.py",
-      "sha256": "d88a3c481a2078b7eba019fa0f5a5a53cb1d2f349224cf1c09d7bf576ee43cb5",
+      "sha256": "5bb9482f2aa3785cc8efa6ecfdae5b11f77ba06236b521652b3237a898015780",
       "type": "file"
     },
     {
@@ -11750,7 +11750,7 @@
       "frontend/src/types/index.ts": "d4b8064c9eb2e2f16c6d7b86d6d500462a29e91c50b45b4d1124402d382c1814"
     },
     "previous_manifest_sha256": "feae52bf769b8ca39f4dd3c045e8eb094eb7ad57493a514462a3b8483987ae3c",
-    "scope": "backend/routers/stats.py: _compute_provider_stream_usage records failed provider counts and the stream ids of failed by-ids batches; streams of a failed batch are left out of every row instead of the Unknown bucket; meta gains partial (bool) and unresolved_streams (int). _refresh_provider_stream_usage returns a partial result without writing the fresh or last-good cache entries; get_provider_stream_usage serves the last-good copy over a partial result to a waiting caller (not with bypass_cache) and otherwise returns the marked partial result. backend/models.py: SessionTelemetry declares idx_session_telemetry_channel_observed_poll (channel_id, observed_at, poll_interval_ms) and idx_session_telemetry_channel_session (channel_id, session_id), covering both groupings of BandwidthTracker.get_top_watched_channels; the query is unchanged. Adds backend/alembic/versions/20261222_1200_0066_session_telemetry_top_watched_indexes.py (revision 0066, index-only, idempotent, destructive replay marker so smart-bootstrap runs it). frontend/src/types/index.ts: ProviderStreamUsageMeta gains optional partial and unresolved_streams. frontend/src/components/tabs/ProviderStreamUsagePanel.tsx and .css: a role=status notice when the result is partial, with the unresolved stream count when nonzero; ProviderStreamUsagePanel.test.tsx covers it. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). New and updated backend tests and the changelog are not inventoried. No files are removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "scope": "backend/routers/stats.py: _compute_provider_stream_usage records failed provider counts and the stream ids of failed by-ids batches; streams of a failed batch are left out of every row instead of the Unknown bucket; meta gains partial (bool) and unresolved_streams (int). _refresh_provider_stream_usage returns a partial result without writing the fresh or last-good cache entries; get_provider_stream_usage serves the last-good copy over a partial result to a waiting caller (not with bypass_cache) and otherwise returns the marked partial result. backend/models.py: SessionTelemetry declares idx_session_telemetry_channel_observed_poll_bytes_provider (channel_id, observed_at, poll_interval_ms, bytes_delta, provider_id) and idx_session_telemetry_channel_session (channel_id, session_id), covering both groupings of BandwidthTracker.get_top_watched_channels and both passes of the provider x channel heatmap, which the planner also routes through the channel-leading index; the queries are unchanged. Adds backend/alembic/versions/20261222_1200_0066_session_telemetry_top_watched_indexes.py (revision 0066, index-only, idempotent, destructive replay marker so smart-bootstrap runs it). frontend/src/types/index.ts: ProviderStreamUsageMeta gains optional partial and unresolved_streams. frontend/src/components/tabs/ProviderStreamUsagePanel.tsx and .css: a role=status notice when the result is partial, with the unresolved stream count when nonzero; ProviderStreamUsagePanel.test.tsx covers it. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). New and updated backend tests and the changelog are not inventoried. No files are removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0248"
   }
 }
