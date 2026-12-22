@@ -16,8 +16,8 @@ from sqlalchemy.orm import Session
 import safe_regex
 from database import get_session
 from dispatcharr_client import get_client
-from discord_markdown import no_mentions
-from log_utils import redact_exception, stored_exception_text
+from discord_markdown import discord_body_for_log, no_mentions
+from log_utils import redact_exception, redact_exception_text, stored_exception_text
 from models import M3UChangeLog, M3UDigestSettings
 from task_scheduler import TaskScheduler, TaskResult, ScheduleConfig, ScheduleType
 from task_registry import register_task
@@ -1139,7 +1139,7 @@ This is a test email from Enhanced Channel Manager.
             finally:
                 db.close()
         except Exception as e:
-            logger.warning("[%s] Failed to look up Discord alert methods: %s", self.task_id, e)
+            logger.warning("[%s] Failed to look up Discord alert methods: %s", self.task_id, redact_exception(e))
         return destinations
 
     async def _send_digest_webhooks(self, changes: List, digest: WebhookDigest) -> bool:
@@ -1297,8 +1297,12 @@ This is a test email from Enhanced Channel Manager.
                             )
                             return False
                         else:
+                            # Upstream output: it can echo the webhook token.
                             text = await response.text()
-                            logger.error("[%s] Discord webhook failed: %s - %s", self.task_id, response.status, text)
+                            logger.error(
+                                "[%s] Discord webhook failed: %s - %s", self.task_id, response.status,
+                                discord_body_for_log(text, webhook_url),
+                            )
                             return False
 
                 # Send actual digest content - may be multiple messages
@@ -1345,8 +1349,12 @@ This is a test email from Enhanced Channel Manager.
                                 )
                                 return False
                             if response.status != 429:
+                                # Upstream output: it can echo the webhook token.
                                 text = await response.text()
-                                logger.error("[%s] Discord webhook failed: %s - %s", self.task_id, response.status, text)
+                                logger.error(
+                                    "[%s] Discord webhook failed: %s - %s", self.task_id, response.status,
+                                    discord_body_for_log(text, webhook_url),
+                                )
                                 return False
                             retry_after = _retry_after_seconds(response.headers.get("Retry-After"))
 
@@ -1387,11 +1395,18 @@ This is a test email from Enhanced Channel Manager.
                 logger.info("[%s] Sent %s Discord message(s)", self.task_id, len(messages))
                 return True
 
+        # The exception text can name the request URL, which is the secret.
+        # Scrubbed as in alert_methods_discord; the catch-all logs the
+        # scrubbed chain, not a raw exc_info traceback
+        # (enhancedchannelmanager-f88y3.27).
         except aiohttp.ClientError as e:
-            logger.error("[%s] Discord connection error: %s", self.task_id, e)
+            logger.error(
+                "[%s] Discord connection error: %s: %s",
+                self.task_id, type(e).__name__, redact_exception_text(e),
+            )
             return False
         except Exception as e:
-            logger.exception("[%s] Discord unexpected error: %s", self.task_id, e)
+            logger.error("[%s] Discord unexpected error: %s", self.task_id, redact_exception(e))
             return False
 
 

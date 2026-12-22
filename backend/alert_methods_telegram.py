@@ -8,6 +8,7 @@ import logging
 from typing import Any, Dict, List, Tuple
 
 from alert_methods import AlertMethod, AlertMessage, register_method
+from log_utils import redact_exception, redact_exception_text
 from notification_validation import (
     TELEGRAM_BOT_TOKEN_ERROR,
     is_redirect_status,
@@ -34,11 +35,9 @@ _FIXED_OVERHEAD = 64
 
 def _log_test_failure(name: str, error: BaseException) -> None:
     """Log a connection-test failure without the secret its text may carry."""
-    from log_utils import redact_log_diagnostic
-
     logger.warning(
         "[ALERTS-TELEGRAM] Connection test for %s failed: %s: %s",
-        name, type(error).__name__, redact_log_diagnostic(str(error)),
+        name, type(error).__name__, redact_exception_text(error),
     )
 
 
@@ -292,11 +291,24 @@ class TelegramBotMethod(AlertMethod):
                         )
                         return False
 
+        # The exception text can name the request URL, and the Bot API URL
+        # holds the bot token: a non-JSON answer (a 502 HTML page) raises
+        # ContentTypeError with ``url='.../bot<token>/sendMessage'``. Only the
+        # persistent log file scrubs; the console and the debug-bundle ring
+        # buffer do not, so the text is scrubbed here, and the catch-all
+        # logs the scrubbed chain instead of a raw exc_info traceback
+        # (enhancedchannelmanager-f88y3.28).
         except aiohttp.ClientError as e:
-            logger.error("[ALERTS-TELEGRAM] Telegram method %s: Connection error: %s", self.name, e)
+            logger.error(
+                "[ALERTS-TELEGRAM] Telegram method %s: Connection error: %s: %s",
+                self.name, type(e).__name__, redact_exception_text(e),
+            )
             return False
         except Exception as e:
-            logger.exception("[ALERTS-TELEGRAM] Telegram method %s: Unexpected error: %s", self.name, e)
+            logger.error(
+                "[ALERTS-TELEGRAM] Telegram method %s: Unexpected error: %s",
+                self.name, redact_exception(e),
+            )
             return False
 
     async def test_connection(self) -> tuple[bool, str]:
