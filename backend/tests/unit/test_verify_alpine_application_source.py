@@ -518,7 +518,10 @@ def _before_log_sink_scrub(manifest):
     key = "log_sink_scrub"
     update = manifest[key]
     assert update["base_commit"] == "4682601e21d6290699d5d2d95626338f7040b8c2"
-    assert update["beads"] == ["enhancedchannelmanager-f88y3.29"]
+    assert update["beads"] == [
+        "enhancedchannelmanager-f88y3.29",
+        "enhancedchannelmanager-0jxpb",
+    ]
     assert update["version"] == "0.18.2-0246"
     assert update["previous_manifest_sha256"] == (
         "2f3aeec9f48d23cf7640d4ad8e8fc7eb233509f8a57a6cb6cb4e53e53e21925e"

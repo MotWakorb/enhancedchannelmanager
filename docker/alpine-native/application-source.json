@@ -1086,7 +1086,7 @@
     {
       "executable": false,
       "path": "backend/log_utils.py",
-      "sha256": "0ab23ad529478a2fdba85322783cdeef1f27fef470b5a665468bef49d9c85c9a",
+      "sha256": "9c6cbe3491a659325decd2423856dd0d35890d9ddc90bd51c3511c2082a6f609",
       "type": "file"
     },
     {
@@ -11684,7 +11684,8 @@
     "added_files": [],
     "base_commit": "4682601e21d6290699d5d2d95626338f7040b8c2",
     "beads": [
-      "enhancedchannelmanager-f88y3.29"
+      "enhancedchannelmanager-f88y3.29",
+      "enhancedchannelmanager-0jxpb"
     ],
     "changed_files": {
       "backend/log_utils.py": "a6eb7400ed1421b88e3d0d91786f860310da25c1a73fc87d1b08a4de8a2e9b08",
@@ -11694,7 +11695,7 @@
       "frontend/package.json": "ed2b27e355f2c47468b66d02d06eee7418ce1590aeb97609fdd90f4c5cead5d3"
     },
     "previous_manifest_sha256": "2f3aeec9f48d23cf7640d4ad8e8fc7eb233509f8a57a6cb6cb4e53e53e21925e",
-    "scope": "backend/log_utils.py: a RedactingFormatter wraps a handler's formatter and scrubs its final text (the %-args merged, exc_info and stack_info tracebacks appended) with the ecm.log policy (_redact_persistent_string); a JSON line is scrubbed field by field and re-encoded as JsonFormatter encodes it, so a clean line is unchanged; a format or scrub failure writes a line naming the logger and level with the message withheld and never raises. install_ring_buffer wraps the ring-buffer formatter; install_log_redaction (idempotent) wraps every handler on the root, uvicorn, uvicorn.error and uvicorn.access loggers except the persistent ecm.log handler, which keeps its own scrub; _redact_persistent_string also masks a bare Telegram bot token. backend/observability.py: install_json_logging wraps the console JSON formatter. backend/main.py: calls install_log_redaction after install_observability. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). New and updated tests (backend/tests/_app_log_capture.py and backend/tests/unit modules) and the changelog are not inventoried. No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "scope": "backend/log_utils.py: a RedactingFormatter wraps a handler's formatter and scrubs its final text (the %-args merged, exc_info and stack_info tracebacks appended) with the ecm.log policy (_redact_persistent_string); a JSON line is scrubbed field by field and re-encoded as JsonFormatter encodes it, so a clean line is unchanged; a format or scrub failure writes a line naming the logger and level with the message withheld and never raises. install_ring_buffer wraps the ring-buffer formatter; install_log_redaction (idempotent) wraps every handler on the root, uvicorn, uvicorn.error and uvicorn.access loggers except the persistent ecm.log handler, which keeps its own scrub; _redact_persistent_string also masks a bare Telegram bot token; _TELEGRAM_BOT_TOKEN_RE takes the id after any non-digit ((?<![0-9]) instead of \\b), a case-insensitive bot prefix and [0-9] instead of \\d. The withheld JSON line uses JsonFormatter's ts form. install_persistent_json_logging wraps the ecm.log JsonFormatter in RedactingFormatter(json_output=True, scrub=False), so a format error writes the withheld line instead of disabling ecm.log (enhancedchannelmanager-0jxpb); a storage error still disables it, and scrubbing stays in _safe_persistent_record. backend/observability.py: install_json_logging wraps the console JSON formatter. backend/main.py: calls install_log_redaction after install_observability. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). New and updated tests (backend/tests/_app_log_capture.py and backend/tests/unit modules) and the changelog are not inventoried. No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0246"
   }
 }
