@@ -523,7 +523,7 @@ All three runbooks ship as **stubs** at v0.17.1: section structure is present, r
 
 **Class:** Capacity-planning, not a numbered SLO. Same posture as the Stats v2 storage-growth alert (`ECMStatsRowCountGrowthAnomaly`): we expose the signal and ship the alert rule, but the threshold is a leading indicator for operator action, not a user-facing reliability commitment.
 
-**SLI:** Two gauges emitted by `observability.update_database_size_metrics` (no labels), sampled at process startup post-`_perform_maintenance` and after the weekly `CleanupTask` VACUUM:
+**SLI:** Two gauges emitted by `observability.update_database_size_metrics` (no labels), sampled at process startup post-`_perform_maintenance` (which does not VACUUM) and after the weekly `CleanupTask` VACUUM step:
 
 - `ecm_database_size_bytes`: size of the SQLite database file (`journal.db`).
 - `ecm_database_wal_size_bytes`: size of the WAL file (`journal.db-wal`).

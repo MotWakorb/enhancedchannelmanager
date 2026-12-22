@@ -4,6 +4,7 @@ Settings router — Dispatcharr connection, preferences, and service management 
 Extracted from main.py (Phase 2 of v0.13.0 backend refactor).
 """
 import asyncio
+import copy
 import logging
 from typing import Optional
 
@@ -89,6 +90,30 @@ logger = logging.getLogger(__name__)
 
 
 router = APIRouter(prefix="/api/settings", tags=["Settings"])
+
+# GH #1253 (bead mowyv): a Settings save starts from the stored settings and
+# overlays what the form sends, so a setting the form has no input for keeps
+# its stored value. Retention windows, the Channel Pipeline auto-run circuit
+# breaker and the MCP bulk caps used to reset to their defaults on every save
+# because each such field had to be carried over by hand.
+#
+# The one field deliberately NOT carried over: ``api_key`` is the retired alias
+# of ``dispatcharr_api_key`` (bd-jmi1c). A save has always left it empty for
+# ``save_settings`` to mirror from the canonical field; keeping that means a
+# stale legacy value on disk never outlives the canonical one.
+_SETTINGS_NOT_CARRIED_OVER = frozenset({"api_key"})
+
+
+def _merge_onto_stored_settings(current, form_values: dict) -> dict:
+    """The stored settings, minus ``_SETTINGS_NOT_CARRIED_OVER``, with
+    ``form_values`` laid over them."""
+    merged = {
+        name: copy.deepcopy(getattr(current, name))
+        for name in DispatcharrSettings.model_fields
+        if name not in _SETTINGS_NOT_CARRIED_OVER and name not in form_values
+    }
+    merged.update(form_values)
+    return merged
 
 # bd-snryv: serializes the entire stop/construct/set_tracker/set_prober/start
 # sequence in ``_restart_background_services()``. Without it, two overlapping
@@ -1157,7 +1182,7 @@ async def update_settings(
                 detail="Password is required when changing auth method, URL or username",
             )
 
-    new_settings = DispatcharrSettings(
+    form_values = dict(
         url=request.url,
         auth_method=request.auth_method,
         username=request.username,
@@ -1327,6 +1352,9 @@ async def update_settings(
         # model would otherwise wipe the operator's dictionary on every
         # ordinary settings save.
         event_sync_team_aliases=current_settings.event_sync_team_aliases,
+    )
+    new_settings = DispatcharrSettings(
+        **_merge_onto_stored_settings(current_settings, form_values)
     )
     try:
         save_settings(new_settings)

@@ -1,7 +1,7 @@
 """Tests for the M3U snapshot and change-log retention prune in ``CleanupTask``
 (bd-wehek / bd-f9gd8 DBA spike).
 
-``m3u_snapshots`` stores ~1-10 kB groups_data JSON per row; ``m3u_change_logs``
+``m3u_snapshots`` stores the groups_data JSON per row (~650 KB on a large provider, GH #1254); ``m3u_change_logs``
 stores ~500 B per detected change.  Both grow with every Dispatcharr upstream
 change (every 5-min poll if upstream churns).  Neither had retention.
 

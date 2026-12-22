@@ -22,8 +22,15 @@ from tests.conftest import patch_ssrf_dns as _patch_ssrf_dns
 
 
 def _mock_settings(**overrides):
-    """Create a mock settings object with sensible defaults."""
-    defaults = {
+    """Create a mock settings object with sensible defaults.
+
+    Every ``DispatcharrSettings`` field starts at its real default (bead mowyv):
+    the POST handler carries each field the form does not send over from the
+    stored settings, so a MagicMock auto-attribute there would fail Pydantic
+    validation. The explicit values below then override those defaults.
+    """
+    defaults = config.DispatcharrSettings().model_dump()
+    defaults.update({
         "url": "http://dispatcharr:8000",
         "auth_method": "password",
         "username": "admin",
@@ -144,7 +151,7 @@ def _mock_settings(**overrides):
         # LAN-friendly so existing tests ignore it; the security endpoint +
         # preserve-on-save suites below exercise both modes.
         "ssrf_outbound_mode": "lan_friendly",
-    }
+    })
     defaults.update(overrides)
     mock = MagicMock()
     for key, value in defaults.items():

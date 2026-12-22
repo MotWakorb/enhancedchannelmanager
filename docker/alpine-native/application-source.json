@@ -819,7 +819,7 @@
     {
       "executable": false,
       "path": "backend/config.py",
-      "sha256": "34449a160bd6338a0568646e5fc3bd5aefea83f0ac171e682c4bec36c351647e",
+      "sha256": "f9be6319f5b46d3bf10cbf1f84334ad8e5c77d69d18967f37e3167546af669de",
       "type": "file"
     },
     {
@@ -849,7 +849,7 @@
     {
       "executable": false,
       "path": "backend/database.py",
-      "sha256": "2d8a1822e2ca52c25b658d7da97c8782e597d97cffe786a2ecda7a1b67331221",
+      "sha256": "9bc06a7b1e02b439c62f244eb9c1fc433af8569a697a9fdfc6afc6b964d47b73",
       "type": "file"
     },
     {
@@ -1116,7 +1116,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "5550a160f35016f22229b593bce8e79f2b36ff066bc3d865d02e0e1635096980",
+      "sha256": "478a0df122ecfd78b6f74a8c7d164f7ec989044c147c026396174a43ec327461",
       "type": "file"
     },
     {
@@ -1176,7 +1176,7 @@
     {
       "executable": false,
       "path": "backend/observability.py",
-      "sha256": "0d75ddfc5c9a574e34da7b5d6a61a62000f964ea76971bbab4bf31757e2ffa5c",
+      "sha256": "f29067d452211f5915737df1b3889448b7a46c6a07594670dd53767f82549502",
       "type": "file"
     },
     {
@@ -1290,7 +1290,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "93068b6007ec3d4674e55b586a7ea471817cc60210ec54654d6b35429af3bd7c",
+      "sha256": "a0f1b73dfc4c83e30e0b74014033a9f8f6d31ad71d8b8fc669a6f50ce36e6d5c",
       "type": "file"
     },
     {
@@ -1422,7 +1422,7 @@
     {
       "executable": false,
       "path": "backend/routers/settings.py",
-      "sha256": "1ab623c31c81a260b6b8de78530a17168e2962730d3b927fc69b6d06d6e83a3d",
+      "sha256": "d17d6d4eb9e5924ae7fcb1041d036ead1f9e5f94507fc29086cd3c39f94635d1",
       "type": "file"
     },
     {
@@ -1752,7 +1752,7 @@
     {
       "executable": false,
       "path": "backend/tasks/cleanup.py",
-      "sha256": "1dca690bc7d4e5187d8b13a5c0ea7081c5736be2e2db0bc2ef7adc62f1de9892",
+      "sha256": "3ef91be0aff5e72b38556cbd88255f171ca335bf71f668524a3f7067c62d4727",
       "type": "file"
     },
     {
@@ -2010,7 +2010,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "2f6ea53d568daff8841981677c2069e777b72cb468933850f7824a2698bda513",
+      "sha256": "4ad29bb55f070942dd84d8cd426b8a1ed0c97d6eca8190ba4c8d49207b9abf81",
       "type": "file"
     },
     {
@@ -11752,5 +11752,26 @@
     "previous_manifest_sha256": "feae52bf769b8ca39f4dd3c045e8eb094eb7ad57493a514462a3b8483987ae3c",
     "scope": "backend/routers/stats.py: _compute_provider_stream_usage records failed provider counts and the stream ids of failed by-ids batches; streams of a failed batch are left out of every row instead of the Unknown bucket; meta gains partial (bool) and unresolved_streams (int). _refresh_provider_stream_usage returns a partial result without writing the fresh or last-good cache entries; get_provider_stream_usage serves the last-good copy over a partial result to a waiting caller (not with bypass_cache) and otherwise returns the marked partial result. backend/models.py: SessionTelemetry declares idx_session_telemetry_channel_observed_poll_bytes_provider (channel_id, observed_at, poll_interval_ms, bytes_delta, provider_id) and idx_session_telemetry_channel_session (channel_id, session_id), covering both groupings of BandwidthTracker.get_top_watched_channels and both passes of the provider x channel heatmap, which the planner also routes through the channel-leading index; the queries are unchanged. Adds backend/alembic/versions/20261222_1200_0066_session_telemetry_top_watched_indexes.py (revision 0066, index-only, idempotent, destructive replay marker so smart-bootstrap runs it). frontend/src/types/index.ts: ProviderStreamUsageMeta gains optional partial and unresolved_streams. frontend/src/components/tabs/ProviderStreamUsagePanel.tsx and .css: a role=status notice when the result is partial, with the unresolved stream count when nonzero; ProviderStreamUsagePanel.test.tsx covers it. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). New and updated backend tests and the changelog are not inventoried. No files are removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0248"
+  },
+  "vacuum_free_space_and_settings_carry_over": {
+    "added_files": [],
+    "base_commit": "08972a4f046d545b0497a8a66017ab1984764f10",
+    "beads": [
+      "enhancedchannelmanager-ykq87",
+      "enhancedchannelmanager-mowyv"
+    ],
+    "changed_files": {
+      "backend/config.py": "34449a160bd6338a0568646e5fc3bd5aefea83f0ac171e682c4bec36c351647e",
+      "backend/database.py": "2d8a1822e2ca52c25b658d7da97c8782e597d97cffe786a2ecda7a1b67331221",
+      "backend/main.py": "5550a160f35016f22229b593bce8e79f2b36ff066bc3d865d02e0e1635096980",
+      "backend/observability.py": "0d75ddfc5c9a574e34da7b5d6a61a62000f964ea76971bbab4bf31757e2ffa5c",
+      "backend/routers/backup.py": "93068b6007ec3d4674e55b586a7ea471817cc60210ec54654d6b35429af3bd7c",
+      "backend/routers/settings.py": "1ab623c31c81a260b6b8de78530a17168e2962730d3b927fc69b6d06d6e83a3d",
+      "backend/tasks/cleanup.py": "1dca690bc7d4e5187d8b13a5c0ea7081c5736be2e2db0bc2ef7adc62f1de9892",
+      "frontend/package.json": "2f6ea53d568daff8841981677c2069e777b72cb468933850f7824a2698bda513"
+    },
+    "previous_manifest_sha256": "1f1fc93f1c7cad55b240e9cf6b7fbf27e163c9aabea1637f1d2d9fae7cd428b1",
+    "scope": "backend/database.py: startup maintenance (_perform_maintenance) no longer runs VACUUM; it still purges journal and bandwidth rows. New vacuum_if_space_allows(engine, log_prefix) runs VACUUM only when free space on the volume holding the database file (module-level _disk_usage, shutil.disk_usage) is at least vacuum_space_needed: the live pages ((page_count - freelist_count) * page_size), doubled when SQLite's temp directory (SQLITE_TMPDIR, else tempfile.gettempdir()) shares that volume, plus VACUUM_FREE_SPACE_HEADROOM_BYTES (64 MiB); otherwise it logs a warning and returns False. When VACUUM raises, it logs the error, runs PRAGMA wal_checkpoint(TRUNCATE) to release the WAL the failed VACUUM left, logs that outcome, and re-raises. In-memory databases skip the check. backend/tasks/cleanup.py: the VACUUM step calls vacuum_if_space_allows and records 'skipped: not enough free space' when it skips. backend/routers/settings.py: POST /api/settings builds the saved settings from the stored settings with the form's values laid over them (_merge_onto_stored_settings); only the legacy api_key alias (_SETTINGS_NOT_CARRIED_OVER) is not carried over. backend/config.py: comment only (measured m3u_snapshots row size). backend/observability.py: comments and the ecm_database_size_bytes help text no longer describe a startup VACUUM. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0249"
   }
 }
