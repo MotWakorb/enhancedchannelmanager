@@ -1086,7 +1086,7 @@
     {
       "executable": false,
       "path": "backend/log_utils.py",
-      "sha256": "a6eb7400ed1421b88e3d0d91786f860310da25c1a73fc87d1b08a4de8a2e9b08",
+      "sha256": "9c6cbe3491a659325decd2423856dd0d35890d9ddc90bd51c3511c2082a6f609",
       "type": "file"
     },
     {
@@ -1110,7 +1110,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "f54dfc1b0a6196736b401fd30322bae938a0a6312d9dd1ac3672520fcafe7d9b",
+      "sha256": "8178d5cdea9bcd1b6b9d62636911968ad77b87bc17804d1a61769e899c4c0029",
       "type": "file"
     },
     {
@@ -1170,7 +1170,7 @@
     {
       "executable": false,
       "path": "backend/observability.py",
-      "sha256": "27d155e085ef67e733e4b4a4e0c95e13d889171cc20fc47c4f94da2bf27ca8a4",
+      "sha256": "0d75ddfc5c9a574e34da7b5d6a61a62000f964ea76971bbab4bf31757e2ffa5c",
       "type": "file"
     },
     {
@@ -1284,7 +1284,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "a325d233322b78038425420de5d955c030b779d68d36260627d50e2ac7b23ad0",
+      "sha256": "2747614deb84b9e60eba2ec11488fd73a2c17ec07c67049e67d34705eedc3e25",
       "type": "file"
     },
     {
@@ -2004,7 +2004,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "ed2b27e355f2c47468b66d02d06eee7418ce1590aeb97609fdd90f4c5cead5d3",
+      "sha256": "39c0d006489847e7e6c7a2663402f6c6a9623b4dc467ac0683597af25dbde731",
       "type": "file"
     },
     {
@@ -11679,5 +11679,23 @@
     "previous_manifest_sha256": "78159e8acd72f064e398190399d881ac7502b68b79822fabac51759ffb829437",
     "scope": "backend/alert_methods_telegram.py: send logs a ClientError as its type name and the redact_exception_text message (a non-JSON answer such as a 502 HTML page raises ContentTypeError, whose text names the Bot API request URL), and the catch-all logs redact_exception(e) instead of logger.exception; the connection-test failure log uses redact_exception_text. backend/tasks/m3u_digest.py: the Discord digest and test-message posts log a failed answer's body through discord_body_for_log, a ClientError as its type name and the redact_exception_text message, the catch-all and the Discord alert-method lookup failure through redact_exception, as alert_methods_discord does. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). New tests (backend/tests/_app_log_capture.py and two backend/tests/unit modules) and the changelog are not inventoried. No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0245"
+  },
+  "log_sink_scrub": {
+    "added_files": [],
+    "base_commit": "4682601e21d6290699d5d2d95626338f7040b8c2",
+    "beads": [
+      "enhancedchannelmanager-f88y3.29",
+      "enhancedchannelmanager-0jxpb"
+    ],
+    "changed_files": {
+      "backend/log_utils.py": "a6eb7400ed1421b88e3d0d91786f860310da25c1a73fc87d1b08a4de8a2e9b08",
+      "backend/main.py": "f54dfc1b0a6196736b401fd30322bae938a0a6312d9dd1ac3672520fcafe7d9b",
+      "backend/observability.py": "27d155e085ef67e733e4b4a4e0c95e13d889171cc20fc47c4f94da2bf27ca8a4",
+      "backend/routers/backup.py": "a325d233322b78038425420de5d955c030b779d68d36260627d50e2ac7b23ad0",
+      "frontend/package.json": "ed2b27e355f2c47468b66d02d06eee7418ce1590aeb97609fdd90f4c5cead5d3"
+    },
+    "previous_manifest_sha256": "2f3aeec9f48d23cf7640d4ad8e8fc7eb233509f8a57a6cb6cb4e53e53e21925e",
+    "scope": "backend/log_utils.py: a RedactingFormatter wraps a handler's formatter and scrubs its final text (the %-args merged, exc_info and stack_info tracebacks appended) with the ecm.log policy (_redact_persistent_string); a JSON line is scrubbed field by field and re-encoded as JsonFormatter encodes it, so a clean line is unchanged; a format or scrub failure writes a line naming the logger and level with the message withheld and never raises. install_ring_buffer wraps the ring-buffer formatter; install_log_redaction (idempotent) wraps every handler on the root, uvicorn, uvicorn.error and uvicorn.access loggers except the persistent ecm.log handler, which keeps its own scrub; _redact_persistent_string also masks a bare Telegram bot token; _TELEGRAM_BOT_TOKEN_RE takes the id after any non-digit ((?<![0-9]) instead of \\b), a case-insensitive bot prefix and [0-9] instead of \\d. The withheld JSON line uses JsonFormatter's ts form. install_persistent_json_logging wraps the ecm.log JsonFormatter in RedactingFormatter(json_output=True, scrub=False), so a format error writes the withheld line instead of disabling ecm.log (enhancedchannelmanager-0jxpb); a storage error still disables it, and scrubbing stays in _safe_persistent_record. backend/observability.py: install_json_logging wraps the console JSON formatter. backend/main.py: calls install_log_redaction after install_observability. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). New and updated tests (backend/tests/_app_log_capture.py and backend/tests/unit modules) and the changelog are not inventoried. No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0246"
   }
 }

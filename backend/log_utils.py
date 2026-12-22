@@ -108,6 +108,151 @@ class RingBufferSnapshot:
 _ring_handler: RingBufferHandler | None = None
 
 
+# =========================================================================
+# Credential redaction for every log sink (enhancedchannelmanager-f88y3.29)
+# =========================================================================
+#
+# The console handler (the container log), the ring buffer (debug bundles)
+# and uvicorn's own handlers write whatever a call site hands them. Each one
+# gets a RedactingFormatter wrapped around its formatter, so the FINAL text
+# (the %-args already merged, exc_info and stack_info tracebacks appended) is
+# scrubbed with the same policy as ``ecm.log``. The persistent handler keeps
+# its own scrub in ``_safe_persistent_record``, which also enforces its byte
+# bound, so it is not wrapped a second time.
+
+_REDACTION_WITHHELD = "[log message withheld: %s]"
+# Loggers whose handlers are wrapped at startup. uvicorn configures
+# ``uvicorn`` and ``uvicorn.access`` with handlers of their own that do not
+# propagate to root, before it imports the app.
+_REDACTED_LOGGER_NAMES = ("", "uvicorn", "uvicorn.error", "uvicorn.access")
+
+
+def _redact_json_line(text: str) -> str:
+    """Scrub every string in one JSON log line, keeping its layout.
+
+    Re-encoded the way ``observability.JsonFormatter`` encodes, so a line
+    with nothing to scrub comes out byte-for-byte unchanged.
+    """
+    return json.dumps(
+        _redact_persistent_value(json.loads(text)),
+        default=str,
+        separators=(",", ":"),
+    )
+
+
+class RedactingFormatter(logging.Formatter):
+    """Wrap a handler's formatter and scrub the text it produces.
+
+    Never raises and never drops the record: if the wrapped formatter fails
+    (a call with too few ``%`` placeholders) or the scrub fails, a line naming
+    the logger and level is written with the message withheld. Without this,
+    the stdlib's ``Handler.handleError`` would print the raw message and
+    arguments to stderr, which is the container log.
+    """
+
+    def __init__(
+        self,
+        inner: logging.Formatter | None = None,
+        *,
+        json_output: bool = False,
+        scrub: bool = True,
+    ):
+        super().__init__()
+        self.inner = inner if inner is not None else logging.Formatter()
+        self.json_output = json_output
+        # ``scrub=False`` keeps only the never-raise guarantee, for the
+        # ecm.log handler, which scrubs in ``_safe_persistent_record``
+        # (enhancedchannelmanager-0jxpb).
+        self.scrub = scrub
+
+    def format(self, record: logging.LogRecord) -> str:  # noqa: A003 - stdlib signature
+        try:
+            text = self.inner.format(record)
+        except Exception as error:  # noqa: BLE001 - logging must not raise or print raw args
+            return self._withheld(record, "format_failed", error)
+        if not self.scrub:
+            return text
+        try:
+            if self.json_output:
+                return _redact_json_line(text)
+            return _redact_persistent_string(text)
+        except Exception as error:  # noqa: BLE001 - fail closed, keep the record
+            return self._withheld(record, "redaction_failed", error)
+
+    def _withheld(self, record: logging.LogRecord, reason: str, error: BaseException) -> str:
+        try:
+            message = _REDACTION_WITHHELD % reason.replace("_", " ")
+            if reason == "format_failed":
+                # The template points at the call site. It is scrubbed; if
+                # that fails too it is left out.
+                try:
+                    message += " template=%s" % _redact_persistent_string(str(record.msg))
+                except Exception:  # noqa: BLE001 - the template is optional
+                    pass
+            if self.json_output:
+                # observability.JsonFormatter's ``ts`` form.
+                timestamp = self.formatTime(
+                    record, datefmt="%Y-%m-%dT%H:%M:%S"
+                ) + ".%03dZ" % int(record.msecs)
+            else:
+                timestamp = self.formatTime(record)
+            if self.json_output:
+                return json.dumps(
+                    {
+                        "ts": timestamp,
+                        "level": record.levelname,
+                        "logger": record.name,
+                        "msg": message,
+                        "trace_id": getattr(record, "trace_id", "-"),
+                        "event": "log_record_withheld",
+                        "reason": reason,
+                        "error_type": type(error).__name__,
+                    },
+                    default=str,
+                    separators=(",", ":"),
+                )
+            return "%s - %s - %s - %s (%s)" % (
+                timestamp, record.name, record.levelname, message, type(error).__name__,
+            )
+        except Exception:  # noqa: BLE001 - last resort, a constant
+            return _REDACTION_WITHHELD % "record unavailable"
+
+
+def redact_handler_output(handler: logging.Handler, *, json_output: bool | None = None) -> logging.Handler:
+    """Wrap ``handler``'s formatter in a :class:`RedactingFormatter` (once).
+
+    ``json_output`` defaults to whether the current formatter is the app's
+    JSON formatter.
+    """
+    formatter = handler.formatter
+    if isinstance(formatter, RedactingFormatter):
+        return handler
+    if json_output is None:
+        try:
+            from observability import JsonFormatter
+
+            json_output = isinstance(formatter, JsonFormatter)
+        except Exception:  # noqa: BLE001 - plain-text scrub is the safe default
+            json_output = False
+    handler.setFormatter(RedactingFormatter(formatter, json_output=json_output))
+    return handler
+
+
+def install_log_redaction(logger_names: tuple[str, ...] = _REDACTED_LOGGER_NAMES) -> None:
+    """Wrap every handler on the app's loggers so its output is scrubbed.
+
+    Call after the app's handlers are installed. Idempotent. The persistent
+    ``ecm.log`` handler scrubs on its own and is skipped. Handlers created by
+    :func:`install_ring_buffer` and ``observability.install_json_logging``
+    are wrapped when they are created, so a reinstall stays covered.
+    """
+    for name in logger_names:
+        for handler in list(logging.getLogger(name).handlers):
+            if getattr(handler, "_ecm_persistent_json_handler", False):
+                continue
+            redact_handler_output(handler)
+
+
 def install_ring_buffer(capacity: int = 10000):
     """Install a ring-buffer handler on the root logger.
 
@@ -116,7 +261,9 @@ def install_ring_buffer(capacity: int = 10000):
     global _ring_handler
     _ring_handler = RingBufferHandler(capacity)
     _ring_handler.setFormatter(
-        logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+        RedactingFormatter(
+            logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+        )
     )
     logging.getLogger().addHandler(_ring_handler)
 
@@ -209,7 +356,9 @@ def _redact_persistent_string(value: str, min_form_length: int = 0) -> str:
     alone (enhancedchannelmanager-f88y3.24). A scheme-less ``user:pass@host``
     (:func:`_redact_schemeless_userinfo`) and a URL quoted percent-encoded or
     JSON-escaped (:func:`_redact_reencoded_urls`) are masked next
-    (enhancedchannelmanager-f88y3.26). Registered values are swept last.
+    (enhancedchannelmanager-f88y3.26). A bare Telegram bot token
+    (``<id>:<secret>``) is masked next (enhancedchannelmanager-f88y3.29).
+    Registered values are swept last.
     """
     try:
         import obfuscate
@@ -219,6 +368,11 @@ def _redact_persistent_string(value: str, min_form_length: int = 0) -> str:
         redacted = _redact_xc_path_shapes(redacted)
         redacted = _redact_schemeless_userinfo(redacted)
         redacted = _redact_reencoded_urls(redacted, _redact_decoded_url_layer)
+        # A Telegram bot token quoted bare (``<id>:<secret>``), outside a Bot
+        # API URL (enhancedchannelmanager-f88y3.29).
+        redacted = _TELEGRAM_BOT_TOKEN_RE.sub(
+            lambda match: (match.group("prefix") or "") + REDACTION_SENTINEL, redacted
+        )
         for form in get_registered_sensitive_value_forms():
             if len(form) >= min_form_length:
                 redacted = redacted.replace(form, "***REDACTED***")
@@ -339,7 +493,13 @@ _NOT_ALNUM_RE = re.compile(r"[^A-Za-z0-9]")
 # A Telegram bot token (``<bot id>:<35-character secret>``), in a Bot API URL
 # path (``/bot<id>:<secret>/sendMessage``) or quoted bare. The ``bot``
 # prefix is kept; the id and secret go.
-_TELEGRAM_BOT_TOKEN_RE = re.compile(r"\b(?P<prefix>bot)?\d{5,12}:[A-Za-z0-9_-]{30,}")
+#
+# The id may follow any character but a digit (``telegram_bot<id>:``,
+# ``x<id>:``, ``Bot<id>:``), so a word boundary is not required; ``[0-9]``
+# rather than ``\d`` keeps Unicode digits out (enhancedchannelmanager-f88y3.29).
+_TELEGRAM_BOT_TOKEN_RE = re.compile(
+    r"(?<![0-9])(?P<prefix>(?i:bot))?[0-9]{5,12}:[A-Za-z0-9_-]{30,}"
+)
 # A credential word with a change verb and ``to``, or ``is now``, then the
 # value: ``password changed to X``, ``Password was reset to 'X'``, ``password is
 # now X``, ``changed the password to X``. The ``key: value`` and ``key=value``
@@ -1658,7 +1818,14 @@ def install_persistent_json_logging(
         )
         from observability import JsonFormatter, _TraceIdFilter
 
-        handler.setFormatter(JsonFormatter())
+        # A format error (a call with too few ``%`` placeholders) writes the
+        # withheld line instead of raising into ``emit``, which would disable
+        # ecm.log for the process as if storage had failed
+        # (enhancedchannelmanager-0jxpb). Scrubbing stays in
+        # ``_safe_persistent_record``.
+        handler.setFormatter(
+            RedactingFormatter(JsonFormatter(), json_output=True, scrub=False)
+        )
         handler.addFilter(_TraceIdFilter())
         root.addHandler(handler)
         _persistent_handler = handler

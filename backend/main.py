@@ -63,6 +63,7 @@ logging.getLogger("httpcore").setLevel(logging.WARNING)
 logging.getLogger("httpx").setLevel(logging.WARNING)
 # Sanitize all log arguments to prevent log injection (CWE-117)
 from log_utils import (  # noqa: E402
+    install_log_redaction,
     install_persistent_json_logging,
     install_ring_buffer,
     install_safe_logging,
@@ -88,6 +89,10 @@ from observability import (  # noqa: E402
 )
 
 install_observability(level=getattr(logging, initial_log_level))
+# Scrub credentials from every handler present now, uvicorn's own included
+# (it configures them before importing the app and they do not propagate to
+# root), the same way ecm.log does (enhancedchannelmanager-f88y3.29).
+install_log_redaction()
 
 # Exit-path diagnostics (bd-0gt2i / GH #546): make any silent process death
 # self-diagnosing from docker logs. atexit + sys.excepthook +
@@ -165,7 +170,7 @@ handle authentication automatically when accessed through the web UI.
 Login endpoints are rate-limited to 5 requests per minute per IP address.
     """,
 
-    version="0.18.2-0245",
+    version="0.18.2-0246",
     openapi_tags=tags_metadata,
     docs_url="/api/docs",
     redoc_url="/api/redoc",

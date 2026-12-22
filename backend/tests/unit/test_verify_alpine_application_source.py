@@ -505,6 +505,54 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+LOG_SINK_SCRUB_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/log_utils.py",
+        "backend/observability.py",
+    }
+)
+
+
+def _before_log_sink_scrub(manifest):
+    key = "log_sink_scrub"
+    update = manifest[key]
+    assert update["base_commit"] == "4682601e21d6290699d5d2d95626338f7040b8c2"
+    assert update["beads"] == [
+        "enhancedchannelmanager-f88y3.29",
+        "enhancedchannelmanager-0jxpb",
+    ]
+    assert update["version"] == "0.18.2-0246"
+    assert update["previous_manifest_sha256"] == (
+        "2f3aeec9f48d23cf7640d4ad8e8fc7eb233509f8a57a6cb6cb4e53e53e21925e"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == LOG_SINK_SCRUB_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1230
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_log_sink_scrub_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_log_sink_scrub(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["log_sink_scrub"] == manifest["log_sink_scrub"]
+
+
 NOTIFICATION_FAILURE_LOG_SCRUB_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -515,6 +563,7 @@ NOTIFICATION_FAILURE_LOG_SCRUB_CHANGED_FILES = frozenset(
 
 
 def _before_notification_failure_log_scrub(manifest):
+    manifest = _before_log_sink_scrub(manifest)
     key = "notification_failure_log_scrub"
     update = manifest[key]
     assert update["base_commit"] == "e9fcbe36432a713e1c59b2e4760edaebc9f073a6"
