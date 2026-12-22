@@ -9,7 +9,7 @@ import logging
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StrictInt, field_validator
 from sqlalchemy.orm import Session
 from urllib.parse import urlparse, urlunparse
 
@@ -31,6 +31,8 @@ from config import (
     BACKEND_LOG_FILE_MAX_BYTES,
     BACKEND_LOG_FILE_MIN_BACKUPS,
     BACKEND_LOG_FILE_MIN_BYTES,
+    CLEANUP_RETENTION_MAX_DAYS,
+    CLEANUP_RETENTION_MIN_DAYS,
     MCPApiKeyDurabilityIndeterminate,
     MCPApiKeyStorageError,
     get_settings,
@@ -193,6 +195,11 @@ _ADMIN_ONLY_SETTINGS_FIELDS: dict[str, str] = {
     # run (and the bandwidth-stats day and scheduled probe times). An
     # install-wide schedule input, not a personal display preference.
     "user_timezone": "user_timezone",
+    # bead zbnw7: Database Cleanup age windows. Lowering one deletes history
+    # install-wide at the next cleanup, so it is an admin action.
+    "m3u_snapshot_days": "m3u_snapshot_days",
+    "m3u_change_log_days": "m3u_change_log_days",
+    "unique_client_connection_days": "unique_client_connection_days",
 }
 # Credential fields use preserve-on-omit (None/empty => keep stored value), so
 # a plain attribute compare can't see a "change". They are admin-only by
@@ -570,6 +577,20 @@ class SettingsRequest(BaseModel):
     # to RANK media-server attribution candidates, never to gate. Optional
     # so an older frontend bundle that omits it preserves the stored value.
     trusted_media_networks: Optional[list[str]] = None
+    # bead zbnw7: Database Cleanup age windows, edited from the Database
+    # Cleanup task's Retention Settings. Optional so a save that omits them
+    # (every other settings form) keeps the stored value; a supplied value
+    # outside 1..3650 days is a 422. StrictInt so 2.5 or "ten" is refused
+    # rather than coerced.
+    m3u_snapshot_days: Optional[StrictInt] = Field(
+        default=None, ge=CLEANUP_RETENTION_MIN_DAYS, le=CLEANUP_RETENTION_MAX_DAYS,
+    )
+    m3u_change_log_days: Optional[StrictInt] = Field(
+        default=None, ge=CLEANUP_RETENTION_MIN_DAYS, le=CLEANUP_RETENTION_MAX_DAYS,
+    )
+    unique_client_connection_days: Optional[StrictInt] = Field(
+        default=None, ge=CLEANUP_RETENTION_MIN_DAYS, le=CLEANUP_RETENTION_MAX_DAYS,
+    )
 
     @field_validator("stream_sort_strategy", "stream_sort_point_rules", mode="before")
     @classmethod
@@ -728,6 +749,10 @@ class SettingsResponse(BaseModel):
     # Security section read/write; consumed by security/ssrf.py. The always-on
     # denylist is enforced unconditionally regardless of this value.
     ssrf_outbound_mode: str
+    # bead zbnw7: Database Cleanup age windows (days).
+    m3u_snapshot_days: int
+    m3u_change_log_days: int
+    unique_client_connection_days: int
 
 
 class SecuritySettingsRequest(BaseModel):
@@ -993,6 +1018,10 @@ async def get_current_settings(
         trusted_media_networks=settings.trusted_media_networks,
         # nngkg: DBAS outbound-policy mode (LAN-friendly default).
         ssrf_outbound_mode=settings.ssrf_outbound_mode,
+        # bead zbnw7: Database Cleanup age windows.
+        m3u_snapshot_days=settings.m3u_snapshot_days,
+        m3u_change_log_days=settings.m3u_change_log_days,
+        unique_client_connection_days=settings.unique_client_connection_days,
     )
 
 
@@ -1353,6 +1382,16 @@ async def update_settings(
         # ordinary settings save.
         event_sync_team_aliases=current_settings.event_sync_team_aliases,
     )
+    # bead zbnw7: the Database Cleanup age windows are preserve-on-omit; only
+    # the Database Cleanup task editor sends them.
+    for retention_field in (
+        "m3u_snapshot_days",
+        "m3u_change_log_days",
+        "unique_client_connection_days",
+    ):
+        retention_value = getattr(request, retention_field)
+        if retention_value is not None:
+            form_values[retention_field] = retention_value
     new_settings = DispatcharrSettings(
         **_merge_onto_stored_settings(current_settings, form_values)
     )

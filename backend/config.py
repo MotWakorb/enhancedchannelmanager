@@ -354,6 +354,17 @@ DEFAULT_BACKEND_LOG_FILE_MAX_BYTES = 10 * 1024 * 1024
 BACKEND_LOG_FILE_MIN_BACKUPS = 1
 BACKEND_LOG_FILE_MAX_BACKUPS = 9
 DEFAULT_BACKEND_LOG_FILE_BACKUP_COUNT = 4
+# Database Cleanup age windows held in the global settings (bead zbnw7). The
+# floor is one day: 0 or a negative would put the cutoff at or after now and
+# empty the table. The ceiling (about ten years) matches the other long
+# retention inputs. routers/settings.py rejects a value outside these bounds;
+# a value read from settings.json is clamped instead, so one bad hand edit
+# cannot make the whole settings file invalid.
+CLEANUP_RETENTION_MIN_DAYS = 1
+CLEANUP_RETENTION_MAX_DAYS = 3650
+DEFAULT_M3U_SNAPSHOT_DAYS = 30
+DEFAULT_M3U_CHANGE_LOG_DAYS = 90
+DEFAULT_UNIQUE_CLIENT_CONNECTION_DAYS = 90
 
 # CANONICAL: the :class:`DispatcharrSettings` fields holding the legacy shared
 # Discord webhook and Telegram bot (bead …-9ej7f). Outbound notification
@@ -883,15 +894,18 @@ class DispatcharrSettings(BaseModel):
     # on a large provider (743 rows in 14 days = 469 MiB, so ~3 GB at 90 days).
     # m3u_change_logs stores ~500 B per detected change. Prune both by age,
     # BEFORE the VACUUM step, mirroring the established age-window pattern.
-    # 90-day default matches the journal hot-retention window (bd-dmu8w).
-    m3u_snapshot_days: int = 90  # Delete m3u_snapshots rows older than this many days (by snapshot_time).
-    m3u_change_log_days: int = 90  # Delete m3u_change_logs rows older than this many days (by change_time).
+    # Snapshots default to 30 days because of their size (bead zbnw7); the
+    # change log keeps the 90-day journal hot-retention window (bd-dmu8w).
+    # All three windows are editable in the Database Cleanup task's Retention
+    # Settings and bounded by CLEANUP_RETENTION_MIN_DAYS..MAX_DAYS.
+    m3u_snapshot_days: int = DEFAULT_M3U_SNAPSHOT_DAYS  # Delete m3u_snapshots rows older than this many days (by snapshot_time).
+    m3u_change_log_days: int = DEFAULT_M3U_CHANGE_LOG_DAYS  # Delete m3u_change_logs rows older than this many days (by change_time).
     # unique_client_connections retention (bd-1wi3y / bd-f9gd8 DBA spike). High
     # write rate (one row per (channel, IP) connection start) + 6 indexes makes
     # this table grow quickly.  Currently no retention beyond manual stats reset.
     # Prune by age, BEFORE the VACUUM step, mirroring the established
-    # age-window pattern.  90-day default mirrors the M3U retention window above.
-    unique_client_connection_days: int = 90  # Delete unique_client_connections rows older than this many days (by connected_at).
+    # age-window pattern.  90-day default mirrors the M3U change-log window above.
+    unique_client_connection_days: int = DEFAULT_UNIQUE_CLIENT_CONNECTION_DAYS  # Delete unique_client_connections rows older than this many days (by connected_at).
     # DBAS outbound SSRF mode (bead 0i2vt.5, threat model §9.4 item 7 / ADR-012
     # D4). The SINGLE wizard knob governing the outbound-destination policy for
     # cloud upload (S3/WebDAV/OneDrive/Dropbox/GDrive). "lan_friendly" (DEFAULT)
@@ -1052,6 +1066,29 @@ class DispatcharrSettings(BaseModel):
         if v < 0:
             return 0
         return v
+
+    @field_validator(
+        "m3u_snapshot_days",
+        "m3u_change_log_days",
+        "unique_client_connection_days",
+        mode="before",
+    )
+    @classmethod
+    def normalize_cleanup_retention_days(cls, value, info) -> int:
+        """Recover manual/persisted input without invalidating all settings.
+
+        Out of range is clamped to 1..3650 days; a value that is not a whole
+        number falls back to the field's default (bead zbnw7).
+        """
+        try:
+            if isinstance(value, bool) or (
+                isinstance(value, float) and not value.is_integer()
+            ):
+                raise ValueError
+            parsed = int(value)
+        except (TypeError, ValueError, OverflowError):
+            return cls.model_fields[info.field_name].default
+        return max(CLEANUP_RETENTION_MIN_DAYS, min(CLEANUP_RETENTION_MAX_DAYS, parsed))
 
     @field_validator("backend_log_file_max_bytes", mode="before")
     @classmethod

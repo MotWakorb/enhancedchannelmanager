@@ -93,7 +93,11 @@ async def _save(payload: dict):
 
 @pytest.mark.asyncio
 async def test_retention_windows_survive_a_settings_save(real_settings):
-    """The reported case: 14-day retention set in settings.json, then any Save."""
+    """The reported case: 14-day retention set in settings.json, then any Save.
+
+    Since bead zbnw7 these three are request fields (the Database Cleanup
+    task edits them), so the generic test below no longer lists them; this
+    one keeps pinning that a save which omits them keeps the stored values."""
     config.save_settings(config.DispatcharrSettings(
         m3u_snapshot_days=14, m3u_change_log_days=14, unique_client_connection_days=21,
     ))

@@ -422,3 +422,33 @@ class TestM3UPruneConfigDefaults:
             assert verify.query(M3UChangeLog).count() == 0, "100d-old change-log pruned at default 90d"
         finally:
             verify.close()
+
+    @pytest.mark.asyncio
+    async def test_absent_snapshot_knob_falls_back_to_30_days(self, tmp_path):
+        """bead zbnw7: the snapshot fallback follows the 30-day default, while
+        the change log keeps 90 — a 40-day-old snapshot goes, a 40-day-old
+        change-log row stays."""
+        db_file = tmp_path / "defaults30.db"
+        engine = _make_engine(db_file)
+        Base.metadata.create_all(engine)
+        session, task = _make_session_and_task(engine)
+
+        _add_snapshot(session, age_days=40)
+        _add_change_log(session, age_days=40)
+
+        stub = SimpleNamespace(
+            auto_creation_snapshot_days=30,
+            auto_creation_snapshot_max=50,
+            unique_client_connection_days=90,
+        )
+        with patch("tasks.cleanup.get_session", return_value=session), \
+             patch("config.get_settings", return_value=stub):
+            await task.execute()
+
+        SessionLocal = sessionmaker(bind=engine)
+        verify = SessionLocal()
+        try:
+            assert verify.query(M3USnapshot).count() == 0, "40d-old snapshot pruned at default 30d"
+            assert verify.query(M3UChangeLog).count() == 1, "40d-old change-log kept at default 90d"
+        finally:
+            verify.close()

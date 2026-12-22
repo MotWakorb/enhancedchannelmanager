@@ -1342,6 +1342,10 @@ export interface SettingsResponse {
   max_auto_creation_log_entries: number;
   // MCP integration
   mcp_api_key_configured: boolean;
+  // Database Cleanup age windows in days, 1-3650 (bead zbnw7).
+  m3u_snapshot_days: number;
+  m3u_change_log_days: number;
+  unique_client_connection_days: number;
   // Frontend error telemetry toggle (ADR-006 §10, bd-i6a1m).
   // Default ON; operator can flip via /api/settings to disable reporting.
   telemetry_client_errors_enabled: boolean;
@@ -1541,6 +1545,11 @@ export async function saveSettings(settings: {
   jellyfin_api_key?: string;
   // bd-mlcla: trusted media/proxy networks (ranking hint only, never gates).
   trusted_media_networks?: string[];
+  // Database Cleanup age windows in days, 1-3650 (bead zbnw7). Omitted keeps
+  // the stored value; only the Database Cleanup task editor sends them.
+  m3u_snapshot_days?: number;
+  m3u_change_log_days?: number;
+  unique_client_connection_days?: number;
 }): Promise<{
   status: string;
   configured: boolean;

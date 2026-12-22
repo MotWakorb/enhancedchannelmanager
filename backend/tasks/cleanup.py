@@ -19,6 +19,11 @@ from typing import Optional
 
 from sqlalchemy import inspect, select, text, update
 
+from config import (
+    DEFAULT_M3U_CHANGE_LOG_DAYS,
+    DEFAULT_M3U_SNAPSHOT_DAYS,
+    DEFAULT_UNIQUE_CLIENT_CONNECTION_DAYS,
+)
 from database import get_session, vacuum_if_space_allows
 from journal import rollback_held_execution_ids
 from log_utils import redact_exception, stored_exception_text
@@ -83,7 +88,7 @@ class CleanupTask(TaskScheduler):
 
     M3USnapshot / M3UChangeLog retention (bd-wehek / bd-f9gd8 DBA spike) is
     age-only, from the global Settings (config.py):
-    - m3u_snapshot_days (default 90): prune m3u_snapshots rows older than this
+    - m3u_snapshot_days (default 30): prune m3u_snapshots rows older than this
       by ``snapshot_time``.
     - m3u_change_log_days (default 90): prune m3u_change_logs rows older than
       this by ``change_time``.
@@ -604,10 +609,11 @@ class CleanupTask(TaskScheduler):
 
                 # 8. bd-wehek: prune m3u_snapshots and m3u_change_logs by age.
                 # Both tables grow with every Dispatcharr upstream change (every
-                # 5-min poll if upstream churns): m3u_snapshots stores ~1-10 kB
-                # groups_data JSON per row; m3u_change_logs ~500 B per change.
-                # Neither had retention. Knobs from global Settings (config.py):
-                # ``m3u_snapshot_days`` (default 90) and
+                # 5-min poll if upstream churns): m3u_snapshots stores the whole
+                # groups_data JSON per row (~650 KB on a large provider, GH
+                # #1254); m3u_change_logs ~500 B per change. Knobs from global
+                # Settings (config.py), editable in this task's Retention
+                # Settings: ``m3u_snapshot_days`` (default 30) and
                 # ``m3u_change_log_days`` (default 90).
                 # Change-log rows are pruned first (they FK to snapshots via
                 # SET NULL on delete, so snapshot deletion is safe either way,
@@ -621,8 +627,12 @@ class CleanupTask(TaskScheduler):
                 try:
                     from config import get_settings as _get_settings
                     _settings = _get_settings()
-                    m3u_snapshot_days = getattr(_settings, "m3u_snapshot_days", 90)
-                    m3u_change_log_days = getattr(_settings, "m3u_change_log_days", 90)
+                    m3u_snapshot_days = getattr(
+                        _settings, "m3u_snapshot_days", DEFAULT_M3U_SNAPSHOT_DAYS
+                    )
+                    m3u_change_log_days = getattr(
+                        _settings, "m3u_change_log_days", DEFAULT_M3U_CHANGE_LOG_DAYS
+                    )
 
                     m3u_pruned = 0
 
@@ -680,7 +690,11 @@ class CleanupTask(TaskScheduler):
                 try:
                     from config import get_settings as _get_settings_ucc
                     _settings_ucc = _get_settings_ucc()
-                    ucc_days = getattr(_settings_ucc, "unique_client_connection_days", 90)
+                    ucc_days = getattr(
+                        _settings_ucc,
+                        "unique_client_connection_days",
+                        DEFAULT_UNIQUE_CLIENT_CONNECTION_DAYS,
+                    )
                     ucc_cutoff = datetime.utcnow() - timedelta(days=ucc_days)
 
                     ucc_deleted = session.query(UniqueClientConnection).filter(

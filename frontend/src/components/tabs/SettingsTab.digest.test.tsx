@@ -206,6 +206,9 @@ const settingsBase = {
   jellyfin_api_key_configured: false,
   trusted_media_networks: [],
   ssrf_outbound_mode: 'lan_friendly' as const,
+  m3u_snapshot_days: 30,
+  m3u_change_log_days: 90,
+  unique_client_connection_days: 90,
 };
 
 function makeSettings(overrides: Partial<typeof settingsBase> = {}): Awaited<ReturnType<typeof api.getSettings>> {

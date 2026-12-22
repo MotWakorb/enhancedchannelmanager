@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { validateRetentionInteger } from '../utils/retentionInput';
 
 /** Mirrors backend/dbas/retention.py DEFAULT_LAST_N / DEFAULT_MAX_AGE_DAYS. */
 export const DEFAULT_RETENTION_LAST_N = 7;
@@ -8,15 +9,6 @@ export const DEFAULT_RETENTION_MAX_AGE_DAYS = 30;
 const MAX_DAYS = 3650;
 const MAX_KEEP = 9999;
 
-/** Returns an operator-facing message, or null when the value is a valid whole number >= 1. */
-function validateRetentionInteger(raw: string, max: number): string | null {
-  const text = raw.trim();
-  if (!/^-?\d+$/.test(text)) return 'Enter a whole number.';
-  const n = Number.parseInt(text, 10);
-  if (n < 1) return 'Enter a number that is at least 1.';
-  if (n > max) return `Enter a number no larger than ${max}.`;
-  return null;
-}
 
 interface BackupRetentionFieldsProps {
   config: Record<string, unknown>;

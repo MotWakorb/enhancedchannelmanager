@@ -81,7 +81,7 @@ manual-only task just means nobody has run it yet, not that it's failing.
 | EPG Refresh | Refresh EPG data from configured sources. |
 | M3U Refresh | Refresh M3U playlists from providers. |
 | M3U Change Monitor | Watch M3U playlists for external changes. |
-| Database Cleanup | Clean up old probe history, task execution history, and journal entries. The journal entries a Channel Pipeline rollback retry needs are kept until that rollback finishes. |
+| Database Cleanup | Clean up old probe history, task execution history, and journal entries. The journal entries a Channel Pipeline rollback retry needs are kept until that rollback finishes. See [Database Cleanup retention](#database-cleanup-retention) for what each window keeps. |
 | Stream Probe | Probe streams to collect metadata (resolution, bitrate, codecs). See [Maintenance](maintenance.md) for the probing settings themselves. |
 | M3U Change Digest | Send the email/Discord digest configured on [M3U Change Digest](m3u-digest.md). |
 | Popularity Calculation | Calculate channel popularity rankings from watch history. |
@@ -96,6 +96,25 @@ manual-only task just means nobody has run it yet, not that it's failing.
 | DBAS Backup | Build a redacted, sealed backup artifact. See [Backup & Restore](../backup-restore/index.md). |
 | DBAS Restore | Restore a DBAS backup artifact (dry-run by default). See [Backup & Restore](../backup-restore/index.md). |
 | Journal Noise Purge | Purge automated-noise journal entries past the retention window; operator-initiated entries are untouched. |
+
+## Database Cleanup retention
+
+Open **Settings → Scheduled Tasks**, click **Edit** on **Database Cleanup**,
+and use **Retention Settings**. Each window is a number of days. Anything
+older is deleted the next time the task runs, so lowering a window removes
+history you cannot get back.
+
+Three of the windows apply to the whole install rather than to this task
+alone, and only an admin can change them:
+
+| Setting | What it keeps | Default |
+|-|-|-|
+| **M3U snapshot retention (days)** | A copy of a provider's group and stream list, stored each time ECM sees that provider's playlist change. On a large provider each copy can be about 650 KB, so this is often the biggest table in the database. | 30 |
+| **M3U change log retention (days)** | The record of groups and streams providers added or removed, shown under **M3U Changes** and used by the change digest. Each entry is small. | 90 |
+| **Client connection history retention (days)** | One entry each time a client starts watching a channel, used for unique viewer statistics. | 90 |
+
+Each accepts 1 to 3650 days. **Save Changes** stays disabled while a value is
+out of range or not a whole number.
 
 ## Going deeper
 
