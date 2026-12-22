@@ -52,6 +52,19 @@
   color: var(--text-secondary);
 }
 
+/* Partial-result notice (bead enhancedchannelmanager-pwrjw): the backend
+   could not complete every upstream lookup, so the counts are incomplete. */
+.provider-stream-usage-panel .partial-notice {
+  margin: 0 0 12px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border-primary);
+  border-left: 3px solid var(--warning);
+  border-radius: 4px;
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line-height);
+  color: var(--text-primary);
+}
+
 /* Table --------------------------------------------------------------- */
 
 .provider-stream-usage-panel .provider-stream-usage-table {

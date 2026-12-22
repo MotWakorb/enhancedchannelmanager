@@ -32,7 +32,7 @@
  */
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import * as api from '../../services/api';
-import type { ProviderStreamUsageRow } from '../../types';
+import type { ProviderStreamUsageMeta, ProviderStreamUsageRow } from '../../types';
 import './ProviderStreamUsagePanel.css';
 
 type SortKey = 'provider_name' | 'assigned_streams' | 'total_assignments' | 'total_streams' | 'utilization_pct';
@@ -54,6 +54,9 @@ export function ProviderStreamUsagePanel() {
   const [rows, setRows] = useState<ProviderStreamUsageRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Set when the backend could not complete every upstream lookup
+  // (bead enhancedchannelmanager-pwrjw).
+  const [partial, setPartial] = useState<ProviderStreamUsageMeta | null>(null);
   // Default matches the backend's own default ordering (most-utilized
   // providers first) so the initial render needs no client re-sort.
   const [sortKey, setSortKey] = useState<SortKey>('assigned_streams');
@@ -69,8 +72,10 @@ export function ProviderStreamUsagePanel() {
       const res = await api.getProviderStreamUsage(signal);
       if (signal.aborted) return;
       setRows(res.data);
+      setPartial(res.meta?.partial ? res.meta : null);
     } catch (err) {
       if (signal.aborted) return;
+      setPartial(null);
       setError(err instanceof Error ? err.message : 'Failed to load provider stream usage');
       setRows([]);
     } finally {
@@ -121,6 +126,21 @@ export function ProviderStreamUsagePanel() {
 
       {error && (
         <div className="error-state" role="alert">{error}</div>
+      )}
+
+      {!loading && partial && (
+        <div
+          className="partial-notice"
+          role="status"
+          data-testid="provider-stream-usage-partial"
+        >
+          These counts are incomplete: Dispatcharr did not answer every lookup.
+          {(partial.unresolved_streams ?? 0) > 0 && (
+            <> {(partial.unresolved_streams ?? 0).toLocaleString()} assigned streams could not
+            be matched to a provider and are not counted.</>
+          )}
+          {' '}Reload the page to try again.
+        </div>
       )}
 
       {loading ? (

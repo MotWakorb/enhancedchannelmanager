@@ -540,3 +540,152 @@ class TestProviderStreamUsageRefresh:
             )
 
         assert response.status_code == 500
+
+
+# =============================================================================
+# Bead enhancedchannelmanager-pwrjw: a by-ids batch (or a provider count) that
+# failed used to leave a quietly incomplete answer that was cached as fresh
+# for 5 minutes and promoted to the 24h last-good copy. A partial result is
+# now never cached, never replaces a good last-good copy, and when it is all
+# there is to serve it says so (meta.partial / meta.unresolved_streams).
+# =============================================================================
+
+
+def _partial_client(fail_batch_containing=0):
+    """Two providers, 150 assigned streams -> 2 by-ids batches; the batch
+    holding ``fail_batch_containing`` raises."""
+    channels = [{"id": 100, "streams": list(range(0, 150))}]
+
+    async def fake_by_ids(ids):
+        if fail_batch_containing in ids:
+            raise Exception("upstream 502")
+        return [{"id": i, "m3u_account": 1} for i in ids]
+
+    mock_client = AsyncMock()
+    mock_client.get_m3u_accounts.return_value = [{"id": 1, "name": "A"}]
+    mock_client.get_streams.return_value = {"count": 1000, "results": []}
+    mock_client.get_channels.return_value = _channels_page(channels)
+    mock_client.get_streams_by_ids.side_effect = fake_by_ids
+    return mock_client
+
+
+class TestProviderStreamUsagePartial:
+    @pytest.mark.asyncio
+    async def test_complete_result_is_marked_complete_and_cached(self, async_client):
+        import routers.stats as stats_router
+
+        mock_client = _partial_client(fail_batch_containing=-1)  # nothing fails
+        cache = _DictCache()
+        p1, p2, p3, p4 = _patch_both(mock_client, cache)
+        with p1, p2, p3, p4:
+            response = await async_client.get("/api/stats/providers/stream-usage")
+
+        assert response.status_code == 200
+        meta = response.json()["meta"]
+        assert meta["partial"] is False
+        assert meta["unresolved_streams"] == 0
+        assert stats_router.PROVIDER_STREAM_USAGE_CACHE_KEY in cache.data
+        assert stats_router.PROVIDER_STREAM_USAGE_LAST_GOOD_KEY in cache.data
+
+    @pytest.mark.asyncio
+    async def test_failed_batch_with_nothing_cached_returns_marked_partial_uncached(
+        self, async_client
+    ):
+        import routers.stats as stats_router
+
+        mock_client = _partial_client(fail_batch_containing=0)  # first 100 fail
+        cache = _DictCache()
+        p1, p2, p3, p4 = _patch_both(mock_client, cache)
+        with p1, p2, p3, p4:
+            response = await async_client.get("/api/stats/providers/stream-usage")
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["meta"]["partial"] is True
+        assert body["meta"]["unresolved_streams"] == 100
+        by_id = {row["provider_id"]: row for row in body["data"]}
+        assert by_id[1]["assigned_streams"] == 50
+        # Unresolved streams are not misfiled as "no upstream provider".
+        assert None not in by_id
+        assert stats_router.PROVIDER_STREAM_USAGE_CACHE_KEY not in cache.data
+        assert stats_router.PROVIDER_STREAM_USAGE_LAST_GOOD_KEY not in cache.data
+
+    @pytest.mark.asyncio
+    async def test_failed_batch_does_not_replace_last_good(self, async_client):
+        import asyncio
+        import routers.stats as stats_router
+
+        mock_client = _partial_client(fail_batch_containing=120)
+        good = _usage_envelope("Good")
+        cache = _DictCache({stats_router.PROVIDER_STREAM_USAGE_LAST_GOOD_KEY: good})
+        p1, p2, p3, p4 = _patch_both(mock_client, cache)
+        with p1, p2, p3, p4:
+            first = await async_client.get("/api/stats/providers/stream-usage")
+            task = stats_router._stream_usage_refresh_task
+            if task is not None:
+                await asyncio.gather(task, return_exceptions=True)
+            second = await async_client.get("/api/stats/providers/stream-usage")
+
+        # The background refresh ran (and hit the failing batch).
+        assert mock_client.get_streams_by_ids.await_count >= 2
+        assert first.json()["data"][0]["provider_name"] == "Good"
+        assert second.json()["data"][0]["provider_name"] == "Good"
+        assert cache.data[stats_router.PROVIDER_STREAM_USAGE_LAST_GOOD_KEY] == good
+        assert stats_router.PROVIDER_STREAM_USAGE_CACHE_KEY not in cache.data
+
+    @pytest.mark.asyncio
+    async def test_waiting_caller_gets_last_good_over_a_partial_result(self, async_client):
+        """A caller that had nothing to serve and waited for the computation:
+        if a good copy landed meanwhile, a partial result does not win."""
+        import routers.stats as stats_router
+
+        mock_client = _partial_client(fail_batch_containing=0)
+        good = _usage_envelope("Good")
+        cache = _DictCache()
+        original_accounts = mock_client.get_m3u_accounts
+
+        async def accounts_and_seed():
+            # Another path stored a good copy while this computation ran.
+            cache.data[stats_router.PROVIDER_STREAM_USAGE_LAST_GOOD_KEY] = good
+            return [{"id": 1, "name": "A"}]
+
+        original_accounts.side_effect = accounts_and_seed
+        p1, p2, p3, p4 = _patch_both(mock_client, cache)
+        with p1, p2, p3, p4:
+            response = await async_client.get("/api/stats/providers/stream-usage")
+
+        assert response.status_code == 200
+        assert response.json() == good
+
+    @pytest.mark.asyncio
+    async def test_bypass_cache_returns_the_marked_partial_not_last_good(self, async_client):
+        import routers.stats as stats_router
+
+        mock_client = _partial_client(fail_batch_containing=0)
+        good = _usage_envelope("Good")
+        cache = _DictCache({stats_router.PROVIDER_STREAM_USAGE_LAST_GOOD_KEY: good})
+        p1, p2, p3, p4 = _patch_both(mock_client, cache)
+        with p1, p2, p3, p4:
+            response = await async_client.get(
+                "/api/stats/providers/stream-usage?bypass_cache=true"
+            )
+
+        assert response.status_code == 200
+        assert response.json()["meta"]["partial"] is True
+        assert cache.data[stats_router.PROVIDER_STREAM_USAGE_LAST_GOOD_KEY] == good
+
+    @pytest.mark.asyncio
+    async def test_failed_provider_count_marks_partial_and_is_not_cached(self, async_client):
+        import routers.stats as stats_router
+
+        mock_client = _partial_client(fail_batch_containing=-1)
+        mock_client.get_streams.side_effect = Exception("upstream timeout")
+        cache = _DictCache()
+        p1, p2, p3, p4 = _patch_both(mock_client, cache)
+        with p1, p2, p3, p4:
+            response = await async_client.get("/api/stats/providers/stream-usage")
+
+        assert response.status_code == 200
+        assert response.json()["meta"]["partial"] is True
+        assert stats_router.PROVIDER_STREAM_USAGE_CACHE_KEY not in cache.data
+        assert stats_router.PROVIDER_STREAM_USAGE_LAST_GOOD_KEY not in cache.data

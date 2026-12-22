@@ -1790,6 +1790,19 @@ class SessionTelemetry(Base):
             observed_at,
             bytes_delta,
         ),
+        # Top Watched Channels (migration 0066, bead
+        # enhancedchannelmanager-90qu1). The aggregate groups every retained
+        # row twice: by (channel_id, observed_at) summing poll_interval_ms,
+        # and by channel_id counting distinct session_id. Each index covers
+        # one grouping in group order, so neither needs a table scan or a
+        # temporary B-tree.
+        Index(
+            "idx_session_telemetry_channel_observed_poll",
+            channel_id,
+            observed_at,
+            poll_interval_ms,
+        ),
+        Index("idx_session_telemetry_channel_session", channel_id, session_id),
     )
 
     def __repr__(self):
