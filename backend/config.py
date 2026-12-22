@@ -877,12 +877,13 @@ class DispatcharrSettings(BaseModel):
     last_auto_creation_consumed_refresh_at: str = ""
     # M3U change-tracking retention (bd-wehek / bd-f9gd8 DBA spike). Both tables
     # grow with every Dispatcharr upstream change (every 5-min poll if upstream
-    # churns): m3u_snapshots stores ~1-10 kB groups_data JSON per row;
-    # m3u_change_logs stores ~500 B per detected change.  Neither had retention.
-    # Prune both by age, BEFORE the VACUUM step, mirroring the established
-    # age-window pattern.  90-day default matches the journal hot-retention window
-    # (bd-dmu8w) and gives operators a comfortable M3U change history without
-    # unbounded growth.
+    # churns). An m3u_snapshots row holds the account's whole groups_data JSON,
+    # so its size scales with the provider's group and stream count: the
+    # original estimate here was 1-10 kB, but GH #1254 measured ~650 KB per row
+    # on a large provider (743 rows in 14 days = 469 MiB, so ~3 GB at 90 days).
+    # m3u_change_logs stores ~500 B per detected change. Prune both by age,
+    # BEFORE the VACUUM step, mirroring the established age-window pattern.
+    # 90-day default matches the journal hot-retention window (bd-dmu8w).
     m3u_snapshot_days: int = 90  # Delete m3u_snapshots rows older than this many days (by snapshot_time).
     m3u_change_log_days: int = 90  # Delete m3u_change_logs rows older than this many days (by change_time).
     # unique_client_connections retention (bd-1wi3y / bd-f9gd8 DBA spike). High

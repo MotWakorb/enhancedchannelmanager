@@ -19,7 +19,7 @@ from typing import Optional
 
 from sqlalchemy import inspect, select, text, update
 
-from database import get_session
+from database import get_session, vacuum_if_space_allows
 from journal import rollback_held_execution_ids
 from log_utils import redact_exception, stored_exception_text
 from models import (
@@ -758,22 +758,19 @@ class CleanupTask(TaskScheduler):
                         # ``session.commit()``, the next ``session.execute()``
                         # opens a NEW transaction and SQLite raises
                         # ``OperationalError: cannot VACUUM from within a
-                        # transaction``. The fix is to acquire a raw DBAPI
-                        # connection from the engine (``session.bind`` is the
-                        # bound ``Engine``) — its ``connect()`` context yields
-                        # a Connection in autocommit-ish mode that does NOT
-                        # auto-open a transaction around bare statements,
-                        # matching the established pattern in
-                        # ``database._perform_maintenance`` (see
-                        # ``backend/database.py``'s startup VACUUM call site).
-                        # The explicit ``session.commit()`` above is kept so
-                        # any pending session-level writes are flushed before
-                        # we hand off to the raw connection.
+                        # transaction``. ``vacuum_if_space_allows`` runs it on
+                        # its own connection from the engine (``session.bind``
+                        # is the bound ``Engine``). The ``session.commit()``
+                        # below flushes pending session-level writes first.
                         session.commit()
-                        with session.bind.connect() as conn:
-                            conn.execute(text("VACUUM"))
-                        deleted_counts["vacuum"] = "completed"
-                        logger.info("[%s] Database vacuum completed", self.task_id)
+                        # Bead ykq87 / GH #1254: skip when the database volume
+                        # lacks room, and truncate the WAL if a VACUUM fails
+                        # anyway, so this step can never fill the disk.
+                        if vacuum_if_space_allows(session.bind, log_prefix=f"[{self.task_id}]"):
+                            deleted_counts["vacuum"] = "completed"
+                            logger.info("[%s] Database vacuum completed", self.task_id)
+                        else:
+                            deleted_counts["vacuum"] = "skipped: not enough free space"
                     except Exception as e:
                         logger.error("[%s] Failed to vacuum database: %s", self.task_id, redact_exception(e))
                         errors.append(f"Vacuum: {stored_exception_text(e)}")

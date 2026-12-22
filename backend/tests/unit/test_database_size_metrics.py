@@ -3,7 +3,7 @@ Unit tests for ``observability.update_database_size_metrics`` (bd-ygoqr).
 
 The DB-size gauges are emitted from two paths:
 
-  1. ``database._perform_maintenance`` at startup, post-VACUUM
+  1. process startup, after ``database._perform_maintenance``'s purge (no VACUUM)
   2. ``tasks.cleanup.CleanupTask.execute`` post-VACUUM
 
 Both paths call ``observability.update_database_size_metrics`` — the helper

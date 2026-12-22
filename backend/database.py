@@ -4,7 +4,10 @@ Uses SQLAlchemy with async support via aiosqlite.
 """
 import ast
 import logging
+import os
 import re
+import shutil
+import tempfile
 from pathlib import Path
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine
@@ -444,6 +447,125 @@ def maybe_periodic_wal_checkpoint(
         return False
 
     _wal_checkpoint_passive(eng)
+    return True
+
+
+# --- Free-space-guarded VACUUM (bead ykq87 / GH #1254) ---------------------
+# In WAL mode a VACUUM builds a compacted copy of the database in SQLite's temp
+# directory and then writes every page of it into the WAL beside the database.
+# With too little room on that volume it fails with "database or disk is full"
+# partway through and leaves the WAL at nearly the database's size: /config
+# stays full, every later checkpoint and write fails, and persistent logging
+# turns itself off. Every VACUUM against the live journal therefore goes
+# through ``vacuum_if_space_allows``, which skips (with a warning) when the
+# volume lacks room and, if a VACUUM fails anyway, truncates the WAL it left.
+#
+# ``_disk_usage`` is module-level so tests inject free space without filling a
+# disk. The headroom covers ordinary WAL traffic from other writers while the
+# VACUUM runs; it reuses the WAL retention cap, which bounds that traffic.
+_disk_usage = shutil.disk_usage
+VACUUM_FREE_SPACE_HEADROOM_BYTES = WAL_JOURNAL_SIZE_LIMIT_BYTES
+
+
+def _temp_dir_shares_volume(db_dir: Path) -> bool:
+    """Whether SQLite's temp directory is on the same filesystem as ``db_dir``.
+
+    SQLite on Unix uses ``SQLITE_TMPDIR``, then ``TMPDIR``, then ``/var/tmp``,
+    ``/usr/tmp``, ``/tmp``. ``tempfile.gettempdir`` follows the same ``TMPDIR``
+    then ``/tmp`` order for the cases that matter here. Unknown counts as
+    shared, which only makes the free-space need larger.
+    """
+    temp_dir = os.environ.get("SQLITE_TMPDIR") or tempfile.gettempdir()
+    try:
+        return os.stat(temp_dir).st_dev == os.stat(db_dir).st_dev
+    except OSError:
+        return True
+
+
+def vacuum_space_needed(conn, db_path) -> int:
+    """Bytes a VACUUM of ``db_path`` needs free on the database's volume.
+
+    The compacted database is the live pages (all pages minus the freelist).
+    That many bytes go into the WAL, the same again for the temp copy when the
+    temp directory shares the volume, plus fixed headroom.
+    """
+    page_size = conn.execute(text("PRAGMA page_size")).scalar() or 0
+    page_count = conn.execute(text("PRAGMA page_count")).scalar() or 0
+    freelist = conn.execute(text("PRAGMA freelist_count")).scalar() or 0
+    live_bytes = max(page_count - freelist, 0) * page_size
+    copies = 2 if _temp_dir_shares_volume(Path(db_path).parent) else 1
+    return copies * live_bytes + VACUUM_FREE_SPACE_HEADROOM_BYTES
+
+
+def _recover_wal_after_failed_vacuum(engine, db_path, log_prefix: str) -> None:
+    """Truncate the WAL a failed VACUUM left behind.
+
+    The failed VACUUM's frames were never committed, so a TRUNCATE checkpoint
+    has nothing to copy into the database and only releases the space. If it
+    cannot (a reader holds the WAL, or the volume is too full even for that),
+    say so plainly: the next startup's TRUNCATE checkpoint retries it.
+    """
+    wal_path = Path(f"{db_path}-wal")
+    try:
+        with engine.connect() as conn:
+            row = conn.execute(text("PRAGMA wal_checkpoint(TRUNCATE)")).fetchone()
+            conn.commit()
+        wal_bytes = wal_path.stat().st_size if wal_path.exists() else 0
+        if row and row[0]:
+            logger.error(
+                "%s WAL not truncated after the failed VACUUM (busy); it is "
+                "%.1f MB and will be truncated at the next restart",
+                log_prefix, wal_bytes / (1024 * 1024),
+            )
+        else:
+            logger.warning(
+                "%s WAL truncated after the failed VACUUM (now %.1f MB)",
+                log_prefix, wal_bytes / (1024 * 1024),
+            )
+    except Exception as e:
+        logger.error(
+            "%s WAL could not be truncated after the failed VACUUM: %s. Free "
+            "space on the database volume and restart ECM to truncate it.",
+            log_prefix, redact_exception_text(e),
+        )
+
+
+def vacuum_if_space_allows(engine, log_prefix: str = "[DATABASE]") -> bool:
+    """VACUUM the database when its volume has room; return whether it ran.
+
+    Returns ``False`` after a warning when free space on the volume holding
+    the database file is below ``vacuum_space_needed``. When the VACUUM itself
+    fails, logs the error, truncates the WAL it left behind, and re-raises so
+    the caller records the failure. In-memory databases skip the check.
+    """
+    db_path = engine.url.database
+    in_memory = not db_path or db_path == ":memory:" or db_path.startswith("file::memory:")
+    with engine.connect() as conn:
+        if not in_memory:
+            needed = vacuum_space_needed(conn, db_path)
+            free = _disk_usage(Path(db_path).parent).free
+            if free < needed:
+                logger.warning(
+                    "%s VACUUM skipped: it needs about %.1f MB free on the "
+                    "database volume and %.1f MB is free. Free space or lower "
+                    "the retention settings, then run Database Cleanup again.",
+                    log_prefix, needed / (1024 * 1024), free / (1024 * 1024),
+                )
+                return False
+        # VACUUM must run outside a transaction; the setup reads above opened
+        # an implicit one.
+        conn.commit()
+        try:
+            conn.execute(text("VACUUM"))
+        except Exception as e:
+            logger.error("%s VACUUM failed: %s", log_prefix, redact_exception_text(e))
+            failure = e
+        else:
+            failure = None
+    if failure is not None:
+        if not in_memory:
+            _recover_wal_after_failed_vacuum(engine, db_path, log_prefix)
+        raise failure
     return True
 
 
@@ -1629,7 +1751,7 @@ def init_db() -> None:
         # Create demo normalization rule groups if none exist
         _create_demo_normalization_rules()
 
-        # Perform maintenance: purge old entries and vacuum
+        # Perform maintenance: purge old journal and bandwidth rows (no VACUUM)
         _perform_maintenance(_engine)
 
         logger.info(
@@ -2497,7 +2619,7 @@ def _migrate_normalize_names_to_normalization_group_ids(conn) -> None:
 
 
 def _perform_maintenance(engine) -> None:
-    """Perform database maintenance on startup: purge old entries and vacuum."""
+    """Perform database maintenance on startup: purge old journal and bandwidth rows."""
     from sqlalchemy import delete, text
     from datetime import datetime, timedelta
     from models import JournalEntry, journal_purgeable
@@ -2535,9 +2657,12 @@ def _perform_maintenance(engine) -> None:
 
             conn.commit()
 
-            # Run VACUUM to reclaim disk space (must be outside transaction)
-            conn.execute(text("VACUUM"))
-            logger.info("[DATABASE] Database vacuum completed")
+            # No VACUUM here (bead ykq87 / GH #1254). Startup has not pruned
+            # the large tables, and an unguarded VACUUM of an unpruned database
+            # on a nearly full volume filled /config and left a WAL as big as
+            # the database. The pages freed above are reused by later writes;
+            # the Database Cleanup task prunes everything first and then runs
+            # the free-space-guarded VACUUM (vacuum_if_space_allows).
 
         except Exception as e:
             logger.error("[DATABASE] Database maintenance failed: %s", redact_exception(e))

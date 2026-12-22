@@ -885,7 +885,8 @@ def _build_metrics(registry: CollectorRegistry) -> Dict[str, Any]:
         # ``os.path.getsize`` calls per emit point (single syscall each),
         # so the gauges are wired only at points that already do real I/O:
         #
-        #   1. ``database._perform_maintenance`` at startup (post-VACUUM).
+        #   1. Process startup, after ``database._perform_maintenance``'s
+        #      purge (startup no longer VACUUMs; bead ykq87).
         #   2. ``CleanupTask.execute`` (post-VACUUM) — the gauge reflects
         #      the freshly-vacuumed file size, not the pre-VACUUM bloat
         #      that the operator would otherwise see between the weekly
@@ -904,8 +905,8 @@ def _build_metrics(registry: CollectorRegistry) -> Dict[str, Any]:
         "database_size_bytes": Gauge(
             "ecm_database_size_bytes",
             "Size in bytes of the SQLite database file (``journal.db``). "
-            "Updated post-VACUUM at startup (database._perform_maintenance) "
-            "and after the weekly cleanup task (CleanupTask.execute). No "
+            "Updated at startup and after the weekly cleanup task "
+            "(CleanupTask.execute). No "
             "labels — single-file, single-tenant.",
             registry=registry,
         ),
@@ -1380,7 +1381,7 @@ def update_database_size_metrics(db_path: Optional[str] = None) -> None:
 
     Called from the two points that already do real DB I/O:
 
-    * ``database._perform_maintenance`` — at process startup, post-VACUUM.
+    * process startup, after ``database._perform_maintenance``'s purge.
     * ``tasks.cleanup.CleanupTask.execute`` — after the weekly VACUUM.
 
     Cost is two ``os.path.getsize`` calls (single syscall each). The body

@@ -22,8 +22,8 @@
 
 `ecm_database_size_bytes` and `ecm_database_wal_size_bytes` are gauges sampled by `observability.update_database_size_metrics` (see `backend/observability.py`). They are emitted at exactly two points:
 
-1. Process startup, after `database._perform_maintenance` runs the boot-time VACUUM.
-2. After the weekly `CleanupTask` VACUUM completes (or fails, the gauges are still updated).
+1. Process startup, after `database._perform_maintenance` purges old journal and bandwidth rows. Startup does not VACUUM (GH #1254).
+2. After the weekly `CleanupTask` VACUUM step, whether it completed, failed, or was skipped for lack of free space.
 
 So the value lags the on-disk reality by at most "one weekly cron interval + one container lifetime." For acute investigation, run `du -sh /config/journal.db /config/journal.db-wal` to read the current truth from the filesystem.
 
@@ -145,6 +145,18 @@ Look at `schedules[].schedule_type`: if it's `"manual"`, the operator is on a pr
 3. Save. The next weekly run will VACUUM and emit the gauge.
 
 The bd-ygoqr CHANGELOG entry for v0.17.0-0039 documents this explicitly so operators can find the rationale.
+
+## VACUUM skipped or failed for lack of free space
+
+In WAL mode a VACUUM writes a compacted copy of the database into the WAL, so it needs about the database's live size free on the `/config` volume (twice that when SQLite's temp directory is on the same volume). The Database Cleanup task checks first. When the room is not there it skips the VACUUM, its result shows `vacuum: skipped: not enough free space`, and the log says:
+
+```
+[cleanup] VACUUM skipped: it needs about N MB free on the database volume and M MB is free.
+```
+
+The prunes before it still ran, so the freed pages are reused by new writes and the file stops growing. To reclaim the space: lower the retention settings (`m3u_snapshot_days`, `m3u_change_log_days`, `unique_client_connection_days` in `settings.json`), free space on or grow the volume, then run Database Cleanup again.
+
+If a VACUUM fails anyway (`VACUUM failed: database or disk is full`), ECM immediately truncates the WAL it left behind and logs `WAL truncated after the failed VACUUM`. If it logs `WAL could not be truncated` or `WAL not truncated ... (busy)` instead, free space on the volume and restart ECM: startup's TRUNCATE checkpoint releases it. Startup itself never VACUUMs (GH #1254).
 
 ## After resolution
 
