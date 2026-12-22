@@ -3,9 +3,10 @@
 ``main.py`` sets up logging at import time: ``install_safe_logging`` (the
 record factory), ``install_ring_buffer`` (the debug-bundle buffer, plain text
 format), ``install_json_logging`` (the console JSON handler that becomes the
-container log) and, at startup, ``install_persistent_json_logging`` (the
-scrubbed ``ecm.log`` file). Only the last one scrubs credentials, so a test
-that asserts a secret never reaches the logs has to read all three sinks; a
+container log), ``install_log_redaction`` and, at startup,
+``install_persistent_json_logging`` (the ``ecm.log`` file). All three sinks
+scrub credentials (enhancedchannelmanager-f88y3.29), each on its own path, so
+a test that asserts a secret never reaches the logs has to read all three; a
 ``caplog`` check covers none of them exactly.
 
 Import the fixture into a test module with::
@@ -59,6 +60,7 @@ def app_log_sinks(tmp_path):
     log_utils.install_ring_buffer()
     ring = log_utils._ring_handler
     observability.install_json_logging(level=logging.DEBUG)
+    log_utils.install_log_redaction()
     console = io.StringIO()
     for handler in root.handlers:
         if getattr(handler, "_ecm_json_handler", False):

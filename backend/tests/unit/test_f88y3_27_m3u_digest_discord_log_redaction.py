@@ -7,7 +7,8 @@ text of a ``ClientError`` raw, while the Discord alert method sends the body
 through ``discord_body_for_log`` and the exception through the shared log
 redactor. A Discord (or proxy) error body, or an aiohttp exception, can echo
 the request URL, so both reached the console log and the debug-bundle ring
-buffer, which do not scrub (only the persistent ``ecm.log`` does).
+buffer, which did not scrub then (only the persistent ``ecm.log`` did; every
+sink scrubs since enhancedchannelmanager-f88y3.29).
 
 The Discord host allowlist rules out a local test server, so the HTTP session
 is faked here, as in the other digest Discord tests; every sink the app

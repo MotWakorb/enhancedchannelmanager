@@ -8,9 +8,10 @@ front of it) answers with a non-JSON body such as a 502 HTML error page,
 log that exception raw on its ``ClientError`` path, and through
 ``logger.exception`` on its catch-all.
 
-Only the persistent ``ecm.log`` handler scrubs credentials; the console JSON
-handler (the container log) and the debug-bundle ring buffer write what they
-are given. So these tests drive a real HTTP answer from a local aiohttp server
+At the time only the persistent ``ecm.log`` handler scrubbed credentials; the
+console JSON handler (the container log) and the debug-bundle ring buffer
+wrote what they were given. Since enhancedchannelmanager-f88y3.29 every sink
+scrubs, and the call-site scrub stays as a second layer. These tests drive a real HTTP answer from a local aiohttp server
 through ``send`` and read every sink the app installs (``_app_log_capture``),
 tracebacks included. The method is built with ``register_secrets=False`` so
 the result does not lean on the token having been registered with the scrubber.

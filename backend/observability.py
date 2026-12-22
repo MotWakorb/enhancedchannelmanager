@@ -205,9 +205,13 @@ def install_json_logging(level: int = logging.INFO) -> None:
     so the trace id survives regardless of whether a subclassed logger adds
     its own handler.
     """
+    from log_utils import RedactingFormatter
+
     root = logging.getLogger()
     json_handler = logging.StreamHandler()
-    json_handler.setFormatter(JsonFormatter())
+    # The container log: scrub credentials like ecm.log does
+    # (enhancedchannelmanager-f88y3.29).
+    json_handler.setFormatter(RedactingFormatter(JsonFormatter(), json_output=True))
     json_handler.addFilter(_TraceIdFilter())
 
     for existing in list(root.handlers):
