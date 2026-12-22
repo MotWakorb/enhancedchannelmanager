@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1232
+    assert len(manifest["files"]) == 1236
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -505,6 +505,82 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+CLEANUP_SETTINGS_RETENTION_UI_ADDED_FILES = frozenset(
+    {
+        "frontend/src/components/CleanupSettingsRetentionFields.tsx",
+        "frontend/src/components/TaskEditorModal.dataRetention.test.tsx",
+        "frontend/src/utils/retentionInput.test.ts",
+        "frontend/src/utils/retentionInput.ts",
+    }
+)
+CLEANUP_SETTINGS_RETENTION_UI_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/config.py",
+        "backend/routers/settings.py",
+        "backend/tasks/cleanup.py",
+        "frontend/src/components/BackupRetentionFields.tsx",
+        "frontend/src/components/TaskEditorModal.tsx",
+        "frontend/src/components/settings/ChannelPipelineSafetyCap.test.tsx",
+        "frontend/src/components/settings/DeduplicationSettingsSection.test.tsx",
+        "frontend/src/components/settings/EmbyIntegrationSection.test.tsx",
+        "frontend/src/components/settings/JellyfinIntegrationSection.test.tsx",
+        "frontend/src/components/settings/MultiProviderAutoSyncToggle.test.tsx",
+        "frontend/src/components/settings/PlexIntegrationSection.test.tsx",
+        "frontend/src/components/settings/SmartSortCustomStreamsCriterion.test.tsx",
+        "frontend/src/components/tabs/SettingsTab.alertMethodGate.test.tsx",
+        "frontend/src/components/tabs/SettingsTab.digest.test.tsx",
+        "frontend/src/components/tabs/SettingsTab.digestError.test.tsx",
+        "frontend/src/components/tabs/SettingsTab.notificationRedaction.test.tsx",
+        "frontend/src/components/tabs/SettingsTab.timezoneControl.test.tsx",
+        "frontend/src/components/tabs/SettingsTab.timezoneGate.test.tsx",
+        "frontend/src/services/api.ts",
+        "frontend/src/test/mocks/settings.ts",
+    }
+)
+
+
+def _before_cleanup_settings_retention_ui(manifest):
+    key = "cleanup_settings_retention_ui"
+    update = manifest[key]
+    assert update["base_commit"] == "5f1180e4598c5eb9ef57fedefb3d34197f7e4244"
+    assert update["beads"] == ["enhancedchannelmanager-zbnw7"]
+    assert update["version"] == "0.18.2-0251"
+    assert update["previous_manifest_sha256"] == (
+        "10d38b9ef5ccc1488d54f2bf618cebfbc830e78b763977aecc350bd62fcb72f3"
+    )
+    assert set(update["added_files"]) == CLEANUP_SETTINGS_RETENTION_UI_ADDED_FILES
+    assert set(update["changed_files"]) == CLEANUP_SETTINGS_RETENTION_UI_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1232
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_cleanup_settings_retention_ui_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_cleanup_settings_retention_ui(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["cleanup_settings_retention_ui"]
+        == manifest["cleanup_settings_retention_ui"]
+    )
+
+
 BACKUP_FREE_SPACE_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -515,6 +591,7 @@ BACKUP_FREE_SPACE_CHANGED_FILES = frozenset(
 
 
 def _before_backup_free_space(manifest):
+    manifest = _before_cleanup_settings_retention_ui(manifest)
     key = "backup_free_space"
     update = manifest[key]
     assert update["base_commit"] == "34e5ebee22d6989a88f553f6fb5373bd7a0e95e7"
