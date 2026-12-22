@@ -9,6 +9,12 @@ scanned the table for each and sorted both in temporary B-trees. These two
 indexes cover each grouping in group order. The query and its answer are
 unchanged.
 
+The channel-leading index also carries bytes_delta and provider_id. The
+provider x channel heatmap filters by channel_id and observed_at as well, so
+SQLite picks this index for it; without those two columns every heatmap row
+cost a table lookup (its benchmark median doubled). With them both heatmap
+passes are covered too.
+
 Index-only, so the smart-bootstrap table/column check cannot see it: the
 ``destructive`` marker makes existing databases at 0065 replay this revision
 instead of being stamped past it (same as revision 0052). Upgrade and
@@ -36,8 +42,8 @@ destructive = True
 
 TABLE = "session_telemetry"
 INDEXES = {
-    "idx_session_telemetry_channel_observed_poll": [
-        "channel_id", "observed_at", "poll_interval_ms",
+    "idx_session_telemetry_channel_observed_poll_bytes_provider": [
+        "channel_id", "observed_at", "poll_interval_ms", "bytes_delta", "provider_id",
     ],
     "idx_session_telemetry_channel_session": ["channel_id", "session_id"],
 }

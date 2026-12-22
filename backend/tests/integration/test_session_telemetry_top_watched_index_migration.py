@@ -12,6 +12,14 @@ existing database the smart-bootstrap would otherwise stamp past (an index is
 invisible to its table/column check), is a no-op where create_all() already
 built the indexes, leaves the query's answer unchanged, and that the query
 plan actually uses both indexes.
+
+The channel-leading index also attracts the provider x channel heatmap
+(``GET /api/stats/providers/channel-heatmap``): both of its passes filter by
+channel_id and observed_at. A first cut of the index without bytes_delta and
+provider_id made the planner pick it and then look up every row in the table,
+doubling the heatmap's median in the perf benchmark. The trailing columns
+make it covering for the heatmap too; that plan is pinned below, with and
+without ANALYZE statistics (ECM never runs ANALYZE itself).
 """
 from __future__ import annotations
 
@@ -30,10 +38,12 @@ from models import SessionTelemetry
 from tests.fixtures.session_telemetry_volume import VolumeShape, seed_session_telemetry
 
 TABLE = "session_telemetry"
-OBSERVED_INDEX = "idx_session_telemetry_channel_observed_poll"
+OBSERVED_INDEX = "idx_session_telemetry_channel_observed_poll_bytes_provider"
 SESSION_INDEX = "idx_session_telemetry_channel_session"
 EXPECTED = {
-    OBSERVED_INDEX: ["channel_id", "observed_at", "poll_interval_ms"],
+    OBSERVED_INDEX: [
+        "channel_id", "observed_at", "poll_interval_ms", "bytes_delta", "provider_id",
+    ],
     SESSION_INDEX: ["channel_id", "session_id"],
 }
 
@@ -192,5 +202,58 @@ def test_top_watched_query_plan_reads_both_covering_indexes(tmp_path):
         assert any(OBSERVED_INDEX in step for step in table_scans), plan
         assert any(SESSION_INDEX in step for step in table_scans), plan
         assert all("COVERING INDEX" in step for step in table_scans), plan
+    finally:
+        engine.dispose()
+
+
+def _heatmap_plans(engine) -> list[list[str]]:
+    from tests.performance import test_perf_provider_stats as perf
+
+    captured: list = []
+
+    def _capture(conn, cursor, statement, params, context, executemany):
+        if TABLE in statement:
+            captured.append((statement, params))
+
+    event.listen(engine, "before_cursor_execute", _capture)
+    try:
+        assert perf._run_provider_channel_heatmap(sessionmaker(bind=engine)), "seed must give rows"
+    finally:
+        event.remove(engine, "before_cursor_execute", _capture)
+    plans = []
+    with engine.connect() as conn:
+        for statement, params in captured:
+            plans.append([
+                row[3]
+                for row in conn.exec_driver_sql("EXPLAIN QUERY PLAN " + statement, params)
+            ])
+    return plans
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("analyzed", [True, False], ids=["analyzed", "no-stats"])
+def test_heatmap_never_reads_a_channel_index_that_is_not_covering(tmp_path, analyzed):
+    url = f"sqlite:///{tmp_path / 'heatmap.db'}"
+    command.upgrade(_config(url), "head")
+    engine = create_engine(url)
+    try:
+        # Seed in the last 7 days so the heatmap's default window has rows.
+        _seed(engine)
+        if analyzed:
+            with engine.connect() as conn:
+                conn.exec_driver_sql("ANALYZE")
+                conn.commit()
+        plans = _heatmap_plans(engine)
+        assert len(plans) == 2, plans
+        steps = [step for plan in plans for step in plan if TABLE in step]
+        for step in steps:
+            if OBSERVED_INDEX in step or SESSION_INDEX in step:
+                assert "COVERING INDEX" in step, plans
+        # The cell pass is restricted to the top-N channels: whichever index the
+        # planner picks for it must be covering (dev used the provider/channel
+        # covering index; a channel-leading index that is not covering is the
+        # regression this guards).
+        pass2 = [step for step in plans[1] if TABLE in step]
+        assert pass2 and all("COVERING INDEX" in step for step in pass2), plans
     finally:
         engine.dispose()

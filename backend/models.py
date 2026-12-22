@@ -1795,12 +1795,17 @@ class SessionTelemetry(Base):
         # row twice: by (channel_id, observed_at) summing poll_interval_ms,
         # and by channel_id counting distinct session_id. Each index covers
         # one grouping in group order, so neither needs a table scan or a
-        # temporary B-tree.
+        # temporary B-tree. The trailing bytes_delta and provider_id are for
+        # the provider x channel heatmap: it filters by channel_id and
+        # observed_at too, so the planner picks this index for it, and
+        # without those columns it would look up every row in the table.
         Index(
-            "idx_session_telemetry_channel_observed_poll",
+            "idx_session_telemetry_channel_observed_poll_bytes_provider",
             channel_id,
             observed_at,
             poll_interval_ms,
+            bytes_delta,
+            provider_id,
         ),
         Index("idx_session_telemetry_channel_session", channel_id, session_id),
     )
