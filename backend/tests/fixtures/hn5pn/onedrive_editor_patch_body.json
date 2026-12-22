@@ -1,0 +1,22 @@
+{
+  "_about": "The PATCH /api/cloud-targets/{id} body CloudTargetEditor.tsx sends when an operator retypes a OneDrive target's credentials with a folder (bead enhancedchannelmanager-hn5pn). frontend/src/components/settings/CloudTargetEditor.oneDriveFolder.test.tsx asserts the editor sends exactly patch_body; backend/tests/routers/test_hn5pn_onedrive_folder_path.py replays it through the API into the OneDrive adapter. Values are synthetic placeholders.",
+  "target": {
+    "id": 7,
+    "name": "Work OneDrive",
+    "upload_path": "/"
+  },
+  "patch_body": {
+    "name": "Work OneDrive",
+    "provider_type": "onedrive",
+    "upload_path": "/",
+    "enabled": true,
+    "insecure": false,
+    "credentials": {
+      "client_id": "<synthetic-onedrive-client-id>",
+      "client_secret": "<synthetic-onedrive-client-secret>",
+      "tenant_id": "contoso.onmicrosoft.com",
+      "drive_id": "b!abcDEF123-_xyz",
+      "folder_path": "/ECM/Backups"
+    }
+  }
+}

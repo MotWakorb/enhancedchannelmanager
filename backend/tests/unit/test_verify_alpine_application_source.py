@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1230
+    assert len(manifest["files"]) == 1231
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -505,6 +505,56 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+ONEDRIVE_FOLDER_PATH_ADDED_FILES = frozenset(
+    {"frontend/src/components/settings/CloudTargetEditor.oneDriveFolder.test.tsx"}
+)
+ONEDRIVE_FOLDER_PATH_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/cloud_storage/onedrive_adapter.py",
+        "frontend/src/components/settings/CloudTargetEditor.tsx",
+    }
+)
+
+
+def _before_onedrive_folder_path(manifest):
+    key = "onedrive_folder_path"
+    update = manifest[key]
+    assert update["base_commit"] == "97e8db08fe8e9265ee00cbf37a860ace8d179c74"
+    assert update["beads"] == ["enhancedchannelmanager-hn5pn"]
+    assert update["version"] == "0.18.2-0247"
+    assert update["previous_manifest_sha256"] == (
+        "4a73474066b818c55f641a3b6c3a94837b81dacf69ffb3012d1e4ee634a914bc"
+    )
+    assert set(update["added_files"]) == ONEDRIVE_FOLDER_PATH_ADDED_FILES
+    assert set(update["changed_files"]) == ONEDRIVE_FOLDER_PATH_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1230
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_onedrive_folder_path_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_onedrive_folder_path(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["onedrive_folder_path"] == manifest["onedrive_folder_path"]
+
+
 LOG_SINK_SCRUB_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -515,6 +565,7 @@ LOG_SINK_SCRUB_CHANGED_FILES = frozenset(
 
 
 def _before_log_sink_scrub(manifest):
+    manifest = _before_onedrive_folder_path(manifest)
     key = "log_sink_scrub"
     update = manifest[key]
     assert update["base_commit"] == "4682601e21d6290699d5d2d95626338f7040b8c2"

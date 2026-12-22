@@ -67,6 +67,21 @@ const PROVIDER_FIELDS: Record<string, CredentialField[]> = {
   ],
 };
 
+/**
+ * Older spellings of a credential key that the adapter still reads for a
+ * target saved with them. A box counts as stored when its value sits under
+ * either spelling, so the editor marks it "currently set" and asks before a
+ * replacement set clears it. Saving always writes the box's own key.
+ *
+ * - OneDrive `upload_folder_path`: the adapter's original key; the editor has
+ *   always sent `folder_path`, now canonical (bead …-hn5pn).
+ * - WebDAV `url`: the legacy spelling of `base_url` (`webdav_adapter.py`).
+ */
+const LEGACY_CREDENTIAL_KEYS: Record<string, Record<string, string>> = {
+  onedrive: { folder_path: 'upload_folder_path' },
+  webdav: { base_url: 'url' },
+};
+
 export function CloudTargetEditor({ target, onClose, onSaved }: CloudTargetEditorProps) {
   const notifications = useNotifications();
   const { titleId, containerRef } = useOwnedDialog();
@@ -113,8 +128,12 @@ export function CloudTargetEditor({ target, onClose, onSaved }: CloudTargetEdito
    * enough to tell the operator which boxes they have to retype — and no more
    * (same trick as `authModeOf` in `SyncTargetsCard.tsx`).
    */
-  const hasStoredCred = (key: string): boolean =>
-    isEditing && target?.credentials?.[key] !== undefined && target.credentials[key] !== '';
+  const hasStoredCred = (key: string): boolean => {
+    if (!isEditing) return false;
+    const stored = target?.credentials ?? {};
+    const legacyKey = LEGACY_CREDENTIAL_KEYS[providerType]?.[key];
+    return [key, legacyKey].some(k => k !== undefined && stored[k] !== undefined && stored[k] !== '');
+  };
 
   const credPlaceholder = (field: CredentialField): string => {
     if (!isEditing) return field.placeholder || '';
