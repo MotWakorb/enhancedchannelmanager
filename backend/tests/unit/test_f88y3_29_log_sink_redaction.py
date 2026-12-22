@@ -285,3 +285,131 @@ async def test_debug_bundle_ring_fallback_is_clean_and_readable(app_log_sinks, t
     assert "bot***REDACTED***/sendMessage" in logs
     assert "REDACTED***REDACTED" not in logs
     assert "******" not in logs
+
+
+# --- Review fix-ups (enhancedchannelmanager-f88y3.29, -0jxpb) -------------
+
+
+def _persistent_handler():
+    handlers = [
+        handler for handler in logging.getLogger().handlers
+        if getattr(handler, "_ecm_persistent_json_handler", False)
+    ]
+    assert len(handlers) == 1
+    return handlers[0]
+
+
+def test_a_format_error_keeps_ecm_log_installed_and_writes_the_withheld_line(
+    app_log_sinks,
+):
+    """Bead enhancedchannelmanager-0jxpb: one malformed call used to disable
+    ecm.log for the life of the process, reported as a storage error.
+
+    The record goes to the persistent handler alone (pytest's own capture
+    handler fails the test on a format error by design).
+    """
+    handler = _persistent_handler()
+    isolated = logging.getLogger(LOGGER_NAME + ".persistent_format_error")
+    isolated.propagate = False
+    isolated.addHandler(handler)
+    try:
+        isolated.warning("[F88Y3-29] bad %s %s", "x")
+        isolated.warning("[F88Y3-29] after the bad call")
+    finally:
+        isolated.removeHandler(handler)
+        isolated.propagate = True
+
+    assert handler.disabled is False
+    assert handler in logging.getLogger().handlers
+    lines = [json.loads(line) for line in app_log_sinks.persistent_text().splitlines()]
+    withheld = [line for line in lines if line.get("event") == "log_record_withheld"]
+    assert len(withheld) == 1
+    assert withheld[0]["reason"] == "format_failed"
+    assert withheld[0]["logger"] == LOGGER_NAME + ".persistent_format_error"
+    assert any(line.get("msg") == "[F88Y3-29] after the bad call" for line in lines)
+
+
+def test_a_storage_error_still_disables_ecm_log(app_log_sinks, monkeypatch, capfd):
+    handler = _persistent_handler()
+
+    def failing_write(_data):
+        raise OSError("simulated disk failure")
+
+    monkeypatch.setattr(handler, "_write_all_locked", failing_write)
+    logging.getLogger(LOGGER_NAME).warning("[F88Y3-29] storage error")
+
+    assert handler.disabled is True
+    assert handler not in logging.getLogger().handlers
+    assert "persistent logging disabled" in capfd.readouterr().err
+
+
+def test_withheld_json_line_timestamp_matches_normal_lines(app_log_sinks, monkeypatch):
+    logging.getLogger(LOGGER_NAME).warning("[F88Y3-29] normal line")
+
+    def explode(*_args, **_kwargs):
+        raise RuntimeError("scrubber broke")
+
+    monkeypatch.setattr(log_utils, "_redact_persistent_string", explode)
+    logging.getLogger(LOGGER_NAME).warning("[F88Y3-29] withheld line")
+    monkeypatch.undo()
+
+    lines = [json.loads(line) for line in app_log_sinks.console.getvalue().splitlines()]
+    normal = next(line for line in lines if line.get("msg") == "[F88Y3-29] normal line")
+    withheld = next(line for line in lines if line.get("event") == "log_record_withheld")
+    timestamp_shape = r"\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\Z"
+    import re
+
+    assert re.match(timestamp_shape, normal["ts"])
+    assert re.match(timestamp_shape, withheld["ts"])
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "telegram_bot" + BOT_TOKEN,
+        "x" + BOT_TOKEN,
+        "Bot" + BOT_TOKEN,
+        "BOT" + BOT_TOKEN,
+        "id=" + BOT_TOKEN,
+        "'" + BOT_TOKEN + "'",
+        '"' + BOT_TOKEN + '"',
+        "token=" + BOT_TOKEN,
+        BOT_URL,
+        "https%3A%2F%2Fapi.telegram.org%2Fbot100029029%3A" + BOT_SECRET + "%2FsendMessage",
+    ],
+)
+def test_bot_token_forms_are_masked(text):
+    scrubbed = log_utils._redact_persistent_string("[F88Y3-29] " + text + " end")
+
+    assert BOT_SECRET not in scrubbed
+    assert scrubbed.startswith("[F88Y3-29] ")
+    assert scrubbed.endswith(" end")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "connected to 192.168.1.20:8080 in 12ms",
+        "listening on [::1]:6100",
+        '127.0.0.1:50000 - "GET /api/channels?page=2 HTTP/1.1" 200',
+        "stream 1234567:abc ok",
+        "sequence 20261222:" + "a" * 20,
+    ],
+)
+def test_non_token_text_is_unchanged(text):
+    assert log_utils._redact_persistent_string(text) == text
+
+
+def test_bot_token_rule_is_linear_on_adversarial_input():
+    import time
+
+    payloads = [
+        "1" * 200_000 + ":",
+        ("1234567:" + "a" * 29 + " ") * 5_000,
+        ("bot" + "9" * 12) * 13_000,
+        "1:" * 100_000,
+    ]
+    for payload in payloads:
+        started = time.perf_counter()
+        log_utils._TELEGRAM_BOT_TOKEN_RE.sub("", payload)
+        assert time.perf_counter() - started < 1.0

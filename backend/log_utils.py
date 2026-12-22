@@ -150,16 +150,28 @@ class RedactingFormatter(logging.Formatter):
     arguments to stderr, which is the container log.
     """
 
-    def __init__(self, inner: logging.Formatter | None = None, *, json_output: bool = False):
+    def __init__(
+        self,
+        inner: logging.Formatter | None = None,
+        *,
+        json_output: bool = False,
+        scrub: bool = True,
+    ):
         super().__init__()
         self.inner = inner if inner is not None else logging.Formatter()
         self.json_output = json_output
+        # ``scrub=False`` keeps only the never-raise guarantee, for the
+        # ecm.log handler, which scrubs in ``_safe_persistent_record``
+        # (enhancedchannelmanager-0jxpb).
+        self.scrub = scrub
 
     def format(self, record: logging.LogRecord) -> str:  # noqa: A003 - stdlib signature
         try:
             text = self.inner.format(record)
         except Exception as error:  # noqa: BLE001 - logging must not raise or print raw args
             return self._withheld(record, "format_failed", error)
+        if not self.scrub:
+            return text
         try:
             if self.json_output:
                 return _redact_json_line(text)
@@ -177,7 +189,13 @@ class RedactingFormatter(logging.Formatter):
                     message += " template=%s" % _redact_persistent_string(str(record.msg))
                 except Exception:  # noqa: BLE001 - the template is optional
                     pass
-            timestamp = self.formatTime(record)
+            if self.json_output:
+                # observability.JsonFormatter's ``ts`` form.
+                timestamp = self.formatTime(
+                    record, datefmt="%Y-%m-%dT%H:%M:%S"
+                ) + ".%03dZ" % int(record.msecs)
+            else:
+                timestamp = self.formatTime(record)
             if self.json_output:
                 return json.dumps(
                     {
@@ -475,7 +493,13 @@ _NOT_ALNUM_RE = re.compile(r"[^A-Za-z0-9]")
 # A Telegram bot token (``<bot id>:<35-character secret>``), in a Bot API URL
 # path (``/bot<id>:<secret>/sendMessage``) or quoted bare. The ``bot``
 # prefix is kept; the id and secret go.
-_TELEGRAM_BOT_TOKEN_RE = re.compile(r"\b(?P<prefix>bot)?\d{5,12}:[A-Za-z0-9_-]{30,}")
+#
+# The id may follow any character but a digit (``telegram_bot<id>:``,
+# ``x<id>:``, ``Bot<id>:``), so a word boundary is not required; ``[0-9]``
+# rather than ``\d`` keeps Unicode digits out (enhancedchannelmanager-f88y3.29).
+_TELEGRAM_BOT_TOKEN_RE = re.compile(
+    r"(?<![0-9])(?P<prefix>(?i:bot))?[0-9]{5,12}:[A-Za-z0-9_-]{30,}"
+)
 # A credential word with a change verb and ``to``, or ``is now``, then the
 # value: ``password changed to X``, ``Password was reset to 'X'``, ``password is
 # now X``, ``changed the password to X``. The ``key: value`` and ``key=value``
@@ -1794,7 +1818,14 @@ def install_persistent_json_logging(
         )
         from observability import JsonFormatter, _TraceIdFilter
 
-        handler.setFormatter(JsonFormatter())
+        # A format error (a call with too few ``%`` placeholders) writes the
+        # withheld line instead of raising into ``emit``, which would disable
+        # ecm.log for the process as if storage had failed
+        # (enhancedchannelmanager-0jxpb). Scrubbing stays in
+        # ``_safe_persistent_record``.
+        handler.setFormatter(
+            RedactingFormatter(JsonFormatter(), json_output=True, scrub=False)
+        )
         handler.addFilter(_TraceIdFilter())
         root.addHandler(handler)
         _persistent_handler = handler
