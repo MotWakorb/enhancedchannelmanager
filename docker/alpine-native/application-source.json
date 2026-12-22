@@ -524,6 +524,12 @@
     },
     {
       "executable": false,
+      "path": "backend/alembic/versions/20261222_1200_0066_session_telemetry_top_watched_indexes.py",
+      "sha256": "c2548b45d3950b096e71c95bd0215f10c5472f5f58c555cf3d88c5f3f1912b68",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "backend/alert_methods.py",
       "sha256": "2033d1d4c9dbd50c03d32ec46224914b3dced0fe751991a5f6aa4ac2a5487f84",
       "type": "file"
@@ -1110,7 +1116,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "73cba057a8f641bdf977e3dc3a18955a50ef1ffa3cbe43865d4026ebe6ed2399",
+      "sha256": "5550a160f35016f22229b593bce8e79f2b36ff066bc3d865d02e0e1635096980",
       "type": "file"
     },
     {
@@ -1134,7 +1140,7 @@
     {
       "executable": false,
       "path": "backend/models.py",
-      "sha256": "6d68007d2e497e213d1f96e5d6de24d5846bbe89811cb612a81450f0b18ca161",
+      "sha256": "d88a3c481a2078b7eba019fa0f5a5a53cb1d2f349224cf1c09d7bf576ee43cb5",
       "type": "file"
     },
     {
@@ -1284,7 +1290,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "a9775eca5788bba11e7f64097522faa442556c9d38ce87e78c630d96596a00e1",
+      "sha256": "93068b6007ec3d4674e55b586a7ea471817cc60210ec54654d6b35429af3bd7c",
       "type": "file"
     },
     {
@@ -1422,7 +1428,7 @@
     {
       "executable": false,
       "path": "backend/routers/stats.py",
-      "sha256": "94317c977f68b403311b8f3663971fa2591ea1b5871f7ce3226c6886daafc94b",
+      "sha256": "f227952848bb27e4eb00641357d3ff3c092b395aa21e4c6f8d1e8d5b1bd6997e",
       "type": "file"
     },
     {
@@ -2004,7 +2010,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "2532f8117ce2f038f4a53a5b47d5a1baa203c62b69c5eb1323a73994ddd329a1",
+      "sha256": "2f6ea53d568daff8841981677c2069e777b72cb468933850f7824a2698bda513",
       "type": "file"
     },
     {
@@ -5190,7 +5196,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/ProviderStreamUsagePanel.css",
-      "sha256": "1195e95ac813f5db605c783539bbb8f847434cf254be05ab52281a5a2e42c6e6",
+      "sha256": "84c5b15386b5604241fc9c0130d4598594e3cba41050f03ed8a7dd3f53f36da5",
       "type": "file"
     },
     {
@@ -5202,13 +5208,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/ProviderStreamUsagePanel.test.tsx",
-      "sha256": "552e2f19676e7e3c7254fbb4e7060c5a8893cca0c0d2d800b91586abd7637bed",
+      "sha256": "8863e3e8247e96a6e801d4df3c5eff30eadd4e334f96f5e22dcea9783f829eea",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/tabs/ProviderStreamUsagePanel.tsx",
-      "sha256": "0c4b3558097697b3346a2271156be579e434e09f054b2dd0046372c2a0d1e1ef",
+      "sha256": "17a9f584594f0f4fc3b952814b26e68a59dd46c503eebb1508fe750843c0078d",
       "type": "file"
     },
     {
@@ -6210,7 +6216,7 @@
     {
       "executable": false,
       "path": "frontend/src/types/index.ts",
-      "sha256": "d4b8064c9eb2e2f16c6d7b86d6d500462a29e91c50b45b4d1124402d382c1814",
+      "sha256": "265fea911d611c0d5860ed3c1f5a6574217969d677639a7fe92df1f1e9497b85",
       "type": "file"
     },
     {
@@ -11722,5 +11728,29 @@
     "previous_manifest_sha256": "4a73474066b818c55f641a3b6c3a94837b81dacf69ffb3012d1e4ee634a914bc",
     "scope": "backend/cloud_storage/onedrive_adapter.py: OneDriveAdapter reads the upload folder from folder_path, the key CloudTargetEditor.tsx sends, and falls back to upload_folder_path, its original spelling, when folder_path is absent or blank; uploads, deletes and listings use that folder. frontend/src/components/settings/CloudTargetEditor.tsx: a credential box counts as stored when its value is under the legacy spelling the adapter still reads (OneDrive upload_folder_path for Folder Path, WebDAV url for WebDAV URL), so the editor marks it currently set and asks before a replacement set clears it; saving writes the box's own key. Adds frontend/src/components/settings/CloudTargetEditor.oneDriveFolder.test.tsx. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). The new backend test and its fixture (backend/tests) and the changelog are not inventoried. No files are removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0247"
+  },
+  "stream_usage_partial_top_watched_index": {
+    "added_files": [
+      "backend/alembic/versions/20261222_1200_0066_session_telemetry_top_watched_indexes.py"
+    ],
+    "base_commit": "e4c7ff321ac56eb05706eac6a2d98b9477ff6cc4",
+    "beads": [
+      "enhancedchannelmanager-pwrjw",
+      "enhancedchannelmanager-90qu1"
+    ],
+    "changed_files": {
+      "backend/main.py": "73cba057a8f641bdf977e3dc3a18955a50ef1ffa3cbe43865d4026ebe6ed2399",
+      "backend/models.py": "6d68007d2e497e213d1f96e5d6de24d5846bbe89811cb612a81450f0b18ca161",
+      "backend/routers/backup.py": "a9775eca5788bba11e7f64097522faa442556c9d38ce87e78c630d96596a00e1",
+      "backend/routers/stats.py": "94317c977f68b403311b8f3663971fa2591ea1b5871f7ce3226c6886daafc94b",
+      "frontend/package.json": "2532f8117ce2f038f4a53a5b47d5a1baa203c62b69c5eb1323a73994ddd329a1",
+      "frontend/src/components/tabs/ProviderStreamUsagePanel.css": "1195e95ac813f5db605c783539bbb8f847434cf254be05ab52281a5a2e42c6e6",
+      "frontend/src/components/tabs/ProviderStreamUsagePanel.test.tsx": "552e2f19676e7e3c7254fbb4e7060c5a8893cca0c0d2d800b91586abd7637bed",
+      "frontend/src/components/tabs/ProviderStreamUsagePanel.tsx": "0c4b3558097697b3346a2271156be579e434e09f054b2dd0046372c2a0d1e1ef",
+      "frontend/src/types/index.ts": "d4b8064c9eb2e2f16c6d7b86d6d500462a29e91c50b45b4d1124402d382c1814"
+    },
+    "previous_manifest_sha256": "feae52bf769b8ca39f4dd3c045e8eb094eb7ad57493a514462a3b8483987ae3c",
+    "scope": "backend/routers/stats.py: _compute_provider_stream_usage records failed provider counts and the stream ids of failed by-ids batches; streams of a failed batch are left out of every row instead of the Unknown bucket; meta gains partial (bool) and unresolved_streams (int). _refresh_provider_stream_usage returns a partial result without writing the fresh or last-good cache entries; get_provider_stream_usage serves the last-good copy over a partial result to a waiting caller (not with bypass_cache) and otherwise returns the marked partial result. backend/models.py: SessionTelemetry declares idx_session_telemetry_channel_observed_poll (channel_id, observed_at, poll_interval_ms) and idx_session_telemetry_channel_session (channel_id, session_id), covering both groupings of BandwidthTracker.get_top_watched_channels; the query is unchanged. Adds backend/alembic/versions/20261222_1200_0066_session_telemetry_top_watched_indexes.py (revision 0066, index-only, idempotent, destructive replay marker so smart-bootstrap runs it). frontend/src/types/index.ts: ProviderStreamUsageMeta gains optional partial and unresolved_streams. frontend/src/components/tabs/ProviderStreamUsagePanel.tsx and .css: a role=status notice when the result is partial, with the unresolved stream count when nonzero; ProviderStreamUsagePanel.test.tsx covers it. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). New and updated backend tests and the changelog are not inventoried. No files are removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0248"
   }
 }

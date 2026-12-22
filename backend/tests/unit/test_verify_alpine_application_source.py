@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1231
+    assert len(manifest["files"]) == 1232
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -505,6 +505,69 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+STREAM_USAGE_PARTIAL_TOP_WATCHED_INDEX_ADDED_FILES = frozenset(
+    {
+        "backend/alembic/versions/"
+        "20261222_1200_0066_session_telemetry_top_watched_indexes.py"
+    }
+)
+STREAM_USAGE_PARTIAL_TOP_WATCHED_INDEX_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/models.py",
+        "backend/routers/stats.py",
+        "frontend/src/components/tabs/ProviderStreamUsagePanel.css",
+        "frontend/src/components/tabs/ProviderStreamUsagePanel.test.tsx",
+        "frontend/src/components/tabs/ProviderStreamUsagePanel.tsx",
+        "frontend/src/types/index.ts",
+    }
+)
+
+
+def _before_stream_usage_partial_top_watched_index(manifest):
+    key = "stream_usage_partial_top_watched_index"
+    update = manifest[key]
+    assert update["base_commit"] == "e4c7ff321ac56eb05706eac6a2d98b9477ff6cc4"
+    assert update["beads"] == [
+        "enhancedchannelmanager-pwrjw",
+        "enhancedchannelmanager-90qu1",
+    ]
+    assert update["version"] == "0.18.2-0248"
+    assert update["previous_manifest_sha256"] == (
+        "feae52bf769b8ca39f4dd3c045e8eb094eb7ad57493a514462a3b8483987ae3c"
+    )
+    assert set(update["added_files"]) == STREAM_USAGE_PARTIAL_TOP_WATCHED_INDEX_ADDED_FILES
+    assert set(update["changed_files"]) == STREAM_USAGE_PARTIAL_TOP_WATCHED_INDEX_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1231
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_stream_usage_partial_top_watched_index_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_stream_usage_partial_top_watched_index(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["stream_usage_partial_top_watched_index"]
+        == manifest["stream_usage_partial_top_watched_index"]
+    )
+
+
 ONEDRIVE_FOLDER_PATH_ADDED_FILES = frozenset(
     {"frontend/src/components/settings/CloudTargetEditor.oneDriveFolder.test.tsx"}
 )
@@ -518,6 +581,7 @@ ONEDRIVE_FOLDER_PATH_CHANGED_FILES = frozenset(
 
 
 def _before_onedrive_folder_path(manifest):
+    manifest = _before_stream_usage_partial_top_watched_index(manifest)
     key = "onedrive_folder_path"
     update = manifest[key]
     assert update["base_commit"] == "97e8db08fe8e9265ee00cbf37a860ace8d179c74"
