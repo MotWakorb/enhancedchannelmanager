@@ -505,10 +505,62 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+NOTIFICATION_FAILURE_LOG_SCRUB_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/alert_methods_telegram.py",
+        "backend/tasks/m3u_digest.py",
+    }
+)
+
+
+def _before_notification_failure_log_scrub(manifest):
+    key = "notification_failure_log_scrub"
+    update = manifest[key]
+    assert update["base_commit"] == "e9fcbe36432a713e1c59b2e4760edaebc9f073a6"
+    assert update["beads"] == [
+        "enhancedchannelmanager-f88y3.27",
+        "enhancedchannelmanager-f88y3.28",
+    ]
+    assert update["version"] == "0.18.2-0245"
+    assert update["previous_manifest_sha256"] == (
+        "78159e8acd72f064e398190399d881ac7502b68b79822fabac51759ffb829437"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == NOTIFICATION_FAILURE_LOG_SCRUB_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1230
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_notification_failure_log_scrub_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_notification_failure_log_scrub(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["notification_failure_log_scrub"]
+        == manifest["notification_failure_log_scrub"]
+    )
+
+
 GITLAB_ARCHIVE_REBUILD_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
 
 
 def _before_gitlab_archive_rebuild(manifest):
+    manifest = _before_notification_failure_log_scrub(manifest)
     key = "gitlab_archive_rebuild"
     update = manifest[key]
     assert update["base_commit"] == "4a94669446719ceee27ea2a42e39425ffd7867ea"
