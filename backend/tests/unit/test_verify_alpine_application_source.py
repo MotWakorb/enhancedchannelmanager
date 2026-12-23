@@ -505,6 +505,51 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+RESTORE_OUTBOUND_URL_CHECK_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/dbas/importers/ecm_settings.py",
+        "backend/routers/settings.py",
+    }
+)
+
+
+def _before_restore_outbound_url_check(manifest):
+    key = "restore_outbound_url_check"
+    update = manifest[key]
+    assert update["base_commit"] == "116a792ba991778869cc0dc8b205797eac236b3b"
+    assert update["beads"] == ["enhancedchannelmanager-1pqgo"]
+    assert update["version"] == "0.18.2-0262"
+    assert update["previous_manifest_sha256"] == (
+        "3180231e526ab0200d74d4c6c67a79cf5f04748187d1dbb2c28d9eaa397761e8"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == RESTORE_OUTBOUND_URL_CHECK_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1246
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_restore_outbound_url_check_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_restore_outbound_url_check(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["restore_outbound_url_check"] == manifest["restore_outbound_url_check"]
+
+
 RESTORE_ADDRESS_CHANGE_CLEAR_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -515,6 +560,7 @@ RESTORE_ADDRESS_CHANGE_CLEAR_CHANGED_FILES = frozenset(
 
 
 def _before_restore_address_change_clear(manifest):
+    manifest = _before_restore_outbound_url_check(manifest)
     key = "restore_address_change_clear"
     update = manifest[key]
     assert update["base_commit"] == "d044050bb0a44cd35c89ea830c4af134bae4c9a5"
