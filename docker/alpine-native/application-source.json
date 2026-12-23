@@ -1122,7 +1122,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "f0c98e027289f7d8b8f1c2672bb7d01a94b473205f5d516fad4324fe11ec104b",
+      "sha256": "ef93e2548307e08c1d3d559ec82edcee2331b6641a05da7fcda43f2465804522",
       "type": "file"
     },
     {
@@ -1296,7 +1296,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "b4d690899bd548bb6b6d502bca756e44134d11c6330d0f2ab65e41dace0e9805",
+      "sha256": "b29570c68527e22d6194f02831ed55f734d842791fac2f0921e70074755c9053",
       "type": "file"
     },
     {
@@ -1428,7 +1428,7 @@
     {
       "executable": false,
       "path": "backend/routers/settings.py",
-      "sha256": "e6479bd369a6fa94650ce9fb06c9a91f809a3ccfe18b73fef4afe6e0248ccb25",
+      "sha256": "de4e02c4d28433d5577f7d62b534ecf7fde5aa447477baebaf9a55a303965378",
       "type": "file"
     },
     {
@@ -2016,7 +2016,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "6f7399178bbc3c0e66772ef90cef0d7c6ee5c911dbdf69bd466c81402d6a7f36",
+      "sha256": "2fcbdc775cd3c0924755f0e0b226528f39f126e5b50d62101a43ba9e9c5eb0a2",
       "type": "file"
     },
     {
@@ -3463,6 +3463,12 @@
       "executable": false,
       "path": "frontend/src/components/SettingsModal.apiKeyHelp.test.tsx",
       "sha256": "8c2ee1552c007f62e0874c1c6839f994737426e651842f739225fe06e0b17ed6",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/components/SettingsModal.apiKeyUrlChange.test.tsx",
+      "sha256": "7a63a8792eeca95a01eecd7bdb00a1a7a6f8ef7c3a2650af9b8e709230237ddb",
       "type": "file"
     },
     {
@@ -11978,5 +11984,23 @@
     "previous_manifest_sha256": "c95fe02ead8f7a9fce5762150fe664d0a6e59fae69546233a48f94a29d1f9080",
     "scope": "Build fix: scripts/verify_alpine_external_sources.py index_rows and the installed-database parser in scripts/alpine_source_inventory.py accept a D:, p: or i: field repeated on consecutive nonempty lines and join the values with one space, as apk-tools 3.0.15 writes a list longer than 32 KiB (commit 7f75361e, write_depends) and appends it on reading (apk_pkgtmpl_add_info); every other repeated field is still refused, and source-delivery JSON keys stay strict. Alpine v3.24 community now splits the p: lists of ocaml-compiler-libs 4.14.4-r0 and rocq 9.1.1-r3, which made every image build fail in scripts/prepare_alpine_external_sources.py. Build-script and test only: only the version touchpoints change in the inventoried application source (backend/main.py, backend/routers/backup.py, frontend/package.json). No files are added or removed. Changed files are listed explicitly; scripts, backend/tests and the changelog are not inventoried.",
     "version": "0.18.2-0256"
+  },
+  "settings_partial_save": {
+    "added_files": [
+      "frontend/src/components/SettingsModal.apiKeyUrlChange.test.tsx"
+    ],
+    "base_commit": "c52784d9111b9694b86fcad401e9f79276a8b5db",
+    "beads": [
+      "enhancedchannelmanager-xb9i7"
+    ],
+    "changed_files": {
+      "backend/main.py": "f0c98e027289f7d8b8f1c2672bb7d01a94b473205f5d516fad4324fe11ec104b",
+      "backend/routers/backup.py": "b4d690899bd548bb6b6d502bca756e44134d11c6330d0f2ab65e41dace0e9805",
+      "backend/routers/settings.py": "e6479bd369a6fa94650ce9fb06c9a91f809a3ccfe18b73fef4afe6e0248ccb25",
+      "frontend/package.json": "6f7399178bbc3c0e66772ef90cef0d7c6ee5c911dbdf69bd466c81402d6a7f36"
+    },
+    "previous_manifest_sha256": "632b7447ba6b464a921cf49b65feb5eb015a43c42eb9c7df93204e16118fd168",
+    "scope": "backend/routers/settings.py: POST /api/settings applies only the fields a request sends. SettingsRequest.url defaults to \"\" instead of being required. update_settings first replaces each field of _FORM_FIELDS_FILLED_WHEN_OMITTED (every SettingsRequest field whose default is not None) that is absent from request.model_fields_set with a deep copy of the stored DispatcharrSettings attribute of the same name, via _with_omitted_form_fields_from_storage and model_copy(update=...), before the admin gate, the timezone and outbound-URL validation, the auth checks and every change-triggered side effect; fields whose default is None keep their existing omit handling. The per-field model_fields_set ternaries for stream_sort_tie_order, low_bitrate_threshold, deprioritize_low_bitrate, playback_reconnect_threshold, playback_start_failure_threshold, deprioritize_unstable, deprioritize_stalled, failed_stream_sort_order and stream_user_agent are replaced by the request value. disabled_builtin_tags and custom_normalization_tags are taken from normalization_settings only when that half is in its model_fields_set. In api_key mode, a request whose url differs from the stored url without a non-empty dispatcharr_api_key (or legacy api_key) is refused 400 before anything is written, as password mode refuses a url change without the password. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). Adds frontend/src/components/SettingsModal.apiKeyUrlChange.test.tsx, the vitest file pinning that the connection dialog sends the key with a new URL; no files are removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0257"
   }
 }

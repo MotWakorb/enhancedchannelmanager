@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1240
+    assert len(manifest["files"]) == 1241
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -505,10 +505,57 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+SETTINGS_PARTIAL_SAVE_ADDED_FILES = frozenset(
+    {"frontend/src/components/SettingsModal.apiKeyUrlChange.test.tsx"}
+)
+SETTINGS_PARTIAL_SAVE_CHANGED_FILES = frozenset(
+    {*VERSION_TOUCHPOINTS, "backend/routers/settings.py"}
+)
+
+
+def _before_settings_partial_save(manifest):
+    key = "settings_partial_save"
+    update = manifest[key]
+    assert update["base_commit"] == "c52784d9111b9694b86fcad401e9f79276a8b5db"
+    assert update["beads"] == ["enhancedchannelmanager-xb9i7"]
+    assert update["version"] == "0.18.2-0257"
+    assert update["previous_manifest_sha256"] == (
+        "632b7447ba6b464a921cf49b65feb5eb015a43c42eb9c7df93204e16118fd168"
+    )
+    assert set(update["added_files"]) == SETTINGS_PARTIAL_SAVE_ADDED_FILES
+    assert set(update["changed_files"]) == SETTINGS_PARTIAL_SAVE_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1240
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_settings_partial_save_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_settings_partial_save(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["settings_partial_save"] == manifest["settings_partial_save"]
+
+
 APKINDEX_SPLIT_LIST_FIELDS_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
 
 
 def _before_apkindex_split_list_fields(manifest):
+    manifest = _before_settings_partial_save(manifest)
     key = "apkindex_split_list_fields"
     update = manifest[key]
     assert update["base_commit"] == "f8d73a0a92de139b1c57f81e57a9bf6b0e64acd6"
