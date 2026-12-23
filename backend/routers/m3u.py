@@ -921,6 +921,29 @@ async def patch_m3u_account(account_id: int, body: M3UAccountBody, _admin=Requir
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
+def _delete_account_snapshots(account_id: int) -> None:
+    """Delete every ``m3u_snapshots`` row of a deleted M3U account (qbd8j).
+
+    Logs and returns on failure: the caller has already deleted the account
+    upstream, so the response must still report the delete.
+    """
+    from database import get_session
+    from models import M3USnapshot
+
+    try:
+        with get_session() as db:
+            deleted = db.query(M3USnapshot).filter(
+                M3USnapshot.m3u_account_id == account_id,
+            ).delete(synchronize_session=False)
+            db.commit()
+        logger.info("[M3U] Deleted %s change snapshots of deleted account %s", deleted, account_id)
+    except Exception as snapshot_err:
+        logger.error(
+            "[M3U] Account %s was deleted, but its change snapshots could not be removed: %s",
+            account_id, redact_exception(snapshot_err),
+        )
+
+
 @router.delete("/accounts/{account_id}")
 async def delete_m3u_account(
     account_id: int, delete_groups: bool = True, _admin=RequireAdminIfEnabled,
@@ -975,6 +998,13 @@ async def delete_m3u_account(
         streams_cleared = cache.invalidate_prefix("streams:")
         groups_cleared = cache.invalidate("channel_groups")
         logger.info("[M3U] Invalidated cache after M3U deletion: %s stream entries, channel_groups=%s", streams_cleared, groups_cleared)
+
+        # Bead qbd8j: Database Cleanup always keeps an account's newest change
+        # snapshot (its change-detection baseline), so a deleted account's
+        # snapshots would never age out. Remove them all here, after the
+        # upstream delete succeeded. Best-effort: the account is already gone,
+        # so a failure is logged rather than failing the response.
+        _delete_account_snapshots(account_id)
 
         # Only delete orphaned groups (not referenced by any other account)
         deleted_groups = []

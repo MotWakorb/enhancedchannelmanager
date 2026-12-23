@@ -18,6 +18,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from sqlalchemy import inspect, select, text, update
+from sqlalchemy.orm import aliased
 
 from config import (
     DEFAULT_M3U_CHANGE_LOG_DAYS,
@@ -49,6 +50,41 @@ from services.event_sync_review_store import (
 
 logger = logging.getLogger(__name__)
 
+
+def _prune_m3u_snapshots(session, cutoff: datetime) -> int:
+    """Delete ``m3u_snapshots`` rows older than ``cutoff``, keeping each
+    account's newest snapshot whatever its age (bead qbd8j).
+
+    The change detector diffs every refresh against the account's latest
+    snapshot by ``snapshot_time`` (``M3UChangeDetector.get_latest_snapshot``).
+    A provider that has not changed within the window has only old
+    snapshots; deleting all of them leaves the next refresh without a
+    baseline, and it then logs every group as added.
+
+    A row is deleted only when it is past the cutoff AND the same account has
+    a strictly newer snapshot, so the newest always survives. Two rows tied
+    at an account's newest ``snapshot_time`` both survive; that keeps
+    whichever one the detector reads, and ``snapshot_time`` is written with
+    microsecond precision, so ties do not occur in practice. The correlated
+    EXISTS is an index seek on ``idx_m3u_snapshot_account_time``
+    (account, snapshot_time), and the outer scan uses
+    ``idx_m3u_snapshot_time``, so no extra index is needed.
+
+    Returns the number of rows deleted. The caller commits.
+    """
+    newer = aliased(M3USnapshot)
+    has_newer = (
+        select(newer.id)
+        .where(
+            newer.m3u_account_id == M3USnapshot.m3u_account_id,
+            newer.snapshot_time > M3USnapshot.snapshot_time,
+        )
+        .exists()
+    )
+    return session.query(M3USnapshot).filter(
+        M3USnapshot.snapshot_time < cutoff,
+        has_newer,
+    ).delete(synchronize_session=False)
 
 @register_task
 class CleanupTask(TaskScheduler):
@@ -87,9 +123,10 @@ class CleanupTask(TaskScheduler):
     the-write-lock concern — ADR-010 §D7).
 
     M3USnapshot / M3UChangeLog retention (bd-wehek / bd-f9gd8 DBA spike) is
-    age-only, from the global Settings (config.py):
+    age-based, from the global Settings (config.py):
     - m3u_snapshot_days (default 30): prune m3u_snapshots rows older than this
-      by ``snapshot_time``.
+      by ``snapshot_time``, except each account's newest snapshot, which is
+      always kept (bead qbd8j; see ``_prune_m3u_snapshots``).
     - m3u_change_log_days (default 90): prune m3u_change_logs rows older than
       this by ``change_time``.
     Both prune steps run BEFORE the VACUUM step (steps 8 and 9 below).
@@ -229,7 +266,8 @@ class CleanupTask(TaskScheduler):
         # 5. health_checks (bd-ia28g)
         # 6. notifications (bd-ia28g)
         # 7. auto_creation_snapshots age + count prune (ADR-010 §D7, uc51o.3)
-        # 8. m3u_snapshots + m3u_change_logs age prune (bd-wehek)
+        # 8. m3u_snapshots + m3u_change_logs age prune (bd-wehek); keeps
+        #    each account's newest snapshot (qbd8j)
         # 9. unique_client_connections age prune (bd-1wi3y)
         # 10. stale pending Event Sync reviews (opt-in)
         # 11. VACUUM (must remain LAST — runs after all prune steps so freed
@@ -643,13 +681,12 @@ class CleanupTask(TaskScheduler):
                     ).delete(synchronize_session=False)
                     m3u_pruned += change_logs_deleted
 
-                    # 8b. Prune m3u_snapshots by snapshot_time. The FK from
-                    # m3u_change_logs to m3u_snapshots uses ON DELETE SET NULL,
-                    # so surviving change-log rows are not cascade-deleted.
+                    # 8b. Prune m3u_snapshots by snapshot_time, keeping each
+                    # account's newest. The FK from m3u_change_logs to
+                    # m3u_snapshots uses ON DELETE SET NULL, so surviving
+                    # change-log rows are not cascade-deleted.
                     snapshot_cutoff = datetime.utcnow() - timedelta(days=m3u_snapshot_days)
-                    snapshots_deleted = session.query(M3USnapshot).filter(
-                        M3USnapshot.snapshot_time < snapshot_cutoff,
-                    ).delete(synchronize_session=False)
+                    snapshots_deleted = _prune_m3u_snapshots(session, snapshot_cutoff)
                     m3u_pruned += snapshots_deleted
 
                     deleted_counts["m3u_snapshots"] = snapshots_deleted

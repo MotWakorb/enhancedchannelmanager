@@ -367,6 +367,85 @@ class TestDeleteM3UAccount:
         assert response.status_code == 404
         assert "Not found" in response.json()["detail"]
 
+    @pytest.mark.asyncio
+    async def test_deletes_all_snapshots_of_deleted_account(self, async_client, test_session):
+        """Bead qbd8j: Database Cleanup always keeps an account's newest
+        snapshot, so it never ages out. Deleting the account must remove every
+        one of its snapshots, newest included, and leave other accounts' alone."""
+        from datetime import datetime, timedelta
+        from models import M3USnapshot
+
+        now = datetime.utcnow()
+        for account_id, age_days in ((5, 200), (5, 3), (6, 200), (6, 1)):
+            test_session.add(M3USnapshot(
+                m3u_account_id=account_id,
+                snapshot_time=now - timedelta(days=age_days),
+                total_streams=1,
+            ))
+        test_session.commit()
+
+        mock_client = AsyncMock()
+        mock_client.get_m3u_account.return_value = {"id": 5, "name": "IPTV"}
+        mock_client.get_m3u_accounts.return_value = [{"id": 5, "name": "IPTV", "channel_groups": []}]
+        mock_client.delete_m3u_account.return_value = None
+
+        with patch("routers.m3u.get_client", return_value=mock_client), \
+             patch("routers.m3u.journal"):
+            response = await async_client.delete("/api/m3u/accounts/5")
+
+        assert response.status_code == 200
+        test_session.expire_all()
+        remaining = sorted(
+            r.m3u_account_id for r in test_session.query(M3USnapshot).all()
+        )
+        assert remaining == [6, 6]
+
+    @pytest.mark.asyncio
+    async def test_snapshot_cleanup_failure_still_reports_delete(self, async_client):
+        """The account is already gone upstream when snapshots are removed, so
+        a database failure there is logged and the response still says
+        deleted."""
+        mock_client = AsyncMock()
+        mock_client.get_m3u_account.return_value = {"id": 5, "name": "IPTV"}
+        mock_client.get_m3u_accounts.return_value = [{"id": 5, "name": "IPTV", "channel_groups": []}]
+        mock_client.delete_m3u_account.return_value = None
+
+        with patch("routers.m3u.get_client", return_value=mock_client), \
+             patch("routers.m3u.journal"), \
+             patch("database.get_session", side_effect=RuntimeError("db down")):
+            response = await async_client.delete("/api/m3u/accounts/5")
+
+        assert response.status_code == 200
+        assert response.json()["status"] == "deleted"
+        mock_client.delete_m3u_account.assert_awaited_once_with(5)
+
+    @pytest.mark.asyncio
+    async def test_failed_upstream_delete_keeps_snapshots(self, async_client, test_session):
+        """If Dispatcharr refuses the delete, the account still exists, so its
+        snapshots (its change-detection baseline) must stay."""
+        from datetime import datetime
+        from models import M3USnapshot
+
+        test_session.add(M3USnapshot(
+            m3u_account_id=5, snapshot_time=datetime.utcnow(), total_streams=1,
+        ))
+        test_session.commit()
+
+        mock_client = AsyncMock()
+        mock_client.get_m3u_account.return_value = {"id": 5, "name": "IPTV"}
+        mock_client.get_m3u_accounts.return_value = [{"id": 5, "name": "IPTV", "channel_groups": []}]
+        mock_client.delete_m3u_account.side_effect = _upstream_404(
+            "DELETE", "http://disp/api/m3u/accounts/5/",
+        )
+
+        with patch("routers.m3u.get_client", return_value=mock_client), \
+             patch("routers.m3u.journal"):
+            response = await async_client.delete("/api/m3u/accounts/5")
+
+        assert response.status_code == 404
+        test_session.expire_all()
+        assert test_session.query(M3USnapshot).count() == 1
+
 
 class TestRefreshAll:
     """Tests for POST /api/m3u/refresh."""

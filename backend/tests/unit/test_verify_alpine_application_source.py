@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1238
+    assert len(manifest["files"]) == 1239
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -505,6 +505,64 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+M3U_SNAPSHOT_KEEP_NEWEST_ADDED_FILES = frozenset(
+    {
+        "backend/alembic/versions/"
+        "20261223_1200_0067_m3u_change_log_snapshot_index.py"
+    }
+)
+M3U_SNAPSHOT_KEEP_NEWEST_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/models.py",
+        "backend/routers/m3u.py",
+        "backend/tasks/cleanup.py",
+        "frontend/src/components/CleanupSettingsRetentionFields.tsx",
+    }
+)
+
+
+def _before_m3u_snapshot_keep_newest(manifest):
+    key = "m3u_snapshot_keep_newest"
+    update = manifest[key]
+    assert update["base_commit"] == "4278e7889ed43c524360901a45dbdb49a14342c4"
+    assert update["beads"] == ["enhancedchannelmanager-qbd8j"]
+    assert update["version"] == "0.18.2-0253"
+    assert update["previous_manifest_sha256"] == (
+        "43b632d267adbb778816a4ec4bbb5813cdc69ee31c9220c45a6acd4fce4901dc"
+    )
+    assert set(update["added_files"]) == M3U_SNAPSHOT_KEEP_NEWEST_ADDED_FILES
+    assert set(update["changed_files"]) == M3U_SNAPSHOT_KEEP_NEWEST_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1238
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_m3u_snapshot_keep_newest_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_m3u_snapshot_keep_newest(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["m3u_snapshot_keep_newest"]
+        == manifest["m3u_snapshot_keep_newest"]
+    )
+
+
 LOG_SCRUB_CRASH_HOOKS_MCP_ADDED_FILES = frozenset(
     {
         "mcp-server/log_redaction.py",
@@ -526,6 +584,7 @@ LOG_SCRUB_CRASH_HOOKS_MCP_CHANGED_FILES = frozenset(
 
 
 def _before_log_scrub_crash_hooks_mcp(manifest):
+    manifest = _before_m3u_snapshot_keep_newest(manifest)
     key = "log_scrub_crash_hooks_mcp"
     update = manifest[key]
     assert update["base_commit"] == "d2a0e8e5088385b15b1ce200dc2f55f3d2f36b6f"

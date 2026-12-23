@@ -107,7 +107,7 @@ Typical large contributors and the action for each:
 | `session_telemetry` | Is the StatsV2RollupTask running and pruning? Read `ecm_telemetry_raw_rows_pruned`. | Investigate per `stats-v2-row-growth.md`. ADR-007 D1 caps raw rows at 30d. |
 | `bandwidth_daily` | This table has 1-year retention, so size > 100 MB is unusual. | Check polling cadence; usually a misconfiguration. |
 | `stream_stats` | Probe history. Default retention is 30d. | Trigger manual cleanup task. |
-| `m3u_snapshots` | One row per detected provider playlist change, ~650 KB each on a large provider (GH #1254). Default retention is 30d (90d before 0.18.2-0251; installs that saved settings earlier keep the 90 they stored). | Lower **M3U snapshot retention (days)** in the Database Cleanup task's Retention Settings, then run the task. |
+| `m3u_snapshots` | One row per detected provider playlist change, ~650 KB each on a large provider (GH #1254). Default retention is 30d (90d before 0.18.2-0251; installs that saved settings earlier keep the 90 they stored). From 0.18.2-0253 each provider's newest snapshot is kept whatever its age (it is the baseline for the next change), so the floor is one row per provider; deleting the M3U account in ECM removes its rows. | Lower **M3U snapshot retention (days)** in the Database Cleanup task's Retention Settings, then run the task. |
 | `m3u_change_logs`, `unique_client_connections` | Default retention is 90d each. | Lower **M3U change log retention** / **Client connection history retention** in the same place, then run the task. |
 
 If a non-obvious table dominates, file a bead for retention investigation rather than ad-hoc deleting rows.

@@ -109,7 +109,7 @@ alone, and only an admin can change them:
 
 | Setting | What it keeps | Default |
 |-|-|-|
-| **M3U snapshot retention (days)** | A copy of a provider's group and stream list, stored each time ECM sees that provider's playlist change. On a large provider each copy can be about 650 KB, so this is often the biggest table in the database. | 30 |
+| **M3U snapshot retention (days)** | A copy of a provider's group and stream list, stored each time ECM sees that provider's playlist change. On a large provider each copy can be about 650 KB, so this is often the biggest table in the database. Each provider's newest copy is always kept, whatever its age, because ECM compares the provider's next change against it. Deleting the M3U account in ECM removes all of its copies. | 30 |
 | **M3U change log retention (days)** | The record of groups and streams providers added or removed, shown under **M3U Changes** and used by the change digest. Each entry is small. | 90 |
 | **Client connection history retention (days)** | One entry each time a client starts watching a channel, used for unique viewer statistics. | 90 |
 
