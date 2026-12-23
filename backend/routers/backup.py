@@ -30,7 +30,7 @@ from typing import BinaryIO, Optional
 from urllib.parse import parse_qsl, urlsplit
 
 import yaml
-from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile
 from fastapi.responses import PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import text
@@ -103,6 +103,7 @@ from database import (
 )
 from dispatcharr_client import get_client, reset_client, upstream_error_detail
 from log_utils import redact_exception, redact_exception_text
+import upload_intake
 from operator_time import restored_timezone_note
 from yaml_safety import (
     BACKUP_MAX_NODES,
@@ -170,7 +171,7 @@ LEGACY_RESTORE_DIRS = ["uploads/logos", "tls", "m3u_uploads"]
 # scripts/check_version_consistency.py that used to fail the PR on divergence
 # were removed. Do NOT rename it, change its shape, or repurpose it. It is an INFORMATIONAL human-readable string ("which
 # ECM build produced this artifact") — it is NOT a compatibility gate.
-APP_VERSION = "0.18.2-0258"
+APP_VERSION = "0.18.2-0259"
 
 # DBAS backup-artifact schema version (ADR-008 D1 / ADR-012 D1). This is a
 # DEDICATED, MONOTONIC INTEGER that is DISTINCT from the human-readable
@@ -2390,6 +2391,20 @@ _RESTORE_UPLOAD_CHUNK = 1024 * 1024  # 1 MiB
 # whole upload to discover the size. 2 GiB is generous headroom over a realistic
 # redacted artifact while still bounding the temp-file write.
 _RESTORE_MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB
+# The multipart body each restore upload route reads itself (bead 73cht).
+_RESTORE_UPLOAD_OPENAPI = upload_intake.multipart_openapi({"file": True}, title="RestoreUpload")
+_RESTORE_DBAS_OPENAPI = upload_intake.multipart_openapi(
+    {"file": True},
+    {"passphrase": (False, (
+        "Operator passphrase for an encrypted artifact (ADR-012 D12). Omit "
+        "for a plain artifact. Sent as a form field, never a query string, "
+        "so it does not land in access logs."
+    ))},
+    title="RestoreDbasUpload",
+)
+# Longest passphrase the DBAS restore form field accepts (bead 73cht): the
+# 1 MiB Starlette applied to the field when FastAPI parsed this form.
+_RESTORE_PASSPHRASE_MAX_BYTES = upload_intake.DEFAULT_TEXT_FIELD_BYTES
 
 # --- Decompression-bomb (D2) caps. -----------------------------------------
 # The 2 GiB upload cap above bounds only the COMPRESSED bytes. A small ZIP with a
@@ -6451,8 +6466,8 @@ async def create_backup(_admin=RequireAdminIfEnabled):
         raise HTTPException(status_code=500, detail="Failed to create backup")
 
 
-@router.post("/restore")
-async def restore_backup(file: UploadFile = File(...), _admin=RequireHumanAdminIfEnabled):
+@router.post("/restore", openapi_extra=_RESTORE_UPLOAD_OPENAPI)
+async def restore_backup(request: Request, _admin=RequireHumanAdminIfEnabled):
     """Restore ECM configuration from an uploaded backup zip. Human-admin only.
 
     kgz3k / bead 6n76m: gated with ``RequireHumanAdminIfEnabled`` (NOT the plain
@@ -6462,12 +6477,14 @@ async def restore_backup(file: UploadFile = File(...), _admin=RequireHumanAdminI
     key flip every admin-only field (and restore non-redacted credentials from a
     legacy ZIP) — bypassing the field-level gate ``_resolve_settings_admin``
     enforces on POST /api/settings.
-    """
-    logger.info("[BACKUP] Restore requested, filename=%s", file.filename)
 
-    # Stream to a bounded 0600 temp file. UploadFile itself may spool to disk,
-    # but reading it wholesale here created a second unbounded in-memory copy.
-    tmp_path = await _stream_upload_to_temp(file, _DBAS_RESTORE_TMP_DIR)
+    Bead 73cht: the ``file`` part is read from the request here, after that
+    gate, and written once, straight into the restore pool.
+    """
+    logger.info("[BACKUP] Restore requested")
+
+    tmp_path, upload = await _stream_request_upload_to_temp(request, _DBAS_RESTORE_TMP_DIR)
+    logger.info("[BACKUP] Restore upload received, filename=%s", upload.filename)
     try:
         try:
             zf = zipfile.ZipFile(tmp_path, "r")
@@ -6597,10 +6614,9 @@ async def _guard_initial_restore(request: Request, session: Session) -> None:
     raise HTTPException(status_code=403, detail=_INITIAL_RESTORE_DENIED_DETAIL)
 
 
-@router.post("/restore-initial")
+@router.post("/restore-initial", openapi_extra=_RESTORE_UPLOAD_OPENAPI)
 async def restore_backup_initial(
     request: Request,
-    file: UploadFile = File(...),
     # COUPLED TO ``database.py``'s ``poolclass=StaticPool`` (bead …-9kwzp.5).
     # FastAPI holds this session — and its live SQLite read transaction — open
     # for the whole handler, which spans ``_restore_from_zip``'s ``close_db()``
@@ -6636,10 +6652,10 @@ async def restore_backup_initial(
 
     await _guard_initial_restore(request, session)
 
-    logger.info("[BACKUP] Initial restore requested, filename=%s", file.filename)
-
-    # Use the same bounded streaming path as authenticated and DBAS restores.
-    tmp_path = await _stream_upload_to_temp(file, _DBAS_RESTORE_TMP_DIR)
+    # Bead 73cht: both checks above ran before any of the body was read; the
+    # route declares no File parameter, so FastAPI did not parse it first.
+    tmp_path, upload = await _stream_request_upload_to_temp(request, _DBAS_RESTORE_TMP_DIR)
+    logger.info("[BACKUP] Initial restore requested, filename=%s", upload.filename)
     try:
         try:
             zf = zipfile.ZipFile(tmp_path, "r")
@@ -6833,88 +6849,102 @@ _STREAM_SOURCE_SPACE_WORDING = {
 }
 
 
-async def _stream_upload_to_temp(
-    file: UploadFile, dest_dir: Path, *, source: str = "upload"
-) -> Path:
-    """Stream an uploaded artifact to a 0600 temp file, chunk by chunk.
+class _RestoreUploadCopy:
+    """The restore pool's 0600 copy of an artifact, written chunk by chunk.
 
-    NEVER reads the whole upload into RAM (ADR-008 D8) — it copies
-    ``_RESTORE_UPLOAD_CHUNK`` bytes at a time and enforces
-    :data:`_RESTORE_MAX_UPLOAD_BYTES`, aborting + unlinking the partial temp the
-    moment the cumulative size exceeds the cap (so an oversize upload can never
-    fill the partition). The temp file is created mode 0600 (owner-only) because
-    the artifact may carry credential-bearing material (journal.db) even though
-    it is redacted-by-default.
+    Shared by :func:`_stream_upload_to_temp` (an ``UploadFile``: the saved-
+    backup snapshot) and :func:`_stream_request_upload_to_temp` (a restore
+    upload, parsed off the request as it arrives, bead 73cht), so both apply
+    the same rules:
 
-    Returns the temp file path on success. Raises ``HTTPException(413)`` on
-    oversize and ``HTTPException(400)`` on a read error — the partial temp is
-    cleaned up in both cases. ``source`` selects the error wording
-    (:data:`_STREAM_SOURCE_WORDING`) so a saved-backup snapshot does not report
-    itself as an upload.
+    * NEVER the whole artifact in RAM (ADR-008 D8);
+    * :data:`_RESTORE_MAX_UPLOAD_BYTES` is enforced as the bytes arrive (413);
+    * bead 52tym: ``reserve`` bytes are checked against free space before the
+      file is created, with the nh5gb headroom, and every chunk past that is
+      checked again as it arrives, so a missing or low figure is not trusted
+      (507); a write that runs out of space anyway answers 507 too;
+    * the file is mode 0600, because the artifact may carry credential-bearing
+      material (journal.db) even though it is redacted by default;
+    * any failure removes the partial file.
 
-    Bead 52tym: the size cap bounds the copy but not the volume it lands on.
-    ``UploadFile.size`` (what the server counted while receiving the body) is
-    checked against free space before the first byte, with the nh5gb
-    headroom, and every chunk past that size is checked again as it arrives,
-    so a missing or low size is not trusted. Both refuse with
-    ``HTTPException(507)``; a write that runs out of space anyway removes the
-    partial file and answers 507 too.
+    ``declared`` is a file size the caller already knows: above the cap it is
+    refused before anything is written.
     """
-    noun, log_noun = _STREAM_SOURCE_WORDING[source]
-    space_what = _STREAM_SOURCE_SPACE_WORDING[source]
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    declared = getattr(file, "size", None)
-    declared = declared if isinstance(declared, int) and declared > 0 else 0
 
-    def _require_room(nbytes: int) -> None:
+    def __init__(self, dest_dir: Path, *, source: str, declared: int = 0,
+                 reserve: Optional[int] = None):
+        self.noun, self.log_noun = _STREAM_SOURCE_WORDING[source]
+        self._space_what = _STREAM_SOURCE_SPACE_WORDING[source]
+        self._dest_dir = dest_dir
+        self.path: Optional[Path] = None
+        self._out = None
+        self.total = 0
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        if declared > _RESTORE_MAX_UPLOAD_BYTES:
+            # Known oversize: refuse before writing up to the cap only to discard it.
+            logger.warning(
+                "[BACKUP] Refusing restore: %s exceeds size cap (%d bytes max)",
+                self.log_noun, _RESTORE_MAX_UPLOAD_BYTES,
+            )
+            raise HTTPException(status_code=413, detail=f"{self.noun} is too large")
+        self._reserved = declared if reserve is None else reserve
+        self._require_room(self._reserved)
+        fd, tmp_name = tempfile.mkstemp(prefix="ecm-restore-", suffix=".zip", dir=str(dest_dir))
+        self.path = Path(tmp_name)
+        # Owner read/write only — the artifact may carry sensitive (if redacted) data.
         try:
-            _require_free_space([(dest_dir, nbytes, space_what)], operation="restore")
+            os.fchmod(fd, stat.S_IRUSR | stat.S_IWUSR)
+        except OSError:  # pragma: no cover — platform without fchmod
+            pass
+        self._out = os.fdopen(fd, "wb")
+
+    def _require_room(self, nbytes: int) -> None:
+        try:
+            _require_free_space(
+                [(self._dest_dir, nbytes, self._space_what)], operation="restore"
+            )
         except BackupInsufficientSpaceError as exc:
             raise HTTPException(status_code=507, detail=str(exc))  # local-exception-text: BackupInsufficientSpaceError is fixed text (volume path and MB figures)
 
-    if declared > _RESTORE_MAX_UPLOAD_BYTES:
-        # Known oversize: refuse before writing up to the cap only to discard it.
-        logger.warning(
-            "[BACKUP] Refusing restore: %s exceeds size cap (%d bytes max)",
-            log_noun, _RESTORE_MAX_UPLOAD_BYTES,
-        )
-        raise HTTPException(status_code=413, detail=f"{noun} is too large")
-    _require_room(declared)
-    fd, tmp_name = tempfile.mkstemp(prefix="ecm-restore-", suffix=".zip", dir=str(dest_dir))
-    tmp_path = Path(tmp_name)
-    # Owner read/write only — the artifact may carry sensitive (if redacted) data.
-    try:
-        os.fchmod(fd, stat.S_IRUSR | stat.S_IWUSR)
-    except OSError:  # pragma: no cover — platform without fchmod
-        pass
+    def write(self, chunk: bytes) -> None:
+        self.total += len(chunk)
+        if self.total > _RESTORE_MAX_UPLOAD_BYTES:
+            logger.warning(
+                "[BACKUP] Refusing restore: %s exceeded size cap (%d bytes max)",
+                self.log_noun, _RESTORE_MAX_UPLOAD_BYTES,
+            )
+            raise HTTPException(status_code=413, detail=f"{self.noun} is too large")
+        if self.total > self._reserved:
+            # Past what the preflight reserved: check this chunk's room.
+            self._require_room(len(chunk))
+        self._out.write(chunk)
 
-    total = 0
-    try:
-        with os.fdopen(fd, "wb") as out:
-            while True:
-                try:
-                    chunk = await file.read(_RESTORE_UPLOAD_CHUNK)
-                except Exception as exc:  # noqa: BLE001 - any read error is a 400
-                    raise HTTPException(
-                        status_code=400, detail=f"Failed to read {noun.lower()}"
-                    ) from exc
-                if not chunk:
-                    break
-                total += len(chunk)
-                if total > _RESTORE_MAX_UPLOAD_BYTES:
-                    logger.warning(
-                        "[BACKUP] Refusing restore: %s exceeded size cap (%d bytes max)",
-                        log_noun, _RESTORE_MAX_UPLOAD_BYTES,
-                    )
-                    raise HTTPException(status_code=413, detail=f"{noun} is too large")
-                if total > declared:
-                    # Past what the preflight reserved: check this chunk's room.
-                    _require_room(len(chunk))
-                out.write(chunk)
-    except BaseException as exc:
+    def finish(self) -> Path:
+        """Close the copy and return its path; 400 if nothing was written.
+
+        Callers call this inside the ``try`` whose handler calls
+        :meth:`discard`: closing flushes the last buffered bytes, so it can
+        fail with ENOSPC like any write (bead 73cht).
+        """
+        self._out.close()
+        if self.total == 0:
+            try:
+                self.path.unlink()
+            except OSError:
+                pass
+            raise HTTPException(status_code=400, detail=f"{self.noun} is empty")
+        logger.info("[BACKUP] Streamed restore artifact to temp (%d bytes)", self.total)
+        return self.path
+
+    def discard(self, exc: BaseException) -> Optional[HTTPException]:
+        """Remove the partial copy; the 507 to raise instead of ``exc``, if any."""
         try:
-            if tmp_path.exists():
-                tmp_path.unlink()
+            self._out.close()
+        except OSError:
+            pass
+        try:
+            if self.path.exists():
+                self.path.unlink()
         except OSError as cleanup_exc:
             logger.warning(
                 "[BACKUP] Failed to clean up partial restore upload: %s",
@@ -6923,38 +6953,99 @@ async def _stream_upload_to_temp(
         if not isinstance(exc, HTTPException) and _is_disk_full(exc):
             logger.warning(
                 "[BACKUP] Restore %s ran out of space: %s",
-                log_noun, redact_exception_text(exc),
+                self.log_noun, redact_exception_text(exc),
             )
-            raise HTTPException(
-                status_code=507, detail=_restore_out_of_space_detail([dest_dir])
-            ) from exc
+            return HTTPException(
+                status_code=507, detail=_restore_out_of_space_detail([self._dest_dir])
+            )
+        return None
+
+
+async def _stream_upload_to_temp(
+    file: UploadFile, dest_dir: Path, *, source: str = "upload"
+) -> Path:
+    """Stream an ``UploadFile`` to a 0600 temp file in ``dest_dir``, chunk by chunk.
+
+    Reads ``_RESTORE_UPLOAD_CHUNK`` bytes at a time under the rules of
+    :class:`_RestoreUploadCopy`. ``UploadFile.size`` is the size reserved up
+    front (bead 52tym). Returns the temp file path. Raises
+    ``HTTPException(413)`` on oversize, ``HTTPException(400)`` on a read error
+    or an empty file, and ``HTTPException(507)`` when the volume is short; the
+    partial temp is removed in every case. ``source`` selects the error wording
+    (:data:`_STREAM_SOURCE_WORDING`) so a saved-backup snapshot does not report
+    itself as an upload.
+
+    The restore UPLOAD routes no longer come through here: they stream the
+    request itself, see :func:`_stream_request_upload_to_temp` (bead 73cht).
+    """
+    declared = getattr(file, "size", None)
+    declared = declared if isinstance(declared, int) and declared > 0 else 0
+    copy = _RestoreUploadCopy(dest_dir, source=source, declared=declared)
+    try:
+        while True:
+            try:
+                chunk = await file.read(_RESTORE_UPLOAD_CHUNK)
+            except Exception as exc:  # noqa: BLE001 - any read error is a 400
+                raise HTTPException(
+                    status_code=400, detail=f"Failed to read {copy.noun.lower()}"
+                ) from exc
+            if not chunk:
+                break
+            copy.write(chunk)
+        # Inside the try: close() flushes the last buffered bytes, and a full
+        # disk there must remove the partial and answer 507 like any write.
+        return copy.finish()
+    except BaseException as exc:
+        replacement = copy.discard(exc)  # exception-handoff: discard() only classifies it as disk-full (_is_disk_full); never rendered
+        if replacement is not None:
+            raise replacement from exc
         raise
 
-    if total == 0:
-        try:
-            tmp_path.unlink()
-        except OSError:
-            pass
-        raise HTTPException(status_code=400, detail=f"{noun} is empty")
 
-    logger.info("[BACKUP] Streamed restore artifact to temp (%d bytes)", total)
-    return tmp_path
+async def _stream_request_upload_to_temp(
+    request: Request, dest_dir: Path, *, text_fields: Optional[dict[str, int]] = None
+) -> tuple[Path, "upload_intake.StreamedUpload"]:
+    """Stream a restore upload from the request straight into ``dest_dir`` (bead 73cht).
+
+    The restore routes declare no ``File`` parameter, so FastAPI runs their
+    admin dependency (or, for ``restore-initial``, the handler runs its gate)
+    before this reads a single body byte. The ``file`` part is then written
+    once, to the restore pool, under :class:`_RestoreUploadCopy`'s rules:
+    Starlette never spools it to ``tempfile.gettempdir()`` and there is no
+    second copy.
+
+    The request's ``Content-Length`` (capped at the artifact cap) is the room
+    reserved before the file is created; a body without one is checked chunk
+    by chunk. ``text_fields`` names the small form fields to keep, each with
+    its byte limit. Returns the temp path and what was parsed besides the file.
+    """
+    declared = upload_intake.declared_content_length(request) or 0
+    copy = _RestoreUploadCopy(
+        dest_dir, source="upload", reserve=min(declared, _RESTORE_MAX_UPLOAD_BYTES)
+    )
+    try:
+        parsed = await upload_intake.stream_multipart(
+            request,
+            file_field="file",
+            on_file_data=copy.write,
+            text_fields=text_fields or {},
+        )
+        # Inside the try: close() flushes the last buffered bytes, and a full
+        # disk there must remove the partial and answer 507 like any write.
+        return copy.finish(), parsed
+    except BaseException as exc:
+        replacement = copy.discard(exc)  # exception-handoff: discard() only classifies it as disk-full (_is_disk_full); never rendered
+        if replacement is not None:
+            raise replacement from exc
+        raise
 
 
-@router.post("/restore-dbas")
+@router.post("/restore-dbas", openapi_extra=_RESTORE_DBAS_OPENAPI)
 async def restore_dbas_artifact(
-    file: UploadFile = File(...),
+    request: Request,
     confirm_apply: bool = Query(
         default=False,
         description="False (default) runs a counts-only dry-run; True runs the apply.",
-    ),
-    passphrase: Optional[str] = Form(
-        default=None,
-        description=(
-            "Operator passphrase for an encrypted artifact (ADR-012 D12). Omit "
-            "for a plain artifact. Sent as a form field, never a query string, "
-            "so it does not land in access logs."
-        ),
     ),
     channel_reattach_mode: str = Query(
         default=ChannelReattachMode.PRESERVE.value,
@@ -7022,16 +7113,21 @@ async def restore_dbas_artifact(
     run_id = str(uuid4())
     reattach_mode = ChannelReattachMode.coerce(channel_reattach_mode)
     logger.info(
-        "[BACKUP] DBAS restore requested (filename=%s, confirm_apply=%s, "
-        "channel_reattach_mode=%s)",
-        file.filename, confirm_apply, reattach_mode.value,
+        "[BACKUP] DBAS restore requested (confirm_apply=%s, channel_reattach_mode=%s)",
+        confirm_apply, reattach_mode.value,
     )
 
     # Sweep any temp orphaned by a previous fire-and-forget run that returned
     # before its task's finally could clean up (task-not-found / ALREADY_RUNNING).
     _sweep_stale_restore_temps(_DBAS_RESTORE_TMP_DIR)
 
-    tmp_path = await _stream_upload_to_temp(file, _DBAS_RESTORE_TMP_DIR)
+    # Bead 73cht: read here, after the admin gate, straight into the pool.
+    tmp_path, upload = await _stream_request_upload_to_temp(
+        request, _DBAS_RESTORE_TMP_DIR,
+        text_fields={"passphrase": _RESTORE_PASSPHRASE_MAX_BYTES},
+    )
+    passphrase = upload.fields.get("passphrase")
+    logger.info("[BACKUP] DBAS restore upload received, filename=%s", upload.filename)
 
     # Configure + kick the restore task. The task owns temp-artifact teardown
     # (cleanup_artifact=True) so the file never outlives the run.
@@ -8347,15 +8443,25 @@ def _count_section_items(data: dict, section_key: str) -> int:
     return 0
 
 
-@router.post("/validate")
-async def validate_yaml_export(file: UploadFile = File(...), _admin=RequireAdminIfEnabled):
+_LEGACY_YAML_OPENAPI = upload_intake.multipart_openapi({"file": True}, title="YamlExportUpload")
+_LEGACY_YAML_RESTORE_OPENAPI = upload_intake.multipart_openapi(
+    {"file": True},
+    {"sections": (True, "JSON array of section keys to restore")},
+    title="YamlRestoreUpload",
+)
+
+
+@router.post("/validate", openapi_extra=_LEGACY_YAML_OPENAPI)
+async def validate_yaml_export(request: Request, _admin=RequireAdminIfEnabled):
     """Parse a YAML export and return section metadata with item counts.
 
     Used by the frontend to show which sections are available for selective restore.
+    The upload is read here, after the admin gate (bead 73cht).
     """
-    logger.info("[BACKUP] YAML validate requested, filename=%s", file.filename)
-
-    content = await _read_legacy_yaml_upload(file)
+    async with upload_intake.upload_form(request, max_files=1) as form:
+        file = upload_intake.form_file(form, "file")
+        logger.info("[BACKUP] YAML validate requested, filename=%s", file.filename)
+        content = await _read_legacy_yaml_upload(file)
     # Off the event loop (bead yx2pn): up to LEGACY_MAX_NODES of pure Python.
     data = await asyncio.to_thread(_parse_yaml_export, content)
 
@@ -8386,28 +8492,8 @@ class YamlRestoreRequest(BaseModel):
     sections: list[str]
 
 
-@router.post("/restore-yaml")
-async def restore_from_yaml(
-    file: UploadFile = File(...),
-    sections: str = Body(..., description="JSON array of section keys to restore"),
-    _admin=RequireHumanAdminIfEnabled,
-):
-    """Selectively restore ECM configuration from a YAML export. Human-admin only.
-
-    kgz3k / bead 6n76m: uses ``RequireHumanAdminIfEnabled`` so the MCP service
-    principal is rejected. The ``settings`` section restore path
-    (``_restore_settings`` -> ``save_settings``) writes the settings blob
-    wholesale, the same admin-only-field-bypass surface as the ZIP restores.
-
-    Accepts a YAML file and a list of section keys. Independent section failures
-    are reported without aborting other sections. When settings and Dispatcharr
-    sections are both selected, settings is restored first; if that fails, the
-    Dispatcharr sections are not attempted against stale connection settings.
-    Restore semantics: delete existing → recreate from YAML (replace all).
-    """
-    logger.info("[BACKUP] YAML restore requested, filename=%s", file.filename)
-
-    # Parse sections list from form field
+def _parse_selected_sections(sections: str) -> list[str]:
+    """The restore-yaml ``sections`` field, checked; 400 on anything unusable."""
     try:
         selected_sections = json.loads(sections)
     except (json.JSONDecodeError, TypeError):
@@ -8434,8 +8520,35 @@ async def restore_from_yaml(
             detail="Sections not restorable via YAML (use a DBAS backup): %s"
             % ", ".join(artifact_only),
         )
+    return selected_sections
 
-    content = await _read_legacy_yaml_upload(file)
+
+@router.post("/restore-yaml", openapi_extra=_LEGACY_YAML_RESTORE_OPENAPI)
+async def restore_from_yaml(
+    request: Request,
+    _admin=RequireHumanAdminIfEnabled,
+):
+    """Selectively restore ECM configuration from a YAML export. Human-admin only.
+
+    kgz3k / bead 6n76m: uses ``RequireHumanAdminIfEnabled`` so the MCP service
+    principal is rejected. The ``settings`` section restore path
+    (``_restore_settings`` -> ``save_settings``) writes the settings blob
+    wholesale, the same admin-only-field-bypass surface as the ZIP restores.
+
+    Accepts a YAML file and a list of section keys. Independent section failures
+    are reported without aborting other sections. When settings and Dispatcharr
+    sections are both selected, settings is restored first; if that fails, the
+    Dispatcharr sections are not attempted against stale connection settings.
+    Restore semantics: delete existing → recreate from YAML (replace all).
+    """
+    # Bead 73cht: the form is read here, after the admin gate.
+    async with upload_intake.upload_form(request, max_files=1) as form:
+        file = upload_intake.form_file(form, "file")
+        sections = upload_intake.form_text(form, "sections")
+        logger.info("[BACKUP] YAML restore requested, filename=%s", file.filename)
+        selected_sections = _parse_selected_sections(sections)
+        content = await _read_legacy_yaml_upload(file)
+
     # Off the event loop (bead yx2pn): up to LEGACY_MAX_NODES of pure Python.
     data = await asyncio.to_thread(_parse_yaml_export, content)
 

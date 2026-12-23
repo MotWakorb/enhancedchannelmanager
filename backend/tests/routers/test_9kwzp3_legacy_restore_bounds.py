@@ -8,7 +8,7 @@ import zipfile
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from starlette.datastructures import UploadFile
+from starlette.requests import Request
 
 from routers import backup as backup_mod
 
@@ -53,6 +53,29 @@ def _compressible_journal_bytes(tmp_path) -> bytes:
     return path.read_bytes()
 
 
+def _multipart_request(payload: bytes, chunk: int = 8) -> Request:
+    """A Request whose body is one ``file`` part, delivered ``chunk`` bytes at a time."""
+    boundary = "9kwzp3"
+    body = (
+        b"--9kwzp3\r\nContent-Disposition: form-data; name=\"file\"; filename=\"backup.zip\"\r\n"
+        b"Content-Type: application/zip\r\n\r\n" + payload + b"\r\n--9kwzp3--\r\n"
+    )
+    pieces = [body[i:i + chunk] for i in range(0, len(body), chunk)]
+
+    async def receive():
+        piece = pieces.pop(0) if pieces else b""
+        return {"type": "http.request", "body": piece, "more_body": bool(pieces)}
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/api/backup/restore",
+        "headers": [(b"content-type", ("multipart/form-data; boundary=%s" % boundary).encode())],
+        "query_string": b"",
+    }
+    return Request(scope, receive)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("initial", [False, True])
 async def test_legacy_restore_streams_through_upload_cap_and_cleans_partial_file(
@@ -68,14 +91,13 @@ async def test_legacy_restore_streams_through_upload_cap_and_cleans_partial_file
         patch.object(backup_mod, "_guard_initial_restore", new=AsyncMock()),
         patch.object(backup_mod, "_restore_from_zip", return_value=[]),
     ):
-        upload = UploadFile(io.BytesIO(payload), filename="backup.zip")
+        # Bead 73cht: the handlers read the multipart body off the request.
+        request = _multipart_request(payload)
         with pytest.raises(backup_mod.HTTPException) as exc:
             if initial:
-                await backup_mod.restore_backup_initial(
-                    request=object(), file=upload, session=object()
-                )
+                await backup_mod.restore_backup_initial(request=request, session=object())
             else:
-                await backup_mod.restore_backup(file=upload, _admin=None)
+                await backup_mod.restore_backup(request=request, _admin=None)
 
     assert exc.value.status_code == 413
     assert exc.value.detail == "Uploaded artifact is too large"

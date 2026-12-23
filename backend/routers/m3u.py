@@ -11,10 +11,11 @@ import time
 from typing import Optional
 
 import httpx
-from fastapi import APIRouter, HTTPException, UploadFile, File
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict
 
 from auth import RequireAdminIfEnabled
+import upload_intake
 from cache import get_cache
 from config import (
     CONFIG_DIR,
@@ -762,9 +763,12 @@ async def create_m3u_account(body: M3UAccountBody, _admin=RequireAdminIfEnabled)
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.post("/upload")
+@router.post(
+    "/upload",
+    openapi_extra=upload_intake.multipart_openapi({"file": True}, title="M3uUpload"),
+)
 async def upload_m3u_file(
-    file: UploadFile = File(...),
+    request: Request,
     _admin=RequireAdminIfEnabled,
 ):
     """Upload an M3U file and return the path for use with M3U accounts.
@@ -775,7 +779,15 @@ async def upload_m3u_file(
     config partition and is read into memory whole, bounded at 512 MiB by the
     request-body limit (bead d5ck7).
     Returns the full path that can be used as file_path when creating/updating M3U accounts.
+
+    The upload is read here, after the admin gate (bead 73cht).
     """
+    async with upload_intake.upload_form(request, max_files=1) as form:
+        return await _save_m3u_upload(upload_intake.form_file(form, "file"))
+
+
+async def _save_m3u_upload(file):
+    """Write one uploaded M3U file under /config/m3u_uploads/ and journal it."""
     logger.debug("[M3U] POST /api/m3u/upload - filename=%s", file.filename)
     import aiofiles
     from pathlib import Path

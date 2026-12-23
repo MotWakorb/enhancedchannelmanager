@@ -71,7 +71,12 @@ def _assert_scrubbed(caplog, logger_name: str, fragment: str, *, chain: bool,
 # -- main -------------------------------------------------------------------
 
 @pytest.mark.asyncio
-async def test_main_validation_handler_body_read_failure_is_scrubbed(caplog):
+async def test_main_validation_handler_never_reads_the_body(caplog):
+    """Beads 73cht / lz2ef: the handler logs the declared size, not a read.
+
+    It used to read the body to log its length, which is where a read error
+    (this test's former subject) could leak; it no longer reads it at all.
+    """
     from fastapi.exceptions import RequestValidationError
 
     from main import validation_exception_handler
@@ -79,15 +84,15 @@ async def test_main_validation_handler_body_read_failure_is_scrubbed(caplog):
     request = MagicMock()
     request.url.path = "/api/channels"
     request.method = "POST"
-    request.headers = {"content-type": "application/json"}
+    request.headers = {"content-type": "application/json", "content-length": "17"}
     request.body = AsyncMock(side_effect=_error())
 
     with caplog.at_level("DEBUG", logger="main"):
         response = await validation_exception_handler(request, RequestValidationError([]))
 
     assert response.status_code == 422
-    _assert_scrubbed(caplog, "main", "[VALIDATION-ERROR] Could not read body",
-                     chain=False, level="ERROR")
+    request.body.assert_not_awaited()
+    assert "content-length: 17" in caplog.text
 
 
 # -- stream_prober ----------------------------------------------------------

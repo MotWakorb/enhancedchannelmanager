@@ -173,7 +173,7 @@ handle authentication automatically when accessed through the web UI.
 Login endpoints are rate-limited to 5 requests per minute per IP address.
     """,
 
-    version="0.18.2-0258",
+    version="0.18.2-0259",
     openapi_tags=tags_metadata,
     docs_url="/api/docs",
     redoc_url="/api/redoc",
@@ -999,6 +999,10 @@ def _request_body_route_limits() -> dict[str, int]:
         # own. Provider playlists with VOD run to hundreds of MiB, so this is
         # well above the 32 MiB default while still bounding the spool.
         "/api/m3u/upload": 512 * 1024 * 1024,
+        # Bead 73cht: neither handler has a cap of its own, so each keeps the
+        # default it already had. Listed so every upload route is named here.
+        "/api/channels/import-csv": request_body_limit.DEFAULT_BODY_LIMIT_BYTES,
+        "/api/tls/upload-cert": request_body_limit.DEFAULT_BODY_LIMIT_BYTES,
     }
 
 
@@ -1211,21 +1215,19 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     }
     logger.error("[VALIDATION-ERROR] Request headers: %s", safe_headers)
 
-    # Body SHAPE only: how many bytes arrived and what the client said they
-    # were. Never the bytes themselves. This is what distinguishes "the client
-    # sent nothing" from "the client sent something we could not parse", which
-    # is the part of the raw-body log line that had real diagnostic value; the
-    # ``loc`` of each error below covers the rest.
-    try:
-        body = await request.body()
-        logger.error(
-            "[VALIDATION-ERROR] Request body: %s (%d bytes, content-type: %s)",
-            _BODY_REDACTED,
-            len(body),
-            request.headers.get("content-type", "unset"),
-        )
-    except Exception as e:
-        logger.error("[VALIDATION-ERROR] Could not read body: %s", redact_exception_text(e))
+    # Body SHAPE only: the size and type the client declared. Never the bytes,
+    # and never a read of the body (beads 73cht, lz2ef): an upload route reads
+    # its own body after its dependencies, so a 422 on a query parameter
+    # arrives here with the stream unread, and reading it to measure it would
+    # buffer up to the route's body limit (2 GiB on a restore) in memory. The
+    # declared length still tells "sent nothing" from "sent something we could
+    # not parse"; the ``loc`` of each error below covers the rest.
+    logger.error(
+        "[VALIDATION-ERROR] Request body: %s (content-length: %s, content-type: %s)",
+        _BODY_REDACTED,
+        request.headers.get("content-length", "unset"),
+        request.headers.get("content-type", "unset"),
+    )
 
     logged_errors = _redact_validation_errors(exc.errors())
     logger.error("[VALIDATION-ERROR] Validation errors: %s", logged_errors)

@@ -21,7 +21,7 @@ import httpx
 
 import journal
 import journal_residue
-from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field, StrictInt, field_validator, model_validator
 from starlette.responses import StreamingResponse
@@ -29,6 +29,7 @@ from starlette.background import BackgroundTask
 
 from auth import RequireAdminIfEnabled, ResolveIsMcpServicePrincipalIfEnabled
 from auth.dependencies import require_authenticated_human_admin
+import upload_intake
 from channel_pipeline_action_shape import flatten_actions_json, normalize_actions
 from concurrency import run_cpu_bound
 from database import get_session
@@ -941,10 +942,11 @@ def _scan_debug_bundle(content) -> tuple[Optional[str], Optional[dict]]:
     return rules_yaml_text, diagnostic
 
 
-@router.post("/rules/analyze/from-bundle")
-async def analyze_auto_creation_rules_from_bundle(
-    file: UploadFile = File(...),
-):
+@router.post(
+    "/rules/analyze/from-bundle",
+    openapi_extra=upload_intake.multipart_openapi({"file": True}, title="DebugBundleUpload"),
+)
+async def analyze_auto_creation_rules_from_bundle(request: Request):
     """Analyze rules.yaml inside an uploaded debug-bundle tar.gz.
 
     The bundle is read entirely in-memory and never persisted. The
@@ -958,23 +960,27 @@ async def analyze_auto_creation_rules_from_bundle(
     import yaml
     from channel_pipeline_rule_analyzer import analyze_rules
 
-    logger.debug(
-        "[AUTO-CREATE] POST /rules/analyze/from-bundle filename=%s",
-        file.filename,
-    )
+    # Bead 73cht: no File parameter, so the form is parsed here, not before
+    # the route's dependencies; one rule for every upload route.
+    async with upload_intake.upload_form(request, max_files=1) as form:
+        file = upload_intake.form_file(form, "file")
+        logger.debug(
+            "[AUTO-CREATE] POST /rules/analyze/from-bundle filename=%s",
+            file.filename,
+        )
 
-    try:
-        content = await _read_upload_capped(file, _BUNDLE_MAX_UPLOAD_BYTES)
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.warning(
-            "[AUTO-CREATE] Bundle upload could not be read: %s",
-            redact_log_diagnostic(str(e)),
-        )
-        raise HTTPException(
-            status_code=400, detail="Failed to read the uploaded file."
-        )
+        try:
+            content = await _read_upload_capped(file, _BUNDLE_MAX_UPLOAD_BYTES)
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.warning(
+                "[AUTO-CREATE] Bundle upload could not be read: %s",
+                redact_log_diagnostic(str(e)),
+            )
+            raise HTTPException(
+                status_code=400, detail="Failed to read the uploaded file."
+            )
 
     try:
         rules_yaml_text, diagnostic = _scan_debug_bundle(content)

@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1241
+    assert len(manifest["files"]) == 1242
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -505,12 +505,66 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+UPLOAD_ADMISSION_BEFORE_BODY_READ_ADDED_FILES = frozenset({"backend/upload_intake.py"})
+UPLOAD_ADMISSION_BEFORE_BODY_READ_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/routers/channel_pipeline.py",
+        "backend/routers/channels.py",
+        "backend/routers/m3u.py",
+        "backend/tls/routes.py",
+    }
+)
+
+
+def _before_upload_admission_before_body_read(manifest):
+    key = "upload_admission_before_body_read"
+    update = manifest[key]
+    assert update["base_commit"] == "7c50f0c8d9de22dd0d0b00b2972c8aae80889413"
+    assert update["beads"] == ["enhancedchannelmanager-73cht"]
+    assert update["version"] == "0.18.2-0259"
+    assert update["previous_manifest_sha256"] == (
+        "fe6f575ab07ec63860ee9058aed4aadabf5db664dbfacfbba070cabf984f01bd"
+    )
+    assert set(update["added_files"]) == UPLOAD_ADMISSION_BEFORE_BODY_READ_ADDED_FILES
+    assert set(update["changed_files"]) == UPLOAD_ADMISSION_BEFORE_BODY_READ_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1241
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_upload_admission_before_body_read_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_upload_admission_before_body_read(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["upload_admission_before_body_read"]
+        == manifest["upload_admission_before_body_read"]
+    )
+
+
 BACKUP_TEMP_SWEEP_AND_RESTORE_SPACE_CHANGED_FILES = frozenset(
     {*VERSION_TOUCHPOINTS, "backend/tasks/dbas_restore.py"}
 )
 
 
 def _before_backup_temp_sweep_and_restore_space(manifest):
+    manifest = _before_upload_admission_before_body_read(manifest)
     key = "backup_temp_sweep_and_restore_space"
     update = manifest[key]
     assert update["base_commit"] == "fb5f6543267a50a46a2eae6f5322a58a057837e3"

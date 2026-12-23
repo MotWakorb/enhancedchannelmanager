@@ -16,13 +16,14 @@ from typing import Any, Callable, Optional, Literal, Sequence, Union
 from urllib.parse import parse_qs, quote, urlsplit
 
 import httpx
-from fastapi import APIRouter, HTTPException, Query, Request, UploadFile, File, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, ValidationError, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
 from auth import RequireAdminIfEnabled
+import upload_intake
 from bulk_commit_accounting import (
     SIDE_EFFECTS_LANDED_KEY,
     OperationLedger,
@@ -1564,14 +1565,21 @@ async def create_logo(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.post("/logos/upload")
-async def upload_logo(request: Request, file: UploadFile = File(...), _admin=RequireAdminIfEnabled):
-    """Upload a logo image file directly to Dispatcharr. Admin only (operator-only write, bd-v7n9f)."""
-    logger.debug("[CHANNELS-LOGO] POST /channels/logos/upload - filename=%s", file.filename)
-    if not file.content_type or not file.content_type.startswith("image/"):
-        raise HTTPException(status_code=400, detail="File must be an image")
+@router.post(
+    "/logos/upload",
+    openapi_extra=upload_intake.multipart_openapi({"file": True}, title="LogoUpload"),
+)
+async def upload_logo(request: Request, _admin=RequireAdminIfEnabled):
+    """Upload a logo image file directly to Dispatcharr. Admin only (operator-only write, bd-v7n9f).
 
-    contents = await file.read()
+    The upload is read here, after the admin gate (bead 73cht).
+    """
+    async with upload_intake.upload_form(request, max_files=1) as form:
+        file = upload_intake.form_file(form, "file")
+        logger.debug("[CHANNELS-LOGO] POST /channels/logos/upload - filename=%s", file.filename)
+        if not file.content_type or not file.content_type.startswith("image/"):
+            raise HTTPException(status_code=400, detail="File must be an image")
+        contents = await file.read()
     name = os.path.splitext(file.filename or "logo")[0]
     client = get_client()
     try:
@@ -1729,19 +1737,27 @@ async def export_channels_csv():
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.post("/import-csv")
-async def import_channels_csv(file: UploadFile = File(...), _admin=RequireAdminIfEnabled):
-    """Import channels from CSV file. Admin only (bulk operator op, bd-um30y)."""
-    logger.debug("[CHANNELS-CSV] POST /channels/import-csv - filename=%s", file.filename)
-    client = get_client()
+@router.post(
+    "/import-csv",
+    openapi_extra=upload_intake.multipart_openapi({"file": True}, title="ChannelsCsvUpload"),
+)
+async def import_channels_csv(request: Request, _admin=RequireAdminIfEnabled):
+    """Import channels from CSV file. Admin only (bulk operator op, bd-um30y).
 
-    # Read and decode the file
-    try:
-        content = await file.read()
-        csv_content = content.decode("utf-8")
-    except Exception as e:
-        logger.warning("[CHANNELS-CSV] Failed to read uploaded file: %s", redact_log_diagnostic(str(e)))
-        raise HTTPException(status_code=400, detail="Failed to read file")
+    The upload is read here, after the admin gate (bead 73cht).
+    """
+    async with upload_intake.upload_form(request, max_files=1) as form:
+        file = upload_intake.form_file(form, "file")
+        logger.debug("[CHANNELS-CSV] POST /channels/import-csv - filename=%s", file.filename)
+
+        # Read and decode the file
+        try:
+            content = await file.read()
+            csv_content = content.decode("utf-8")
+        except Exception as e:
+            logger.warning("[CHANNELS-CSV] Failed to read uploaded file: %s", redact_log_diagnostic(str(e)))
+            raise HTTPException(status_code=400, detail="Failed to read file")
+    client = get_client()
 
     # Parse CSV
     try:

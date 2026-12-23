@@ -67,12 +67,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from database import get_session
 from models import User, UserSession
+import upload_intake
 
 from auth import (
     RequireAdminIfEnabled,
@@ -822,11 +823,15 @@ async def complete_dns_challenge(
 # ============================================================================
 
 
-@router.post("/upload-cert")
+@router.post(
+    "/upload-cert",
+    openapi_extra=upload_intake.multipart_openapi(
+        {"cert_file": True, "key_file": True, "chain_file": False},
+        title="CertificateUpload",
+    ),
+)
 async def upload_certificate(
-    cert_file: UploadFile = File(...),
-    key_file: UploadFile = File(...),
-    chain_file: UploadFile = File(None),
+    request: Request,
     _admin=RequireHumanAdminForTLSMaterial,
     session: Session = Depends(get_session),
 ):
@@ -846,13 +851,20 @@ async def upload_certificate(
     call — it sets ``enabled``, lands the key material and starts the listener —
     so pre-activation sessions are cut here. See
     :func:`_revoke_sessions_on_tls_activation`.
+
+    Bead 73cht: the three files are read here, after the TLS-material gate,
+    which therefore refuses a caller before any of the body is read.
     """
-    was_terminating = _tls_termination_active()
-    try:
+    async with upload_intake.upload_form(request, max_files=3) as form:
+        cert_file = upload_intake.form_file(form, "cert_file")
+        key_file = upload_intake.form_file(form, "key_file")
+        chain_file = upload_intake.form_file(form, "chain_file", required=False)
         cert_content = await cert_file.read()
         key_content = await key_file.read()
         chain_content = await chain_file.read() if chain_file else None
 
+    was_terminating = _tls_termination_active()
+    try:
         storage = CertificateStorage(TLS_DIR)
 
         # Validate the certificate/key pair
