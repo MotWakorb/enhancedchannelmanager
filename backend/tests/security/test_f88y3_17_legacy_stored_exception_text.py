@@ -306,7 +306,7 @@ def _file_engine(db_file: Path):
 def test_standard_backup_journal_db_carries_no_legacy_exception_text(tmp_path):
     from sqlalchemy.orm import sessionmaker
 
-    from routers.backup import _scrub_journal_db_to_temp
+    from routers.backup import _scrub_journal_db_to_temp, _unlink_sqlite_files
 
     db_file = tmp_path / "journal.db"
     engine = _file_engine(db_file)
@@ -326,7 +326,7 @@ def test_standard_backup_journal_db_carries_no_legacy_exception_text(tmp_path):
     try:
         raw = scrubbed.read_bytes()
     finally:
-        scrubbed.unlink()
+        _unlink_sqlite_files(scrubbed)
 
     leaked = [secret for secret in SECRETS if secret.encode() in raw]
     assert leaked == []

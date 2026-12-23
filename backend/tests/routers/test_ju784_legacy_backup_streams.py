@@ -316,11 +316,13 @@ class TestFailurePathsLeaveNothing:
         assert _leftovers(temp_dir) == []
 
     def test_an_interrupt_while_building_leaves_nothing(self, legacy_config, temp_dir):
+        held_before = set(backup_mod._HELD_TEMP_LOCKS)
         with patch.object(backup_mod, "_build_manifest", side_effect=KeyboardInterrupt):
             with pytest.raises(KeyboardInterrupt):
                 backup_mod._build_legacy_backup_temp()
         assert _leftovers(temp_dir) == []
-        assert backup_mod._HELD_TEMP_LOCKS == {}
+        # Only this test's locks: others on the same xdist worker are not ours.
+        assert set(backup_mod._HELD_TEMP_LOCKS) == held_before
 
 
 class TestSave:

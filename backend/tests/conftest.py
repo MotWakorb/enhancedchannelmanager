@@ -783,3 +783,37 @@ def _fresh_event_loop(_ambient_event_loop):
         if _ambient_event_loop[0].is_closed():
             _ambient_event_loop[0] = asyncio.new_event_loop()
         asyncio.set_event_loop(_ambient_event_loop[0])
+
+
+@pytest.fixture(autouse=True)
+def _backup_temp_locks_released():
+    """Fail any test that leaves a backup temp lock held, then release it.
+
+    ``routers.backup._HELD_TEMP_LOCKS`` is process-wide: every scrub copy and
+    decrypted restore copy holds an open, flock'ed descriptor there until
+    ``_unlink_sqlite_files`` / ``_release_temp_lock`` removes it (bead 4khr9).
+    A test that cleaned up with a plain ``Path.unlink()`` left its entry
+    behind, and a later test on the same xdist worker that checked the dict
+    failed, depending on how xdist split the files (CI run 51341486730).
+
+    This only compares against the entries held when the test began, so it
+    never blames a test for another's lock, and it FAILS rather than quietly
+    releasing: a production path that returned or raised with a lock still
+    held fails whichever test drove it. The release afterwards only keeps one
+    leak from cascading into the rest of the worker.
+    """
+    backup_mod = sys.modules.get("routers.backup")
+    before = set(backup_mod._HELD_TEMP_LOCKS) if backup_mod is not None else set()
+    yield
+    backup_mod = sys.modules.get("routers.backup")
+    if backup_mod is None:
+        return
+    leaked = sorted(set(backup_mod._HELD_TEMP_LOCKS) - before)
+    for path in leaked:
+        backup_mod._release_temp_lock(Path(path))
+    if leaked:
+        pytest.fail(
+            "backup temp lock(s) left held: %s; remove the copy with "
+            "_unlink_sqlite_files or _release_temp_lock" % leaked,
+            pytrace=False,
+        )

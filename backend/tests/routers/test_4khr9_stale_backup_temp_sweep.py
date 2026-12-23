@@ -220,7 +220,9 @@ class TestSweepNeverTouchesAnInUseCopy:
         conn.execute("CREATE TABLE t (v TEXT)")
         conn.commit()
         conn.close()
+        held_before = set(backup_mod._HELD_TEMP_LOCKS)
         copy = backup_mod._scrub_journal_db_to_temp(src, include_credentials=True)
+        assert set(backup_mod._HELD_TEMP_LOCKS) - held_before == {str(copy)}
         try:
             summary = backup_mod.sweep_stale_backup_temps()
             assert copy.exists(), "the sweep removed a copy the backup still holds"
@@ -229,7 +231,7 @@ class TestSweepNeverTouchesAnInUseCopy:
             backup_mod._unlink_sqlite_files(copy)
         # Releasing the copy releases its lock; nothing is left.
         assert _names(sys_tmp) == []
-        assert backup_mod._HELD_TEMP_LOCKS == {}
+        assert set(backup_mod._HELD_TEMP_LOCKS) == held_before
 
     def test_a_workspace_a_running_restore_holds_is_kept(self, temp_dirs):
         sys_tmp, _ = temp_dirs

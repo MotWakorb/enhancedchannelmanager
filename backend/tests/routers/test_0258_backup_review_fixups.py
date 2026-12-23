@@ -132,6 +132,7 @@ class TestDecryptedCopySweep:
         assert name in _names(pool)
 
     def test_the_decrypt_gate_holds_the_lock_while_decrypting(self, temp_dirs, monkeypatch):
+        held_before = set(backup_mod._HELD_TEMP_LOCKS)
         from dbas import artifact_crypto
         from tasks.dbas_restore import DbasRestoreTask
 
@@ -167,9 +168,10 @@ class TestDecryptedCopySweep:
         assert seen["swept"]["skipped_in_use"] == 1
         task._cleanup_decrypted(decrypted)
         assert not decrypted.exists()
-        assert backup_mod._HELD_TEMP_LOCKS == {}
+        assert set(backup_mod._HELD_TEMP_LOCKS) == held_before
 
     def test_a_failed_decrypt_releases_the_lock(self, temp_dirs, monkeypatch):
+        held_before = set(backup_mod._HELD_TEMP_LOCKS)
         from dbas import artifact_crypto
         from tasks.dbas_restore import DbasRestoreTask
 
@@ -193,7 +195,7 @@ class TestDecryptedCopySweep:
         assert decrypted is None and failure is not None
         assert "wrong passphrase" in failure.message
         assert _names(pool) == [artifact.name]
-        assert backup_mod._HELD_TEMP_LOCKS == {}
+        assert set(backup_mod._HELD_TEMP_LOCKS) == held_before
 
 
 # ---------------------------------------------------------------------------
@@ -429,3 +431,109 @@ async def test_create_computes_the_filename_before_building(async_client, legacy
         response = await async_client.get("/api/backup/create")
     assert response.status_code == 500
     build.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# Every production caller releases its locks on its own failure paths
+#
+# The autouse guard in tests/conftest.py fails any test that leaves a lock
+# held, so a production leak cannot hide behind it; these tests also assert
+# it in their own body, against the locks held when the test began, so the
+# check does not depend on the guard or on what else shares the worker.
+# ---------------------------------------------------------------------------
+
+
+def _new_locks(before: set) -> set:
+    return set(backup_mod._HELD_TEMP_LOCKS) - before
+
+
+def _scrub_then(exc):
+    """Let the real scrub copy be made and locked, then fail the ZIP write."""
+    real = zipfile.ZipFile.write
+    seen = {}
+
+    def _write(self, filename, arcname=None, *a, **k):
+        if arcname == "journal.db":
+            seen["held"] = set(backup_mod._HELD_TEMP_LOCKS)
+            raise exc
+        return real(self, filename, arcname, *a, **k)
+
+    return _write, seen
+
+
+class TestRoutesReleaseTheirLocks:
+    @pytest.mark.asyncio
+    async def test_create_releases_the_scrub_lock_when_the_zip_write_fails(
+        self, async_client, legacy_config, temp_dir  # noqa: F811
+    ):
+        before = set(backup_mod._HELD_TEMP_LOCKS)
+        write, seen = _scrub_then(OSError(28, "No space left on device"))
+        with patch.object(zipfile.ZipFile, "write", write):
+            response = await async_client.get("/api/backup/create")
+        assert response.status_code == 507, response.text
+        assert seen["held"] - before, "the scrub copy was never locked"
+        assert _new_locks(before) == set()
+
+    @pytest.mark.asyncio
+    async def test_create_releases_everything_after_a_full_download(
+        self, async_client, legacy_config, temp_dir  # noqa: F811
+    ):
+        before = set(backup_mod._HELD_TEMP_LOCKS)
+        response = await async_client.get("/api/backup/create")
+        assert response.status_code == 200
+        assert response.content[:2] == b"PK"
+        assert _new_locks(before) == set()
+
+    @pytest.mark.asyncio
+    async def test_save_releases_the_scrub_lock_when_the_zip_write_fails(
+        self, async_client, legacy_config, temp_dir  # noqa: F811
+    ):
+        before = set(backup_mod._HELD_TEMP_LOCKS)
+        write, seen = _scrub_then(RuntimeError("boom"))
+        with patch.object(zipfile.ZipFile, "write", write):
+            response = await async_client.post("/api/backup/save")
+        assert response.status_code == 500
+        assert seen["held"] - before
+        assert _new_locks(before) == set()
+
+    @pytest.mark.asyncio
+    async def test_save_releases_the_scrub_lock_on_the_vacuum_space_refusal(
+        self, async_client, legacy_config, temp_dir  # noqa: F811
+    ):
+        """The 5wbii stage-2 refusal is raised from inside the scrub."""
+        before = set(backup_mod._HELD_TEMP_LOCKS)
+        real = backup_mod._require_free_space
+        calls = {"n": 0}
+
+        def _refuse_vacuum(needs, **kwargs):
+            if any("VACUUM" in str(what) for _, _, what in needs):
+                calls["n"] += 1
+                raise backup_mod.BackupInsufficientSpaceError("refused")
+            return real(needs, **kwargs)
+
+        with patch.object(backup_mod, "_require_free_space", side_effect=_refuse_vacuum):
+            response = await async_client.post("/api/backup/save")
+        assert calls["n"] == 1, "the VACUUM preflight did not run"
+        assert response.status_code == 507
+        assert _new_locks(before) == set()
+
+    def test_the_dbas_artifact_releases_the_scrub_lock_when_the_zip_write_fails(
+        self, tmp_path, temp_dir  # noqa: F811
+    ):
+        from tests.routers.test_nh5gb_backup_free_space import _build
+
+        before = set(backup_mod._HELD_TEMP_LOCKS)
+        real = zipfile.ZipFile.open
+        seen = {}
+
+        def _open(self, name, mode="r", *a, **k):
+            if mode == "w" and getattr(name, "filename", name) == "journal.db":
+                seen["held"] = set(backup_mod._HELD_TEMP_LOCKS)
+                raise RuntimeError("boom")
+            return real(self, name, mode, *a, **k)
+
+        with patch.object(zipfile.ZipFile, "open", _open):
+            with pytest.raises(Exception):
+                _build(tmp_path, tmp_path / "dest")
+        assert seen["held"] - before
+        assert _new_locks(before) == set()
