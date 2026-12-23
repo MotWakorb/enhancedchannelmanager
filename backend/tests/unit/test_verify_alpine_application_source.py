@@ -505,12 +505,52 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+APKINDEX_SPLIT_LIST_FIELDS_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
+
+
+def _before_apkindex_split_list_fields(manifest):
+    key = "apkindex_split_list_fields"
+    update = manifest[key]
+    assert update["base_commit"] == "f8d73a0a92de139b1c57f81e57a9bf6b0e64acd6"
+    assert update["beads"] == ["enhancedchannelmanager-jsimz"]
+    assert update["version"] == "0.18.2-0256"
+    assert update["previous_manifest_sha256"] == (
+        "c95fe02ead8f7a9fce5762150fe664d0a6e59fae69546233a48f94a29d1f9080"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == APKINDEX_SPLIT_LIST_FIELDS_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1240
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_apkindex_split_list_fields_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_apkindex_split_list_fields(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["apkindex_split_list_fields"] == manifest["apkindex_split_list_fields"]
+
+
 BACKUP_SCRUB_PEAK_JOURNAL_OFF_CHANGED_FILES = frozenset(
     {*VERSION_TOUCHPOINTS, "backend/database.py"}
 )
 
 
 def _before_backup_scrub_peak_journal_off(manifest):
+    manifest = _before_apkindex_split_list_fields(manifest)
     key = "backup_scrub_peak_journal_off"
     update = manifest[key]
     assert update["base_commit"] == "15f1d29f960818f6b9e09e20de4f362925b2d234"
