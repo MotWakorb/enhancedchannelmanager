@@ -2666,10 +2666,10 @@ class TestEmbySettingsPersistence:
         assert captured["emby_api_key"] == "fresh-emby-token"
 
     @pytest.mark.asyncio
-    async def test_post_defaults_when_fields_absent(self, async_client):
-        """When the Emby fields are omitted from the POST body, defaults apply
-        (emby_enabled=False, emby_base_url="") — except the API key, which is
-        preserved per the preserve-on-omit contract below."""
+    async def test_post_keeps_stored_values_when_fields_absent(self, async_client):
+        """When the Emby fields are omitted from the POST body, the stored values
+        are kept (bead xb9i7: a save applies only the fields it sends). This
+        used to pin the opposite, the request model's defaults."""
         current = _mock_settings(
             emby_enabled=True,
             emby_base_url="http://stale.example",
@@ -2694,9 +2694,8 @@ class TestEmbySettingsPersistence:
             })
 
         assert response.status_code == 200, response.json()
-        # The Pydantic model defaults are applied when the fields are absent.
-        assert captured["emby_enabled"] is False
-        assert captured["emby_base_url"] == ""
+        assert captured["emby_enabled"] is True
+        assert captured["emby_base_url"] == "http://stale.example"
 
     @pytest.mark.asyncio
     async def test_partial_post_preserves_stored_emby_api_key(self, async_client):

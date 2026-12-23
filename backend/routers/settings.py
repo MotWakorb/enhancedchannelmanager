@@ -417,7 +417,9 @@ class NormalizationSettings(BaseModel):
 
 
 class SettingsRequest(BaseModel):
-    url: str
+    # Bead xb9i7: every field may be omitted, ``url`` included; an omitted
+    # field keeps its stored value (see ``_with_omitted_form_fields_from_storage``).
+    url: str = ""
     auth_method: str = "password"  # "password" or "api_key"
     username: str = ""
     password: Optional[str] = None  # Optional - only required if changing auth settings
@@ -600,6 +602,47 @@ class SettingsRequest(BaseModel):
                 f"{info.field_name} cannot be null; omit it to preserve the stored value"
             )
         return value
+
+
+# Bead xb9i7: POST /api/settings applies only the fields a request sends. The
+# UI always sends its whole form, but the MCP server and other API clients may
+# send only what they mean to change, and every form field they left out used
+# to be saved as the request model's default: an api_key install read as a
+# switch to password auth, a non-admin saving a preference was refused for
+# "changing" admin-only fields back to their defaults, and an omitted log level
+# reset the live logger.
+#
+# The handler fills each omitted field from the stored settings BEFORE the
+# admin gate, the auth checks and every change-triggered side effect, so all of
+# them see an omitted field as unchanged. Fields whose request default is
+# ``None`` are left alone: they already read ``None`` as "keep the stored
+# value" (the secrets, where "" also means unchanged, ``public_base_url``, the
+# retention windows, ``normalization_settings`` ...), and filling a secret
+# would read to the admin gate as a non-admin supplying it.
+_FORM_FIELDS_FILLED_WHEN_OMITTED = frozenset(
+    name for name, field in SettingsRequest.model_fields.items()
+    if field.default is not None
+)
+
+
+def _with_omitted_form_fields_from_storage(
+    request: SettingsRequest, current: DispatcharrSettings,
+) -> SettingsRequest:
+    """``request`` with each omitted ``_FORM_FIELDS_FILLED_WHEN_OMITTED`` field
+    set to its stored value. Copies, so the cached settings are never aliased.
+
+    Trap: ``model_copy(update=...)`` adds every filled name to the copy's
+    ``model_fields_set``, so on the returned request that set no longer says
+    what the client sent. Nothing after the fill needs that today; anything
+    that ever does must read ``model_fields_set`` on the original request,
+    before this call.
+    """
+    omitted = {
+        name: copy.deepcopy(getattr(current, name))
+        for name in _FORM_FIELDS_FILLED_WHEN_OMITTED
+        if name not in request.model_fields_set
+    }
+    return request.model_copy(update=omitted)
 
 
 class SettingsResponse(BaseModel):
@@ -1041,13 +1084,16 @@ async def update_settings(
     Telegram destinations are Alert Methods since GH #1026; an old client that
     still sends their fields here has them ignored.
     """
+    current_settings = get_settings()
+    # Bead xb9i7: an omitted form field keeps its stored value. Done first, so
+    # nothing below can read an omitted field as a change.
+    request = _with_omitted_form_fields_from_storage(request, current_settings)
     # The typed URL can carry userinfo or a token query value, and the
     # Dispatcharr username is a credential half; neither is logged
     # (enhancedchannelmanager-f88y3.21).
     logger.debug(
         "[SETTINGS] POST /api/settings - URL: %s", redact_stored_credentials(request.url)
     )
-    current_settings = get_settings()
 
     # kgz3k field-level admin gate — reject a non-admin (or MCP key) trying to
     # change any admin-only field BEFORE any validation or write side effect.
@@ -1192,6 +1238,20 @@ async def update_settings(
                 status_code=400,
                 detail="API key is required when switching to API key authentication",
             )
+        # Bead xb9i7 (security review F1): a new Dispatcharr URL needs the key
+        # sent with it, as password mode needs the password, so the stored key
+        # is never sent to a new host the request did not also give a key for.
+        # Before partial saves, a URL-only body was refused only by accident
+        # (the omitted auth_method defaulted to password, a mode change).
+        if request.url != current_settings.url and not request_dispatcharr_key:
+            logger.warning("[SETTINGS] Settings update failed: API key required when changing the Dispatcharr URL")
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "API key is required when changing the Dispatcharr URL: send "
+                    "dispatcharr_api_key with the new url"
+                ),
+            )
         if not dispatcharr_api_key:
             raise HTTPException(
                 status_code=400,
@@ -1210,6 +1270,11 @@ async def update_settings(
                 status_code=400,
                 detail="Password is required when changing auth method, URL or username",
             )
+
+    normalization = request.normalization_settings
+    normalization_sent = (
+        normalization.model_fields_set if normalization is not None else frozenset()
+    )
 
     form_values = dict(
         url=request.url,
@@ -1268,31 +1333,35 @@ async def update_settings(
         stream_sort_priority=request.stream_sort_priority,
         stream_sort_strategy=stream_sort_strategy,
         stream_sort_point_rules=stream_sort_point_rules,
-        stream_sort_tie_order=(request.stream_sort_tie_order if "stream_sort_tie_order" in request.model_fields_set else current_settings.stream_sort_tie_order),
+        stream_sort_tie_order=request.stream_sort_tie_order,
         stream_sort_enabled=request.stream_sort_enabled,
         m3u_account_priorities=request.m3u_account_priorities,
         black_screen_detection_enabled=request.black_screen_detection_enabled,
         black_screen_sample_duration=request.black_screen_sample_duration,
         low_fps_threshold=request.low_fps_threshold,
-        low_bitrate_threshold=(request.low_bitrate_threshold if "low_bitrate_threshold" in request.model_fields_set else current_settings.low_bitrate_threshold),
-        deprioritize_low_bitrate=(request.deprioritize_low_bitrate if "deprioritize_low_bitrate" in request.model_fields_set else current_settings.deprioritize_low_bitrate),
-        playback_reconnect_threshold=(request.playback_reconnect_threshold if "playback_reconnect_threshold" in request.model_fields_set else current_settings.playback_reconnect_threshold),
-        playback_start_failure_threshold=(request.playback_start_failure_threshold if "playback_start_failure_threshold" in request.model_fields_set else current_settings.playback_start_failure_threshold),
-        deprioritize_unstable=(request.deprioritize_unstable if "deprioritize_unstable" in request.model_fields_set else current_settings.deprioritize_unstable),
+        low_bitrate_threshold=request.low_bitrate_threshold,
+        deprioritize_low_bitrate=request.deprioritize_low_bitrate,
+        playback_reconnect_threshold=request.playback_reconnect_threshold,
+        playback_start_failure_threshold=request.playback_start_failure_threshold,
+        deprioritize_unstable=request.deprioritize_unstable,
         deprioritize_failed_streams=request.deprioritize_failed_streams,
         deprioritize_black_screen=request.deprioritize_black_screen,
         deprioritize_low_fps=request.deprioritize_low_fps,
-        deprioritize_stalled=(request.deprioritize_stalled if "deprioritize_stalled" in request.model_fields_set else current_settings.deprioritize_stalled),
-        failed_stream_sort_order=(request.failed_stream_sort_order if "failed_stream_sort_order" in request.model_fields_set else current_settings.failed_stream_sort_order),
+        deprioritize_stalled=request.deprioritize_stalled,
+        failed_stream_sort_order=request.failed_stream_sort_order,
         strike_threshold=request.strike_threshold,
-        # Convert normalization_settings from API format to backend format
+        # Convert normalization_settings from API format to backend format.
+        # Omitted or null keeps both stored halves; within the object, each
+        # half that is omitted keeps its stored value too (bead xb9i7).
         disabled_builtin_tags=(
-            request.normalization_settings.disabledBuiltinTags
-            if request.normalization_settings else current_settings.disabled_builtin_tags
+            normalization.disabledBuiltinTags
+            if "disabledBuiltinTags" in normalization_sent
+            else current_settings.disabled_builtin_tags
         ),
         custom_normalization_tags=(
-            [{"value": tag.value, "mode": tag.mode} for tag in request.normalization_settings.customTags]
-            if request.normalization_settings else current_settings.custom_normalization_tags
+            [{"value": tag.value, "mode": tag.mode} for tag in normalization.customTags]
+            if "customTags" in normalization_sent
+            else current_settings.custom_normalization_tags
         ),
         normalize_on_channel_create=request.normalize_on_channel_create,
         # Canonical public origin for emailed links, resolved + validated above.
@@ -1313,7 +1382,7 @@ async def update_settings(
         telegram_bot_token=current_settings.telegram_bot_token,
         telegram_chat_id=current_settings.telegram_chat_id,
         stream_preview_mode=request.stream_preview_mode,
-        stream_user_agent=(request.stream_user_agent if "stream_user_agent" in request.model_fields_set else current_settings.stream_user_agent),
+        stream_user_agent=request.stream_user_agent,
         auto_creation_excluded_terms=request.auto_creation_excluded_terms,
         auto_creation_excluded_groups=request.auto_creation_excluded_groups,
         auto_creation_exclude_auto_sync_groups=request.auto_creation_exclude_auto_sync_groups,
