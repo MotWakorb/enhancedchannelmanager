@@ -1174,10 +1174,11 @@ def restore_cleared_secret_note(
 ) -> str:
     """The operator note for one pair :func:`secrets_a_restore_moves` returned."""
     secrets = " and ".join(secret_labels)
+    pronoun = "them" if len(secret_labels) > 1 else "it"
     verb = "would clear" if is_dry_run else "cleared"
     return (
         f"This backup changes the {destination_label} but does not carry the {secrets}, "
-        f"so the restore {verb} the saved {secrets} instead of sending it to the new "
+        f"so the restore {verb} the saved {secrets} instead of sending {pronoun} to the new "
         f"address. Enter the {secrets} again in Settings."
     )
 

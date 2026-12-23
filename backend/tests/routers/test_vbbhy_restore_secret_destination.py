@@ -126,9 +126,9 @@ def isolated_settings(monkeypatch, tmp_path):
 # --------------------------------------------------------------------------
 
 
-def _zip_from_instance(tmp_path, live: config.DispatcharrSettings) -> bytes:
+def _zip_from_instance(tmp_path, live: config.DispatcharrSettings, step: str = "") -> bytes:
     """A standard backup of ``live``, from the real legacy producer."""
-    source = tmp_path / "source"
+    source = tmp_path / f"source{step}"
     source.mkdir()
     settings_file = source / "settings.json"
     settings_file.write_text(json.dumps(live.model_dump(mode="json")))
@@ -160,18 +160,46 @@ def _rewrite_settings(archive: bytes, update: dict, drop: tuple = ()) -> bytes:
     return out.getvalue()
 
 
-def _zip_restore(tmp_path, live_fields: dict, *, update: dict, drop: tuple = ()):
+SECRET_FIELDS = (
+    "smtp_password", "emby_api_key", "plex_token", "jellyfin_api_key",
+    "password", "dispatcharr_api_key",
+)
+
+
+def _assert_live_cache_matches(restored_file: dict) -> config.DispatcharrSettings:
+    """The live settings cache holds what the restore wrote, secrets included,
+    both as the restore left it and after a reload from disk."""
+    for _ in range(2):
+        live = config.get_settings()
+        for field in SECRET_FIELDS:
+            expected = restored_file.get(field, "")
+            if field == "dispatcharr_api_key" and not expected:
+                # The loader promotes the legacy mirror into an empty canonical field.
+                expected = restored_file.get("api_key", "")
+            assert getattr(live, field) == expected, field
+        config.clear_settings_cache()
+    return config.get_settings()
+
+
+def _zip_restore(
+    tmp_path, live_fields: dict, *, update: dict, drop: tuple = (),
+    stored_overrides: dict | None = None, write_live: bool = True, step: str = "",
+):
     """Restore a standard backup of the live instance, with ``update`` applied
-    to its settings.json, onto that instance. Returns (restored, notices)."""
+    to its settings.json, onto that instance through the real settings file
+    and cache. Returns (restored settings file, notices)."""
     live = config.DispatcharrSettings(**live_fields)
-    archive = _rewrite_settings(_zip_from_instance(tmp_path, live), update, drop)
-    target = tmp_path / "live"
+    archive = _rewrite_settings(_zip_from_instance(tmp_path, live, step), update, drop)
+    target = tmp_path / f"live{step}"
     target.mkdir()
-    settings_file = target / "settings.json"
-    stored = live.model_copy(deep=True)
-    if stored.dispatcharr_api_key:
-        stored.api_key = stored.dispatcharr_api_key  # as save_settings stores it
-    settings_file.write_text(json.dumps(stored.model_dump(mode="json")))
+    settings_file = config.CONFIG_FILE
+    if write_live:
+        stored = live.model_dump(mode="json")
+        if stored["dispatcharr_api_key"]:
+            stored["api_key"] = stored["dispatcharr_api_key"]  # as save_settings stores it
+        stored.update(stored_overrides or {})
+        settings_file.write_text(json.dumps(stored))
+        config.clear_settings_cache()
     journal = _journal(target / "journal.db")
     with zipfile.ZipFile(io.BytesIO(archive)) as zf:
         with patch.object(backup_mod, "CONFIG_DIR", target):
@@ -183,7 +211,6 @@ def _zip_restore(tmp_path, live_fields: dict, *, update: dict, drop: tuple = ())
                 patch.object(backup_mod, "JOURNAL_DB_FILE", journal),
                 patch.object(backup_mod, "close_db"),
                 patch.object(backup_mod, "init_db"),
-                patch.object(backup_mod, "clear_settings_cache"),
                 patch.object(backup_mod, "reset_client"),
                 patch("notification_migration.migrate_after_settings_restore"),
             ):
@@ -192,7 +219,9 @@ def _zip_restore(tmp_path, live_fields: dict, *, update: dict, drop: tuple = ())
         finally:
             plan.close()
     assert "settings.json" in restored
-    return json.loads(settings_file.read_text()), notices
+    restored_file = json.loads(settings_file.read_text())
+    _assert_live_cache_matches(restored_file)
+    return restored_file, notices
 
 
 @pytest.mark.parametrize("destination,secret,stored,moved,service", PAIRS, ids=PAIR_IDS)
@@ -613,9 +642,329 @@ async def test_dbas_never_moves_the_dispatcharr_connection(monkeypatch, secret):
         ("url", "http://dispatcharr.stored:9191/", "http://dispatcharr.stored:9191", False),
         ("url", "not a url", "http://dispatcharr.stored:9191", True),
         ("plex_base_url", "http://plex.other:32400", "", True),
+        # A port is part of the destination: a hostname-only compare must fail here.
+        ("emby_base_url", "http://emby.stored:8097", "http://emby.stored:8096", True),
+        ("url", "http://dispatcharr.stored:9192", "http://dispatcharr.stored:9191", True),
+        # The stored host:port as userinfo in front of another host.
+        ("emby_base_url", "http://emby.stored:8096@evil.test", "http://emby.stored:8096", True),
+        ("jellyfin_base_url", "http://jellyfin.stored:8096@evil.test:8096", "http://jellyfin.stored:8096", True),
+        # Not a string: a move unless empty (it then names no destination).
+        ("emby_base_url", 12345, "http://emby.stored:8096", True),
+        ("smtp_host", 12345, "mail.stored.test", True),
+        ("emby_base_url", ["http://emby.stored:8096"], "http://emby.stored:8096", True),
+        ("emby_base_url", None, "http://emby.stored:8096", False),
+        ("emby_base_url", [], "http://emby.stored:8096", False),
     ],
 )
 def test_destination_changed_matches_the_save(destination, new, stored, expected):
     from routers.settings import destination_changed
 
     assert destination_changed(destination, new, stored) is expected
+
+
+# --------------------------------------------------------------------------
+# The Dispatcharr API key and its legacy mirror (ZIP)
+# --------------------------------------------------------------------------
+
+
+def _api_key_fields() -> dict:
+    return _live_fields("url", "dispatcharr_api_key", "http://dispatcharr.stored:9191")
+
+
+def test_zip_only_the_legacy_api_key_on_disk_is_cleared_when_the_url_moves(
+    isolated_settings, tmp_path,
+):
+    """An older settings file holds the key only in ``api_key``; the loader
+    promotes it, so a moved URL must clear it too."""
+    restored, notices = _zip_restore(
+        tmp_path, _api_key_fields(),
+        update={"url": "http://dispatcharr.other:9191"},
+        stored_overrides={"dispatcharr_api_key": "", "api_key": STORED_SECRET},
+    )
+
+    assert restored["api_key"] == ""
+    assert restored["dispatcharr_api_key"] == ""
+    assert config.get_settings().dispatcharr_api_key == ""
+    (note,) = _note_texts(notices, "Dispatcharr")
+    assert "Dispatcharr API key" in note
+
+
+def test_zip_archived_real_legacy_api_key_is_used_without_a_note(isolated_settings, tmp_path):
+    restored, notices = _zip_restore(
+        tmp_path, _api_key_fields(),
+        update={"url": "http://dispatcharr.other:9191", "api_key": ARCHIVED_SECRET},
+        drop=("dispatcharr_api_key",),
+    )
+
+    live = config.get_settings()
+    assert live.url == "http://dispatcharr.other:9191"
+    assert live.dispatcharr_api_key == ARCHIVED_SECRET
+    assert STORED_SECRET not in json.dumps(restored)
+    assert _note_texts(notices, "Dispatcharr") == []
+
+
+def test_zip_archived_empty_canonical_api_key_leaves_no_stored_key(isolated_settings, tmp_path):
+    """``""`` is the archive's own value: applied, and the stale legacy mirror
+    is cleared so the loader cannot bring the stored key back."""
+    restored, notices = _zip_restore(
+        tmp_path, _api_key_fields(),
+        update={"url": "http://dispatcharr.other:9191", "dispatcharr_api_key": ""},
+    )
+
+    assert restored["dispatcharr_api_key"] == ""
+    assert restored["api_key"] == ""
+    assert config.get_settings().dispatcharr_api_key == ""
+    assert STORED_SECRET not in json.dumps(restored)
+    assert _note_texts(notices, "Dispatcharr") == []
+
+
+# --------------------------------------------------------------------------
+# Two restores in a row
+# --------------------------------------------------------------------------
+
+
+def test_zip_two_step_empty_then_new_host_clears_the_secret(isolated_settings, tmp_path):
+    """An empty destination keeps the secret (it goes nowhere); a later restore
+    that sets a new host from that empty one must not hand it over."""
+    fields = _live_fields("emby_base_url", "emby_api_key", "http://emby.stored:8096")
+    first, notices = _zip_restore(tmp_path, fields, update={"emby_base_url": ""}, step="1")
+    assert first["emby_base_url"] == ""
+    assert first["emby_api_key"] == STORED_SECRET
+    assert notices == []
+
+    second, notices = _zip_restore(
+        tmp_path, fields, update={"emby_base_url": "http://emby.other:8096"},
+        write_live=False, step="2",
+    )
+    assert second["emby_base_url"] == "http://emby.other:8096"
+    assert second["emby_api_key"] == ""
+    assert len(_note_texts(notices, "Emby")) == 1
+
+
+def _store_live(live_fields: dict) -> None:
+    config.save_settings(config.DispatcharrSettings(**live_fields))
+    config.clear_settings_cache()
+
+
+def _yaml_restore_real(archived: dict) -> list[str]:
+    with patch("notification_migration.migrate_after_settings_restore"):
+        return backup_mod._restore_settings(archived)["warnings"]
+
+
+def test_yaml_two_step_empty_then_new_host_clears_the_secret(isolated_settings):
+    _store_live(_live_fields("plex_base_url", "plex_token", "http://plex.stored:32400"))
+
+    warnings = _yaml_restore_real({"plex_base_url": "", "plex_token": REDACTION_SENTINEL})
+    assert config.get_settings().plex_token == STORED_SECRET
+    assert _note_texts(warnings, "Plex") == []
+
+    warnings = _yaml_restore_real(
+        {"plex_base_url": "http://plex.other:32400", "plex_token": REDACTION_SENTINEL}
+    )
+    live = config.get_settings()
+    assert live.plex_base_url == "http://plex.other:32400"
+    assert live.plex_token == ""
+    assert len(_note_texts(warnings, "Plex")) == 1
+
+
+# --------------------------------------------------------------------------
+# YAML and DBAS through the real save and the live cache
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("destination,secret,stored,moved,service", PAIRS, ids=PAIR_IDS)
+def test_yaml_real_save_live_cache_has_no_stored_secret_for_the_new_host(
+    isolated_settings, destination, secret, stored, moved, service,
+):
+    fields = _live_fields(destination, secret, stored)
+    _store_live(fields)
+    archived = {**_yaml_export_of(fields), destination: moved}
+
+    warnings = _yaml_restore_real(archived)
+
+    for _ in range(2):  # as the restore left the cache, then reloaded from disk
+        live = config.get_settings()
+        assert getattr(live, destination) == moved
+        assert getattr(live, secret) == ""
+        config.clear_settings_cache()
+    assert len(_note_texts(warnings, service)) == 1
+
+
+@pytest.mark.parametrize("destination,secret,stored,moved,service", PAIRS, ids=PAIR_IDS)
+def test_yaml_real_save_round_trip_keeps_the_secret_in_the_live_cache(
+    isolated_settings, destination, secret, stored, moved, service,
+):
+    fields = _live_fields(destination, secret, stored)
+    _store_live(fields)
+
+    warnings = _yaml_restore_real(_yaml_export_of(fields))
+
+    for _ in range(2):
+        live = config.get_settings()
+        assert getattr(live, destination) == stored
+        assert getattr(live, secret) == STORED_SECRET
+        config.clear_settings_cache()
+    assert [w for w in warnings if "again" in w] == []
+
+
+async def _dbas_restore_real(archived: dict, *, is_dry_run=False) -> RestoreReport:
+    from dbas.importers import ecm_settings as ecm_settings_mod
+
+    report = RestoreReport(is_dry_run=is_dry_run)
+    with patch("notification_migration.migrate_after_settings_restore"):
+        await ecm_settings_mod.import_ecm_settings(
+            archive_settings=_plan_values(archived),
+            selected=True,
+            report=report,
+            is_dry_run=is_dry_run,
+        )
+    return report
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "destination,secret,stored,moved,service", NON_DISPATCHARR_PAIRS, ids=NON_DISPATCHARR_IDS,
+)
+async def test_dbas_real_save_live_cache_has_no_stored_secret_for_the_new_host(
+    isolated_settings, destination, secret, stored, moved, service,
+):
+    fields = _live_fields(destination, secret, stored)
+    _store_live(fields)
+    archived = {**_yaml_export_of(fields), destination: moved}
+
+    report = await _dbas_restore_real(archived)
+
+    for _ in range(2):
+        live = config.get_settings()
+        assert getattr(live, destination) == moved
+        assert getattr(live, secret) == ""
+        config.clear_settings_cache()
+    assert len(_note_texts(report.notes, service)) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("destination,secret,stored,moved,service", PAIRS, ids=PAIR_IDS)
+async def test_dbas_real_save_round_trip_keeps_the_secret_in_the_live_cache(
+    isolated_settings, destination, secret, stored, moved, service,
+):
+    fields = _live_fields(destination, secret, stored)
+    _store_live(fields)
+
+    report = await _dbas_restore_real({**_yaml_export_of(fields), "stats_poll_interval": 37})
+
+    for _ in range(2):
+        live = config.get_settings()
+        assert getattr(live, destination) == stored
+        assert getattr(live, secret) == STORED_SECRET
+        assert live.stats_poll_interval == 37
+        config.clear_settings_cache()
+    assert [n for n in report.notes if "again" in n] == []
+
+
+# --------------------------------------------------------------------------
+# DBAS: no reader ever sees the new host with the stored secret
+# --------------------------------------------------------------------------
+
+
+class _WatchedSettings(config.DispatcharrSettings):
+    """Records (object id, field, every pair's destination and secret) after
+    each attribute assignment, on this object and on any copy of it."""
+
+    def __setattr__(self, name, value):
+        super().__setattr__(name, value)
+        _ASSIGNMENTS.append((id(self), name, {
+            destination: (getattr(self, destination), getattr(self, secret))
+            for destination, secret, *_ in NON_DISPATCHARR_PAIRS
+        }))
+
+
+_ASSIGNMENTS: list = []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "destination,secret,stored,moved,service", NON_DISPATCHARR_PAIRS, ids=NON_DISPATCHARR_IDS,
+)
+async def test_dbas_never_pairs_the_new_host_with_the_stored_secret(
+    monkeypatch, destination, secret, stored, moved, service,
+):
+    from dbas.importers import ecm_settings as ecm_settings_mod
+
+    _ASSIGNMENTS.clear()
+    live = _WatchedSettings(**_live_fields(destination, secret, stored))
+    seen_at_save: dict = {}
+
+    def save(model):
+        # A reader of the live settings while the save runs.
+        seen_at_save["live"] = (getattr(live, destination), getattr(live, secret))
+        seen_at_save["saved"] = (getattr(model, destination), getattr(model, secret))
+        seen_at_save["same_object"] = model is live
+
+    monkeypatch.setattr(ecm_settings_mod, "get_settings", lambda: live)
+    monkeypatch.setattr(ecm_settings_mod, "save_settings", save)
+    monkeypatch.setattr("notification_migration.migrate_after_settings_restore", lambda: None)
+    archived = {destination: moved, secret: REDACTION_SENTINEL, "stats_poll_interval": 37}
+    report = RestoreReport(is_dry_run=False)
+    await ecm_settings_mod.import_ecm_settings(
+        archive_settings=_plan_values(archived), selected=True, report=report,
+    )
+
+    assert _ASSIGNMENTS, "the watch recorded no assignment"
+    for _, _, state in _ASSIGNMENTS:
+        assert state[destination] != (moved, STORED_SECRET)
+    # The shared object a reader holds is never edited: a copy is saved.
+    assert all(obj != id(live) for obj, _, _ in _ASSIGNMENTS)
+    assert seen_at_save == {
+        "live": (stored, STORED_SECRET),
+        "saved": (moved, ""),
+        "same_object": False,
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad", [12345, ["http://emby.other:8096"]], ids=["int", "list"])
+async def test_dbas_non_string_destination_is_refused_and_keeps_the_secret(monkeypatch, bad):
+    from dbas.restore_contracts import SkipReason
+
+    fields = _live_fields("emby_base_url", "emby_api_key", "http://emby.stored:8096")
+    saved, report = await _dbas_restore(
+        monkeypatch, fields,
+        {"emby_base_url": bad, "emby_api_key": REDACTION_SENTINEL, "stats_poll_interval": 37},
+    )
+
+    # The value is refused per key, as a type drift is; the rest restores.
+    assert saved["emby_base_url"] == "http://emby.stored:8096"
+    assert saved["emby_api_key"] == STORED_SECRET
+    assert saved["stats_poll_interval"] == 37
+    cat = report.category(EntityType.ECM_SETTINGS)
+    assert any(
+        d.label == "emby_base_url" and d.reason == SkipReason.UNSUPPORTED_IN_THIS_VERSION
+        for d in cat.skip_details
+    )
+    assert _note_texts(report.notes, "Emby") == []
+
+
+# --------------------------------------------------------------------------
+# The note's grammar
+# --------------------------------------------------------------------------
+
+
+def test_note_for_two_secrets_says_them():
+    fields = _live_fields("url", "password", "http://dispatcharr.stored:9191")
+    fields["dispatcharr_api_key"] = STORED_SECRET
+    _, warnings = _yaml_restore(fields, {"url": "http://dispatcharr.other:9191"})
+
+    (note,) = _note_texts(warnings, "Dispatcharr")
+    assert "Dispatcharr password and Dispatcharr API key" in note
+    assert "instead of sending them " in note
+    assert "sending it " not in note
+
+
+def test_note_for_one_secret_says_it():
+    _, warnings = _yaml_restore(
+        _live_fields("smtp_host", "smtp_password", "mail.stored.test"),
+        {"smtp_host": "mail.other.test"},
+    )
+
+    (note,) = _note_texts(warnings, "SMTP")
+    assert "instead of sending it " in note

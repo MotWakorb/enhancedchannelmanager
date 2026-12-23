@@ -266,10 +266,17 @@ async def import_ecm_settings(
         logger.info("[DBAS-ECM-SETTINGS] Every archived ECM setting already matches.")
         return 0
 
+    # Bead vbbhy: every change goes onto a private copy, saved in one call. The
+    # object get_settings() returned is the shared cache other threads read; set
+    # in place, a reader between the new destination and the cleared secret saw
+    # the new host with the stored secret. Cleared secrets go first anyway, so
+    # not even the copy pairs them.
+    working = settings.model_copy(deep=True)
+    ordered = sorted(to_apply.items(), key=lambda item: item[0] not in cleared)
     applied = 0
-    for key, value in to_apply.items():
+    for key, value in ordered:
         try:
-            setattr(settings, key, value)
+            value = _validated_value(working, key, value)
         except Exception as exc:  # noqa: BLE001 - a bad value is a per-key skip
             # Pydantic validation rejected the archived value (a type/enum drift
             # across versions). Log the KEY only — several values are credentials.
@@ -280,11 +287,12 @@ async def import_ecm_settings(
             )
             _skip(cat, SkipReason.UNSUPPORTED_IN_THIS_VERSION, key, is_dry_run)
             continue
+        setattr(working, key, value)
         applied += 1
 
     if applied:
         # ONE write for the whole blob — never a half-applied settings.json.
-        save_settings(settings)
+        save_settings(working)
         cat.updated += applied
         logger.info("[DBAS-ECM-SETTINGS] Applied %d ECM setting(s).", applied)
         # GH #1026: an archive from before Discord / Telegram moved to Alert
@@ -319,8 +327,25 @@ def _secrets_for_moved_destinations(settings, archive_settings: dict, known_keys
         key = str(key)
         if key in EXCLUDED_KEYS or key not in known_keys or is_redaction_sentinel(value):
             continue
-        restored[key] = value
+        try:
+            # A value the model refuses is never applied (a per-key skip), so it
+            # moves nothing.
+            restored[key] = _validated_value(settings, key, value)
+        except Exception:  # noqa: BLE001 - the apply step reports the refusal
+            continue
     return secrets_a_restore_moves(stored, restored, archive_settings)
+
+
+def _validated_value(settings, key: str, value):
+    """``value`` as the settings model accepts it for ``key``; raises if refused.
+
+    ``DispatcharrSettings`` does not validate assignment, so a plain ``setattr``
+    took any archived type (a number for a base URL) and wrote it to disk. The
+    check runs on a scratch copy; ``settings`` is not changed.
+    """
+    scratch = settings.model_copy()
+    type(settings).__pydantic_validator__.validate_assignment(scratch, key, value)
+    return getattr(scratch, key)
 
 
 def _note_pre_change_shared_destinations(archive_settings: dict, report: RestoreReport) -> None:
