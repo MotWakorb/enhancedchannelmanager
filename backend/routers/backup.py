@@ -1397,11 +1397,14 @@ def _scrub_journal_db_in_place(tmp_path: Path) -> None:
     cells into the freelist and leaves their bytes in the page file, so a purged
     password hash is still recoverable with a substring scan of the shipped
     member. ``PRAGMA secure_delete`` zeroes freed content as it goes and the
-    VACUUM rebuilds the file from live rows only. Pinned by the whole-archive
-    decompressed byte scan in
+    VACUUM rebuilds the file from live rows only; either alone clears the
+    shipped bytes, so each has its own pin. The VACUUM is pinned by the
+    whole-archive decompressed byte scan in
     ``tests/routers/test_gi4zn_standard_artifact_full_redaction.py``, which reads
-    the archived bytes rather than the query results and so fails if either is
-    dropped.
+    the archived bytes rather than the query results. ``secure_delete`` is
+    pinned by the raw-byte scan of the copy just before its VACUUM in
+    ``tests/routers/test_5wbii_scrub_peak.py`` (the archive scan passes without
+    it, because the VACUUM alone drops the freed pages).
     """
     try:
         conn = sqlite3.connect(str(tmp_path))
@@ -1422,7 +1425,8 @@ def _scrub_journal_db_in_place(tmp_path: Path) -> None:
         # which is safe ONLY because every failure below raises and the caller
         # deletes the copy; nothing here may catch a SQLite error and go on.
         # The original mode is put back after the VACUUM and the result must
-        # pass quick_check before it is returned.
+        # pass integrity_check and hold only permitted tables before it is
+        # returned.
         try:
             original_journal_mode = str(
                 cur.execute("PRAGMA journal_mode").fetchone()[0]
@@ -1553,7 +1557,13 @@ def _scrub_journal_db_in_place(tmp_path: Path) -> None:
             restored = cur.execute(
                 "PRAGMA journal_mode = %s" % original_journal_mode.upper()
             ).fetchone()
-            check = cur.execute("PRAGMA quick_check").fetchall()
+            check = cur.execute("PRAGMA integrity_check").fetchall()
+            remaining = {
+                row[0]
+                for row in cur.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                ).fetchall()
+            }
         except sqlite3.DatabaseError as e:
             raise BackupScrubError(
                 "could not verify the scrubbed journal.db copy"
@@ -1567,6 +1577,17 @@ def _scrub_journal_db_in_place(tmp_path: Path) -> None:
             # SQLite's own text; they are not logged here.
             raise BackupScrubError(
                 "the scrubbed journal.db copy failed its integrity check"
+            )
+        # The allowlist, checked on the result rather than trusted from the
+        # loop above: a DROP that ever stops raising on failure must not ship
+        # the table's rows (bead 5wbii). Names are not logged or returned.
+        if any(
+            t not in _STANDARD_ARTIFACT_TABLES and not t.startswith("sqlite_")
+            for t in remaining
+        ):
+            raise BackupScrubError(
+                "the scrubbed journal.db copy still holds a table a standard "
+                "artifact does not carry"
             )
 
         # Only when rows actually left. A table that was already empty says

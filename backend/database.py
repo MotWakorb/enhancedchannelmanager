@@ -477,14 +477,34 @@ def volume_free_bytes(path) -> int:
     return _disk_usage(path).free
 
 
+# SQLite's own fallbacks after SQLITE_TMPDIR and TMPDIR, in its order
+# (azTempDirs in os_unix.c). Python's tempfile tries /tmp FIRST, so the two
+# differ on any host where /var/tmp exists, which is most of them.
+_SQLITE_FALLBACK_TEMP_DIRS = ("/var/tmp", "/usr/tmp", "/tmp", ".")
+
+
 def sqlite_temp_dir() -> Path:
     """The directory SQLite puts its temporary files in, a VACUUM's included.
 
-    SQLite on Unix uses ``SQLITE_TMPDIR``, then ``TMPDIR``, then ``/var/tmp``,
-    ``/usr/tmp``, ``/tmp``. ``tempfile.gettempdir`` follows the same ``TMPDIR``
-    then ``/tmp`` order for the cases that matter here.
+    Mirrors ``unixTempFileDir`` in SQLite's ``os_unix.c``: the first of
+    ``SQLITE_TMPDIR``, ``TMPDIR``, ``/var/tmp``, ``/usr/tmp``, ``/tmp`` and
+    ``.`` that is set, is a directory (symlinks followed) and is writable and
+    searchable by this process. With none usable SQLite cannot make a temp
+    file at all; ``.`` is answered then. SQLite reads the two variables once,
+    when the library initialises, so this assumes they have not changed since
+    the process started (bead 5wbii). The image sets neither, so a VACUUM's
+    temporary database goes to ``/var/tmp``, not to the ``/tmp`` that
+    ``tempfile.gettempdir`` names.
     """
-    return Path(os.environ.get("SQLITE_TMPDIR") or tempfile.gettempdir())
+    candidates = (
+        os.environ.get("SQLITE_TMPDIR"),
+        os.environ.get("TMPDIR"),
+        *_SQLITE_FALLBACK_TEMP_DIRS,
+    )
+    for candidate in candidates:
+        if candidate and os.path.isdir(candidate) and os.access(candidate, os.W_OK | os.X_OK):
+            return Path(candidate)
+    return Path(".")
 
 
 def _temp_dir_shares_volume(db_dir: Path) -> bool:

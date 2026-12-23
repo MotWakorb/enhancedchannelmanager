@@ -19,23 +19,32 @@ WHAT THIS PINS
   ``journal_mode=OFF``: the drops zero pages in place and the VACUUM writes
   its result straight back, so no WAL or rollback journal grows beside it. The
   copy's journal mode is put back (WAL for a WAL database) before it is handed
-  to the ZIP, and the result must pass ``PRAGMA quick_check``.
+  to the ZIP, and the result must pass ``PRAGMA integrity_check`` and hold no
+  table outside the allowlist.
 * The free-space check now matches what is written: before the copy, its size
   on the temp volume; after the drops, the copy's remaining live pages on
   SQLite's temp volume for the VACUUM's temporary database, read from the
   copy itself. Both keep the fixed headroom free.
+* ``secure_delete`` zeroes the dropped rows before the VACUUM runs, and SQLite's
+  temp directory is found the way SQLite finds it (``SQLITE_TMPDIR``,
+  ``TMPDIR``, then the first usable of ``/var/tmp``, ``/usr/tmp``, ``/tmp``,
+  ``.``), so the VACUUM check measures the volume the VACUUM really writes to.
 * Fail closed: a copy whose journal mode cannot be switched or restored, that
-  fails ``quick_check``, or whose VACUUM is interrupted or runs out of space
-  is removed, and the backup fails. No path returns an unscrubbed or partly
+  fails ``integrity_check``, that still holds a non-permitted table, or whose
+  VACUUM is interrupted or runs out of space is removed, and the backup fails. No path returns an unscrubbed or partly
   written copy.
 
 Free space is simulated through ``database._disk_usage``; no test fills a disk.
 """
 from __future__ import annotations
 
+import os
 import shutil
 import sqlite3
+import subprocess
+import sys
 import tempfile
+import textwrap
 from pathlib import Path
 
 import pytest
@@ -225,7 +234,7 @@ class TestNoJournalGrowsBesideTheCopy:
             conn = sqlite3.connect(str(out))
             try:
                 assert conn.execute("PRAGMA journal_mode").fetchone()[0] == mode.lower()
-                assert conn.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+                assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
                 assert conn.execute("PRAGMA freelist_count").fetchone()[0] == 0
             finally:
                 conn.close()
@@ -319,9 +328,9 @@ class TestFailsClosed:
         [
             _answer("pragmajournal_mode=off", "SELECT 'wal'"),
             _answer("pragmajournal_mode=wal", "SELECT 'off'"),
-            _answer("pragmaquick_check", "SELECT '*** in database main *** Page 7: btreeInitPage() returns error code 11'"),
+            _answer("pragmaintegrity_check", "SELECT '*** in database main *** Page 7: btreeInitPage() returns error code 11'"),
         ],
-        ids=["switch-off-refused", "restore-refused", "quick-check-fails"],
+        ids=["switch-off-refused", "restore-refused", "integrity-check-fails"],
     )
     def test_a_copy_that_cannot_be_shown_sound_is_removed(
         self, tmp_path, temp_dir, monkeypatch, hook
@@ -395,3 +404,164 @@ def test_a_vacuum_refusal_inside_the_artifact_build_removes_the_partial_artifact
     assert str(sqlite_tmp) in str(info.value)
     assert _leftovers(dest) == []
     assert _leftovers(temp_dir) == []
+
+
+# ---------------------------------------------------------------------------
+# secure_delete and the allowlist, checked on the copy itself
+# ---------------------------------------------------------------------------
+
+
+def test_dropped_rows_are_zeroed_before_the_vacuum_runs(tmp_path, temp_dir, monkeypatch):
+    """secure_delete, not only the VACUUM, removes the dropped rows' bytes.
+
+    The scan runs on the copy's raw bytes just before the VACUUM, so this fails
+    when ``PRAGMA secure_delete = ON`` is removed even though the VACUUM would
+    still rebuild the file without them.
+    """
+    src = _make_db(tmp_path / "journal.db")
+    assert MARKER in src.read_bytes()
+    scans: list[bool] = []
+
+    def _scan(sql, path):
+        if _norm(sql) == "vacuum":
+            scans.append(MARKER in path.read_bytes())
+        return None
+
+    _hook_connect(monkeypatch, _scan)
+    out = backup_mod._scrub_journal_db_to_temp(src)
+    backup_mod._unlink_sqlite_files(out)
+    assert scans == [False], scans
+
+
+def test_a_drop_that_silently_does_nothing_fails_the_scrub(tmp_path, temp_dir, monkeypatch):
+    """A non-permitted table still present after the VACUUM must never ship."""
+    src = _make_db(tmp_path / "journal.db")
+    _hook_connect(monkeypatch, _answer('droptable"history_junk"', "SELECT 1"))
+    with pytest.raises(backup_mod.BackupScrubError) as info:
+        backup_mod._scrub_journal_db_to_temp(src)
+    assert not isinstance(info.value, backup_mod.BackupInsufficientSpaceError)
+    assert _leftovers(temp_dir) == []
+
+
+# ---------------------------------------------------------------------------
+# sqlite_temp_dir follows SQLite's own search (os_unix.c unixTempFileDir)
+# ---------------------------------------------------------------------------
+
+
+def _usable(path: Path) -> bool:
+    return path.is_dir() and os.access(path, os.W_OK | os.X_OK)
+
+
+class TestSqliteTempDir:
+    @pytest.fixture(autouse=True)
+    def _no_env(self, monkeypatch):
+        monkeypatch.delenv("SQLITE_TMPDIR", raising=False)
+        monkeypatch.delenv("TMPDIR", raising=False)
+
+    def test_the_fallbacks_are_sqlites_own_list_in_its_order(self):
+        assert database._SQLITE_FALLBACK_TEMP_DIRS == ("/var/tmp", "/usr/tmp", "/tmp", ".")
+
+    def test_sqlite_tmpdir_wins_when_usable(self, tmp_path, monkeypatch):
+        a, b = tmp_path / "a", tmp_path / "b"
+        a.mkdir()
+        b.mkdir()
+        monkeypatch.setenv("SQLITE_TMPDIR", str(a))
+        monkeypatch.setenv("TMPDIR", str(b))
+        assert database.sqlite_temp_dir() == a
+
+    @pytest.mark.parametrize("problem", ["missing", "a-file", "read-only"])
+    def test_an_unusable_sqlite_tmpdir_falls_through_to_tmpdir(self, tmp_path, monkeypatch, problem):
+        bad, good = tmp_path / "bad", tmp_path / "good"
+        good.mkdir()
+        if problem == "a-file":
+            bad.write_text("x")
+        elif problem == "read-only":
+            if os.geteuid() == 0:
+                pytest.skip("root can write a mode-0555 directory")
+            bad.mkdir()
+            bad.chmod(0o555)
+        monkeypatch.setenv("SQLITE_TMPDIR", str(bad))
+        monkeypatch.setenv("TMPDIR", str(good))
+        try:
+            assert database.sqlite_temp_dir() == good
+        finally:
+            if bad.is_dir():
+                bad.chmod(0o755)
+
+    def test_with_neither_variable_the_first_usable_fallback_is_used(self, tmp_path, monkeypatch):
+        missing, present, later = tmp_path / "missing", tmp_path / "present", tmp_path / "later"
+        present.mkdir()
+        later.mkdir()
+        monkeypatch.setattr(
+            database, "_SQLITE_FALLBACK_TEMP_DIRS", (str(missing), str(present), str(later)),
+        )
+        assert database.sqlite_temp_dir() == present
+
+    def test_an_unusable_tmpdir_falls_through_to_the_fallbacks(self, tmp_path, monkeypatch):
+        fallback = tmp_path / "fallback"
+        fallback.mkdir()
+        monkeypatch.setenv("TMPDIR", str(tmp_path / "missing"))
+        monkeypatch.setattr(database, "_SQLITE_FALLBACK_TEMP_DIRS", (str(fallback),))
+        assert database.sqlite_temp_dir() == fallback
+
+    def test_nothing_usable_answers_the_current_directory(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(database, "_SQLITE_FALLBACK_TEMP_DIRS", (str(tmp_path / "missing"),))
+        assert database.sqlite_temp_dir() == Path(".")
+
+    def test_the_python_temp_dir_does_not_steer_it(self, tmp_path, monkeypatch):
+        """tempfile.gettempdir() is not SQLite's search; /tmp before /var/tmp is the bug."""
+        monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+        expected = next(
+            (Path(d) for d in database._SQLITE_FALLBACK_TEMP_DIRS if _usable(Path(d))), Path("."),
+        )
+        assert database.sqlite_temp_dir() == expected
+
+
+_WHERE_SQLITE_WRITES = textwrap.dedent('''
+    import os, sqlite3, sys, threading
+    db = sys.argv[1]
+    c = sqlite3.connect(db)
+    c.execute("CREATE TABLE t(b BLOB)")
+    c.execute("WITH RECURSIVE x(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM x WHERE i<8000) "
+              "INSERT INTO t SELECT randomblob(4000) FROM x")
+    c.commit()
+    seen, stop = set(), threading.Event()
+    def watch():
+        while not stop.is_set():
+            for fd in os.listdir("/proc/self/fd"):
+                try:
+                    target = os.readlink("/proc/self/fd/" + fd)
+                except OSError:
+                    continue
+                if os.path.basename(target).startswith("etilqs_"):
+                    seen.add(os.path.dirname(target))
+    t = threading.Thread(target=watch)
+    t.start()
+    c.execute("VACUUM")
+    stop.set()
+    t.join()
+    print("\\n".join(sorted(seen)))
+''')
+
+
+@pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="needs /proc to see SQLite's unlinked temp file")
+@pytest.mark.parametrize("env_case", ["no-variables", "sqlite-tmpdir-missing"])
+def test_sqlite_temp_dir_is_where_sqlite_really_writes_its_vacuum(tmp_path, monkeypatch, env_case):
+    """The real library, in a fresh process (SQLite reads the variables once, at start)."""
+    env = {k: v for k, v in os.environ.items() if k not in ("SQLITE_TMPDIR", "TMPDIR")}
+    monkeypatch.delenv("SQLITE_TMPDIR", raising=False)
+    monkeypatch.delenv("TMPDIR", raising=False)
+    if env_case == "sqlite-tmpdir-missing":
+        ok = tmp_path / "ok"
+        ok.mkdir()
+        env["SQLITE_TMPDIR"] = str(tmp_path / "missing")
+        env["TMPDIR"] = str(ok)
+        monkeypatch.setenv("SQLITE_TMPDIR", env["SQLITE_TMPDIR"])
+        monkeypatch.setenv("TMPDIR", env["TMPDIR"])
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", _WHERE_SQLITE_WRITES, str(tmp_path / "probe.db")],
+        env=env, capture_output=True, text=True, timeout=120, check=True,
+    )
+    observed = [Path(line) for line in result.stdout.splitlines() if line]
+    assert observed, "the probe saw no SQLite temp file: " + result.stderr
+    assert {p.resolve() for p in observed} == {database.sqlite_temp_dir().resolve()}
