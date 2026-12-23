@@ -294,6 +294,27 @@ def patch_ssrf_dns(*ips: str):
     )
 
 
+@pytest.fixture
+def no_real_dns(monkeypatch):
+    """Every SSRF chokepoint lookup fails as an unknown name does, with no network.
+
+    Bead 1pqgo: every settings restore now checks an archived outbound URL as
+    ``POST /api/settings`` does, one DNS lookup included, and a name that does
+    not resolve passes, as on Save. Restore tests that use made-up hostnames
+    (``emby.other``, ``restored``) apply this so that lookup never leaves the
+    host. Tests that need a resolved address patch ``security.ssrf._resolve``
+    themselves (``patch_ssrf_dns``), which wins over this.
+    """
+    import socket
+
+    from security import ssrf
+
+    def unknown(host, port):
+        raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+
+    monkeypatch.setattr(ssrf, "_resolve", unknown)
+
+
 def closing_create_task_mock() -> MagicMock:
     """Return a MagicMock drop-in for ``asyncio.create_task`` that does not leak.
 

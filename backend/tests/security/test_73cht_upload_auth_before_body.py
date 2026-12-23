@@ -888,3 +888,7 @@ def test_backup_zip_fixture_is_a_zip():
     from tests.routers.test_backup import _make_backup_zip
 
     assert zipfile.is_zipfile(_make_backup_zip())
+
+
+# Bead 1pqgo: a restore looks up an archived outbound host; never on the network.
+pytestmark = pytest.mark.usefixtures("no_real_dns")

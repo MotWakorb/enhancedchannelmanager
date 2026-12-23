@@ -256,6 +256,14 @@ _COLLECTION_VALUES = {
     # every restore writes a timezone it would refuse on save as empty (bead
     # hmdmc), so the round trip needs a real, non-default IANA name.
     "user_timezone": "America/Chicago",
+    # Likewise every restore checks an outbound URL as the save does and never
+    # loosens the outbound mode (bead 1pqgo): real public addresses, literal so
+    # no DNS runs, unique per field, and the stricter mode.
+    "url": "http://93.184.216.34:9191",
+    "emby_base_url": "http://93.184.216.35:8096",
+    "plex_base_url": "http://93.184.216.36:32400",
+    "jellyfin_base_url": "http://93.184.216.37:8096",
+    "ssrf_outbound_mode": "public_only",
 }
 
 

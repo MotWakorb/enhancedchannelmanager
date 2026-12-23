@@ -494,3 +494,7 @@ class TestRestoreSavedPathInjection:
             response = await async_client.delete(f"/api/backup/saved/{fname}")
         assert response.status_code == 200
         assert not f.exists()
+
+
+# Bead 1pqgo: a restore looks up an archived outbound host; never on the network.
+pytestmark = pytest.mark.usefixtures("no_real_dns")

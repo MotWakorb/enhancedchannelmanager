@@ -379,3 +379,7 @@ async def test_handler_sends_each_fixed_detail(detail):
     )
 
     assert json.loads(response.body) == {"detail": text_}
+
+
+# Bead 1pqgo: a restore looks up an archived outbound host; never on the network.
+pytestmark = pytest.mark.usefixtures("no_real_dns")

@@ -363,3 +363,7 @@ async def test_credential_bearing_pre_change_zip_is_migrated_into_rows(
         assert (on_disk.discord_webhook_url, on_disk.telegram_bot_token) == ("", "")
     finally:
         config.clear_settings_cache()
+
+
+# Bead 1pqgo: a restore looks up an archived outbound host; never on the network.
+pytestmark = pytest.mark.usefixtures("no_real_dns")

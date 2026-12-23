@@ -245,3 +245,7 @@ class TestRedactingMoreBreaksNothing:
 
         for field, value in RAW_PARTITION_VALUES.items():
             assert data[field] == value, field
+
+
+# Bead 1pqgo: a restore looks up an archived outbound host; never on the network.
+pytestmark = pytest.mark.usefixtures("no_real_dns")

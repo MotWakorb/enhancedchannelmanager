@@ -1183,6 +1183,151 @@ def restore_cleared_secret_note(
     )
 
 
+# Bead 1pqgo: the outbound URLs a settings restore checks as the save checks
+# them (_validate_outbound_base_url_on_save in update_settings), each with its
+# service's secret fields and labels from _RESTORE_SECRET_DESTINATIONS.
+_RESTORE_OUTBOUND_URLS: tuple[tuple[str, tuple[str, ...], tuple[str, ...], str], ...] = tuple(
+    (
+        destination,
+        tuple(field for _, members in groups for field in members),
+        tuple(label for label, _ in groups),
+        destination_label,
+    )
+    for destination, groups, destination_label in _RESTORE_SECRET_DESTINATIONS
+    if destination in _BASE_URL_DESTINATIONS
+)
+
+# How strict each outbound-policy mode is, and its name on the Settings page.
+_OUTBOUND_MODE_STRICTNESS = {"lan_friendly": 0, "public_only": 1}
+_OUTBOUND_MODE_LABELS = {
+    "lan_friendly": "Allow your home network",
+    "public_only": "Public internet only",
+}
+_OUTBOUND_MODE_PAGE = "Settings > Backup & Restore > Where backups can be sent"
+
+
+def _known_outbound_mode(value: Any) -> Optional[str]:
+    return value if isinstance(value, str) and value in _OUTBOUND_MODE_STRICTNESS else None
+
+
+def _restored_outbound_mode(
+    stored: Mapping[str, Any], restored: dict, archived: Mapping[str, Any], is_dry_run: bool,
+) -> tuple[str, Optional[str]]:
+    """Settle ``ssrf_outbound_mode`` in ``restored``: a restore may tighten it, never loosen it.
+
+    The mode decides which hosts every outbound path may reach, and its only
+    field-specific writer is a human-admin endpoint. A backup is a file whose
+    content the operator does not see, so moving that fence toward LAN and
+    loopback is left to that endpoint. A stricter or equal archived mode is
+    restored. A less strict one, or a value ECM does not know (which
+    :func:`security.ssrf.get_ssrf_mode` reads as the least strict), keeps the
+    live value. Returns the mode in effect after the restore and the operator
+    note, if the archived mode was not taken.
+    """
+    live_raw = stored.get("ssrf_outbound_mode")
+    live = _known_outbound_mode(live_raw) or "lan_friendly"
+    if "ssrf_outbound_mode" in archived and not is_redaction_sentinel(archived["ssrf_outbound_mode"]):
+        wanted = _known_outbound_mode(archived["ssrf_outbound_mode"])
+        if wanted is not None and _OUTBOUND_MODE_STRICTNESS[wanted] >= _OUTBOUND_MODE_STRICTNESS[live]:
+            restored["ssrf_outbound_mode"] = wanted
+            return wanted, None
+        if "ssrf_outbound_mode" in stored:
+            restored["ssrf_outbound_mode"] = live_raw
+        else:
+            restored.pop("ssrf_outbound_mode", None)
+        kept = _OUTBOUND_MODE_LABELS[live]
+        verb = "would keep" if is_dry_run else "kept"
+        if wanted is None:
+            why = "carries an outbound policy mode this version of ECM does not recognise"
+        else:
+            why = (
+                f"sets the outbound policy mode to {_OUTBOUND_MODE_LABELS[wanted]}, "
+                f"which is less strict than this instance's {kept}"
+            )
+        return live, (
+            f"This backup {why}, so the restore {verb} {kept}. "
+            f"To change it, use {_OUTBOUND_MODE_PAGE}."
+        )
+    return _known_outbound_mode(restored.get("ssrf_outbound_mode")) or "lan_friendly", None
+
+
+def check_restored_outbound_settings(
+    stored: Mapping[str, Any], restored: dict, archived: Mapping[str, Any],
+    *, is_dry_run: bool = False,
+) -> tuple[list[str], list[str]]:
+    """Run the save's outbound checks on what a settings restore is about to write.
+
+    ``stored`` is the live settings, ``restored`` what the restore would write
+    (edited in place), and ``archived`` the archive's own settings. Bead 1pqgo:
+    every restore stored archived base URLs the save refuses, and the runtime
+    clients do not re-check, so a backup could point a poller at a metadata
+    address with a key of its own.
+
+    First ``ssrf_outbound_mode`` (:func:`_restored_outbound_mode`). Then each
+    Dispatcharr, Emby, Plex and Jellyfin URL the restore changes, non-empty, is
+    checked as :func:`update_settings` checks it (:func:`_sanitize_base_url`,
+    same DNS lookup and same pass for a host that does not resolve), under the
+    mode in effect after the restore. An accepted URL is stored as the save
+    stores it. A refused one is not: the live URL and the live secrets of that
+    service are kept, so a secret the archive brought for the refused address
+    is not taken. A restore never refuses as a whole.
+
+    Returns the refused destination fields and the operator notes. The notes
+    name the service and the reason, never the URL (it can carry userinfo).
+    """
+    notes: list[str] = []
+    mode_value, mode_note = _restored_outbound_mode(stored, restored, archived, is_dry_run)
+    if mode_note is not None:
+        notes.append(mode_note)
+    from security.ssrf import SSRFMode
+
+    mode = SSRFMode(mode_value)
+
+    def keep_live(field: str) -> None:
+        if field in stored:
+            restored[field] = stored[field]
+        else:
+            restored.pop(field, None)
+
+    refused: list[str] = []
+    for destination, secret_fields, _, destination_label in _RESTORE_OUTBOUND_URLS:
+        value = restored.get(destination)
+        if not value or not isinstance(value, str) or value == stored.get(destination):
+            continue
+        sanitized, err = _sanitize_base_url(value, mode=mode)
+        if err is None and sanitized is not None:
+            restored[destination] = sanitized
+            continue
+        brought = [
+            label
+            for label, members in next(
+                groups for d, groups, _ in _RESTORE_SECRET_DESTINATIONS if d == destination
+            )
+            if any(
+                field in archived
+                and archived[field]
+                and not is_redaction_sentinel(archived[field])
+                and archived[field] != stored.get(field)
+                for field in members
+            )
+        ]
+        keep_live(destination)
+        for field in secret_fields:
+            keep_live(field)
+        refused.append(destination)
+        verb, kept = ("would not be", "would keep") if is_dry_run else ("was not", "kept")
+        secrets = ""
+        if brought:
+            secrets = " and %s the backup's %s" % (
+                "would not take" if is_dry_run else "did not take", " and ".join(brought),
+            )
+        notes.append(
+            f"This backup's {destination_label} {verb} restored: {err}. The restore "
+            f"{kept} the current {destination_label}{secrets}. Check the address under Settings."
+        )
+    return refused, notes
+
+
 def _require_secret_for_new_destination(
     request: SettingsRequest, current: DispatcharrSettings,
 ) -> None:
@@ -2437,7 +2582,9 @@ async def test_telegram_bot(
         return {"success": False, "message": "Unexpected error during Telegram test"}
 
 
-def _host_denied_by_outbound_policy(url: str, credential: str = "") -> Optional[str]:
+def _host_denied_by_outbound_policy(
+    url: str, credential: str = "", mode: Any = None,
+) -> Optional[str]:
     """Mode-aware host policy for an operator-supplied base URL.
 
     GH #754 / bead ``0yh70``. This replaces the hardcoded, non-mode-aware
@@ -2470,6 +2617,10 @@ def _host_denied_by_outbound_policy(url: str, credential: str = "") -> Optional[
 
     Args:
         url: an already scheme-checked base URL (scheme + netloc).
+        credential: a secret to scrub from the diagnostic log line.
+        mode: the :class:`security.ssrf.SSRFMode` to apply; ``None`` means the
+            persisted one. A settings restore passes the mode it leaves in
+            place (bead 1pqgo), which the settings store does not hold yet.
 
     Returns:
         ``None`` when the host is permitted, else a fixed public explanation.
@@ -2478,7 +2629,7 @@ def _host_denied_by_outbound_policy(url: str, credential: str = "") -> Optional[
     from security.ssrf import DNSResolutionError, SSRFError, get_ssrf_mode, validate_outbound_url
 
     try:
-        validate_outbound_url(url, get_ssrf_mode())
+        validate_outbound_url(url, get_ssrf_mode() if mode is None else mode)
     except SSRFError as exc:
         message = str(exc)
         if isinstance(exc, DNSResolutionError):
@@ -2528,7 +2679,9 @@ def _base_url_syntax(raw_url: str) -> tuple[Optional[str], Optional[str]]:
     return urlunparse((parsed.scheme, parsed.netloc, "", "", "", "")), None
 
 
-def _sanitize_base_url(raw_url: str, credential: str = "") -> tuple[Optional[str], Optional[str]]:
+def _sanitize_base_url(
+    raw_url: str, credential: str = "", mode: Any = None,
+) -> tuple[Optional[str], Optional[str]]:
     """Sanitize + policy-check an operator-supplied outbound base URL.
 
     SSRF mitigation (security finding SEC-2 — bd-r5f0c.4 backfill, host policy
@@ -2566,7 +2719,7 @@ def _sanitize_base_url(raw_url: str, credential: str = "") -> tuple[Optional[str
     sanitized, err = _base_url_syntax(raw_url)
     if err is not None or sanitized is None:
         return None, err
-    denial = _host_denied_by_outbound_policy(sanitized, credential)
+    denial = _host_denied_by_outbound_policy(sanitized, credential, mode)
     if denial is not None:
         return None, f"Invalid host — {denial}"
     return sanitized, None

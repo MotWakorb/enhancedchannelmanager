@@ -5092,6 +5092,32 @@ def _clear_secrets_for_moved_destinations(
     return cleared, notes
 
 
+def _check_restored_outbound_settings(
+    stored: dict, merged: dict, archived: dict,
+) -> tuple[list[str], list[str]]:
+    """Run the save's outbound checks on a ZIP or YAML settings restore (bead 1pqgo).
+
+    ``routers.settings.check_restored_outbound_settings`` edits ``merged``: the
+    outbound mode is never loosened, and an archived Dispatcharr, Emby, Plex or
+    Jellyfin URL the save would refuse is replaced by the live one with that
+    service's live secrets. Runs before
+    :func:`_clear_secrets_for_moved_destinations`, so a refused URL moves no
+    secret. Returns the fields it held back and the operator notes.
+    """
+    from routers.settings import check_restored_outbound_settings
+
+    refused, notes = check_restored_outbound_settings(stored, merged, archived)
+    if notes:
+        # Counts only: no service label, field name or URL (a URL can carry
+        # userinfo). The operator notes name the service.
+        logger.warning(
+            "[BACKUP] Restore kept %d current outbound URL(s) the outbound policy "
+            "refuses; %d outbound note(s)",
+            len(refused), len(notes),
+        )
+    return refused, notes
+
+
 def _merge_settings_preserving_redacted(
     zip_settings_bytes: bytes, notices: Optional[list[str]] = None,
 ) -> bytes:
@@ -5105,6 +5131,10 @@ def _merge_settings_preserving_redacted(
     Bead vbbhy: a stored secret the archive does not carry is cleared, not
     kept, when the archive moves its destination; the operator note for each
     is appended to ``notices`` when given.
+
+    Bead 1pqgo: before that, an archived outbound URL the save would refuse is
+    not written and the outbound mode is never loosened
+    (:func:`_check_restored_outbound_settings`); those notes go to ``notices`` too.
     """
     try:
         zipped = json.loads(zip_settings_bytes)
@@ -5130,9 +5160,11 @@ def _merge_settings_preserving_redacted(
             skipped.append(key)
             continue
         merged[key] = value
+    _, outbound_notes = _check_restored_outbound_settings(existing, merged, zipped)
     cleared, cleared_notes = _clear_secrets_for_moved_destinations(existing, merged, zipped)
     skipped = [key for key in skipped if key not in cleared]
     if notices is not None:
+        notices.extend(outbound_notes)
         notices.extend(cleared_notes)
     if skipped:
         logger.info("[BACKUP] Preserved existing protected settings: %s", skipped)
@@ -8729,6 +8761,10 @@ def _restore_settings(settings_data: dict) -> dict:
             continue
         merged[key] = value
 
+    # Bead 1pqgo: an archived outbound URL the save would refuse is not
+    # written, and the outbound mode is never loosened.
+    _, outbound_notes = _check_restored_outbound_settings(stored, merged, settings_data)
+    warnings.extend(outbound_notes)
     # Bead vbbhy: a secret whose destination this restore moves is cleared,
     # not kept, so its "kept existing value" line would be untrue.
     cleared, cleared_notes = _clear_secrets_for_moved_destinations(stored, merged, settings_data)
