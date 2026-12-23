@@ -968,3 +968,57 @@ def test_note_for_one_secret_says_it():
 
     (note,) = _note_texts(warnings, "SMTP")
     assert "instead of sending it " in note
+
+
+# --------------------------------------------------------------------------
+# The log line: counts only
+# --------------------------------------------------------------------------
+
+
+def _restore_log_lines(caplog, marker: str) -> list[str]:
+    return [r.getMessage() for r in caplog.records if marker in r.getMessage()]
+
+
+def _assert_log_is_counts_only(lines: list[str], fields: tuple) -> None:
+    assert lines, "the restore logged nothing about the cleared secret"
+    for line in lines:
+        for field in fields:
+            assert field not in line
+        for word in ("password", "api key", "API key", "token"):
+            assert word not in line
+        assert STORED_SECRET not in line
+        assert ARCHIVED_SECRET not in line
+
+
+def test_yaml_and_zip_log_counts_not_names(caplog):
+    caplog.set_level("WARNING", logger="routers.backup")
+    fields = _live_fields("url", "password", "http://dispatcharr.stored:9191")
+    fields["dispatcharr_api_key"] = STORED_SECRET
+    fields["smtp_password"] = STORED_SECRET
+    _yaml_restore(fields, {"url": "http://dispatcharr.other:9191", "smtp_host": "mail.other.test"})
+
+    lines = _restore_log_lines(caplog, "secret destination")
+    assert lines == [
+        "[BACKUP] Restore changes 2 secret destination(s); cleared 4 saved "
+        "secret(s) instead of keeping them"
+    ]
+    _assert_log_is_counts_only(lines, ("smtp_password", "dispatcharr_api_key", "api_key"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_dry_run,verb", [(False, "clearing"), (True, "would clear")])
+async def test_dbas_logs_counts_not_names(monkeypatch, caplog, is_dry_run, verb):
+    caplog.set_level("WARNING", logger="dbas.importers.ecm_settings")
+    fields = _live_fields("emby_base_url", "emby_api_key", "http://emby.stored:8096")
+    await _dbas_restore(
+        monkeypatch, fields,
+        {"emby_base_url": "http://emby.other:8096", "emby_api_key": REDACTION_SENTINEL},
+        is_dry_run=is_dry_run,
+    )
+
+    lines = _restore_log_lines(caplog, "secret destination")
+    assert lines == [
+        "[DBAS-ECM-SETTINGS] Archive changes 1 secret destination(s); %s 1 saved "
+        "secret(s) instead of keeping them." % verb
+    ]
+    _assert_log_is_counts_only(lines, ("emby_api_key",))

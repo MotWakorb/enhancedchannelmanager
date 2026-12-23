@@ -235,11 +235,14 @@ async def import_ecm_settings(
                     "ECM settings: %s changed by this backup" % destination_label,
                     list(fields),
                 )
-            logger.warning(
-                "[DBAS-ECM-SETTINGS] Archive changes the %s; %s its saved secret(s) %s "
-                "instead of keeping them.",
-                destination_label, "would clear" if is_dry_run else "clearing", fields,
-            )
+        # Counts only. Every name here comes from the secret pair table, so no
+        # label or field name is logged (CodeQL py/clear-text-logging-sensitive-data);
+        # the report note names the service.
+        logger.warning(
+            "[DBAS-ECM-SETTINGS] Archive changes %d secret destination(s); %s %d saved "
+            "secret(s) instead of keeping them.",
+            len(moved_secrets), "would clear" if is_dry_run else "clearing", len(cleared),
+        )
 
     if not archive_has_alert_methods:
         _note_pre_change_shared_destinations(archive_settings, report)

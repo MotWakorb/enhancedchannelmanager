@@ -5073,15 +5073,21 @@ def _clear_secrets_for_moved_destinations(
 
     cleared: list[str] = []
     notes: list[str] = []
-    for destination_label, fields, labels in secrets_a_restore_moves(stored, merged, archived):
+    moves = secrets_a_restore_moves(stored, merged, archived)
+    for destination_label, fields, labels in moves:
         for field in fields:
             merged[field] = ""
         cleared.extend(fields)
         if labels:
             notes.append(restore_cleared_secret_note(destination_label, labels))
+    if cleared:
+        # Counts only. Every name here comes from the secret pair table, so no
+        # label or field name is logged (CodeQL py/clear-text-logging-sensitive-data);
+        # the operator notes in the restore response name the service.
         logger.warning(
-            "[BACKUP] Restore changes the %s; cleared its saved secret(s) %s instead of keeping them",
-            destination_label, fields,
+            "[BACKUP] Restore changes %d secret destination(s); cleared %d saved "
+            "secret(s) instead of keeping them",
+            len(moves), len(cleared),
         )
     return cleared, notes
 
