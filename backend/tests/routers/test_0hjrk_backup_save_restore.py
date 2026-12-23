@@ -192,11 +192,17 @@ class TestRestoreSaved:
         opened = []
         target = path.stat()
 
-        def fdopen(descriptor, mode):
+        # ``routers.backup.os`` IS the ``os`` module, so this replaces
+        # ``os.fdopen`` for the whole process while patched. Accept and forward
+        # every argument: the first settings load in a process reads the MCP
+        # key with ``os.fdopen(fd, "r", closefd=True)`` (config.py), and a
+        # two-argument fake failed these tests whenever they were the first in
+        # their worker to load settings (bead 73cht).
+        def fdopen(descriptor, *args, **kwargs):
             opened_file = os.fstat(descriptor)
             if (opened_file.st_dev, opened_file.st_ino) != (target.st_dev, target.st_ino):
-                return real_fdopen(descriptor, mode)
-            archive = _CloseCountingFile(real_fdopen(descriptor, mode))
+                return real_fdopen(descriptor, *args, **kwargs)
+            archive = _CloseCountingFile(real_fdopen(descriptor, *args, **kwargs))
             opened.append(archive)
             return archive
 

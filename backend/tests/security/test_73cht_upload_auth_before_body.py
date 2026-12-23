@@ -21,7 +21,10 @@ These tests drive a real multipart request through ``main.app`` and count:
 """
 
 import asyncio
+import errno
 import io
+import json
+import os
 import tempfile
 import zipfile
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -423,15 +426,19 @@ class TestOversizeBodies:
 
         admin = _seed_user(test_session, "admin", is_admin=True)
         token = create_access_token(admin.id, admin.username)
-        monkeypatch.setattr(backup, "_RESTORE_MAX_UPLOAD_BYTES", 512 * 1024)
-        limit = 512 * 1024 + 4096
+        cap = 512 * 1024
+        monkeypatch.setattr(backup, "_RESTORE_MAX_UPLOAD_BYTES", cap)
+        # The route limit sits far above the handler cap, so the 413 below can
+        # only be the handler's own (its detail says so), not the ASGI limit's.
+        limit = 8 * cap
         monkeypatch.setitem(request_body_limit.ROUTE_BODY_LIMITS, path, limit)
         receiver = _endless(head=_file_head())
 
-        status, _ = await _post(path, receiver, token=token)
+        status, body = await _post(path, receiver, token=token)
 
         assert status == 413
-        assert receiver.bytes_served <= limit + CHUNK
+        assert json.loads(body)["detail"] == "Uploaded artifact is too large"
+        assert receiver.bytes_served <= cap + 2 * CHUNK
         # Streamed into the restore pool, never through the temp directory,
         # and the partial copy is gone.
         assert spool_files == []
@@ -716,6 +723,163 @@ class TestRestoreStreamParser:
         )
         status, _ = await _post("/api/backup/restore-dbas", _finite(body), token=token)
         assert status == 413
+        assert _pool_files(restore_pool) == []
+
+
+def _full_on_close(pool, monkeypatch):
+    """Make the restore-pool copy's final flush fail with ENOSPC.
+
+    Writes are buffered, so the last bytes of an upload reach the disk only
+    when the copy is closed. The fake keeps every byte in its buffer and
+    raises from ``close()``, leaving a partial file behind for the code under
+    test to remove. Any other descriptor gets the real ``os.fdopen``.
+    """
+    import routers.backup as backup
+
+    real_fdopen = os.fdopen
+    wrapped = []
+
+    class _FullOnClose:
+        def __init__(self, fh):
+            self.fh = fh
+            self.closed = False
+
+        def write(self, data):
+            return len(data)  # buffered, never flushed
+
+        def close(self):
+            if self.closed:
+                return
+            self.closed = True
+            self.fh.write(b"partial")
+            self.fh.close()
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    def fdopen(descriptor, *args, **kwargs):
+        handle = real_fdopen(descriptor, *args, **kwargs)
+        try:
+            target = os.readlink("/proc/self/fd/%d" % descriptor)
+        except OSError:
+            return handle
+        if not target.startswith(str(pool)):
+            return handle
+        fake = _FullOnClose(handle)
+        wrapped.append(fake)
+        return fake
+
+    monkeypatch.setattr(backup.os, "fdopen", fdopen)
+    return wrapped
+
+
+@pytest.mark.asyncio
+class TestFinalFlushOutOfSpace:
+    """Review B1: the copy's close() can hit ENOSPC; that is a 507, no partial."""
+
+    async def test_restore_upload_final_flush_enospc_is_507_with_no_partial(
+        self, async_client, test_session, posture, restore_pool, monkeypatch,
+    ):
+        admin = _seed_user(test_session, "admin", is_admin=True)
+        token = create_access_token(admin.id, admin.username)
+        restore_pool.mkdir(parents=True)
+        wrapped = _full_on_close(restore_pool, monkeypatch)
+        body = _multipart(_part("file", b"PK\x03\x04" + b"z" * 4096, filename="a.zip"))
+
+        status, detail = await _post("/api/backup/restore", _finite(body), token=token)
+
+        assert wrapped, "the fake must have wrapped the pool copy"
+        assert status == 507
+        assert b"ran out of space" in detail
+        assert _pool_files(restore_pool) == []
+
+    async def test_saved_snapshot_final_flush_enospc_is_507_with_no_partial(
+        self, restore_pool, monkeypatch,
+    ):
+        import routers.backup as backup
+        from fastapi import HTTPException
+        from starlette.datastructures import UploadFile
+
+        restore_pool.mkdir(parents=True)
+        wrapped = _full_on_close(restore_pool, monkeypatch)
+        upload = UploadFile(file=io.BytesIO(b"PK\x03\x04" + b"z" * 4096), size=4100)
+
+        with pytest.raises(HTTPException) as info:
+            await backup._stream_upload_to_temp(upload, restore_pool, source="saved")
+
+        assert wrapped
+        assert info.value.status_code == 507
+        assert "ran out of space" in info.value.detail
+        assert _pool_files(restore_pool) == []
+
+
+@pytest.mark.asyncio
+class TestValidationErrorDoesNotReadTheUpload:
+    """Review F1 / bead lz2ef: a 422 must not buffer the unread upload."""
+
+    async def test_bad_query_on_restore_dbas_is_422_without_reading_the_body(
+        self, async_client, test_session, posture, spool_files, restore_pool,
+    ):
+        admin = _seed_user(test_session, "admin", is_admin=True)
+        token = create_access_token(admin.id, admin.username)
+        receiver = _endless(head=_file_head())
+
+        status, body = await _post(
+            "/api/backup/restore-dbas", receiver, token=token,
+            query=b"confirm_apply=zzz", content_length=2 * 1024 ** 3,
+        )
+
+        assert status == 422
+        assert json.loads(body)["detail"][0]["loc"] == ["query", "confirm_apply"]
+        assert receiver.bytes_served == 0
+        assert spool_files == []
+        assert _pool_files(restore_pool) == []
+
+    async def test_bad_query_with_chunked_body_is_422_without_reading_it(
+        self, async_client, test_session, posture,
+    ):
+        admin = _seed_user(test_session, "admin", is_admin=True)
+        token = create_access_token(admin.id, admin.username)
+        receiver = _endless(head=_file_head())
+
+        status, _ = await _post(
+            "/api/backup/restore-dbas", receiver, token=token, query=b"confirm_apply=zzz",
+        )
+
+        assert status == 422
+        assert receiver.bytes_served == 0
+
+
+@pytest.mark.asyncio
+class TestRestoreInitialFirstRun:
+    async def test_first_run_restore_initial_succeeds_through_the_asgi_stack(
+        self, async_client, posture, spool_files, restore_pool, tmp_path,
+    ):
+        """No user rows, setup not complete, Dispatcharr unconfigured: the
+        endpoint's reason to exist. Real multipart through main.app."""
+        from tests.routers.test_backup import _make_backup_zip
+
+        posture(require_auth=True, setup_complete=False)
+        unconfigured = MagicMock()
+        unconfigured.is_configured.return_value = False
+        body = _multipart(
+            _part("file", _make_backup_zip().getvalue(), filename="backup.zip",
+                  content_type="application/zip")
+        )
+        patches = _restore_patches(tmp_path) + [
+            patch("routers.backup.get_settings", return_value=unconfigured)
+        ]
+        for p in patches:
+            p.start()
+        try:
+            status, response = await _post(
+                "/api/backup/restore-initial", _finite(body), content_length=len(body),
+            )
+        finally:
+            for p in reversed(patches):
+                p.stop()
+
+        assert status == 200, response
+        assert "settings.json" in json.loads(response)["restored_files"]
+        assert spool_files == []
         assert _pool_files(restore_pool) == []
 
 
