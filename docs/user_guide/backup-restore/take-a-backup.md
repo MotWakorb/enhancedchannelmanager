@@ -129,7 +129,7 @@ This is deliberate and it is the safe direction. Earlier builds fell back to inc
 3. Confirm free space on the volume holding the system temp directory (`/tmp` unless `TMPDIR` is set). The scrub works on a temporary copy of the database there and needs room for it.
 4. Retry the backup once the cause is cleared.
 
-The temporary unscrubbed copy is deleted on the way out of a failed scrub, so a failure does not leave an unredacted database sitting in the container's temp directory.
+The temporary unscrubbed copy is deleted on the way out of a failed scrub, so a failure does not leave an unredacted database sitting in the container's temp directory. If ECM was killed during the scrub and could not delete it, it deletes the copy the next time it starts.
 
 If the database itself is damaged, restore the most recent good backup before taking a new one.
 
@@ -149,6 +149,7 @@ What a backup needs, by volume:
 
 - **The system temp directory** (`/tmp` unless `TMPDIR` is set): a copy of `journal.db`, the whole file. After the scrub has removed the tables a backup does not carry, the compaction also needs room for what is left, usually a few MB of configuration, in SQLite's temporary directory: `SQLITE_TMPDIR` if set, else `TMPDIR`, else the first of `/var/tmp`, `/usr/tmp` and `/tmp` that exists and ECM can write to. With neither variable set, as in the standard image, that is `/var/tmp`, not `/tmp`, and it can be a different volume (in Kubernetes, `/var/tmp` is usually the container's own filesystem unless you mount something there). That second check runs only then, because only then is the size known; if it refuses, the copy is removed and the message names "SQLite's temporary database for the VACUUM of the backup's journal.db copy". A backup that includes credentials for migration needs only the copy.
 - **The backups directory** (`/config/backups`): the artifact, which is at most the database's size after trimming plus the logo files; twice that for an encrypted backup, which holds the plain and encrypted files side by side until it swaps them.
+- **Download Full Backup** (`GET /api/backup/create`) also writes the ZIP to the system temp directory and sends it from there, so the temp directory needs room for the ZIP as well as the database copy. **Save backup** (`POST /api/backup/save`) writes the ZIP straight into `/config/backups`. The ZIP is counted as the sizes of `settings.json`, `journal.db` and the uploaded logos, plus a small allowance; the message calls it "temporary backup ZIP" or "the saved backup file". Neither one holds the ZIP in memory, so a large database no longer risks running ECM out of memory.
 - **Every volume** keeps 64 MiB free on top. When the temp directory and the backups directory are on the same volume, their needs add up.
 
 "Size after trimming" leaves out space the database has already freed. The temporary copy is the whole file, freed space included, until a VACUUM compacts the database.
@@ -156,6 +157,8 @@ What a backup needs, by volume:
 **What to do:** free space on the named volume, or point `TMPDIR` at a volume with room (in Kubernetes, give the `emptyDir` behind `/tmp` a larger `sizeLimit` or mount a volume there), then run the backup again. Lowering the M3U snapshot, M3U change-log and client-connection retention settings and running **Database Cleanup** shrinks the database, and so the backup's temporary copy.
 
 If a backup still runs out of space while writing (something else filled the volume meanwhile), it removes its partial files, including the temporary database copy, and fails with "Insufficient free disk: the backup ran out of space while writing to the volume holding ...".
+
+A download's temporary ZIP is removed as soon as it is complete; ECM sends it from the open file, so its space comes back when the download finishes or the browser disconnects. If ECM itself is killed mid-backup (out of memory, the container stopped hard), it can't clean up then, and removes what was left the next time it starts. It removes only its own temporary files (names starting `ecm-backup-journal-`, `ecm-backup-download-` or `ecm-legacy-restore-`, owned by the ECM user), never one a backup that is still running holds, and logs `[BACKUP] Removed N stale backup temp file(s)` with the count and size.
 
 ---
 

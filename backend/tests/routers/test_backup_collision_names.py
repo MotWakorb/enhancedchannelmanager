@@ -328,7 +328,7 @@ async def test_legacy_save_does_not_overwrite_a_same_second_dbas_backup(
     _, build = producer
     art = await build("dbas")
     original = art.zip_path.read_bytes()
-    monkeypatch.setattr(backup, "_create_backup_zip", lambda: io.BytesIO(b"legacy redacted ZIP"))
+    monkeypatch.setattr(backup, "_write_backup_zip", lambda out: out.write(b"legacy redacted ZIP"))
     response = await async_client.post("/api/backup/save")
     assert response.status_code == 200
     assert response.json()["filename"] != art.zip_path.name

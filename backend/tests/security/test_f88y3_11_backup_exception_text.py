@@ -103,7 +103,7 @@ async def test_backup_build_failure_leaks_nothing(
     """The 500 body was already masked by main's sanitized HTTPException
     handler, so the response half of this held before the bead. The log half
     did not: ``logger.exception`` re-attached the raw traceback."""
-    with patch("routers.backup._create_backup_zip", side_effect=make_error()):
+    with patch("routers.backup._write_backup_zip", side_effect=make_error()):
         response = await async_client.request(method, path)
 
     assert response.status_code == 500, response.text

@@ -1397,6 +1397,14 @@ async def startup_event():
     logger.info("[MAIN] Enhanced Channel Manager starting up%s", " (HTTPS subprocess)" if _is_https_subprocess else "")
     logger.info("[MAIN] Initial log level from environment: %s", initial_log_level)
 
+    # Remove the journal.db scrub copies and other temp files a killed backup or
+    # restore left in the temp directories (bead 4khr9). Runs before the task
+    # engine can start a backup in this process; a backup in another process
+    # (the HTTPS subprocess runs this startup too) holds a lock on each of its
+    # files, and the sweep skips anything locked. Never raises.
+    from routers.backup import sweep_stale_backup_temps
+    sweep_stale_backup_temps()
+
     # Materialize the private sidecar projection before the backend becomes
     # healthy. The MCP container waits on that health check, so its very first
     # tool call can authenticate after a fresh install or restart.

@@ -398,6 +398,20 @@ class DbasRestoreTask(TaskScheduler):
         self._set_progress(
             total=_TOTAL_STAGES, current=0, status="running", current_item="preflight",
         )
+        # Bead 52tym: the plaintext is written beside the ciphertext and is no
+        # larger than it, so the ciphertext's size is the need. Checked here,
+        # not by mapping a write error, because decrypt_file deliberately turns
+        # every failure (ENOSPC included) into the one wrong-passphrase error.
+        from routers.backup import BackupInsufficientSpaceError, _require_free_space
+
+        try:
+            _require_free_space(
+                [(artifact_path.parent, artifact_path.stat().st_size,
+                  "the decrypted copy of the backup")],
+                operation="restore",
+            )
+        except BackupInsufficientSpaceError as exc:
+            return artifact_path, None, self._fail(started_at, str(exc))  # stored-exception-text: BackupInsufficientSpaceError is fixed text by construction (volume path and MB figures)
         fd, tmp_name = tempfile.mkstemp(
             prefix="ecm-restore-dec-", suffix=".zip", dir=str(artifact_path.parent)
         )

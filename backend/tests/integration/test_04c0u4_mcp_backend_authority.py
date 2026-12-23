@@ -77,7 +77,8 @@ async def test_direct_mcp_backup_capabilities_are_human_only_before_artifact_acc
         patch("main.get_auth_settings", return_value=_auth_on()),
         patch("main.get_settings", return_value=_runtime_settings()),
         patch("routers.backup.BACKUPS_DIR", backup_dir),
-        patch("routers.backup._create_backup_zip", create_zip),
+        patch("routers.backup._write_backup_zip", create_zip),
+        patch("routers.backup._build_legacy_backup_temp", create_zip),
     ):
         response = await async_client.request(
             method,

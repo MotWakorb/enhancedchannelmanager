@@ -88,7 +88,7 @@ class TestSaveBackup:
         {filename, size_bytes, created_at}; it does not stream the archive."""
         zip_bytes = _make_backup_zip()
         with patch("routers.backup.BACKUPS_DIR", backups_dir), patch(
-            "routers.backup._create_backup_zip", return_value=io.BytesIO(zip_bytes)
+            "routers.backup._write_backup_zip", side_effect=lambda out: out.write(zip_bytes)
         ):
             response = await async_client.post("/api/backup/save")
 
@@ -111,7 +111,7 @@ class TestSaveBackup:
         assert not missing.exists()
         zip_bytes = _make_backup_zip()
         with patch("routers.backup.BACKUPS_DIR", missing), patch(
-            "routers.backup._create_backup_zip", return_value=io.BytesIO(zip_bytes)
+            "routers.backup._write_backup_zip", side_effect=lambda out: out.write(zip_bytes)
         ):
             response = await async_client.post("/api/backup/save")
 
