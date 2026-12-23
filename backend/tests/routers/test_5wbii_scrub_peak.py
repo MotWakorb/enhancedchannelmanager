@@ -38,6 +38,7 @@ Free space is simulated through ``database._disk_usage``; no test fills a disk.
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sqlite3
@@ -518,29 +519,58 @@ class TestSqliteTempDir:
 
 
 _WHERE_SQLITE_WRITES = textwrap.dedent('''
-    import os, sqlite3, sys, threading
+    # Reports, as JSON, the directory of every file that was opened during a
+    # VACUUM and was already unlinked: SQLite's temp database. It is found by
+    # behaviour, not by name: SQLite 3.53 names it etilqs_*, 3.54 opens it
+    # with O_TMPFILE, which /proc shows as "<dir>/#<inode> (deleted)".
+    import errno, json, os, sqlite3, sys, threading
     db = sys.argv[1]
     c = sqlite3.connect(db)
     c.execute("CREATE TABLE t(b BLOB)")
     c.execute("WITH RECURSIVE x(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM x WHERE i<8000) "
               "INSERT INTO t SELECT randomblob(4000) FROM x")
     c.commit()
-    seen, stop = set(), threading.Event()
+    errors, targets, polls = {}, set(), [0]
+    def snapshot():
+        found = set()
+        try:
+            fds = os.listdir("/proc/self/fd")
+        except OSError as e:
+            key = "listdir:" + errno.errorcode.get(e.errno, str(e.errno))
+            errors[key] = errors.get(key, 0) + 1
+            return found
+        for fd in fds:
+            try:
+                found.add(os.readlink("/proc/self/fd/" + fd))
+            except OSError as e:
+                # ENOENT is the fd closed between listdir and readlink, among
+                # them the listing's own; any other errno is reported.
+                key = "readlink:" + errno.errorcode.get(e.errno, str(e.errno))
+                errors[key] = errors.get(key, 0) + 1
+        return found
+    before = snapshot()
+    stop = threading.Event()
     def watch():
         while not stop.is_set():
-            for fd in os.listdir("/proc/self/fd"):
-                try:
-                    target = os.readlink("/proc/self/fd/" + fd)
-                except OSError:
-                    continue
-                if os.path.basename(target).startswith("etilqs_"):
-                    seen.add(os.path.dirname(target))
+            polls[0] += 1
+            targets.update(snapshot())
     t = threading.Thread(target=watch)
     t.start()
     c.execute("VACUUM")
     stop.set()
     t.join()
-    print("\\n".join(sorted(seen)))
+    temp = sorted(
+        x for x in targets - before
+        if x.endswith(" (deleted)") and not x.startswith(db)
+    )
+    print(json.dumps({
+        "sqlite": sqlite3.sqlite_version,
+        "temp_files": temp,
+        "temp_dirs": sorted({os.path.dirname(x) for x in temp}),
+        "targets": sorted(targets),
+        "errors": errors,
+        "polls": polls[0],
+    }))
 ''')
 
 
@@ -562,6 +592,13 @@ def test_sqlite_temp_dir_is_where_sqlite_really_writes_its_vacuum(tmp_path, monk
         [sys.executable, "-I", "-c", _WHERE_SQLITE_WRITES, str(tmp_path / "probe.db")],
         env=env, capture_output=True, text=True, timeout=120, check=True,
     )
-    observed = [Path(line) for line in result.stdout.splitlines() if line]
-    assert observed, "the probe saw no SQLite temp file: " + result.stderr
-    assert {p.resolve() for p in observed} == {database.sqlite_temp_dir().resolve()}
+    report = json.loads(result.stdout)
+    unreadable = {k: n for k, n in report["errors"].items() if not k.endswith(":ENOENT")}
+    if unreadable:
+        # The one condition that blinds the instrument: this process cannot
+        # read its own /proc/self/fd links. Named, never inferred from silence.
+        pytest.skip("cannot read /proc/self/fd links: %s" % unreadable)
+    assert report["temp_dirs"], "the probe saw no SQLite temp file: %s" % json.dumps(report)
+    assert {Path(d).resolve() for d in report["temp_dirs"]} == {
+        database.sqlite_temp_dir().resolve()
+    }, json.dumps(report)
