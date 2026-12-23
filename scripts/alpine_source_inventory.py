@@ -26,6 +26,33 @@ QUERY_FIELDS = {
 }
 
 
+# apk-tools 3.0.15 (commit 7f75361e, "pkg: split long dependency lists to
+# multiple lines", bead enhancedchannelmanager-jsimz) writes a dependency list
+# longer than 32 KiB as consecutive lines repeating its field, in both the v2
+# repository index and the installed database (write_depends in
+# src/package.c). The reader, apk_pkgtmpl_add_info, appends each repeat to the
+# same list for exactly D: (depends), p: (provides) and i: (install_if); every
+# other field is one atom or number that a repeat would silently overwrite.
+APK_LIST_FIELDS = frozenset("Dpi")
+
+
+def apk_field_value(
+    fields: dict[str, str], key: str, value: str, previous: str | None
+) -> str | None:
+    """Return a field's value after this line, or None for a refused repeat.
+
+    A first occurrence is the line's value. A repeat is accepted only for a
+    list field continuing its own previous line with a nonempty value, which
+    is the only repeat apk-tools writes; its tokens join with one space, so a
+    space split sees every token in order. Any other repeat is None.
+    """
+    if key not in fields:
+        return value
+    if key in APK_LIST_FIELDS and previous == key and value and fields[key]:
+        return fields[key] + " " + value
+    return None
+
+
 class InventoryError(ValueError):
     """The two live inventory surfaces disagree or contain ambiguous identities."""
 
@@ -86,6 +113,7 @@ def parse_database(text: str, architecture: str) -> list[dict]:
         file_section = False
         directory = None
         filename = None
+        previous = None
         files = set()
         directories = set()
         file_fields = set()
@@ -132,8 +160,10 @@ def parse_database(text: str, architecture: str) -> list[dict]:
                             "invalid installed file attributes",
                         )
             else:
-                require(key not in fields, "duplicate installed metadata field")
-                fields[key] = value
+                merged = apk_field_value(fields, key, value, previous)
+                require(merged is not None, "duplicate installed metadata field")
+                fields[key] = merged
+            previous = key
         require(
             set("CPVASI").issubset(fields), "missing installed identity/size/checksum"
         )

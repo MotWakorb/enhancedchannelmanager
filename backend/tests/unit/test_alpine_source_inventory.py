@@ -189,3 +189,59 @@ def test_record_payload_decoder_denies_duplicate_directory_attributes_not_last_v
     )
     with pytest.raises(inventory.InventoryError, match="duplicate"):
         inventory.payload_record(changed, "x86_64")
+
+
+def _split_line(text, prefix):
+    """Split one real list line in two, as apk-tools 3.0.15 does past 32 KiB."""
+    start = text.index("\n" + prefix) + 1
+    end = text.index("\n", start)
+    key, tokens = text[start:end][:2], text[start + 2 : end].split(" ")
+    assert len(tokens) > 1
+    half = len(tokens) // 2
+    lines = key + " ".join(tokens[:half]) + "\n" + key + " ".join(tokens[half:])
+    return text[:start] + lines + text[end:]
+
+
+def test_installed_lists_split_by_apk_tools_join_to_the_same_plan(inventory, capture):
+    """Bead jsimz: apk-tools commit 7f75361e splits the installed db's long lists too.
+
+    Its reader appends a repeated D:, p: or i: line, so the plan is unchanged.
+    """
+    expected = inventory.source_plan(capture, "x86_64")
+    text = capture["installed_database"]
+    text = _split_line(text, "D:so:libbz2.so.1 ")  # the virtual package's depends
+    text = _split_line(text, "p:libc-utils=")  # musl-utils' provides
+    assert text != capture["installed_database"]
+    capture["installed_database"] = text
+    actual = inventory.source_plan(capture, "x86_64")
+    # The raw-byte digests bind the exact database text, so they move; every
+    # parsed field, group and virtual dependency list is identical.
+    for key in ["source_groups", "virtual_packages", "unresolved_packages"]:
+        assert actual[key] == expected[key]
+    assert [p["fields"] for p in actual["packages"]] == [
+        p["fields"] for p in expected["packages"]
+    ]
+    assert actual["database_sha256"] != expected["database_sha256"]
+    rows = inventory.parse_database(text, "x86_64")
+    utils = next(r for r in rows if r["name"] == "musl-utils")["fields"]
+    assert utils["p"].split()[:2] == ["libc-utils=1.2.6-r3", "cmd:getconf=1.2.6-r3"]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "V:1.2.6-r3",
+        "C:Q1dw6DBNlY3O2Y12mX356Podtcoy8=",
+        "c:8f79d39391b46d6dbf1800fb68b8212a21d5ee2e",
+        "o:musl",
+        "A:x86_64",
+        "S:13598",
+    ],
+)
+def test_a_repeated_installed_scalar_field_stays_refused(inventory, capture, line):
+    text = capture["installed_database"]
+    anchor = "\nD:scanelf "
+    assert text.count(anchor) == 1
+    capture["installed_database"] = text.replace(anchor, "\n" + line + anchor, 1)
+    with pytest.raises(inventory.InventoryError, match="duplicate installed metadata"):
+        inventory.source_plan(capture, "x86_64")
