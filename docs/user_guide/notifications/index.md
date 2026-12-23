@@ -60,7 +60,7 @@ SMTP is configured **once, globally**. Both M3U Digest reports and per-task emai
 | **SMTP Port** | 587 (TLS), 465 (SSL), or 25 (unencrypted) | `587` |
 | **Security** | TLS, SSL, or None; TLS is the default | `TLS (STARTTLS)` |
 | **Username** | Optional. Usually your full email address | `you@example.com` |
-| **Password** | Optional. Use an app password for Gmail / OAuth providers | (kept hidden) |
+| **Password** | Optional. Use an app password for Gmail / OAuth providers. Leave blank to keep the stored one, unless you change SMTP Host: a new host needs the password again | (kept hidden) |
 | **From Email** | The sender address recipients see | `noreply@example.com` |
 | **From Name** | Display name in the From header | `ECM Alerts` |
 
@@ -71,6 +71,8 @@ SMTP is configured **once, globally**. Both M3U Digest reports and per-task emai
 3. Enter a recipient address you control and click **Send Test Email**.
 4. A successful test produces a toast that reads *"Test email sent to `<recipient>`"* (for example, "Test email sent to you@example.com") and an email in the destination inbox within a few seconds. The Subject is *"ECM SMTP Test"*.
 5. A failed test surfaces the SMTP error verbatim (auth failure, connection refused, TLS handshake error, etc.). Read the error before changing settings.
+
+**Changing SMTP Host needs the password again.** ECM sends the stored password only to the host it was saved with, for saves and for **Send Test Email** alike. If a password is stored and you change SMTP Host, type the password too; the page shows a hint under the field and will not save or test until you do.
 
 The **Configured / Unconfigured** badge next to the SMTP heading reflects whether SMTP Host and From Email are both populated. It is independent of whether the test has been run.
 

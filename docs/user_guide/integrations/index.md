@@ -53,6 +53,10 @@ enabled, it shows usernames (e.g., `Alice via Emby`).
 5. Click "Test Connection" to verify
 6. Save
 
+Later saves keep the stored token when the field is blank, as long as the
+Base URL is unchanged. **A new Base URL needs the token typed again**: ECM
+only sends the stored token to the server it was saved with.
+
 ## Setup: Jellyfin
 
 1. In ECM: Settings → Integrations → Jellyfin
@@ -62,6 +66,9 @@ enabled, it shows usernames (e.g., `Alice via Emby`).
    create a new key
 5. Click "Test Connection" to verify
 6. Save
+
+As with Plex and Emby, a blank key field keeps the stored key, but **a new
+Base URL needs the key typed again**.
 
 ## Known limitations
 
