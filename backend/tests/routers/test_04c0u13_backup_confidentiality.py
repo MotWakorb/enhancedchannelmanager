@@ -747,3 +747,7 @@ def test_seeded_config_dir_really_contains_the_material_the_proofs_deny(tmp_path
     assert (
         tmp_path / "m3u_uploads" / "provider.m3u"
     ).read_text() == FAKE_PLAYLIST_STREAM_URL
+
+
+# Bead 1pqgo: a restore looks up an archived outbound host; never on the network.
+pytestmark = pytest.mark.usefixtures("no_real_dns")

@@ -2099,3 +2099,7 @@ async def test_the_importer_and_the_reattach_agree_on_which_ids_count():
     # ...but neither side keys it, so neither claims it.
     assert created == set()
     assert remap.resolve(ET.CHANNEL, 101) is None
+
+
+# Bead 1pqgo: a restore looks up an archived outbound host; never on the network.
+pytestmark = pytest.mark.usefixtures("no_real_dns")

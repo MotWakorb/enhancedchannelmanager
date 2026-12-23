@@ -71,6 +71,15 @@ WHAT IT WILL NOT WRITE (and why each exclusion is not optional)
    An archived real secret is used as usual, and an unchanged destination
    keeps the live secret.
 
+7. **An outbound URL the save would refuse** (bead 1pqgo). Each changed,
+   non-empty Emby, Plex or Jellyfin base URL is checked as
+   ``POST /api/settings`` checks it (``routers.settings._sanitize_base_url``:
+   scheme, host policy, one DNS lookup), under the outbound mode in effect
+   after the restore. A refused URL keeps the live URL and the live secret of
+   that service, with a report note naming the service and the reason; an
+   accepted one is written as the save writes it. ``ssrf_outbound_mode`` may
+   be tightened by the archive, never loosened.
+
 ----------------------------------------------------------------------------
 NOT LEDGERED, NOT ROLLED BACK
 ----------------------------------------------------------------------------
@@ -125,6 +134,17 @@ INTERNAL_KEYS: frozenset[str] = frozenset({"league_delimiter_heal_applied"})
 
 # Every key this importer refuses to write, for one reason or another.
 EXCLUDED_KEYS: frozenset[str] = CONNECTION_KEYS | INTERNAL_KEYS
+
+# Keys whose written value is the one the outbound check settles (bead 1pqgo):
+# the media server base URLs, their secrets and the outbound-policy mode.
+OUTBOUND_CHECKED_KEYS: frozenset[str] = frozenset(
+    {
+        "ssrf_outbound_mode",
+        "emby_base_url", "emby_api_key",
+        "plex_base_url", "plex_token",
+        "jellyfin_base_url", "jellyfin_api_key",
+    }
+)
 
 
 async def import_ecm_settings(
@@ -186,9 +206,16 @@ async def import_ecm_settings(
     to_apply: dict = {}
     redacted_fields: list[str] = []
 
+    # Bead 1pqgo: the save's outbound checks, before anything else reads the
+    # restored values (exclusion 7 in the module docstring).
+    stored, restored, accepted = _restorable_values(settings, archive_settings, known_keys)
+    outbound_refused, outbound_notes = _check_outbound(stored, restored, archive_settings, is_dry_run)
+    report.notes.extend(outbound_notes)
     # Bead vbbhy: a stored secret this restore would keep for a destination it
     # moves is cleared instead (exclusion 6 in the module docstring).
-    moved_secrets = _secrets_for_moved_destinations(settings, archive_settings, known_keys)
+    from routers.settings import secrets_a_restore_moves
+
+    moved_secrets = secrets_a_restore_moves(stored, restored, archive_settings)
     cleared = {field for _, fields, _ in moved_secrets for field in fields}
 
     for key, value in archive_settings.items():
@@ -215,6 +242,10 @@ async def import_ecm_settings(
             continue
         if key == "user_timezone":
             value = _restorable_user_timezone(value, report)
+        if key in OUTBOUND_CHECKED_KEYS and key in accepted:
+            # As the outbound check left it: normalized, or the live value. A
+            # value the model refused is left to the per-key skip below.
+            value = restored[key]
         if getattr(settings, key, None) == value:
             _skip(cat, SkipReason.ALREADY_EXISTS_IDENTICAL, key, is_dry_run)
             continue
@@ -313,19 +344,19 @@ _SHARED_DESTINATION_FIELDS = {
 _SHARED_DESTINATION_LABELS = {"discord": "shared Discord webhook", "telegram": "shared Telegram bot"}
 
 
-def _secrets_for_moved_destinations(settings, archive_settings: dict, known_keys: set) -> list:
-    """The stored secrets this restore would keep for a destination it moves.
+def _restorable_values(settings, archive_settings: dict, known_keys: set) -> tuple[dict, dict, set]:
+    """The live settings, the values this importer would write over them, and
+    the keys whose archived value the model accepted.
 
-    The values this importer would write for each secret-bearing destination
-    (an archived value that is known, not excluded and not the placeholder)
-    are compared with the live ones by the save's own rule
-    (``routers.settings.secrets_a_restore_moves``, bead vbbhy). The Dispatcharr
-    URL is excluded, so it never moves here.
+    An archived value that is known, not excluded, not the placeholder and
+    accepted by the model replaces the live one. The outbound check
+    (:func:`_check_outbound`, bead 1pqgo) and the moved-secret rule
+    (``routers.settings.secrets_a_restore_moves``, bead vbbhy) both read these.
+    The Dispatcharr URL is excluded, so it never moves here.
     """
-    from routers.settings import secrets_a_restore_moves
-
     stored = settings.model_dump()
     restored = dict(stored)
+    accepted: set = set()
     for key, value in archive_settings.items():
         key = str(key)
         if key in EXCLUDED_KEYS or key not in known_keys or is_redaction_sentinel(value):
@@ -336,7 +367,27 @@ def _secrets_for_moved_destinations(settings, archive_settings: dict, known_keys
             restored[key] = _validated_value(settings, key, value)
         except Exception:  # noqa: BLE001 - the apply step reports the refusal
             continue
-    return secrets_a_restore_moves(stored, restored, archive_settings)
+        accepted.add(key)
+    return stored, restored, accepted
+
+
+def _check_outbound(stored: dict, restored: dict, archive_settings: dict, is_dry_run: bool):
+    """The save's outbound checks on ``restored`` (``routers.settings.check_restored_outbound_settings``).
+
+    Logs counts only: no service label, field name or URL.
+    """
+    from routers.settings import check_restored_outbound_settings
+
+    refused, notes = check_restored_outbound_settings(
+        stored, restored, archive_settings, is_dry_run=is_dry_run,
+    )
+    if notes:
+        logger.warning(
+            "[DBAS-ECM-SETTINGS] %s %d current outbound URL(s) the outbound policy "
+            "refuses; %d outbound note(s).",
+            "Would keep" if is_dry_run else "Keeping", len(refused), len(notes),
+        )
+    return refused, notes
 
 
 def _validated_value(settings, key: str, value):

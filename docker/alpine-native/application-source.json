@@ -930,7 +930,7 @@
     {
       "executable": false,
       "path": "backend/dbas/importers/ecm_settings.py",
-      "sha256": "ba45670d921882728508c331211a56bba9224e3441a358edaa7cbd2c2d96a5e3",
+      "sha256": "dc17296b6f90c841f728bfd0223eaa3568434f0be58ec135dc7114c4c8d814fc",
       "type": "file"
     },
     {
@@ -1122,7 +1122,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "3b31ff65afc795f1477fd175126c05b7eccfad4140d94b7fb1f68d93edf8bf42",
+      "sha256": "ad476d9b42907315ea8205bbc0572cbe690c5ff046329f4c6076dcd0b6bdd9d3",
       "type": "file"
     },
     {
@@ -1296,7 +1296,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "2b2b83e01e0026cd015dc7908d4918093640db61454007640cca24282ce7c7dd",
+      "sha256": "a5956cd0a1998e200ab73b8e6398ea2be6b6e19ca6eb23401893502424167577",
       "type": "file"
     },
     {
@@ -1428,7 +1428,7 @@
     {
       "executable": false,
       "path": "backend/routers/settings.py",
-      "sha256": "4bce00387fdaeed3bdf6c43a19404f7d72bcb9f3491135a474b06a3476f1095d",
+      "sha256": "4bd0163128e6d5282c068e3598e68b1c9c86e087afaab391cf17d29ea5d9a35a",
       "type": "file"
     },
     {
@@ -2022,7 +2022,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "11515913d127d0ae05d76c37f76d091128c728814194ddbfc0750d3d31fb44de",
+      "sha256": "12d79fcfbec0077dc4071ab313c160f4ea991bf66f24a4a2b6fa4acb14cdfd83",
       "type": "file"
     },
     {
@@ -12114,5 +12114,22 @@
     "previous_manifest_sha256": "866be1a70ba6f96fc3bf5634cdca8c82401943ec1c5bd7d83d1b2da87206b30a",
     "scope": "backend/routers/settings.py: destination_changed(destination, new, stored) is false for an empty or equal new value, and for a url, emby_base_url, plex_base_url or jellyfin_base_url whose _base_url_syntax form equals the stored value; _require_secret_for_new_destination now calls it. _RESTORE_SECRET_DESTINATIONS derives the four _SECRET_DESTINATIONS pairs and adds url with the Dispatcharr password group (password) and API key group (dispatcharr_api_key, api_key). secrets_a_restore_moves(stored, restored, archived) returns, per pair whose destination restored moves, the stored non-empty fields the archive carries no non-placeholder value for, and the labels of groups the archive carries no real value for in any field; restore_cleared_secret_note builds the operator note from the destination and secret labels (would clear on a dry run). backend/routers/backup.py: _clear_secrets_for_moved_destinations empties those fields in the merged settings and returns the cleared names and notes; _merge_settings_preserving_redacted calls it on the on-disk settings and takes an optional notices list, which _restore_from_zip passes as settings_notices; _restore_settings calls it on get_settings() and adds the notes to warnings, dropping the kept-existing-value warning for a cleared field. backend/dbas/importers/ecm_settings.py: _validated_value validates an archived value for its field on a scratch copy (validate_assignment); _secrets_for_moved_destinations compares the values import_ecm_settings would write (known, not excluded, not the placeholder, accepted by the model); each moved field is applied as empty, with a report note and a credential re-entry row labelled with the destination; every change is applied, cleared secrets first, to a model_copy(deep=True) of get_settings() and that copy is saved, so the shared settings object is never edited in place, and a value the model refuses is a per-key skip. restore_cleared_secret_note says them for two secrets. Both restores log one warning with the counts of destinations moved and secrets cleared, never a label, field name or value. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0261"
+  },
+  "restore_outbound_url_check": {
+    "added_files": [],
+    "base_commit": "116a792ba991778869cc0dc8b205797eac236b3b",
+    "beads": [
+      "enhancedchannelmanager-1pqgo"
+    ],
+    "changed_files": {
+      "backend/dbas/importers/ecm_settings.py": "ba45670d921882728508c331211a56bba9224e3441a358edaa7cbd2c2d96a5e3",
+      "backend/main.py": "3b31ff65afc795f1477fd175126c05b7eccfad4140d94b7fb1f68d93edf8bf42",
+      "backend/routers/backup.py": "2b2b83e01e0026cd015dc7908d4918093640db61454007640cca24282ce7c7dd",
+      "backend/routers/settings.py": "4bce00387fdaeed3bdf6c43a19404f7d72bcb9f3491135a474b06a3476f1095d",
+      "frontend/package.json": "11515913d127d0ae05d76c37f76d091128c728814194ddbfc0750d3d31fb44de"
+    },
+    "previous_manifest_sha256": "3180231e526ab0200d74d4c6c67a79cf5f04748187d1dbb2c28d9eaa397761e8",
+    "scope": "backend/routers/settings.py: _host_denied_by_outbound_policy and _sanitize_base_url take an optional mode (None reads the persisted one, as before). _RESTORE_OUTBOUND_URLS derives, from _RESTORE_SECRET_DESTINATIONS, the url, emby_base_url, plex_base_url and jellyfin_base_url rows with their secret fields and labels. _restored_outbound_mode settles ssrf_outbound_mode in the restored values: an archived lan_friendly or public_only at least as strict as the live mode is taken; a less strict or unknown value keeps the live value with an operator note; an absent or placeholder value, or the live stored value itself, changes nothing. check_restored_outbound_settings(stored, restored, archived, is_dry_run) runs that, then, for each of those URLs that is present in the restored values: a non-empty string differing from the stored value goes through _sanitize_base_url under the mode in effect after the restore (accepted, the sanitized URL is written); any value that is not a string is refused as not text, so the model never converts it after the check; refused, the stored URL and the stored secret fields of that service are kept and a note names the service and the reason, never the URL. backend/routers/backup.py: _check_restored_outbound_settings calls it before _clear_secrets_for_moved_destinations in _merge_settings_preserving_redacted (notes to the ZIP notices) and in _restore_settings (warnings). backend/dbas/importers/ecm_settings.py: _restorable_values (the former value build of _secrets_for_moved_destinations, which is removed) returns the stored values, the restored values and the keys the model accepted; _check_outbound runs the check on them before secrets_a_restore_moves, its notes go to report.notes, and OUTBOUND_CHECKED_KEYS (ssrf_outbound_mode, the three media base URLs and their secrets) are written as the check left them when the model accepted the archived value. Both restores log counts only. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0262"
   }
 }

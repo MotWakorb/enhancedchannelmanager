@@ -2453,3 +2453,7 @@ class TestZipRestoreRedactionAware:
         assert restored["password"] == "raw-restored-pass"
         assert restored["smtp_password"] == "raw-restored-smtp"
         assert restored["mcp_api_key"] == "destination-mcp-key"
+
+
+# Bead 1pqgo: a restore looks up an archived outbound host; never on the network.
+pytestmark = pytest.mark.usefixtures("no_real_dns")

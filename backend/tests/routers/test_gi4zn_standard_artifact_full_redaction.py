@@ -2457,3 +2457,7 @@ def test_the_url_scan_cost_grows_linearly_with_the_input_length(family):
         "quadratic one by ~16x"
         % (family, large / small if small else 0, small, large)
     )
+
+
+# Bead 1pqgo: a restore looks up an archived outbound host; never on the network.
+pytestmark = pytest.mark.usefixtures("no_real_dns")

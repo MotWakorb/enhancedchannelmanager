@@ -1022,3 +1022,7 @@ async def test_dbas_logs_counts_not_names(monkeypatch, caplog, is_dry_run, verb)
         "secret(s) instead of keeping them." % verb
     ]
     _assert_log_is_counts_only(lines, ("emby_api_key",))
+
+
+# Bead 1pqgo: a restore looks up an archived outbound host; never on the network.
+pytestmark = pytest.mark.usefixtures("no_real_dns")
