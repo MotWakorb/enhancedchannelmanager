@@ -505,6 +505,54 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+BACKUP_TEMP_SWEEP_AND_RESTORE_SPACE_CHANGED_FILES = frozenset(
+    {*VERSION_TOUCHPOINTS, "backend/tasks/dbas_restore.py"}
+)
+
+
+def _before_backup_temp_sweep_and_restore_space(manifest):
+    key = "backup_temp_sweep_and_restore_space"
+    update = manifest[key]
+    assert update["base_commit"] == "fb5f6543267a50a46a2eae6f5322a58a057837e3"
+    assert update["beads"] == [
+        "enhancedchannelmanager-4khr9",
+        "enhancedchannelmanager-ju784",
+        "enhancedchannelmanager-52tym",
+    ]
+    assert update["version"] == "0.18.2-0258"
+    assert update["previous_manifest_sha256"] == (
+        "13300ff8559cf1d77b0aea8f0ba76a2cf43619d2413cced12c2474522c94eef5"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == BACKUP_TEMP_SWEEP_AND_RESTORE_SPACE_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1241
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_backup_temp_sweep_and_restore_space_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_backup_temp_sweep_and_restore_space(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["backup_temp_sweep_and_restore_space"]
+        == manifest["backup_temp_sweep_and_restore_space"]
+    )
+
+
 SETTINGS_PARTIAL_SAVE_ADDED_FILES = frozenset(
     {"frontend/src/components/SettingsModal.apiKeyUrlChange.test.tsx"}
 )
@@ -514,6 +562,7 @@ SETTINGS_PARTIAL_SAVE_CHANGED_FILES = frozenset(
 
 
 def _before_settings_partial_save(manifest):
+    manifest = _before_backup_temp_sweep_and_restore_space(manifest)
     key = "settings_partial_save"
     update = manifest[key]
     assert update["base_commit"] == "c52784d9111b9694b86fcad401e9f79276a8b5db"
