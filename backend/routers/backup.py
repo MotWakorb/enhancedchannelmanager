@@ -1193,7 +1193,15 @@ def _build_manifest(files: list[str]) -> dict:
 
 
 def _scrub_journal_db_to_temp(src: Path, include_credentials: bool = False) -> Path:
-    """Copy journal.db to a temp file and scrub it. Caller must unlink the path.
+    """Copy journal.db to a temp file and scrub it, and return the copy's path.
+
+    The copy is returned with its lock held (bead 4khr9). The caller must
+    remove it with :func:`_unlink_sqlite_files`, which deletes the copy and its
+    ``-wal``/``-shm``/``-journal`` files and releases the lock, normally in a
+    ``finally``. Never a plain ``Path.unlink()``: that deletes the file but
+    leaves its descriptor open and its entry in ``_HELD_TEMP_LOCKS``, which
+    leaks the descriptor for the life of the process (twelve tests that did
+    so leaked twelve, and broke a later test on the same worker).
 
     Three things happen, and ALL of them happen or the copy is destroyed and the
     backup fails (:class:`BackupScrubError` — no fail-open path survives):
@@ -1240,7 +1248,7 @@ def _scrub_journal_db_to_temp(src: Path, include_credentials: bool = False) -> P
     except BaseException as exc:
         # This temp is an UNSCRUBBED (or partial) copy of the live database
         # sitting in the system temp dir. A failed copy or scrub must not leave
-        # it there — the caller only unlinks paths this function RETURNED, and
+        # it there — the caller only removes paths this function RETURNED, and
         # it is about to receive an exception instead. BaseException, not
         # Exception: a cancellation or a KeyboardInterrupt mid-scrub leaves
         # exactly the same file behind. The copy's WAL and shared-memory files
@@ -1390,11 +1398,17 @@ def _create_locked_temp_dir(prefix: str) -> tuple[int, Path]:
 
 
 def _hold_temp_lock(path: Path, fd: int) -> None:
+    """Keep ``fd`` (and so the lock on ``path``) open until :func:`_release_temp_lock`.
+
+    Whoever calls this owns the release, on every path out: removing the file
+    alone does not close ``fd``.
+    """
     with _HELD_TEMP_LOCKS_GUARD:
         _HELD_TEMP_LOCKS[str(path)] = fd
 
 
 def _release_temp_lock(path: Path) -> None:
+    """Close the descriptor :func:`_hold_temp_lock` kept for ``path``, if any."""
     with _HELD_TEMP_LOCKS_GUARD:
         fd = _HELD_TEMP_LOCKS.pop(str(path), None)
     if fd is not None:
