@@ -741,6 +741,9 @@ class SettingsResponse(BaseModel):
     smtp_from_name: str
     smtp_use_tls: bool
     smtp_use_ssl: bool
+    # Whether an SMTP password is stored; never the password. The UI reads it
+    # to ask for the password again when the SMTP host changes (bead ivxuv).
+    smtp_password_configured: bool
     # Whether an enabled Discord / Telegram alert method exists (GH #1026)
     discord_configured: bool
     telegram_configured: bool
@@ -1022,6 +1025,7 @@ async def get_current_settings(
         smtp_from_name=settings.smtp_from_name,
         smtp_use_tls=settings.smtp_use_tls,
         smtp_use_ssl=settings.smtp_use_ssl,
+        smtp_password_configured=bool(settings.smtp_password),
         # GH #1026: Discord / Telegram destinations are Alert Methods rows.
         discord_configured=_has_discord_alert_method(),
         telegram_configured=_has_telegram_alert_method(),
@@ -1066,6 +1070,52 @@ async def get_current_settings(
         m3u_change_log_days=settings.m3u_change_log_days,
         unique_client_connection_days=settings.unique_client_connection_days,
     )
+
+
+# Bead ivxuv: each stored secret and the field naming the host it is sent to,
+# with the words the refusal uses. The Dispatcharr URL is checked with its auth
+# mode in ``update_settings`` (password mode, and xb9i7 for API key mode).
+_SECRET_DESTINATIONS: tuple[tuple[str, str, str, str], ...] = (
+    # (destination field, secret field, secret label, destination label)
+    ("smtp_host", "smtp_password", "SMTP password", "SMTP host"),
+    ("emby_base_url", "emby_api_key", "Emby API key", "Emby base URL"),
+    ("plex_base_url", "plex_token", "Plex token", "Plex base URL"),
+    ("jellyfin_base_url", "jellyfin_api_key", "Jellyfin API key", "Jellyfin base URL"),
+)
+
+
+def _require_secret_for_new_destination(
+    request: SettingsRequest, current: DispatcharrSettings,
+) -> None:
+    """400 when a request moves a stored secret's destination without the secret.
+
+    An omitted or empty secret keeps the stored one, so without this check a
+    request changing only ``smtp_host`` or a media server base URL sent the
+    stored secret to the new host on the next use, a secret no response ever
+    returns. A destination resent unchanged, or cleared to "" (the secret goes
+    nowhere), needs no secret, and neither does a destination with no stored
+    secret. Raises before anything is written, naming every missing field.
+    """
+    missing = []
+    for destination, secret, secret_label, destination_label in _SECRET_DESTINATIONS:
+        new_destination = getattr(request, destination)
+        if (
+            new_destination
+            and new_destination != getattr(current, destination)
+            and getattr(current, secret)
+            and not getattr(request, secret)
+        ):
+            missing.append(
+                f"{secret_label} is required when changing the {destination_label}: "
+                f"send {secret} with the new {destination}"
+            )
+    if missing:
+        # Field names only, never values.
+        logger.warning(
+            "[SETTINGS] Settings update failed: %d secret(s) required for a changed destination",
+            len(missing),
+        )
+        raise HTTPException(status_code=400, detail="; ".join(missing))
 
 
 @router.post("")
@@ -1117,6 +1167,11 @@ async def update_settings(
         request.plex_base_url = _validate_outbound_base_url_on_save("Plex base URL", request.plex_base_url)
     if request.jellyfin_base_url and request.jellyfin_base_url != current_settings.jellyfin_base_url:
         request.jellyfin_base_url = _validate_outbound_base_url_on_save("Jellyfin base URL", request.jellyfin_base_url)
+
+    # Bead ivxuv: a stored secret never follows its destination to a new host
+    # unless the same request sends the secret. After the URL normalization
+    # above, so a base URL that lands on the stored one is not a change.
+    _require_secret_for_new_destination(request, current_settings)
 
     # bead ...-qsqfv: resolve public_base_url under preserve-on-omit, then
     # validate. Unlike the outbound URLs above we validate on every supplied
@@ -2065,9 +2120,26 @@ You can now use email features like M3U Digest reports.
         # this fallback the test sends with no auth and Gmail rejects it with
         # 530 Authentication Required even though scheduled notifications, which
         # read the stored password directly, succeed (gh-380).
+        #
+        # Bead ivxuv: only for the stored host. A test of any other host with
+        # the stored password would hand it to a host it was never entered for.
         stored_settings = get_settings()
         smtp_user = request.smtp_user or stored_settings.smtp_user
-        smtp_password = request.smtp_password or stored_settings.smtp_password
+        if request.smtp_password:
+            smtp_password = request.smtp_password
+        elif not stored_settings.smtp_password:
+            smtp_password = ""
+        elif request.smtp_host == stored_settings.smtp_host:
+            smtp_password = stored_settings.smtp_password
+        else:
+            logger.info("[SETTINGS-TEST] SMTP test refused: password required for a host other than the saved one")
+            return {
+                "success": False,
+                "message": (
+                    "Enter the SMTP password to test a host other than the saved one. "
+                    "The saved password is only sent to the saved host."
+                ),
+            }
 
         # Connect and send
         if request.smtp_use_ssl:
@@ -2327,6 +2399,38 @@ def _host_denied_by_outbound_policy(url: str, credential: str = "") -> Optional[
     return None
 
 
+def _base_url_syntax(raw_url: str) -> tuple[Optional[str], Optional[str]]:
+    """Steps 1-3 of :func:`_sanitize_base_url`: the syntax checks and the
+    netloc-only reconstruction, with no host policy and no DNS.
+
+    ``frontend/src/utils/outboundBaseUrl.ts`` ports this so the Settings page
+    asks for a media server's key only when the save would see a new base URL
+    (bead ivxuv). Both are held to ``frontend/src/utils/outboundBaseUrlVectors.json``.
+    """
+    if not raw_url:
+        return None, "Base URL is required"
+    try:
+        parsed = urlparse(raw_url)
+    except ValueError:
+        return None, "Invalid base URL — could not parse"
+    if parsed.scheme.lower() not in ("http", "https"):
+        return None, "Invalid URL scheme — must be http or https"
+    if not parsed.hostname:
+        return None, "Invalid base URL — no hostname provided"
+    try:
+        # Access validates numeric/range constraints without returning parser
+        # exception text, which can contain caller-supplied port contents.
+        parsed.port
+    except ValueError:
+        return None, "Invalid base URL — invalid port"
+    # Reconstruct from (scheme, netloc, path='', params='', query='',
+    # fragment=''). netloc carries hostname + optional port + optional
+    # userinfo — the operator's port stays attached, but everything past
+    # the authority is dropped. The policy check runs on the RECONSTRUCTED
+    # URL so it never sees an attacker-embedded path.
+    return urlunparse((parsed.scheme, parsed.netloc, "", "", "", "")), None
+
+
 def _sanitize_base_url(raw_url: str, credential: str = "") -> tuple[Optional[str], Optional[str]]:
     """Sanitize + policy-check an operator-supplied outbound base URL.
 
@@ -2362,28 +2466,9 @@ def _sanitize_base_url(raw_url: str, credential: str = "") -> tuple[Optional[str
         ``{ok: False, error: <msg>}`` envelope so the UI surfaces an
         inline banner rather than a 500.
     """
-    if not raw_url:
-        return None, "Base URL is required"
-    try:
-        parsed = urlparse(raw_url)
-    except ValueError:
-        return None, "Invalid base URL — could not parse"
-    if parsed.scheme.lower() not in ("http", "https"):
-        return None, "Invalid URL scheme — must be http or https"
-    if not parsed.hostname:
-        return None, "Invalid base URL — no hostname provided"
-    try:
-        # Access validates numeric/range constraints without returning parser
-        # exception text, which can contain caller-supplied port contents.
-        parsed.port
-    except ValueError:
-        return None, "Invalid base URL — invalid port"
-    # Reconstruct from (scheme, netloc, path='', params='', query='',
-    # fragment=''). netloc carries hostname + optional port + optional
-    # userinfo — the operator's port stays attached, but everything past
-    # the authority is dropped. The policy check runs on the RECONSTRUCTED
-    # URL so it never sees an attacker-embedded path.
-    sanitized = urlunparse((parsed.scheme, parsed.netloc, "", "", "", ""))
+    sanitized, err = _base_url_syntax(raw_url)
+    if err is not None or sanitized is None:
+        return None, err
     denial = _host_denied_by_outbound_policy(sanitized, credential)
     if denial is not None:
         return None, f"Invalid host — {denial}"

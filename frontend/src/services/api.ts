@@ -1318,6 +1318,9 @@ export interface SettingsResponse {
   public_base_url: string;
   // Shared SMTP settings
   smtp_configured: boolean;  // Whether shared SMTP is configured
+  // Whether an SMTP password is stored, never the password (bead ivxuv).
+  // Optional so a bundle still works against a backend without the field.
+  smtp_password_configured?: boolean;
   smtp_host: string;
   smtp_port: number;
   smtp_user: string;

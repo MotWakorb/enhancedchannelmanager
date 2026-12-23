@@ -5568,6 +5568,20 @@ class TestSummarizeFailedActionsCarriesReason:
     failed" cannot distinguish "dummy source has no entry for this channel
     yet" from a genuine mismatch."""
 
+    @pytest.fixture(autouse=True)
+    def _no_known_credential_values(self, monkeypatch):
+        """Pin the known-credential set to empty for every test in the class.
+
+        ``_scrub_operator_reason`` also sweeps the values held in the live
+        settings cache. A value an earlier test left there, such as the
+        password ``pass``, masks part of ``password=`` before the assignment
+        rule runs, and the canary survives (bead enhancedchannelmanager-x7z20).
+        These tests pin the marker rules, so they must not read the cache.
+        The registered-value test patches the set itself.
+        """
+        import channel_pipeline_engine as engine_mod
+        monkeypatch.setattr(engine_mod, "_known_credential_values", lambda: frozenset())
+
     def test_summary_includes_per_action_error(self):
         failed = [
             {"rule_name": "Snooker (MAX UK)", "action_type": "assign_epg",

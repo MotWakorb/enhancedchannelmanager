@@ -438,9 +438,9 @@ describe('PlexIntegrationSection (bd-r5f0c.5 / W5)', () => {
       expect(screen.getByTestId('plex-base-url-input')).toBeInTheDocument();
     });
 
-    fireEvent.change(screen.getByTestId('plex-base-url-input'), {
-      target: { value: 'http://new-plex:32400' },
-    });
+    // Bead ivxuv: the saved base URL. A new one needs the token typed again
+    // (SettingsTab.secretDestination.test.tsx), so the save goes to the saved
+    // server and still omits the blank field.
 
     fireEvent.click(screen.getByRole('button', { name: /save settings/i }));
 
@@ -449,7 +449,7 @@ describe('PlexIntegrationSection (bd-r5f0c.5 / W5)', () => {
     });
 
     const callArgs = vi.mocked(api.saveSettings).mock.calls[0][0];
-    expect(callArgs.plex_base_url).toBe('http://new-plex:32400');
+    expect(callArgs.plex_base_url).toBe('http://old-plex:32400');
     expect(callArgs).not.toHaveProperty('plex_token');
   });
 });

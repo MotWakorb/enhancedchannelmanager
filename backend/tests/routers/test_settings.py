@@ -1971,7 +1971,10 @@ class TestTestSMTP:
         on load), so a test request normally arrives with smtp_password="".
         The endpoint must mirror update_settings' preserve-on-omit contract.
         """
-        mock = _mock_settings(smtp_user="user@example.com", smtp_password="stored-secret")
+        # Bead ivxuv: the stored password is used for the stored host only.
+        mock = _mock_settings(
+            smtp_host="smtp.gmail.com", smtp_user="user@example.com", smtp_password="stored-secret",
+        )
         mock_server = MagicMock()
 
         with patch("routers.settings.get_settings", return_value=mock), \
@@ -2703,7 +2706,11 @@ class TestEmbySettingsPersistence:
         stored key. Same preserve-on-omit contract as ``smtp_password`` and
         ``mcp_api_key`` (bd-vj8n9) — operators can save the toggle and base
         URL without re-entering the secret on every save."""
-        current = _mock_settings(emby_api_key="stored-emby-key-xyz")
+        current = _mock_settings(
+            emby_api_key="stored-emby-key-xyz",
+            # Bead ivxuv: the stored base URL, resent. A new one needs the key.
+            emby_base_url="http://emby.local:8096",
+        )
         captured: dict = {}
 
         def capture_save(new_settings):
@@ -2744,7 +2751,11 @@ class TestPlexJellyfinSecretPreserveOnOmit:
     @pytest.mark.asyncio
     async def test_partial_post_preserves_stored_plex_token(self, async_client):
         """A POST that omits ``plex_token`` must NOT clear the stored token."""
-        current = _mock_settings(plex_token="stored-plex-token-xyz")
+        current = _mock_settings(
+            plex_token="stored-plex-token-xyz",
+            # Bead ivxuv: the stored base URL, resent. A new one needs the token.
+            plex_base_url="http://plex.local:32400",
+        )
         captured: dict = {}
 
         def capture_save(new_settings):
@@ -2773,7 +2784,11 @@ class TestPlexJellyfinSecretPreserveOnOmit:
     @pytest.mark.asyncio
     async def test_partial_post_preserves_stored_jellyfin_api_key(self, async_client):
         """A POST that omits ``jellyfin_api_key`` must NOT clear the key."""
-        current = _mock_settings(jellyfin_api_key="stored-jellyfin-key-xyz")
+        current = _mock_settings(
+            jellyfin_api_key="stored-jellyfin-key-xyz",
+            # Bead ivxuv: the stored base URL, resent. A new one needs the key.
+            jellyfin_base_url="http://jellyfin.local:8096",
+        )
         captured: dict = {}
 
         def capture_save(new_settings):

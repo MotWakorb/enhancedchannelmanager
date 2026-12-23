@@ -67,10 +67,15 @@ Attribution begins on the next telemetry poll cycle (within ~5 seconds; see
 ### Re-saving without re-entering the key
 
 The API key field uses a **preserve-on-omit** contract: if you change the
-toggle or Base URL and save *without* re-typing the key, ECM keeps the
-previously stored key. You only need to re-enter the key when you actually
-want to rotate it. The Settings response never returns the stored key back to
+toggle or anything else and save *without* re-typing the key, ECM keeps the
+previously stored key. The Settings response never returns the stored key back to
 the browser. It only reports whether one is configured.
+
+**Changing the Base URL needs the key again.** ECM sends the stored key only
+to the Base URL it was saved with. If you change the Base URL, type the key in
+the same save. The page shows a hint under the key field and will not save
+until you do; an API client gets a 400 naming `emby_api_key`. Clearing the
+Base URL to turn the integration off needs no key.
 
 ## What attribution looks like in Stats
 

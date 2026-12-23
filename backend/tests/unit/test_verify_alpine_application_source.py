@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1242
+    assert len(manifest["files"]) == 1246
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -505,6 +505,65 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+ADDRESS_CHANGE_REENTRY_ADDED_FILES = frozenset(
+    {
+        "frontend/src/components/tabs/SettingsTab.secretDestination.test.tsx",
+        "frontend/src/utils/outboundBaseUrl.test.ts",
+        "frontend/src/utils/outboundBaseUrl.ts",
+        "frontend/src/utils/outboundBaseUrlVectors.json",
+    }
+)
+ADDRESS_CHANGE_REENTRY_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/routers/settings.py",
+        "frontend/src/components/settings/EmbyIntegrationSection.test.tsx",
+        "frontend/src/components/settings/JellyfinIntegrationSection.test.tsx",
+        "frontend/src/components/settings/PlexIntegrationSection.test.tsx",
+        "frontend/src/components/tabs/SettingsTab.tsx",
+        "frontend/src/services/api.ts",
+    }
+)
+
+
+def _before_address_change_reentry(manifest):
+    key = "address_change_reentry"
+    update = manifest[key]
+    assert update["base_commit"] == "00675ffcb4243f63a4f676d986ecb18ef2454b91"
+    assert update["beads"] == ["enhancedchannelmanager-ivxuv"]
+    assert update["version"] == "0.18.2-0260"
+    assert update["previous_manifest_sha256"] == (
+        "309cf95af76d99998d4fc2527075712f8ae12c6763ab430ac526184f530c63a6"
+    )
+    assert set(update["added_files"]) == ADDRESS_CHANGE_REENTRY_ADDED_FILES
+    assert set(update["changed_files"]) == ADDRESS_CHANGE_REENTRY_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1242
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_address_change_reentry_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_address_change_reentry(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["address_change_reentry"] == manifest["address_change_reentry"]
+
+
 UPLOAD_ADMISSION_BEFORE_BODY_READ_ADDED_FILES = frozenset({"backend/upload_intake.py"})
 UPLOAD_ADMISSION_BEFORE_BODY_READ_CHANGED_FILES = frozenset(
     {
@@ -518,6 +577,7 @@ UPLOAD_ADMISSION_BEFORE_BODY_READ_CHANGED_FILES = frozenset(
 
 
 def _before_upload_admission_before_body_read(manifest):
+    manifest = _before_address_change_reentry(manifest)
     key = "upload_admission_before_body_read"
     update = manifest[key]
     assert update["base_commit"] == "7c50f0c8d9de22dd0d0b00b2972c8aae80889413"
