@@ -31,6 +31,21 @@ from models import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _drop_restored_settings_from_cache():
+    """Clear the process settings cache after each test.
+
+    A restore test points ``CONFIG_FILE`` at ``tmp_path`` and patches the
+    router's ``clear_settings_cache``, but ``save_settings`` still caches what
+    it wrote. Without this, the restored ``admin``/``pass`` stays in
+    ``config._cached_settings`` for every later test on the worker, and the
+    credential scrubbers sweep it from unrelated text
+    (bead enhancedchannelmanager-x7z20).
+    """
+    yield
+    config_mod.clear_settings_cache()
+
+
 def _write_empty_journal_db(path):
     """A REAL, empty SQLite database at ``path``.
 
