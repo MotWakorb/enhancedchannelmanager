@@ -505,6 +505,50 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+BACKUP_SCRUB_PEAK_JOURNAL_OFF_CHANGED_FILES = frozenset(
+    {*VERSION_TOUCHPOINTS, "backend/database.py"}
+)
+
+
+def _before_backup_scrub_peak_journal_off(manifest):
+    key = "backup_scrub_peak_journal_off"
+    update = manifest[key]
+    assert update["base_commit"] == "15f1d29f960818f6b9e09e20de4f362925b2d234"
+    assert update["beads"] == ["enhancedchannelmanager-5wbii"]
+    assert update["version"] == "0.18.2-0255"
+    assert update["previous_manifest_sha256"] == (
+        "3dc9d1e33383f2e9fc39c91459fe6ceed05ef8b4eaeff193c6c0361aa80960f0"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == BACKUP_SCRUB_PEAK_JOURNAL_OFF_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1240
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_backup_scrub_peak_journal_off_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_backup_scrub_peak_journal_off(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["backup_scrub_peak_journal_off"]
+        == manifest["backup_scrub_peak_journal_off"]
+    )
+
+
 LOG_SCRUB_WEBHOOK_SHAPES_PARITY_ADDED_FILES = frozenset(
     {"mcp-server/tests/test_f88y3_34_37_log_redaction_shapes.py"}
 )
@@ -518,6 +562,7 @@ LOG_SCRUB_WEBHOOK_SHAPES_PARITY_CHANGED_FILES = frozenset(
 
 
 def _before_log_scrub_webhook_shapes_parity(manifest):
+    manifest = _before_backup_scrub_peak_journal_off(manifest)
     key = "log_scrub_webhook_shapes_parity"
     update = manifest[key]
     assert update["base_commit"] == "2641e510fc75e8473e2d17037a5ba7f378984998"
