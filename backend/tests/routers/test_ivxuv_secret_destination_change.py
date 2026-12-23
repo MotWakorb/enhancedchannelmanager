@@ -221,6 +221,83 @@ async def test_a_base_url_that_normalizes_to_the_stored_one_is_not_a_change(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("new_host", [
+    "SMTP.STORED.TEST",
+    "smtp.stored.test.",
+], ids=["case", "trailing-dot"])
+async def test_an_smtp_host_differing_only_in_case_or_a_trailing_dot_is_a_change(
+    real_settings, new_host,
+):
+    """The SMTP host is compared as typed, on the page and on the server. A
+    host that may resolve to the same machine still needs the password: the
+    check never guesses which spellings are the same host."""
+    _install("smtp_host", "smtp_password", "smtp.stored.test")
+    before = config.CONFIG_FILE.read_bytes()
+
+    refused = await _post({"smtp_host": new_host})
+
+    assert refused.status_code == 400, refused.text
+    assert "send smtp_password with the new smtp_host" in refused.json()["detail"]
+    assert config.CONFIG_FILE.read_bytes() == before
+
+
+# Each looks like the stored base URL to a substring or prefix check, but sends
+# the request somewhere else: userinfo makes the stored host a user name, and a
+# fragment hides it after the real host.
+_LOOKALIKE_SUFFIXES = {
+    "userinfo": lambda stored: stored + "@evil.test",
+    "userinfo-no-port": lambda stored: stored.rsplit(":", 1)[0] + "@evil.test",
+    "fragment": lambda stored: "http://evil.test#@" + stored.split("//", 1)[1],
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shape", sorted(_LOOKALIKE_SUFFIXES))
+@pytest.mark.parametrize(("destination", "secret", "stored"), [
+    pair[:3] for pair in _PAIRS if pair[0] != "smtp_host"
+], ids=[pair[0] for pair in _PAIRS if pair[0] != "smtp_host"])
+async def test_a_base_url_that_only_contains_the_stored_one_is_a_change(
+    real_settings, destination, secret, stored, shape,
+):
+    _install(destination, secret, stored)
+    before = config.CONFIG_FILE.read_bytes()
+
+    refused = await _post({destination: _LOOKALIKE_SUFFIXES[shape](stored)})
+
+    assert refused.status_code == 400, refused.text
+    assert f"send {secret} with the new {destination}" in refused.json()["detail"]
+    assert config.CONFIG_FILE.read_bytes() == before
+
+
+@pytest.mark.asyncio
+async def test_no_refusal_or_log_line_carries_a_secret_value(real_settings, caplog):
+    """The 400 and its warning name fields, never values: neither the stored
+    secrets nor one the same request did send."""
+    _store(**{
+        "url": "http://dispatcharr.test:9191",
+        **{destination: stored for destination, _, stored, _ in _PAIRS},
+        **{secret: f"{_STORED_SECRET}-{secret}" for _, secret, _, _ in _PAIRS},
+    })
+    body = {destination: new for destination, _, _, new in _PAIRS}
+    body["smtp_password"] = _NEW_SECRET  # sent, so SMTP is not refused
+    caplog.set_level("DEBUG")
+
+    refused = await _post(body)
+
+    assert refused.status_code == 400, refused.text
+    detail = refused.json()["detail"]
+    assert "emby_api_key" in detail and "smtp_password" not in detail
+    assert any(
+        "secret(s) required for a changed destination" in record.getMessage()
+        for record in caplog.records
+    ), "the refusal's warning was not captured, so the check below proves nothing"
+    logged = "\n".join(record.getMessage() for record in caplog.records)
+    for value in [_NEW_SECRET, *(f"{_STORED_SECRET}-{secret}" for _, secret, _, _ in _PAIRS)]:
+        assert value not in detail, value
+        assert value not in logged, value
+
+
+@pytest.mark.asyncio
 async def test_every_missing_secret_is_named_in_one_refusal(real_settings):
     _store(**{
         "url": "http://dispatcharr.test:9191",
@@ -401,6 +478,60 @@ async def test_smtp_test_with_no_stored_password_tests_any_host(real_settings, a
 
     assert response.json()["success"] is True, response.text
     server.login.assert_not_called()
+
+
+def _smtp_ssl_test_body(host: str, password: str = "") -> dict:
+    return {**_smtp_test_body(host, password), "smtp_port": 465, "smtp_use_tls": False, "smtp_use_ssl": True}
+
+
+@pytest.mark.asyncio
+async def test_smtp_ssl_test_against_another_host_does_not_send_the_stored_password(
+    real_settings, async_client,
+):
+    _smtp_install()
+    server = MagicMock()
+
+    with patch("smtplib.SMTP_SSL", return_value=server) as smtp_ssl, \
+         patch("smtplib.SMTP") as smtp:
+        response = await _post(_smtp_ssl_test_body("smtp.other.test"), path="/api/settings/test-smtp")
+
+    result = response.json()
+    assert result["success"] is False, response.text
+    assert "Enter the SMTP password" in result["message"]
+    smtp_ssl.assert_not_called()
+    smtp.assert_not_called()
+    server.login.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_smtp_ssl_test_against_the_stored_host_uses_the_stored_password(
+    real_settings, async_client,
+):
+    _smtp_install()
+    server = MagicMock()
+
+    with patch("smtplib.SMTP_SSL", return_value=server) as smtp_ssl:
+        response = await _post(_smtp_ssl_test_body("smtp.stored.test"), path="/api/settings/test-smtp")
+
+    assert response.json()["success"] is True, response.text
+    smtp_ssl.assert_called_once()
+    server.login.assert_called_once_with("relay@example.test", _STORED_SECRET)
+
+
+@pytest.mark.asyncio
+async def test_smtp_ssl_test_against_another_host_uses_a_typed_password(
+    real_settings, async_client,
+):
+    _smtp_install()
+    server = MagicMock()
+
+    with patch("smtplib.SMTP_SSL", return_value=server):
+        response = await _post(
+            _smtp_ssl_test_body("smtp.other.test", _NEW_SECRET), path="/api/settings/test-smtp",
+        )
+
+    assert response.json()["success"] is True, response.text
+    server.login.assert_called_once_with("relay@example.test", _NEW_SECRET)
 
 
 # ---------------------------------------------------------------------------

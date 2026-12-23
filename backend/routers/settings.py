@@ -2399,6 +2399,38 @@ def _host_denied_by_outbound_policy(url: str, credential: str = "") -> Optional[
     return None
 
 
+def _base_url_syntax(raw_url: str) -> tuple[Optional[str], Optional[str]]:
+    """Steps 1-3 of :func:`_sanitize_base_url`: the syntax checks and the
+    netloc-only reconstruction, with no host policy and no DNS.
+
+    ``frontend/src/utils/outboundBaseUrl.ts`` ports this so the Settings page
+    asks for a media server's key only when the save would see a new base URL
+    (bead ivxuv). Both are held to ``frontend/src/utils/outboundBaseUrlVectors.json``.
+    """
+    if not raw_url:
+        return None, "Base URL is required"
+    try:
+        parsed = urlparse(raw_url)
+    except ValueError:
+        return None, "Invalid base URL — could not parse"
+    if parsed.scheme.lower() not in ("http", "https"):
+        return None, "Invalid URL scheme — must be http or https"
+    if not parsed.hostname:
+        return None, "Invalid base URL — no hostname provided"
+    try:
+        # Access validates numeric/range constraints without returning parser
+        # exception text, which can contain caller-supplied port contents.
+        parsed.port
+    except ValueError:
+        return None, "Invalid base URL — invalid port"
+    # Reconstruct from (scheme, netloc, path='', params='', query='',
+    # fragment=''). netloc carries hostname + optional port + optional
+    # userinfo — the operator's port stays attached, but everything past
+    # the authority is dropped. The policy check runs on the RECONSTRUCTED
+    # URL so it never sees an attacker-embedded path.
+    return urlunparse((parsed.scheme, parsed.netloc, "", "", "", "")), None
+
+
 def _sanitize_base_url(raw_url: str, credential: str = "") -> tuple[Optional[str], Optional[str]]:
     """Sanitize + policy-check an operator-supplied outbound base URL.
 
@@ -2434,28 +2466,9 @@ def _sanitize_base_url(raw_url: str, credential: str = "") -> tuple[Optional[str
         ``{ok: False, error: <msg>}`` envelope so the UI surfaces an
         inline banner rather than a 500.
     """
-    if not raw_url:
-        return None, "Base URL is required"
-    try:
-        parsed = urlparse(raw_url)
-    except ValueError:
-        return None, "Invalid base URL — could not parse"
-    if parsed.scheme.lower() not in ("http", "https"):
-        return None, "Invalid URL scheme — must be http or https"
-    if not parsed.hostname:
-        return None, "Invalid base URL — no hostname provided"
-    try:
-        # Access validates numeric/range constraints without returning parser
-        # exception text, which can contain caller-supplied port contents.
-        parsed.port
-    except ValueError:
-        return None, "Invalid base URL — invalid port"
-    # Reconstruct from (scheme, netloc, path='', params='', query='',
-    # fragment=''). netloc carries hostname + optional port + optional
-    # userinfo — the operator's port stays attached, but everything past
-    # the authority is dropped. The policy check runs on the RECONSTRUCTED
-    # URL so it never sees an attacker-embedded path.
-    sanitized = urlunparse((parsed.scheme, parsed.netloc, "", "", "", ""))
+    sanitized, err = _base_url_syntax(raw_url)
+    if err is not None or sanitized is None:
+        return None, err
     denial = _host_denied_by_outbound_policy(sanitized, credential)
     if denial is not None:
         return None, f"Invalid host — {denial}"

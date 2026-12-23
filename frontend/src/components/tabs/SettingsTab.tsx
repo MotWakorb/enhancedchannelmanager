@@ -27,6 +27,7 @@ import { logger } from '../../utils/logger';
 import { copyToClipboard } from '../../utils/clipboard';
 import { setDateFormatLocale, formatDateCompact, type DateFormatPref } from '../../utils/formatting';
 import { normalizeSmtpRecipientsPaste, parseSmtpRecipients } from '../../utils/smtpRecipients';
+import { baseUrlChanged, savedBaseUrl } from '../../utils/outboundBaseUrl';
 import { OPEN_TASK_EDITOR_STORAGE_KEY } from '../../utils/openTaskEditor';
 import { isActiveDisplayableM3UAccount, isOfferableM3UAccount, m3uAccountOptionLabel } from '../../utils/m3uAccountVisibility';
 import type { LogLevel as FrontendLogLevel } from '../../utils/logger';
@@ -1702,15 +1703,18 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
 
   // Bead ivxuv: each stored secret whose address the form changed while the
   // secret field is blank. The backend refuses that save (400); the page asks
-  // first, the way it asks for the Dispatcharr password on a URL change.
+  // first, the way it asks for the Dispatcharr password on a URL change. A base
+  // URL is compared after the save's own normalization (baseUrlChanged), so a
+  // trailing slash the save drops does not ask; the SMTP host is compared as
+  // typed, as the save compares it.
   const smtpPasswordRequired = smtpPasswordConfigured && !!smtpHost
     && smtpHost !== savedSecretDestinations.smtpHost && !smtpPassword;
   const embyApiKeyRequired = embyApiKeyConfigured && !!embyBaseUrl
-    && embyBaseUrl !== savedSecretDestinations.embyBaseUrl && !embyApiKey;
+    && baseUrlChanged(embyBaseUrl, savedSecretDestinations.embyBaseUrl) && !embyApiKey;
   const plexTokenRequired = plexTokenConfigured && !!plexBaseUrl
-    && plexBaseUrl !== savedSecretDestinations.plexBaseUrl && !plexToken;
+    && baseUrlChanged(plexBaseUrl, savedSecretDestinations.plexBaseUrl) && !plexToken;
   const jellyfinApiKeyRequired = jellyfinApiKeyConfigured && !!jellyfinBaseUrl
-    && jellyfinBaseUrl !== savedSecretDestinations.jellyfinBaseUrl && !jellyfinApiKey;
+    && baseUrlChanged(jellyfinBaseUrl, savedSecretDestinations.jellyfinBaseUrl) && !jellyfinApiKey;
 
   const handleSave = async () => {
     if (!settingsInitialized || settingsLoading) return;
@@ -1895,7 +1899,13 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
       if (embyApiKey) setEmbyApiKeyConfigured(true);
       if (plexToken) setPlexTokenConfigured(true);
       if (jellyfinApiKey) setJellyfinApiKeyConfigured(true);
-      setSavedSecretDestinations({ smtpHost, embyBaseUrl, plexBaseUrl, jellyfinBaseUrl });
+      // Base URLs as the save stored them (normalized only when they changed).
+      setSavedSecretDestinations((saved) => ({
+        smtpHost,
+        embyBaseUrl: savedBaseUrl(embyBaseUrl, saved.embyBaseUrl),
+        plexBaseUrl: savedBaseUrl(plexBaseUrl, saved.plexBaseUrl),
+        jellyfinBaseUrl: savedBaseUrl(jellyfinBaseUrl, saved.jellyfinBaseUrl),
+      }));
       // Clear SMTP password field after save
       setSmtpPassword('');
       // Update SMTP configured status

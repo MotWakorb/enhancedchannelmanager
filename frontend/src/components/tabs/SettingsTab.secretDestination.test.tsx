@@ -320,6 +320,87 @@ describe.each(PAIRS)('SettingsTab: $name secret follows only its saved address (
   });
 });
 
+// The save normalizes a base URL before it compares it (path, query, fragment
+// and a trailing slash dropped, scheme lowercased), so the page does too and
+// asks for the key only when the save would refuse. The SMTP host is compared
+// as typed on both sides.
+describe.each(PAIRS.filter((pair) => pair.name !== 'SMTP'))(
+  'SettingsTab: $name base URL compared as the save compares it (bead ivxuv)',
+  (pair) => {
+    beforeEach(() => {
+      vi.resetAllMocks();
+      notificationMocks.notify.mockReturnValue('toast-id');
+      vi.mocked(api.saveSettings).mockResolvedValue({ status: 'ok', configured: true, server_changed: false });
+      vi.mocked(api.getChannelProfiles).mockResolvedValue([]);
+      vi.mocked(api.listAlertMethods).mockResolvedValue([]);
+      vi.mocked(api.getStreamGroups).mockResolvedValue([]);
+      vi.mocked(pipelineApi.getEventSyncTeamAliases).mockResolvedValue({ groups: [] });
+      vi.mocked(api.getM3UAccounts).mockResolvedValue([]);
+    });
+    afterEach(() => vi.restoreAllMocks());
+
+    it.each([
+      ['a trailing slash', (url: string) => `${url}/`],
+      ['a path and fragment', (url: string) => `${url}/web/index.html#top`],
+      ['an upper-case scheme', (url: string) => url.replace('http://', 'HTTP://')],
+    ])('saves %s without asking for the secret', async (_label, respell) => {
+      const user = userEvent.setup();
+      const destination = await renderLoaded(pair, pair.stored);
+
+      await user.clear(destination);
+      await user.type(destination, respell(pair.storedDestination));
+
+      expect(screen.queryByTestId(pair.hintTestId)).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /Save Settings/i }));
+      await waitFor(() => expect(api.saveSettings).toHaveBeenCalledTimes(1));
+      expect(lastSaveBody()).not.toHaveProperty(pair.secretField);
+    });
+
+    it.each([
+      ['userinfo', (url: string) => `${url}@evil.test`],
+      ['a fragment hiding the saved host', (url: string) => `http://evil.test#@${url.split('//')[1]}`],
+    ])('still asks for the secret for %s that sends it elsewhere', async (_label, respell) => {
+      const user = userEvent.setup();
+      const destination = await renderLoaded(pair, pair.stored);
+
+      await user.clear(destination);
+      await user.type(destination, respell(pair.storedDestination));
+
+      expect(screen.getByTestId(pair.hintTestId)).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /Save Settings/i }));
+      expect(api.saveSettings).not.toHaveBeenCalled();
+    });
+  },
+);
+
+describe('SettingsTab: the SMTP host is compared as typed (bead ivxuv)', () => {
+  const smtp = PAIRS[0];
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    notificationMocks.notify.mockReturnValue('toast-id');
+    vi.mocked(api.saveSettings).mockResolvedValue({ status: 'ok', configured: true, server_changed: false });
+    vi.mocked(api.getChannelProfiles).mockResolvedValue([]);
+    vi.mocked(api.listAlertMethods).mockResolvedValue([]);
+    vi.mocked(api.getStreamGroups).mockResolvedValue([]);
+    vi.mocked(pipelineApi.getEventSyncTeamAliases).mockResolvedValue({ groups: [] });
+    vi.mocked(api.getM3UAccounts).mockResolvedValue([]);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it.each(['SMTP.STORED.TEST', 'smtp.stored.test.'])('asks for the password for %s', async (host) => {
+    const user = userEvent.setup();
+    const destination = await renderLoaded(smtp, smtp.stored);
+
+    await user.clear(destination);
+    await user.type(destination, host);
+
+    expect(screen.getByTestId(smtp.hintTestId)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Save Settings/i }));
+    expect(api.saveSettings).not.toHaveBeenCalled();
+  });
+});
+
 describe('SettingsTab: SMTP test with a changed host (bead ivxuv)', () => {
   const smtp = PAIRS[0];
 
