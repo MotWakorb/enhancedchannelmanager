@@ -27,13 +27,23 @@ QUERY_FIELDS = {
 
 
 # apk-tools 3.0.15 (commit 7f75361e, "pkg: split long dependency lists to
-# multiple lines", bead enhancedchannelmanager-jsimz) writes a dependency list
-# longer than 32 KiB as consecutive lines repeating its field, in both the v2
-# repository index and the installed database (write_depends in
-# src/package.c). The reader, apk_pkgtmpl_add_info, appends each repeat to the
-# same list for exactly D: (depends), p: (provides) and i: (install_if); every
-# other field is one atom or number that a repeat would silently overwrite.
+# multiple lines", bead enhancedchannelmanager-jsimz) writes exactly three
+# fields split: write_depends (src/package.c:907-909) puts a D: (depends),
+# p: (provides) or i: (install_if) list longer than 32 KiB on consecutive
+# lines repeating the field, in both the v2 repository index and the installed
+# database. The reader, apk_pkgtmpl_add_info, appends each repeat of those to
+# the same list; every other field it reads is one atom or number that a
+# repeat would silently overwrite. The installed-database reader also appends
+# a repeated r: (replaces, src/database.c:1073), but no writer splits r: (it
+# is pushed on one line), so ECM deliberately refuses a repeated r: like every
+# field outside this set. Do not add a field here unless a writer splits it.
 APK_LIST_FIELDS = frozenset("Dpi")
+
+
+def _written_list(value: str) -> bool:
+    """True for a list line as write_depends emits it: nonempty tokens, one
+    space between them, none before the first or after the last."""
+    return bool(value) and value == value.strip() and "  " not in value
 
 
 def apk_field_value(
@@ -42,13 +52,19 @@ def apk_field_value(
     """Return a field's value after this line, or None for a refused repeat.
 
     A first occurrence is the line's value. A repeat is accepted only for a
-    list field continuing its own previous line with a nonempty value, which
-    is the only repeat apk-tools writes; its tokens join with one space, so a
-    space split sees every token in order. Any other repeat is None.
+    list field continuing its own previous line, with both what it continues
+    and the new line shaped as write_depends emits them; that is the only
+    repeat apk-tools writes. Its tokens join with one space, so a space split
+    sees every token in order. Any other repeat is None.
     """
     if key not in fields:
         return value
-    if key in APK_LIST_FIELDS and previous == key and value and fields[key]:
+    if (
+        key in APK_LIST_FIELDS
+        and previous == key
+        and _written_list(fields[key])
+        and _written_list(value)
+    ):
         return fields[key] + " " + value
     return None
 

@@ -245,3 +245,29 @@ def test_a_repeated_installed_scalar_field_stays_refused(inventory, capture, lin
     capture["installed_database"] = text.replace(anchor, "\n" + line + anchor, 1)
     with pytest.raises(inventory.InventoryError, match="duplicate installed metadata"):
         inventory.source_plan(capture, "x86_64")
+
+
+@pytest.mark.parametrize(
+    "before,after",
+    [
+        # D: resumed after p:, as no apk-tools writer emits.
+        ("\nr:libiconv\n", "\nD:extra=1\nr:libiconv\n"),
+        # p: resumed after r:.
+        ("\nr:libiconv\n", "\nr:libiconv\np:extra=1\n"),
+        # An empty, whitespace-only or leading-space continuation.
+        ("\nr:libiconv\n", "\np:\nr:libiconv\n"),
+        ("\nr:libiconv\n", "\np: \nr:libiconv\n"),
+        ("\nr:libiconv\n", "\np: extra=1\nr:libiconv\n"),
+        ("\nr:libiconv\n", "\np:extra=1  other=1\nr:libiconv\n"),
+        # r: is appended by apk's reader but never split by a writer.
+        ("\nr:libiconv\n", "\nr:libiconv\nr:other\n"),
+    ],
+)
+def test_installed_list_repeats_apk_tools_never_writes_stay_refused(
+    inventory, capture, before, after
+):
+    text = capture["installed_database"]
+    assert text.count(before) == 1
+    capture["installed_database"] = text.replace(before, after, 1)
+    with pytest.raises(inventory.InventoryError, match="duplicate installed metadata"):
+        inventory.source_plan(capture, "x86_64")

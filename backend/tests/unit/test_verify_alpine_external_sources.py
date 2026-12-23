@@ -315,10 +315,13 @@ def test_only_the_owned_native_package_may_stay_an_unresolved_source_subject(
 
 
 # Bead enhancedchannelmanager-jsimz. apk-tools 3.0.15 (commit 7f75361e, "pkg:
-# split long dependency lists to multiple lines") writes a D:, p: or i: list
-# longer than 32 KiB as several lines repeating the field, and its reader
+# split long dependency lists to multiple lines") writes exactly the D:, p: and
+# i: lists split: write_depends (src/package.c:907-909) puts a list longer than
+# 32 KiB on several lines repeating the field, and its reader
 # (apk_pkgtmpl_add_info -> apk_blob_pull_deps) appends each repeat to the same
-# list. Every scalar field is a single atom. These are the real Alpine v3.24
+# list. The installed-database reader also appends a repeated r: (replaces,
+# src/database.c:1073), but no writer splits it, so ECM refuses a repeated r:
+# like every other field. These are the real Alpine v3.24
 # community x86_64 blocks of 2026-12-23 (ocaml-compiler-libs: two p: lines;
 # rocq: three), trimmed to two tokens per list line, m: dropped.
 OCAML_BLOCK = """C:Q1Rf5ScmBgxs8sVIzLmeiOww4CFnc=
@@ -427,6 +430,21 @@ def test_a_repeated_identity_checksum_or_version_field_is_refused(
         ("\np:ocaml4-impl:Summary", "\nD:x=1\np:ocaml4-impl:Summary"),
         # Nor an empty continuation line.
         ("\np:ocaml4-impl:Summary", "\np:\np:ocaml4-impl:Summary"),
+        # Nor an empty first line that a continuation follows.
+        ("\np:coq=", "\np:\np:coq="),
+        # write_depends separates tokens with exactly one space and never
+        # starts or ends a line with one: a continuation must look the same.
+        ("\np:ocaml4-impl:Summary", "\np: ocaml4-impl:Summary"),
+        ("\np:ocaml4-impl:Summary", "\np: \np:ocaml4-impl:Summary"),
+        (
+            "6daa75e2a276faf24b4fc6a4350e48f5=9.1.1-r3\n",
+            "6daa75e2a276faf24b4fc6a4350e48f5=9.1.1-r3 \n",
+        ),
+        ("\np:ocaml4-intf:NumTok:", "\np:x  ocaml4-intf:NumTok:"),
+        ("\np:ocaml4-impl:Summary", "\np:\tocaml4-impl:Summary"),
+        # Nor a first line it continues that does not look the same.
+        ("\np:coq=9.1.1-r3 cmd", "\np: coq=9.1.1-r3 cmd"),
+        ("\np:coq=9.1.1-r3 cmd", "\np:coq=9.1.1-r3  cmd"),
     ],
 )
 def test_a_list_repeat_apk_tools_never_writes_is_refused(consumer, tmp_path, change):
