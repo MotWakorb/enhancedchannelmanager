@@ -629,7 +629,14 @@ def _with_omitted_form_fields_from_storage(
     request: SettingsRequest, current: DispatcharrSettings,
 ) -> SettingsRequest:
     """``request`` with each omitted ``_FORM_FIELDS_FILLED_WHEN_OMITTED`` field
-    set to its stored value. Copies, so the cached settings are never aliased."""
+    set to its stored value. Copies, so the cached settings are never aliased.
+
+    Trap: ``model_copy(update=...)`` adds every filled name to the copy's
+    ``model_fields_set``, so on the returned request that set no longer says
+    what the client sent. Nothing after the fill needs that today; anything
+    that ever does must read ``model_fields_set`` on the original request,
+    before this call.
+    """
     omitted = {
         name: copy.deepcopy(getattr(current, name))
         for name in _FORM_FIELDS_FILLED_WHEN_OMITTED
@@ -1230,6 +1237,20 @@ async def update_settings(
             raise HTTPException(
                 status_code=400,
                 detail="API key is required when switching to API key authentication",
+            )
+        # Bead xb9i7 (security review F1): a new Dispatcharr URL needs the key
+        # sent with it, as password mode needs the password, so the stored key
+        # is never sent to a new host the request did not also give a key for.
+        # Before partial saves, a URL-only body was refused only by accident
+        # (the omitted auth_method defaulted to password, a mode change).
+        if request.url != current_settings.url and not request_dispatcharr_key:
+            logger.warning("[SETTINGS] Settings update failed: API key required when changing the Dispatcharr URL")
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "API key is required when changing the Dispatcharr URL: send "
+                    "dispatcharr_api_key with the new url"
+                ),
             )
         if not dispatcharr_api_key:
             raise HTTPException(

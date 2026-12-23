@@ -71,19 +71,42 @@ async def _save(payload: dict, *, is_admin: bool = True) -> config.DispatcharrSe
 # Every form field, derived from the request model.
 # ---------------------------------------------------------------------------
 
-def _form_fields_without_their_own_omit_handling() -> list[str]:
-    """Request fields whose default is a real value, not ``None``.
+# Request fields that keep their own omit handling and are NOT filled from the
+# stored settings: each already reads an omitted or null value as "keep the
+# stored value" (the secrets also read "" that way; the smart sort pair refuses
+# null). Pinned by hand rather than derived with the code's rule, so a field
+# added later, or a change to the rule, fails here and gets a deliberate look.
+_NOT_FILLED_WHEN_OMITTED = frozenset({
+    "password",
+    "dispatcharr_api_key",
+    "api_key",
+    "smtp_password",
+    "emby_api_key",
+    "plex_token",
+    "jellyfin_api_key",
+    "public_base_url",
+    "trusted_media_networks",
+    "backend_log_file_max_bytes",
+    "backend_log_file_backup_count",
+    "use_resdet_for_resolution",
+    "stream_sort_strategy",
+    "stream_sort_point_rules",
+    "normalization_settings",
+    "m3u_snapshot_days",
+    "m3u_change_log_days",
+    "unique_client_connection_days",
+})
 
-    A ``None``-default field (the secrets, ``public_base_url``, the retention
-    windows, ...) already reads ``None`` as "keep the stored value". Every other
-    field used to fall back to its default when omitted; those are the ones
-    this bead is about.
-    """
+
+def _form_fields_without_their_own_omit_handling() -> list[str]:
+    """Every request field except the pinned ``_NOT_FILLED_WHEN_OMITTED``: the
+    fields that used to fall back to their default when omitted, which are the
+    ones this bead is about."""
     from routers.settings import SettingsRequest
 
     return [
-        name for name, field in SettingsRequest.model_fields.items()
-        if field.is_required() or field.default is not None
+        name for name in SettingsRequest.model_fields
+        if name not in _NOT_FILLED_WHEN_OMITTED
     ]
 
 
@@ -136,11 +159,17 @@ def _non_default(name: str):
     )
 
 
-def test_every_filled_form_field_exists_on_the_stored_settings():
-    """The fill reads each omitted field off the stored settings by name."""
-    from routers.settings import _FORM_FIELDS_FILLED_WHEN_OMITTED
+def test_the_filled_fields_are_exactly_the_request_fields_minus_the_pinned_list():
+    """Checked against the hand-pinned ``_NOT_FILLED_WHEN_OMITTED``, not the
+    code's own rule, and against the stored model the fill reads by name."""
+    from routers.settings import SettingsRequest, _FORM_FIELDS_FILLED_WHEN_OMITTED
 
-    assert set(_FORM_FIELDS_FILLED_WHEN_OMITTED) == set(_form_fields_without_their_own_omit_handling())
+    assert _NOT_FILLED_WHEN_OMITTED <= set(SettingsRequest.model_fields)
+    assert set(_FORM_FIELDS_FILLED_WHEN_OMITTED) == (
+        set(SettingsRequest.model_fields) - _NOT_FILLED_WHEN_OMITTED
+    )
+    assert "url" in _FORM_FIELDS_FILLED_WHEN_OMITTED
+    assert "auth_method" in _FORM_FIELDS_FILLED_WHEN_OMITTED
     missing = sorted(_FORM_FIELDS_FILLED_WHEN_OMITTED - set(config.DispatcharrSettings.model_fields))
     assert missing == []
 
@@ -324,13 +353,100 @@ async def test_api_key_install_partial_save_is_not_read_as_switching_to_password
 async def test_changing_only_the_username_still_requires_the_password(real_settings):
     _store(url="http://dispatcharr.test:9191", username="admin", password="<synthetic>")
 
+    before = config.CONFIG_FILE.read_bytes()
+
     refused = await _post({"username": "other"})
     assert refused.status_code == 400, refused.text
     assert "Password is required" in refused.json()["detail"]
+    assert config.CONFIG_FILE.read_bytes() == before, "a refused save wrote settings"
 
     accepted = await _save({"username": "other", "password": "<synthetic-new>"})
     assert accepted.username == "other"
     assert accepted.url == "http://dispatcharr.test:9191"
+
+
+def _api_key_install():
+    return _store(
+        url="http://dispatcharr.test:9191",
+        auth_method="api_key",
+        dispatcharr_api_key="<synthetic-stored-key>",
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("body", [
+    {"url": "http://other.test:9191"},
+    {"url": "http://other.test:9191", "auth_method": "api_key"},
+    {"url": "http://other.test:9191", "dispatcharr_api_key": ""},
+], ids=["url-only", "url-and-mode", "url-and-empty-key"])
+async def test_api_key_install_changing_the_url_requires_the_key(real_settings, body):
+    """The stored key must not follow a URL change to a new host unasked, the
+    same way password mode asks for the password again (security review F1)."""
+    _api_key_install()
+    before = config.CONFIG_FILE.read_bytes()
+    rebuild = AsyncMock()
+
+    with patch(
+        "routers.settings._rebuild_background_services_after_settings_change", rebuild,
+    ):
+        refused = await _post(body)
+
+    assert refused.status_code == 400, refused.text
+    assert "dispatcharr_api_key" in refused.json()["detail"]
+    assert config.CONFIG_FILE.read_bytes() == before, "a refused save wrote settings"
+    rebuild.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_api_key_install_changing_the_url_with_the_key_is_saved(real_settings):
+    _api_key_install()
+
+    with patch("routers.settings.get_cache", return_value=MagicMock()), \
+         patch("routers.settings.get_session", return_value=MagicMock()), \
+         patch(
+             "routers.settings._rebuild_background_services_after_settings_change",
+             AsyncMock(),
+         ):
+        reloaded = await _save({
+            "url": "http://other.test:9191",
+            "dispatcharr_api_key": "<synthetic-new-key>",
+        })
+
+    assert reloaded.url == "http://other.test:9191"
+    assert reloaded.dispatcharr_api_key == "<synthetic-new-key>"
+    assert reloaded.auth_method == "api_key"
+
+
+@pytest.mark.asyncio
+async def test_api_key_install_resending_the_same_url_needs_no_key(real_settings):
+    """The MCP priority tool and the UI's own read-change-write saves send the
+    stored URL back unchanged; that is not a URL change."""
+    _api_key_install()
+
+    reloaded = await _save({"url": "http://dispatcharr.test:9191", "theme": "light"})
+
+    assert reloaded.theme == "light"
+    assert reloaded.dispatcharr_api_key == "<synthetic-stored-key>"
+
+
+@pytest.mark.asyncio
+async def test_an_omitted_url_purges_no_server_data(real_settings):
+    """An omitted ``url`` must never read as a change to "" and wipe the eight
+    server-tied tables (security review F3a)."""
+    _store(url="http://dispatcharr.test:9191", username="admin", password="<synthetic>")
+    cache = MagicMock()
+    session = MagicMock()
+
+    with patch("routers.settings.get_cache", return_value=cache), \
+         patch("routers.settings.get_session", session):
+        response = await _post({"theme": "light"})
+
+    assert response.status_code == 200, response.text
+    assert response.json()["server_changed"] is False
+    cache.clear.assert_not_called()
+    session.assert_not_called()
+    config.clear_settings_cache()
+    assert config.get_settings().url == "http://dispatcharr.test:9191"
 
 
 @pytest.mark.asyncio
