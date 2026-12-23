@@ -5056,13 +5056,49 @@ def _archived_timezone_note(archived: dict) -> Optional[str]:
     return restored_timezone_note(archived["user_timezone"])
 
 
-def _merge_settings_preserving_redacted(zip_settings_bytes: bytes) -> bytes:
+def _clear_secrets_for_moved_destinations(
+    stored: dict, merged: dict, archived: dict,
+) -> tuple[list[str], list[str]]:
+    """Clear in ``merged`` each stored secret the restore would move (bead vbbhy).
+
+    A restore keeps a live secret the archive leaves out or redacts. When the
+    same archive moves that secret's destination (SMTP host, a media server
+    base URL, the Dispatcharr URL), keeping it would send the secret to a host
+    it was never entered for, so it is cleared instead. The comparison is the
+    save's (``routers.settings.secrets_a_restore_moves``). Returns the cleared
+    field names and one operator note per secret to enter again. Names only,
+    never values.
+    """
+    from routers.settings import restore_cleared_secret_note, secrets_a_restore_moves
+
+    cleared: list[str] = []
+    notes: list[str] = []
+    for destination_label, fields, labels in secrets_a_restore_moves(stored, merged, archived):
+        for field in fields:
+            merged[field] = ""
+        cleared.extend(fields)
+        if labels:
+            notes.append(restore_cleared_secret_note(destination_label, labels))
+        logger.warning(
+            "[BACKUP] Restore changes the %s; cleared its saved secret(s) %s instead of keeping them",
+            destination_label, fields,
+        )
+    return cleared, notes
+
+
+def _merge_settings_preserving_redacted(
+    zip_settings_bytes: bytes, notices: Optional[list[str]] = None,
+) -> bytes:
     """Apply restored settings.json on top of existing settings, dropping
     REDACTED sentinels and the instance-bound MCP key.
 
     Mirrors the YAML restore semantics in _restore_settings (lines below) so
     a redacted ZIP behaves the same as a redacted YAML export. Backward-compat:
     Legacy non-redacted ZIP values remain restorable except for mcp_api_key.
+
+    Bead vbbhy: a stored secret the archive does not carry is cleared, not
+    kept, when the archive moves its destination; the operator note for each
+    is appended to ``notices`` when given.
     """
     try:
         zipped = json.loads(zip_settings_bytes)
@@ -5088,6 +5124,10 @@ def _merge_settings_preserving_redacted(zip_settings_bytes: bytes) -> bytes:
             skipped.append(key)
             continue
         merged[key] = value
+    cleared, cleared_notes = _clear_secrets_for_moved_destinations(existing, merged, zipped)
+    skipped = [key for key in skipped if key not in cleared]
+    if notices is not None:
+        notices.extend(cleared_notes)
     if skipped:
         logger.info("[BACKUP] Preserved existing protected settings: %s", skipped)
     if _archived_timezone_note(zipped) is not None:
@@ -6289,7 +6329,7 @@ def _restore_from_zip(zf: zipfile.ZipFile, manifest: dict) -> list[str]:
         archived_settings = settings
         restored_settings = DispatcharrSettings.model_validate_json(
             _merge_settings_preserving_redacted(
-                json.dumps(settings).encode("utf-8")
+                json.dumps(settings).encode("utf-8"), notices=settings_notices
             )
         )
         # The merge above has already refused a settings.json that is not
@@ -8670,16 +8710,28 @@ def _restore_settings(settings_data: dict) -> dict:
     """Restore settings from YAML, preserving redacted credential fields."""
     warnings = []
     current = get_settings()
-    merged = current.model_dump()
+    stored = current.model_dump()
+    merged = dict(stored)
+    redacted_keys = []
 
     for key, value in settings_data.items():
         if key == "mcp_api_key":
             warnings.append("Skipped instance-bound field: mcp_api_key (kept existing value)")
             continue
         if value == REDACTED:
-            warnings.append("Skipped redacted field: %s (kept existing value)" % key)
+            redacted_keys.append(key)
             continue
         merged[key] = value
+
+    # Bead vbbhy: a secret whose destination this restore moves is cleared,
+    # not kept, so its "kept existing value" line would be untrue.
+    cleared, cleared_notes = _clear_secrets_for_moved_destinations(stored, merged, settings_data)
+    warnings.extend(
+        "Skipped redacted field: %s (kept existing value)" % key
+        for key in redacted_keys
+        if key not in cleared
+    )
+    warnings.extend(cleared_notes)
 
     timezone_note = _archived_timezone_note(settings_data)
     if timezone_note is not None:

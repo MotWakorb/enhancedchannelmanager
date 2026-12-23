@@ -1685,12 +1685,16 @@ class TestRestoreYaml:
 
     @pytest.mark.asyncio
     async def test_settings_restore_preserves_redacted(self, async_client, test_session):
-        """Redacted password fields are kept from existing settings."""
+        """Redacted password fields are kept from existing settings.
+
+        The stored url is the archive's: a url the archive moves clears the
+        kept Dispatcharr secrets instead (bead vbbhy).
+        """
         content = _make_yaml_export()
 
         mock_settings = MagicMock()
         mock_settings.model_dump.return_value = {
-            "url": "http://old:9191",
+            "url": "http://test:9191",
             "username": "old_user",
             "password": "real_password",
             "smtp_password": "real_smtp",
@@ -2227,10 +2231,12 @@ class TestZipRestoreRedactionAware:
         db_file = tmp_path / "journal.db"
 
         # Build a ZIP whose settings.json carries the redacted sentinels and a
-        # *new* url/username — those non-cred fields must override; the creds
-        # must survive from the existing on-disk file.
+        # *new* username — that non-cred field must override; the creds must
+        # survive from the existing on-disk file. The url is the stored one: a
+        # url the archive moves clears the kept Dispatcharr secrets instead
+        # (bead vbbhy, tests/routers/test_vbbhy_restore_secret_destination.py).
         zipped_settings = json.dumps({
-            "url": "http://restored:9191",
+            "url": "http://old:9191",
             "username": "restored_user",
             "password": "***REDACTED***",
             "api_key": "***REDACTED***",
@@ -2262,7 +2268,7 @@ class TestZipRestoreRedactionAware:
         assert restored["telegram_bot_token"] == "EXISTING-TG-9999"
         assert restored["mcp_api_key"] == "EXISTING-MCP-9999"
         # Non-credential fields took the restored values
-        assert restored["url"] == "http://restored:9191"
+        assert restored["url"] == "http://old:9191"
         assert restored["username"] == "restored_user"
 
     @pytest.mark.asyncio

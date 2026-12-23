@@ -61,6 +61,16 @@ WHAT IT WILL NOT WRITE (and why each exclusion is not optional)
    as if set while rule windows read UTC days. The rest of the category still
    restores.
 
+6. **A kept secret for a moved destination** (bead vbbhy). Exclusion 2 keeps
+   the live secret when the archive redacts it, and a crafted archive can also
+   leave the key out. When the same archive changes where that secret is sent
+   (``smtp_host``, or the Emby, Plex or Jellyfin base URL), keeping it would
+   hand it to the new host, so it is cleared instead. The comparison is the
+   one ``POST /api/settings`` makes (``routers.settings.destination_changed``).
+   The report carries a note naming the service and a credential re-entry row.
+   An archived real secret is used as usual, and an unchanged destination
+   keeps the live secret.
+
 ----------------------------------------------------------------------------
 NOT LEDGERED, NOT ROLLED BACK
 ----------------------------------------------------------------------------
@@ -176,6 +186,11 @@ async def import_ecm_settings(
     to_apply: dict = {}
     redacted_fields: list[str] = []
 
+    # Bead vbbhy: a stored secret this restore would keep for a destination it
+    # moves is cleared instead (exclusion 6 in the module docstring).
+    moved_secrets = _secrets_for_moved_destinations(settings, archive_settings, known_keys)
+    cleared = {field for _, fields, _ in moved_secrets for field in fields}
+
     for key, value in archive_settings.items():
         key = str(key)
         if key in EXCLUDED_KEYS:
@@ -183,6 +198,9 @@ async def import_ecm_settings(
             continue
         if key not in known_keys:
             _skip(cat, SkipReason.UNSUPPORTED_IN_THIS_VERSION, key, is_dry_run)
+            continue
+        if key in cleared:
+            # Applied below as an empty value, with its own action item.
             continue
         if is_redaction_sentinel(value):
             # Never overwrite a working secret with the placeholder — leave the
@@ -201,6 +219,27 @@ async def import_ecm_settings(
             _skip(cat, SkipReason.ALREADY_EXISTS_IDENTICAL, key, is_dry_run)
             continue
         to_apply[key] = value
+
+    if moved_secrets:
+        from routers.settings import restore_cleared_secret_note
+
+        for destination_label, fields, labels in moved_secrets:
+            for field in fields:
+                to_apply[field] = ""
+            if labels:
+                report.notes.append(
+                    restore_cleared_secret_note(destination_label, labels, is_dry_run=is_dry_run)
+                )
+                report.record_credential_reentry(
+                    EntityType.ECM_SETTINGS,
+                    "ECM settings: %s changed by this backup" % destination_label,
+                    list(fields),
+                )
+            logger.warning(
+                "[DBAS-ECM-SETTINGS] Archive changes the %s; %s its saved secret(s) %s "
+                "instead of keeping them.",
+                destination_label, "would clear" if is_dry_run else "clearing", fields,
+            )
 
     if not archive_has_alert_methods:
         _note_pre_change_shared_destinations(archive_settings, report)
@@ -261,6 +300,27 @@ _SHARED_DESTINATION_FIELDS = {
     "telegram": ("telegram_bot_token", "telegram_chat_id"),
 }
 _SHARED_DESTINATION_LABELS = {"discord": "shared Discord webhook", "telegram": "shared Telegram bot"}
+
+
+def _secrets_for_moved_destinations(settings, archive_settings: dict, known_keys: set) -> list:
+    """The stored secrets this restore would keep for a destination it moves.
+
+    The values this importer would write for each secret-bearing destination
+    (an archived value that is known, not excluded and not the placeholder)
+    are compared with the live ones by the save's own rule
+    (``routers.settings.secrets_a_restore_moves``, bead vbbhy). The Dispatcharr
+    URL is excluded, so it never moves here.
+    """
+    from routers.settings import secrets_a_restore_moves
+
+    stored = settings.model_dump()
+    restored = dict(stored)
+    for key, value in archive_settings.items():
+        key = str(key)
+        if key in EXCLUDED_KEYS or key not in known_keys or is_redaction_sentinel(value):
+            continue
+        restored[key] = value
+    return secrets_a_restore_moves(stored, restored, archive_settings)
 
 
 def _note_pre_change_shared_destinations(archive_settings: dict, report: RestoreReport) -> None:
