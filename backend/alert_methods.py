@@ -14,6 +14,8 @@ from abc import ABC, abstractmethod
 from datetime import datetime
 from typing import Optional, Dict, Any, Type, List
 
+from log_utils import redact_exception
+
 logger = logging.getLogger(__name__)
 
 # Default digest window in seconds - alerts within this window are batched together
@@ -449,7 +451,7 @@ class AlertMethodManager:
                     else:
                         logger.warning("[ALERTS] Failed to create method instance for: %s (%s)", method_model.name, method_model.method_type)
                 except Exception as e:
-                    logger.exception("[ALERTS] Error loading method %s: %s", method_model.name, e)
+                    logger.error("[ALERTS] Error loading method %s: %s", method_model.name, redact_exception(e))
 
             logger.info("[ALERTS] Loaded %s alert methods", len(self._methods))
             stale = [
@@ -465,7 +467,7 @@ class AlertMethodManager:
                     len(dropped), method_id,
                 )
         except Exception as e:
-            logger.exception("[ALERTS] Error loading alert methods: %s", e)
+            logger.error("[ALERTS] Error loading alert methods: %s", redact_exception(e))
         finally:
             session.close()
 
@@ -728,7 +730,7 @@ class AlertMethodManager:
         except asyncio.CancelledError:
             logger.debug("[ALERTS] Flush task cancelled")
         except Exception as e:
-            logger.exception("[ALERTS] Error in scheduled flush: %s", e)
+            logger.error("[ALERTS] Error in scheduled flush: %s", redact_exception(e))
 
     async def _flush_buffer(self) -> Dict[int, bool]:
         """Flush all buffered alerts as digests."""

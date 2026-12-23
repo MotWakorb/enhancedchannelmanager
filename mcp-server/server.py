@@ -9,6 +9,7 @@ import hmac
 import ipaddress
 import logging
 
+import log_redaction
 from config import (
     MCP_ALLOWED_HOSTS,
     MCP_ALLOWED_ORIGINS,
@@ -42,11 +43,9 @@ from starlette.responses import JSONResponse, PlainTextResponse
 from starlette.routing import Mount, Route
 from tools import register_all_tools
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-)
+# Configure logging: every line, and any uncaught traceback, is scrubbed of
+# credentials before it reaches the container log (enhancedchannelmanager-f88y3.32).
+log_redaction.install_logging(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 # Create MCP server using the high-level FastMCP API.
@@ -464,7 +463,7 @@ app = Starlette(
     middleware=mcp_http_middleware(),
 )
 
-if __name__ == "__main__":
+def main() -> None:
     import uvicorn
 
     logger.info("[MCP] Starting ECM MCP server on %s:%s", MCP_BIND_ADDRESS, MCP_PORT)
@@ -475,4 +474,12 @@ if __name__ == "__main__":
         access_log=False,
         proxy_headers=True,
         forwarded_allow_ips=MCP_TRUSTED_PROXY_IPS,
+        # uvicorn's own log config would give its loggers handlers of their
+        # own that do not scrub. Without it they propagate to the root
+        # handler install_logging scrubs (enhancedchannelmanager-f88y3.32).
+        log_config=None,
     )
+
+
+if __name__ == "__main__":
+    main()

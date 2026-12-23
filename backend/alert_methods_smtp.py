@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Tuple
 import safe_regex  # bd-eio04.x: ReDoS-guarded wrapper for stdlib re
 from alert_methods import AlertMethod, AlertMessage, register_method
 from config import get_settings
+from log_utils import redact_exception, redact_exception_text
 
 logger = logging.getLogger(__name__)
 
@@ -270,13 +271,13 @@ class SMTPMethod(AlertMethod):
                 server.quit()
 
         except smtplib.SMTPAuthenticationError as e:
-            logger.error("[ALERTS-SMTP] SMTP method %s: Authentication failed: %s", self.name, e)
+            logger.error("[ALERTS-SMTP] SMTP method %s: Authentication failed: %s", self.name, redact_exception_text(e))
             return False
         except smtplib.SMTPException as e:
-            logger.error("[ALERTS-SMTP] SMTP method %s: SMTP error: %s", self.name, e)
+            logger.error("[ALERTS-SMTP] SMTP method %s: SMTP error: %s", self.name, redact_exception_text(e))
             return False
         except Exception as e:
-            logger.exception("[ALERTS-SMTP] SMTP method %s: Unexpected error: %s", self.name, e)
+            logger.error("[ALERTS-SMTP] SMTP method %s: Unexpected error: %s", self.name, redact_exception(e))
             return False
 
     async def test_connection(self) -> tuple[bool, str]:
@@ -339,11 +340,9 @@ class SMTPMethod(AlertMethod):
         except Exception as e:
             # An SMTP server's reply can echo the account or more (security
             # review F3): fixed message out, scrubbed detail to the log.
-            from log_utils import redact_log_diagnostic
-
             logger.warning(
                 "[ALERTS-SMTP] Connection test for %s failed: %s: %s",
-                self.name, type(e).__name__, redact_log_diagnostic(str(e)),
+                self.name, type(e).__name__, redact_exception_text(e),
             )
             return False, "SMTP test failed - check Email Settings; see the backend log"
 
@@ -430,7 +429,7 @@ class SMTPMethod(AlertMethod):
                 server.quit()
 
         except Exception as e:
-            logger.exception("[ALERTS-SMTP] SMTP method %s: Failed to send digest: %s", self.name, e)
+            logger.error("[ALERTS-SMTP] SMTP method %s: Failed to send digest: %s", self.name, redact_exception(e))
             return False
 
     def _build_html_digest(self, messages: List[AlertMessage], counts: dict) -> str:

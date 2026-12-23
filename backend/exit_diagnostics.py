@@ -21,10 +21,21 @@ This module makes any future silent death self-diagnosing from
 - **Total silence (no atexit line at all)** => ``os._exit()`` or a hard
   signal (SIGKILL / OOM) — atexit hooks never run on those paths.
 
-Deliberately dependency-free (stdlib only) and side-effect-free: every hook
-logs loudly with the ``[EXIT-DIAG]`` prefix and then delegates to the
-previously-installed hook (or the interpreter default), changing no
-behavior.
+Side-effect-free: every hook logs loudly with the ``[EXIT-DIAG]`` prefix and
+then delegates to the previously-installed hook, changing no behavior, with
+one exception. When that hook is the interpreter's own printer
+(``sys.__excepthook__``, ``threading.__excepthook__``,
+``sys.__unraisablehook__``), it is NOT called: it prints the raw traceback to
+stderr, which is the container log, and the scrubbed log line already says
+the same thing (enhancedchannelmanager-f88y3.31). Exit status is unaffected:
+the interpreter, not the hook, exits 1 after an uncaught exception.
+
+Every traceback and exception message is scrubbed with
+``log_utils.redact_log_diagnostic`` before it is logged, not only by the
+handlers, so a handler-less logger, ``logging.lastResort`` and
+``Handler.handleError`` (which print a record's own text) see scrubbed text
+too. ``log_utils`` is imported lazily; if it cannot be, the text is withheld
+and only the exception type is logged.
 
 Wiring: ``install()`` is called at import time from ``main.py``;
 ``install_loop_handler()`` is called from the FastAPI startup event once
@@ -41,17 +52,50 @@ logger = logging.getLogger(__name__)
 
 _PREFIX = "[EXIT-DIAG]"
 
+_WITHHELD = "<text withheld: the log scrubber is unavailable>"
+
 _installed = False
 _prev_sys_excepthook = None
 _prev_threading_excepthook = None
+_prev_unraisablehook = None
+
+
+def _scrub(text: str) -> str:
+    """Scrub credentials from ``text`` with the app's log policy, never raising.
+
+    Fails closed: if ``log_utils`` cannot be imported the text is withheld.
+    ``redact_log_diagnostic`` itself never raises.
+    """
+    try:
+        from log_utils import redact_log_diagnostic
+    except Exception:  # noqa: BLE001 - fail closed, never print unscrubbed text
+        return _WITHHELD
+    return redact_log_diagnostic(text)
+
+
+def _type_name(exc_type) -> str:
+    try:
+        return getattr(exc_type, "__name__", None) or repr(exc_type)
+    except Exception:  # noqa: BLE001 - a diagnostic must not raise
+        return "<unknown exception type>"
+
+
+def _message(exc_value) -> str:
+    """The exception's scrubbed ``str()``, never raising."""
+    try:
+        text = str(exc_value)
+    except Exception:  # noqa: BLE001 - an unprintable exception must not abort the hook
+        return "(message unavailable)"
+    return _scrub(text)
 
 
 def _format_exception(exc_type, exc_value, exc_tb) -> str:
-    """Render a traceback string, never raising."""
+    """Render a scrubbed traceback string, never raising."""
     try:
-        return "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
+        text = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
     except Exception:  # pragma: no cover — formatting must never break the hook
-        return f"<unformattable exception {exc_type!r}: {exc_value!r}>"
+        return "<unformattable exception %s>" % _type_name(exc_type)
+    return _scrub(text)
 
 
 def log_atexit() -> None:
@@ -91,8 +135,8 @@ def log_uncaught_exception(exc_type, exc_value, exc_tb) -> None:
         "%s ECM process dying: uncaught exception reached sys.excepthook: "
         "%s: %s\n%s",
         _PREFIX,
-        getattr(exc_type, "__name__", exc_type),
-        exc_value,
+        _type_name(exc_type),
+        _message(exc_value),
         _format_exception(exc_type, exc_value, exc_tb),
     )
 
@@ -104,8 +148,8 @@ def log_thread_exception(args) -> None:
         "%s Unhandled exception in thread %r: %s: %s\n%s",
         _PREFIX,
         thread_name,
-        getattr(args.exc_type, "__name__", args.exc_type),
-        args.exc_value,
+        _type_name(args.exc_type),
+        _message(args.exc_value),
         _format_exception(args.exc_type, args.exc_value, args.exc_traceback),
     )
 
@@ -118,18 +162,36 @@ def log_loop_exception(context) -> None:
         logger.critical(
             "%s Asyncio loop exception handler fired: %s — %s: %s\n%s",
             _PREFIX,
-            message,
-            type(exc).__name__,
-            exc,
+            _scrub(str(message)),
+            _type_name(type(exc)),
+            _message(exc),
             _format_exception(type(exc), exc, exc.__traceback__),
         )
     else:
         logger.critical(
             "%s Asyncio loop exception handler fired: %s (context keys: %s)",
             _PREFIX,
-            message,
+            _scrub(str(message)),
             sorted(context.keys()),
         )
+
+
+def log_unraisable_exception(args) -> None:
+    """Log an exception Python could not raise (``sys.unraisablehook``):
+    one raised in ``__del__``, a finalizer or a weakref callback. Not a
+    crash, so ERROR and no ``[EXIT-DIAG]`` prefix."""
+    try:
+        obj = repr(args.object) if args.object is not None else ""
+    except Exception:  # noqa: BLE001 - a repr that raises must not abort the hook
+        obj = "<object repr unavailable>"
+    logger.error(
+        "%s: %s: %s: %s\n%s",
+        _scrub(str(args.err_msg or "Exception ignored in")),
+        _scrub(obj),
+        _type_name(args.exc_type),
+        _message(args.exc_value),
+        _format_exception(args.exc_type, args.exc_value, args.exc_traceback),
+    )
 
 
 def asyncio_exception_handler(loop, context) -> None:
@@ -139,30 +201,50 @@ def asyncio_exception_handler(loop, context) -> None:
     loop.default_exception_handler(context)
 
 
+# The interpreter's default hooks print the raw traceback to stderr (the
+# container log). The scrubbed log line replaces that output, so they are not
+# chained to; any other previously installed hook is
+# (enhancedchannelmanager-f88y3.31).
+
+
 def _sys_excepthook(exc_type, exc_value, exc_tb) -> None:
     try:
         log_uncaught_exception(exc_type, exc_value, exc_tb)
     finally:
-        prev = _prev_sys_excepthook or sys.__excepthook__
-        prev(exc_type, exc_value, exc_tb)
+        prev = _prev_sys_excepthook
+        if prev is not None and prev is not sys.__excepthook__:
+            prev(exc_type, exc_value, exc_tb)
 
 
 def _threading_excepthook(args) -> None:
     try:
         log_thread_exception(args)
     finally:
-        prev = _prev_threading_excepthook or threading.__excepthook__
-        prev(args)
+        prev = _prev_threading_excepthook
+        if prev is not None and prev is not threading.__excepthook__:
+            prev(args)
+
+
+def _unraisablehook(args) -> None:
+    try:
+        log_unraisable_exception(args)
+    except Exception:  # noqa: BLE001 - runs during GC and shutdown; never raise from it
+        pass
+    finally:
+        prev = _prev_unraisablehook
+        if prev is not None and prev is not sys.__unraisablehook__:
+            prev(args)
 
 
 def install() -> None:
-    """Register atexit, sys.excepthook, and threading.excepthook diagnostics.
+    """Register atexit, sys.excepthook, threading.excepthook and
+    sys.unraisablehook diagnostics.
 
     Idempotent — safe to call more than once. The asyncio loop handler
     requires a running loop and is installed separately via
     ``install_loop_handler()`` from the startup event.
     """
-    global _installed, _prev_sys_excepthook, _prev_threading_excepthook
+    global _installed, _prev_sys_excepthook, _prev_threading_excepthook, _prev_unraisablehook
     if _installed:
         return
     _installed = True
@@ -175,9 +257,12 @@ def install() -> None:
     _prev_threading_excepthook = threading.excepthook
     threading.excepthook = _threading_excepthook
 
+    _prev_unraisablehook = sys.unraisablehook
+    sys.unraisablehook = _unraisablehook
+
     logger.info(
         "%s Exit-path diagnostics installed (atexit, sys.excepthook, "
-        "threading.excepthook)",
+        "threading.excepthook, sys.unraisablehook)",
         _PREFIX,
     )
 
@@ -203,14 +288,16 @@ def install_loop_handler(loop) -> None:
 
 def uninstall() -> None:
     """Remove the hooks installed by ``install()``. Intended for tests."""
-    global _installed, _prev_sys_excepthook, _prev_threading_excepthook
+    global _installed, _prev_sys_excepthook, _prev_threading_excepthook, _prev_unraisablehook
     if not _installed:
         return
     atexit.unregister(log_atexit)
     sys.excepthook = _prev_sys_excepthook or sys.__excepthook__
     threading.excepthook = _prev_threading_excepthook or threading.__excepthook__
+    sys.unraisablehook = _prev_unraisablehook or sys.__unraisablehook__
     _prev_sys_excepthook = None
     _prev_threading_excepthook = None
+    _prev_unraisablehook = None
     _installed = False
 
 
