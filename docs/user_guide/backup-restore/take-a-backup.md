@@ -140,18 +140,18 @@ If the database itself is damaged, restore the most recent good backup before ta
 A backup checks free space before it writes anything, and refuses rather than fill a volume. A full `/config` volume stops ECM from saving anything to its database, and a full temp volume breaks whatever else uses it. The message names the volume, what the backup would put there, how much it needs and how much is free, for example:
 
 ```
-Insufficient free disk for the backup: it needs about 1530.2 MB free on the volume holding /tmp (temporary copy of the database and its WAL; SQLite temporary files for that copy's VACUUM) and 812.0 MB is free.
+Insufficient free disk for the backup: it needs about 1530.2 MB free on the volume holding /tmp (temporary copy of the database) and 812.0 MB is free.
 ```
 
 The scheduled task shows the same text as its result, and **Create backup** and **Save backup** answer with HTTP 507 and that text. Nothing is written.
 
 What a backup needs, by volume:
 
-- **The system temp directory** (`/tmp` unless `TMPDIR` is set): a copy of `journal.db`, plus up to the database's size after trimming for the space the scrub writes beside the copy, plus that again for SQLite's temporary files when `SQLITE_TMPDIR` is unset or on the same volume. A backup that includes credentials for migration needs only the copy.
+- **The system temp directory** (`/tmp` unless `TMPDIR` is set): a copy of `journal.db`, the whole file. After the scrub has removed the tables a backup does not carry, the compaction also needs room for what is left, usually a few MB of configuration, in SQLite's temporary directory: `SQLITE_TMPDIR` if set, else `TMPDIR`, else the first of `/var/tmp`, `/usr/tmp` and `/tmp` that exists and ECM can write to. With neither variable set, as in the standard image, that is `/var/tmp`, not `/tmp`, and it can be a different volume (in Kubernetes, `/var/tmp` is usually the container's own filesystem unless you mount something there). That second check runs only then, because only then is the size known; if it refuses, the copy is removed and the message names "SQLite's temporary database for the VACUUM of the backup's journal.db copy". A backup that includes credentials for migration needs only the copy.
 - **The backups directory** (`/config/backups`): the artifact, which is at most the database's size after trimming plus the logo files; twice that for an encrypted backup, which holds the plain and encrypted files side by side until it swaps them.
 - **Every volume** keeps 64 MiB free on top. When the temp directory and the backups directory are on the same volume, their needs add up.
 
-"Size after trimming" leaves out space the database has already freed, so running **Database Cleanup** first does not raise the need.
+"Size after trimming" leaves out space the database has already freed. The temporary copy is the whole file, freed space included, until a VACUUM compacts the database.
 
 **What to do:** free space on the named volume, or point `TMPDIR` at a volume with room (in Kubernetes, give the `emptyDir` behind `/tmp` a larger `sizeLimit` or mount a volume there), then run the backup again. Lowering the M3U snapshot, M3U change-log and client-connection retention settings and running **Database Cleanup** shrinks the database, and so the backup's temporary copy.
 

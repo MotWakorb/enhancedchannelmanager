@@ -20,11 +20,11 @@ WHAT THIS PINS
 --------------
 
 * The scrub's preflight: on the temp volume, the copy (the file's size) plus
-  the live pages twice (the WAL the drops and the VACUUM write, and the
-  VACUUM's temp database when SQLite's temp directory shares the volume), plus
-  headroom. The live pages come from the database header, so a freelist left
-  by pruning does not count against the backup. The credential-carrying
-  migration copy is not scrubbed, so it needs only the copy.
+  headroom. Bead 5wbii scrubs the copy with its journal off, so no WAL grows
+  beside it, and checks the VACUUM's temp database (the copy's kept pages) after
+  the drops; ``test_5wbii_scrub_peak.py`` pins that stage. Before 5wbii this
+  was the copy plus the live pages twice. The credential-carrying migration
+  copy is not scrubbed, so it needs only the copy.
 * The DBAS artifact's preflight adds the artifact on the destination volume,
   twice when encrypted, and sums the needs of paths that share a volume.
 * A refusal happens before anything is written, says what it needs, what is
@@ -116,8 +116,8 @@ def _live_bytes(path: Path) -> int:
 
 
 def _scrub_need(src: Path) -> int:
-    """Copy + WAL + VACUUM temp database (temp dir shares the volume) + headroom."""
-    return src.stat().st_size + 2 * _live_bytes(src) + HEADROOM
+    """The up-front need: the copy + headroom (the VACUUM is checked after the drops, bead 5wbii)."""
+    return src.stat().st_size + HEADROOM
 
 
 def _leftovers(directory: Path) -> list[str]:
@@ -179,7 +179,7 @@ class TestScrubCopyPreflight:
         live = _live_bytes(src)
         size = src.stat().st_size
         assert live < size / 3, "fixture must carry a large freelist"
-        # Enough for copy + twice the live pages, far short of three file sizes.
+        # Far short of three file sizes (the pre-5wbii worst case).
         with patch.object(database, "_disk_usage", return_value=_usage(size + 2 * live + HEADROOM)):
             out = backup_mod._scrub_journal_db_to_temp(src)
         out.unlink()

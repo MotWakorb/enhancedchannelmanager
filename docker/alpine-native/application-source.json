@@ -855,7 +855,7 @@
     {
       "executable": false,
       "path": "backend/database.py",
-      "sha256": "771d3ba5de887d914ae688ec7201933bd89f0e7c3beccc4f0358ac5919a3c6e9",
+      "sha256": "fb9f67d994fc69486633a86463372912908bcfe701bfa20dee881e588a13087b",
       "type": "file"
     },
     {
@@ -1122,7 +1122,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "ec58a9eaeecdebeec69ae5d31b6c89b7ccdb03f18ee29bfa3135d049525ac749",
+      "sha256": "4f68505da7ac3be4d5f52154508c532857c246c4749a8df9b6e3d2cfa916febd",
       "type": "file"
     },
     {
@@ -1296,7 +1296,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "ef11e7a179fe7d52d555a06bedee651e6959dfc6b996a8c4446a49fcd878ee33",
+      "sha256": "9211d3731be0f1da4b8b4e2a4ab3e13755621466a1f554d16deeed0173259f63",
       "type": "file"
     },
     {
@@ -2016,7 +2016,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "1a8da2a1a79906ab8fa6a94c046356d1a299fd793cebbaa98c2f772a6991e68c",
+      "sha256": "bea9d91af879a8704310ff729730ad65e960e73b30bbd4e472ce06e99b4fc6b4",
       "type": "file"
     },
     {
@@ -11947,5 +11947,21 @@
     "previous_manifest_sha256": "1bfa808b22f56217e1631840c46130c516fb12e3b254403d0b7d534ee02f9920",
     "scope": "backend/obfuscate.py: _redact_token_path_segments also masks incoming-webhook secrets carried in a URL path, through the new _webhook_secret_segments (one already-split segment at a time, fullmatch of bounded classes or set lookups, at most four segments ahead): Slack /services/<T id>/<B id>/<secret>, /triggers/<T id>/<id>/<secret> and /workflows/<T id>/<A id>/<id>/<secret>; Microsoft Teams /IncomingWebhook/ and up to three segments after it; Mattermost and Rocket.Chat /hooks/ and up to two following segments of 16 or more letters and digits; Zapier /hooks/catch/<account>/<secret>; Home Assistant /api/webhook/<id>; IFTTT /with/key/<key>. It is reached by every redactor that uses the obfuscate URL rules (persistent log scrub, log diagnostics, stored text, debug-bundle obfuscate_url/obfuscate_text). mcp-server/log_redaction.py: the hand-written subset of backend rules is replaced by a stdlib-only copy of log_utils._redact_persistent_string and every function, pattern and constant it reaches in backend/log_utils.py, backend/obfuscate.py, backend/cloud_storage/upload_security.py and backend/credential_sentinel.py (definitions copied unchanged apart from dropping the in-function imports of those modules and the obfuscate. prefix; URL_CREDENTIAL_QUERY_KEYS as a literal of the same value); redact_text calls the copied _redact_persistent_string; the registered-value store keeps its bounds (8 characters minimum, 32 values) and now sweeps every spelling _sensitive_forms yields (raw, percent-encoded, plus-encoded, JSON-escaped, quote-doubled); the formatter, install_logging and crash hooks are unchanged. mcp-server/tests/test_f88y3_34_37_log_redaction_shapes.py (new) tests the added shapes, encoded registered values and linear time. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). No files are removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0254"
+  },
+  "backup_scrub_peak_journal_off": {
+    "added_files": [],
+    "base_commit": "15f1d29f960818f6b9e09e20de4f362925b2d234",
+    "beads": [
+      "enhancedchannelmanager-5wbii"
+    ],
+    "changed_files": {
+      "backend/database.py": "771d3ba5de887d914ae688ec7201933bd89f0e7c3beccc4f0358ac5919a3c6e9",
+      "backend/main.py": "ec58a9eaeecdebeec69ae5d31b6c89b7ccdb03f18ee29bfa3135d049525ac749",
+      "backend/routers/backup.py": "ef11e7a179fe7d52d555a06bedee651e6959dfc6b996a8c4446a49fcd878ee33",
+      "frontend/package.json": "1a8da2a1a79906ab8fa6a94c046356d1a299fd793cebbaa98c2f772a6991e68c"
+    },
+    "previous_manifest_sha256": "3dc9d1e33383f2e9fc39c91459fe6ceed05ef8b4eaeff193c6c0361aa80960f0",
+    "scope": "backend/routers/backup.py: _scrub_journal_db_in_place reads the copy's journal mode, switches the copy to journal_mode=OFF before secure_delete and any DROP (BackupScrubError unless the switch answers off and the original mode is wal or delete, _RESTORABLE_JOURNAL_MODES), runs the drops, the alert_methods and permitted-cell rewrites and the commit with no journal, then checks SQLite's temp directory for the copy's remaining live pages (_require_free_space on sqlite_temp_dir() with _sqlite_live_bytes of the copy) before the VACUUM; after the VACUUM it restores the original journal mode, requires PRAGMA integrity_check to return exactly ok, and requires every table left in sqlite_master to be a key of _STANDARD_ARTIFACT_TABLES or sqlite_* (BackupScrubError otherwise). _journal_copy_needs returns only the copy's file size on the temp directory. Every failure still raises and _scrub_journal_db_to_temp removes the copy and its -wal, -shm and -journal files. backend/database.py: sqlite_temp_dir() mirrors SQLite's unixTempFileDir, returning the first of SQLITE_TMPDIR, TMPDIR and _SQLITE_FALLBACK_TEMP_DIRS (/var/tmp, /usr/tmp, /tmp, .) that is a directory writable and searchable by the process, else '.'; this also changes the Database Cleanup VACUUM guard's same-volume test, which calls it. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0255"
   }
 }
