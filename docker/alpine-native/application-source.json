@@ -1122,7 +1122,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "4f68505da7ac3be4d5f52154508c532857c246c4749a8df9b6e3d2cfa916febd",
+      "sha256": "f0c98e027289f7d8b8f1c2672bb7d01a94b473205f5d516fad4324fe11ec104b",
       "type": "file"
     },
     {
@@ -1296,7 +1296,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "9211d3731be0f1da4b8b4e2a4ab3e13755621466a1f554d16deeed0173259f63",
+      "sha256": "b4d690899bd548bb6b6d502bca756e44134d11c6330d0f2ab65e41dace0e9805",
       "type": "file"
     },
     {
@@ -2016,7 +2016,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "bea9d91af879a8704310ff729730ad65e960e73b30bbd4e472ce06e99b4fc6b4",
+      "sha256": "6f7399178bbc3c0e66772ef90cef0d7c6ee5c911dbdf69bd466c81402d6a7f36",
       "type": "file"
     },
     {
@@ -11963,5 +11963,20 @@
     "previous_manifest_sha256": "3dc9d1e33383f2e9fc39c91459fe6ceed05ef8b4eaeff193c6c0361aa80960f0",
     "scope": "backend/routers/backup.py: _scrub_journal_db_in_place reads the copy's journal mode, switches the copy to journal_mode=OFF before secure_delete and any DROP (BackupScrubError unless the switch answers off and the original mode is wal or delete, _RESTORABLE_JOURNAL_MODES), runs the drops, the alert_methods and permitted-cell rewrites and the commit with no journal, then checks SQLite's temp directory for the copy's remaining live pages (_require_free_space on sqlite_temp_dir() with _sqlite_live_bytes of the copy) before the VACUUM; after the VACUUM it restores the original journal mode, requires PRAGMA integrity_check to return exactly ok, and requires every table left in sqlite_master to be a key of _STANDARD_ARTIFACT_TABLES or sqlite_* (BackupScrubError otherwise). _journal_copy_needs returns only the copy's file size on the temp directory. Every failure still raises and _scrub_journal_db_to_temp removes the copy and its -wal, -shm and -journal files. backend/database.py: sqlite_temp_dir() mirrors SQLite's unixTempFileDir, returning the first of SQLITE_TMPDIR, TMPDIR and _SQLITE_FALLBACK_TEMP_DIRS (/var/tmp, /usr/tmp, /tmp, .) that is a directory writable and searchable by the process, else '.'; this also changes the Database Cleanup VACUUM guard's same-volume test, which calls it. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0255"
+  },
+  "apkindex_split_list_fields": {
+    "added_files": [],
+    "base_commit": "f8d73a0a92de139b1c57f81e57a9bf6b0e64acd6",
+    "beads": [
+      "enhancedchannelmanager-jsimz"
+    ],
+    "changed_files": {
+      "backend/main.py": "4f68505da7ac3be4d5f52154508c532857c246c4749a8df9b6e3d2cfa916febd",
+      "backend/routers/backup.py": "9211d3731be0f1da4b8b4e2a4ab3e13755621466a1f554d16deeed0173259f63",
+      "frontend/package.json": "bea9d91af879a8704310ff729730ad65e960e73b30bbd4e472ce06e99b4fc6b4"
+    },
+    "previous_manifest_sha256": "c95fe02ead8f7a9fce5762150fe664d0a6e59fae69546233a48f94a29d1f9080",
+    "scope": "Build fix: scripts/verify_alpine_external_sources.py index_rows and the installed-database parser in scripts/alpine_source_inventory.py accept a D:, p: or i: field repeated on consecutive nonempty lines and join the values with one space, as apk-tools 3.0.15 writes a list longer than 32 KiB (commit 7f75361e, write_depends) and appends it on reading (apk_pkgtmpl_add_info); every other repeated field is still refused, and source-delivery JSON keys stay strict. Alpine v3.24 community now splits the p: lists of ocaml-compiler-libs 4.14.4-r0 and rocq 9.1.1-r3, which made every image build fail in scripts/prepare_alpine_external_sources.py. Build-script and test only: only the version touchpoints change in the inventoried application source (backend/main.py, backend/routers/backup.py, frontend/package.json). No files are added or removed. Changed files are listed explicitly; scripts, backend/tests and the changelog are not inventoried.",
+    "version": "0.18.2-0256"
   }
 }

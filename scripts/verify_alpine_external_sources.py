@@ -24,7 +24,7 @@ from alpine_source_inputs import (
     require,
     verify_source_inputs,
 )
-from alpine_source_inventory import InventoryError, source_plan
+from alpine_source_inventory import InventoryError, apk_field_value, source_plan
 
 KEYS = {
     "aarch64": {
@@ -169,7 +169,14 @@ def index_rows(path: Path, machine: str) -> list[dict]:
             all(len(pair) == 2 and len(pair[0]) == 1 for pair in pairs),
             "invalid official index field",
         )
-        rows.append(unique(pairs))
+        # A long D:/p:/i: list continues on lines repeating its field, joined
+        # as apk-tools reads it; any other repeated field is refused.
+        row, previous = {}, None
+        for key, value in pairs:
+            merged = apk_field_value(row, key, value, previous)
+            require(merged is not None, "duplicate official index field: " + key)
+            row[key], previous = merged, key
+        rows.append(row)
     require(bool(rows), "empty official APK index")
     return rows
 
