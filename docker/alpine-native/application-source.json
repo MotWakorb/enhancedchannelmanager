@@ -1122,7 +1122,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "a59826d0f458720e4ae0d3bd48076978d83c24cc560d57ffc51cafa6d2c60fb1",
+      "sha256": "bb4212fb63f63bd72ad86ed3aeaea89887d21ba2b13261c799ddce798b26d461",
       "type": "file"
     },
     {
@@ -1296,7 +1296,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "6c311719c7767ae01f0051f6746edd4580500093ba9f9bbfa954ea2ffaa94d40",
+      "sha256": "b557e5abae683d2b1f902b44d99786aa5adb44b1850e833a6cc3a226b3c6ba50",
       "type": "file"
     },
     {
@@ -1314,13 +1314,13 @@
     {
       "executable": false,
       "path": "backend/routers/channel_pipeline.py",
-      "sha256": "a459d05e4f974141d0564e9061122c65fb1f1c344f23a3136484c14dc9df3a9d",
+      "sha256": "7af8c40abc90b70be9cf546acbfce919bf2af7870c6b5f3ef1a33fa28f153ea2",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/channels.py",
-      "sha256": "403a41942eb59caa9ea6abb8165b78dec6568520a767410780c60e299f743922",
+      "sha256": "071b831c8e37e1c05e44d905ce04d7f28f6f2ed528e9ed5a34f0fa6c87b60c5f",
       "type": "file"
     },
     {
@@ -1386,7 +1386,7 @@
     {
       "executable": false,
       "path": "backend/routers/m3u.py",
-      "sha256": "3323dd1d8e9052edbfb3906d48b2236097314dcdfff3c33108527204e2b2f9cc",
+      "sha256": "c2a3fedd239c662aabe44df779e47eefe3e54b9548d323ae1f1edfeac81ab1b8",
       "type": "file"
     },
     {
@@ -1956,7 +1956,7 @@
     {
       "executable": false,
       "path": "backend/tls/routes.py",
-      "sha256": "5540ce1c7f1dbc08324accf0d758115f431eceaebe19cf950d3ef3fd9f0dd1f5",
+      "sha256": "bacc7fca9f0a872e389a6f5bab31b7274b243ae5d1700860bbf553533a8cca6e",
       "type": "file"
     },
     {
@@ -1975,6 +1975,12 @@
       "executable": false,
       "path": "backend/tls/subprocess_proxy.py",
       "sha256": "eefeccc30eab42d1e4ef1e03b9fe1f24e772ff0e08777529a9ebff4c778464d3",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "backend/upload_intake.py",
+      "sha256": "c9863bb0ef5a31617aedb849ee7bae0c58d091fa3a558dcb3818e4ed1aefdfac",
       "type": "file"
     },
     {
@@ -2016,7 +2022,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "61321b9e8137ac048a5583e2456bc790681ba9f4a5d342cf34ab2e78bbbdd428",
+      "sha256": "a931f32b8e36b1e3779207fd1bf95954a2b4f657bd2eda98dad976891638f47f",
       "type": "file"
     },
     {
@@ -12020,5 +12026,26 @@
     "previous_manifest_sha256": "13300ff8559cf1d77b0aea8f0ba76a2cf43619d2413cced12c2474522c94eef5",
     "scope": "backend/routers/backup.py: sweep_stale_backup_temps removes ecm-backup-journal-<8>.db scrub copies with their -wal/-shm/-journal files, ecm-backup-download-<8>.zip and ecm-legacy-restore-<8> workspaces from tempfile.gettempdir() and database.sqlite_temp_dir(): exact names, owned by geteuid, regular file (directory for the workspace), opened through the directory's fd with O_NOFOLLOW and same inode, and only under an exclusive non-blocking flock, which every such temp's creator (_create_locked_temp, _create_locked_temp_dir) holds for its lifetime; each unlink (side files included) and rmtree goes through dir_fd after re-checking that the name is still the locked inode. With the same checks it removes ecm-restore-dec-<8>.zip from the restore pool and its ecm-saved-restore-<8> directories with no age floor, and ecm-backup-<ts>(-<8hex>).zip.partial from BACKUPS_DIR; it also runs the age-floored restore-pool sweep. GET /create and POST /save write the legacy ZIP through _write_backup_zip to a temp file (unlinked once complete and streamed by _TempFileStreamingResponse, which closes it; the filename is computed before the build) or into BACKUPS_DIR as a locked <name>.partial that is fsynced and published by os.link to a final name it never clobbers (_allocate_partial_backup_file, _publish_partial_backup), never io.BytesIO, after a _require_free_space preflight of the ZIP estimate plus the scrub copy. _require_free_space takes operation=\"restore\"; restore upload streaming, legacy workspace staging, /config staging and the decrypt gate preflight free space and answer 507, ENOSPC included. backend/main.py: startup_event calls sweep_stale_backup_temps before the task engine starts. backend/tasks/dbas_restore.py: _decrypt_gate refuses before decrypting when the pool volume cannot hold the ciphertext's size, and creates the decrypted copy with _create_locked_temp, holding its flock until _cleanup_decrypted. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0258"
+  },
+  "upload_admission_before_body_read": {
+    "added_files": [
+      "backend/upload_intake.py"
+    ],
+    "base_commit": "7c50f0c8d9de22dd0d0b00b2972c8aae80889413",
+    "beads": [
+      "enhancedchannelmanager-73cht"
+    ],
+    "changed_files": {
+      "backend/main.py": "a59826d0f458720e4ae0d3bd48076978d83c24cc560d57ffc51cafa6d2c60fb1",
+      "backend/routers/backup.py": "6c311719c7767ae01f0051f6746edd4580500093ba9f9bbfa954ea2ffaa94d40",
+      "backend/routers/channel_pipeline.py": "a459d05e4f974141d0564e9061122c65fb1f1c344f23a3136484c14dc9df3a9d",
+      "backend/routers/channels.py": "403a41942eb59caa9ea6abb8165b78dec6568520a767410780c60e299f743922",
+      "backend/routers/m3u.py": "3323dd1d8e9052edbfb3906d48b2236097314dcdfff3c33108527204e2b2f9cc",
+      "backend/tls/routes.py": "5540ce1c7f1dbc08324accf0d758115f431eceaebe19cf950d3ef3fd9f0dd1f5",
+      "frontend/package.json": "61321b9e8137ac048a5583e2456bc790681ba9f4a5d342cf34ab2e78bbbdd428"
+    },
+    "previous_manifest_sha256": "fe6f575ab07ec63860ee9058aed4aadabf5db664dbfacfbba070cabf984f01bd",
+    "scope": "backend/upload_intake.py (added): declared_content_length; require_temp_room refuses 507 through routers.backup._require_free_space when Content-Length exceeds Starlette MultiPartParser.spool_max_size and tempfile.gettempdir() lacks room for it plus the headroom; upload_form parses request.form(max_files, max_fields) after that check and closes the form on exit; form_file and form_text return a part or raise the RequestValidationError FastAPI raised for a missing part; stream_multipart parses a multipart/form-data body with python_multipart.MultipartParser as request.stream() delivers it, hands one file part to a callback, keeps named text fields up to a byte limit (413), drops other parts, and refuses a second file part, more than 8 parts, a missing boundary or name, a malformed body and a body without its closing boundary with 400; multipart_openapi builds openapi_extra for a multipart body. No upload route declares a File, Form or Body parameter, so FastAPI solves its dependencies before any body byte is read: backend/routers/backup.py POST /restore, /restore-initial (after is_configured and _guard_initial_restore) and /restore-dbas read the file part through _stream_request_upload_to_temp, which writes it once into _DBAS_RESTORE_TMP_DIR through _RestoreUploadCopy (0600 mkstemp ecm-restore-*.zip, _RESTORE_MAX_UPLOAD_BYTES 413, Content-Length capped at that cap reserved by _require_free_space before the file is created and every chunk past it rechecked, 507 on ENOSPC including the final flush in finish(), which both callers run inside the try whose handler removes the partial), shared with _stream_upload_to_temp for the saved-backup snapshot; restore-dbas reads passphrase as a text field up to 1 MiB; /validate and /restore-yaml (sections text field, checked by _parse_selected_sections before the file is read) use upload_form. backend/routers/channels.py POST /logos/upload and /import-csv, backend/routers/m3u.py POST /upload (body moved to _save_m3u_upload), backend/tls/routes.py POST /upload-cert (cert_file, key_file, optional chain_file) and backend/routers/channel_pipeline.py POST /rules/analyze/from-bundle use upload_form; each route carries openapi_extra for its multipart body. backend/main.py: _request_body_route_limits lists /api/channels/import-csv and /api/tls/upload-cert at DEFAULT_BODY_LIMIT_BYTES; validation_exception_handler logs the Content-Length header and content type and never reads the request body. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). Adds backend/upload_intake.py; no files are removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0259"
   }
 }
