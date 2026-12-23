@@ -530,6 +530,12 @@
     },
     {
       "executable": false,
+      "path": "backend/alembic/versions/20261223_1200_0067_m3u_change_log_snapshot_index.py",
+      "sha256": "0a4701e9ea955f76483a5eb0dfcfcd85f0d426cce26214435ed0a677cdea05c2",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "backend/alert_methods.py",
       "sha256": "e274db679e2eb1a64a8a5ddaa84231bfb35cd53813a667d8aec67f774a2c7f6b",
       "type": "file"
@@ -1116,7 +1122,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "42cf2055eb0ce0611cdaf486460f3ae2f76f18eeaed4d93f139cc317d0d2bf7c",
+      "sha256": "274ec18cca7eddad561a1e5025425918c0f008a7b29b86b0a695cfb2b9f18a46",
       "type": "file"
     },
     {
@@ -1140,7 +1146,7 @@
     {
       "executable": false,
       "path": "backend/models.py",
-      "sha256": "5bb9482f2aa3785cc8efa6ecfdae5b11f77ba06236b521652b3237a898015780",
+      "sha256": "9b07d2c385296f06cfe57dc981270d9a50b0cad38fd51ed0ce7ca0faaac66003",
       "type": "file"
     },
     {
@@ -1290,7 +1296,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "c6a6971eccf22dc879c29d08dfa961d0add3ac259137de645927cf0e8fd5885b",
+      "sha256": "385efd13d771bb34d6017f14b86fad2c325c93852e3a87c87e65a7868764854f",
       "type": "file"
     },
     {
@@ -1380,7 +1386,7 @@
     {
       "executable": false,
       "path": "backend/routers/m3u.py",
-      "sha256": "cdb68828873c87fe4cf850ef7e07141009df74fea05c9ada1b05b219b520c1de",
+      "sha256": "3323dd1d8e9052edbfb3906d48b2236097314dcdfff3c33108527204e2b2f9cc",
       "type": "file"
     },
     {
@@ -1752,7 +1758,7 @@
     {
       "executable": false,
       "path": "backend/tasks/cleanup.py",
-      "sha256": "5f03a4243effa6c9c44c99384f4b9f9346eefab2dffbaeb8e7497ca4bc11107d",
+      "sha256": "0f928818818ca6ea12abac49bc2fca5985830c219fdb85c5dce313a3183fb7d7",
       "type": "file"
     },
     {
@@ -2010,7 +2016,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "ab38302fee6451773203deb525293b0af8846dd182d163dc74760bd2b1e5ff94",
+      "sha256": "0e38c11044efac5c7d34a9ace248ab6694247e0f1fe4768ea2368e7d1bd5ba0e",
       "type": "file"
     },
     {
@@ -2466,7 +2472,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/CleanupSettingsRetentionFields.tsx",
-      "sha256": "2304f6091d30c87eab6d3f5140cc6cb5a5afa17a73817c73966ab76708cf6e6e",
+      "sha256": "cf0cc32abc6e82550a6f6c4efc6d93ee255880a1f47be644b455bad6436bf416",
       "type": "file"
     },
     {
@@ -11893,5 +11899,26 @@
     "previous_manifest_sha256": "0744a89feaa4179019ca32ac4b4e73f884d8285623c83551128a97f35e883eae",
     "scope": "backend/exit_diagnostics.py: sys.excepthook and threading.excepthook no longer chain to the interpreter's own printers (sys.__excepthook__, threading.__excepthook__), which printed the raw traceback to stderr after the scrubbed log line; any other previously installed hook is still called. A new sys.unraisablehook logs unraisable exceptions the same way and is restored by uninstall(). Every traceback, exception message and thread name is pre-scrubbed with log_utils.redact_log_diagnostic before it is logged (withheld, type kept, if log_utils cannot be imported); the asyncio loop handler and BaseExceptionContainmentMiddleware share it. If the log call itself raises, each hook writes one fixed line naming only the exception type to sys.__stderr__. Exit status is unchanged. backend/main.py: logging.captureWarnings(True) after install_log_redaction(), so warnings are logged scrubbed. mcp-server/log_redaction.py (new): a stdlib-only copy of the backend log scrub rules the MCP server needs, a never-raising redacting formatter, install_logging (replaces logging.basicConfig; also captureWarnings) and the same crash hooks with the same fallback. mcp-server/server.py: install_logging at import; main() runs uvicorn with log_config=None so its loggers reach the scrubbed root handler. mcp-server/config.py: the keys it reads are registered with the scrubber. mcp-server/tests/test_f88y3_32_log_redaction.py (new) tests it. backend/alert_methods.py, backend/alert_methods_smtp.py, backend/services/notification_service.py and backend/tasks/m3u_digest.py log redact_exception_text(e) or redact_exception(e) instead of the raw exception or logger.exception. Inventoried source changes are backend/alert_methods.py, backend/alert_methods_smtp.py, backend/exit_diagnostics.py, backend/main.py, backend/routers/backup.py, backend/services/notification_service.py, backend/tasks/m3u_digest.py, frontend/package.json, mcp-server/config.py, mcp-server/server.py (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json); 2 files are added: mcp-server/log_redaction.py, mcp-server/tests/test_f88y3_32_log_redaction.py. No files are removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0252"
+  },
+  "m3u_snapshot_keep_newest": {
+    "added_files": [
+      "backend/alembic/versions/20261223_1200_0067_m3u_change_log_snapshot_index.py"
+    ],
+    "base_commit": "4278e7889ed43c524360901a45dbdb49a14342c4",
+    "beads": [
+      "enhancedchannelmanager-qbd8j"
+    ],
+    "changed_files": {
+      "backend/main.py": "42cf2055eb0ce0611cdaf486460f3ae2f76f18eeaed4d93f139cc317d0d2bf7c",
+      "backend/models.py": "5bb9482f2aa3785cc8efa6ecfdae5b11f77ba06236b521652b3237a898015780",
+      "backend/routers/backup.py": "c6a6971eccf22dc879c29d08dfa961d0add3ac259137de645927cf0e8fd5885b",
+      "backend/routers/m3u.py": "cdb68828873c87fe4cf850ef7e07141009df74fea05c9ada1b05b219b520c1de",
+      "backend/tasks/cleanup.py": "5f03a4243effa6c9c44c99384f4b9f9346eefab2dffbaeb8e7497ca4bc11107d",
+      "frontend/package.json": "ab38302fee6451773203deb525293b0af8846dd182d163dc74760bd2b1e5ff94",
+      "frontend/src/components/CleanupSettingsRetentionFields.tsx": "2304f6091d30c87eab6d3f5140cc6cb5a5afa17a73817c73966ab76708cf6e6e"
+    },
+    "previous_manifest_sha256": "43b632d267adbb778816a4ec4bbb5813cdc69ee31c9220c45a6acd4fce4901dc",
+    "scope": "backend/tasks/cleanup.py: the m3u_snapshots age prune moves into _prune_m3u_snapshots, which deletes a row only when it is older than the m3u_snapshot_days cutoff AND the same m3u_account_id has a snapshot with a strictly later snapshot_time (correlated EXISTS on an aliased M3USnapshot), so each account's newest snapshot, the change detector's baseline, always survives. backend/routers/m3u.py: DELETE /api/m3u/accounts/{account_id} removes every m3u_snapshots row of the account after the upstream delete succeeds (_delete_account_snapshots; best-effort, a failure is logged and the response is unchanged). backend/alembic/versions/20261223_1200_0067_m3u_change_log_snapshot_index.py (new): revision 0067 creates idx_m3u_change_snapshot on m3u_change_logs(snapshot_id), the child key of the ON DELETE SET NULL foreign key, idempotent, destructive replay marker like 0052/0066; downgrade drops only that index. backend/models.py: M3UChangeLog declares the index. frontend/src/components/CleanupSettingsRetentionFields.tsx: the M3U snapshot retention hint says each provider's newest copy is kept. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). No files are removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0253"
   }
 }
