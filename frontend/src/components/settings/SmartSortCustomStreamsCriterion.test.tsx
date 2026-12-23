@@ -199,6 +199,9 @@ const settingsBase = {
   trusted_media_networks: [],
   // nngkg: DBAS outbound-policy mode (default LAN-friendly).
   ssrf_outbound_mode: 'lan_friendly' as const,
+  m3u_snapshot_days: 30,
+  m3u_change_log_days: 90,
+  unique_client_connection_days: 90,
 };
 
 function renderOnChannelDefaults() {

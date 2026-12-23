@@ -819,7 +819,7 @@
     {
       "executable": false,
       "path": "backend/config.py",
-      "sha256": "f9be6319f5b46d3bf10cbf1f84334ad8e5c77d69d18967f37e3167546af669de",
+      "sha256": "064fe41d5fcf3cdb00698c54f02090f8cd2ac9542b7e4f565ff84a2d59337f06",
       "type": "file"
     },
     {
@@ -1116,7 +1116,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "d927e5781c4286b5d80452ad7f74a5b4e832d31c7a4cf5f4d6d3919425d1ac6a",
+      "sha256": "16382d1d5fe82453f4bba83ca2c3b3eab05c37851f58100d98bf71d0327e7fff",
       "type": "file"
     },
     {
@@ -1290,7 +1290,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "ca66d3b84974e4e1b129caf4dc83e8cace80d2038e6df9713871ec72d6b77bf7",
+      "sha256": "e3740a56cbe5ac2de54ee2f1feb018dd089855175a9697e65a729e9c22ab7588",
       "type": "file"
     },
     {
@@ -1422,7 +1422,7 @@
     {
       "executable": false,
       "path": "backend/routers/settings.py",
-      "sha256": "d17d6d4eb9e5924ae7fcb1041d036ead1f9e5f94507fc29086cd3c39f94635d1",
+      "sha256": "e6479bd369a6fa94650ce9fb06c9a91f809a3ccfe18b73fef4afe6e0248ccb25",
       "type": "file"
     },
     {
@@ -1752,7 +1752,7 @@
     {
       "executable": false,
       "path": "backend/tasks/cleanup.py",
-      "sha256": "3ef91be0aff5e72b38556cbd88255f171ca335bf71f668524a3f7067c62d4727",
+      "sha256": "5f03a4243effa6c9c44c99384f4b9f9346eefab2dffbaeb8e7497ca4bc11107d",
       "type": "file"
     },
     {
@@ -2010,7 +2010,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "636229236c4b065369c3a29c3118cc257b48fcbc342a2facc176820a2d57955c",
+      "sha256": "c38bdceec9c781ea629a92e1b82092be97d0dcf2156d3bd38f38532c30f7c3d7",
       "type": "file"
     },
     {
@@ -2226,7 +2226,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/BackupRetentionFields.tsx",
-      "sha256": "3312235e04984154e4390408cb6218ee8f7210f9943f88862eb5092ee796bd65",
+      "sha256": "33c80c399ba907015ee28726f30acbeac60d5abfd4d9c17d3a4a9d8e7558334a",
       "type": "file"
     },
     {
@@ -2461,6 +2461,12 @@
       "executable": false,
       "path": "frontend/src/components/ChannelsPane.tsx",
       "sha256": "25dcfbd51d480d4a59f3f6ef3a2350b9ae380ecaa4c5da328a63a46917480c12",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/components/CleanupSettingsRetentionFields.tsx",
+      "sha256": "2304f6091d30c87eab6d3f5140cc6cb5a5afa17a73817c73966ab76708cf6e6e",
       "type": "file"
     },
     {
@@ -3743,6 +3749,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/TaskEditorModal.dataRetention.test.tsx",
+      "sha256": "8363abdd8bcd721ea249740e360bf0f060c7d8e7a42a8a3fe7de4a91dc7eeb2c",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/TaskEditorModal.journalNoisePurge.test.tsx",
       "sha256": "bbd3b2a07af8eb195031c658d426c2de559d5c5a965b8332c6b0b5b18bf2bae8",
       "type": "file"
@@ -3768,7 +3780,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/TaskEditorModal.tsx",
-      "sha256": "46804ec7dde16598cb95134a0b42a5211bcd7ad8b55c7bb3efefc55059b53bd7",
+      "sha256": "5e88bcbaa08cc69516dab522d4af8d87a665071c517ae60f297bb11dadf761ad",
       "type": "file"
     },
     {
@@ -4578,7 +4590,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/ChannelPipelineSafetyCap.test.tsx",
-      "sha256": "84e5b68a8f22b0903fa0226c9cbacbc847330cddfae95d7b470c288c69de3f8a",
+      "sha256": "2096dc6c2fa52cae9b283a0ec8ee1058f4dc3d743ee0621279332347f9e4b57a",
       "type": "file"
     },
     {
@@ -4638,7 +4650,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/DeduplicationSettingsSection.test.tsx",
-      "sha256": "77e35742d2473bc39118824d3241ac36e9fa230ae5d99b280ac63546cafed2b2",
+      "sha256": "225fbda45063c9aca15b06e3904f43c04e43181e6593eb4d0927b90aff5fdf5c",
       "type": "file"
     },
     {
@@ -4662,7 +4674,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/EmbyIntegrationSection.test.tsx",
-      "sha256": "bbfc58dcaed040949d7f47c6ba538c325ce89d840ad4a28eaec92946c74a060c",
+      "sha256": "dde3f1651c4dcaa242caf4d35b349dce54c32fba56f2ca9b311c48eb40ba7dbc",
       "type": "file"
     },
     {
@@ -4704,7 +4716,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/JellyfinIntegrationSection.test.tsx",
-      "sha256": "b7e0de3ba4fe68f517aa32fa06050f523ba6075e24f93c48e0bc40cfcbd713f9",
+      "sha256": "609abb13f00ba52daaf696fd6b3a7a4d9d78348816515214d679b2e43028b44a",
       "type": "file"
     },
     {
@@ -4746,7 +4758,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/MultiProviderAutoSyncToggle.test.tsx",
-      "sha256": "dd7311bcf3ea5233742f01c04a9d32d244ce43a2d4ae311aa64c87fe580f5e63",
+      "sha256": "4b49810b46135162367ee9b56f3713c1ea96db1685f5b4c41eb2bd89c515027a",
       "type": "file"
     },
     {
@@ -4806,7 +4818,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/PlexIntegrationSection.test.tsx",
-      "sha256": "b2ab970afc88760b932a8b56e6b81af8090b6578aa314f2e02a4225e35e57ac8",
+      "sha256": "7d90b377bd3c8b87e11e6cd58633f55aa9f75faf18a0eb40507bca06ec4e80ac",
       "type": "file"
     },
     {
@@ -4830,7 +4842,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/SmartSortCustomStreamsCriterion.test.tsx",
-      "sha256": "1fa35068bbb5eff959820aeb23d1612c963bffc9fb886320a113d04fe863c130",
+      "sha256": "3a57fb04914052394ac93100fd458a66bd4b87419a1826ec28b8144fc1bd4699",
       "type": "file"
     },
     {
@@ -5238,7 +5250,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.alertMethodGate.test.tsx",
-      "sha256": "347111294ff2be213e3806b2a2f282047bf39645910e8c8ec7752f749409181c",
+      "sha256": "bb17391e472a3dc4555e175cf2763bf8af60d2591e363bde2db31af237f0717f",
       "type": "file"
     },
     {
@@ -5256,19 +5268,19 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.digest.test.tsx",
-      "sha256": "5a8af72dc813cc011727cf91d1079df630fbae9f27ae27725937bf9b9cdf3cde",
+      "sha256": "0b29fed38aff53616acd54fdc69c337849164ca1718108051f36eabed98f5535",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.digestError.test.tsx",
-      "sha256": "14d0868d1de8c5fc6be118abe76bb192baa157c5e955a6815dae59cd5910ac0a",
+      "sha256": "a18dda2b90f7d58953dc4e12a7907887a04d9b8566862318dc2cc9fde6044126",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.notificationRedaction.test.tsx",
-      "sha256": "b06d9b8e25c0d70beb2f4e947d78d072310989ac88f6df24ad55a2b848f09f60",
+      "sha256": "01674d170db37ed0b7a54152038358831d443cff500e8a5186b153885b49a0c5",
       "type": "file"
     },
     {
@@ -5316,13 +5328,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.timezoneControl.test.tsx",
-      "sha256": "002b5ee28749beb382d3e9521e381ee688c66bd53d9f8e0a0dc22a7763f28471",
+      "sha256": "d834e9e948e521e6834afe623a70abf70e2adb1bb2e385d77d276da90f2e9b67",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.timezoneGate.test.tsx",
-      "sha256": "6189516c26cc4a5320ec0eef48aba28ef4a35632cbcfb9e43d45c1376343bc55",
+      "sha256": "76d11d78957d66da12d9ea1e6d5d56d3cab59ca850e798d78abaa74ba481fc94",
       "type": "file"
     },
     {
@@ -5982,7 +5994,7 @@
     {
       "executable": false,
       "path": "frontend/src/services/api.ts",
-      "sha256": "df57d768c6b64499d88ec6cdaeea8c4550f5d7a8dc01112c4ef35d18aca0ab2e",
+      "sha256": "cd0c91364fe0989674547c2e2030110fe923de3654d1329c8258cea0374b8159",
       "type": "file"
     },
     {
@@ -6156,7 +6168,7 @@
     {
       "executable": false,
       "path": "frontend/src/test/mocks/settings.ts",
-      "sha256": "bb8c0088fee5329966d24a2b4fd40355f294a8e44b0b609706063569ab8b70be",
+      "sha256": "adc025d4b17644ac6a7b12f1491571026a1a9a9c9a61d5bad5820e08cbf252a5",
       "type": "file"
     },
     {
@@ -6577,6 +6589,18 @@
       "executable": false,
       "path": "frontend/src/utils/restoreStages.ts",
       "sha256": "d1a147a334168af02cd646194305d171c6af50021db4ce2df2699c5f07e05209",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/utils/retentionInput.test.ts",
+      "sha256": "3cd04110e09733237e00e752125ae66dd70e23a778781d358c9436673f2b4722",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/utils/retentionInput.ts",
+      "sha256": "16d31ac845fa0b9767fa452c1b4631a333998f8ec9467f5aa00b7289c4a07670",
       "type": "file"
     },
     {
@@ -11790,5 +11814,45 @@
     "previous_manifest_sha256": "7b984ae5d64c7d7329d3ac8ad2b865691af2380748eeded92c0ae9c10af0a251",
     "scope": "backend/routers/backup.py: new BackupInsufficientSpaceError (RuntimeError; fixed text naming the volume path, what the backup writes there and need/free in MB). _require_free_space groups (path, bytes, what) needs by st_dev (_volume_id), adds _DISK_HEADROOM_BYTES (64 MiB) per volume, reads free space through database.volume_free_bytes, logs and skips an unreadable volume, and raises when free < need; _check_free_disk delegates to it. _journal_copy_needs: the temp copy of journal.db needs the file size plus its live pages ((file pages - header freelist count) * page size, _sqlite_live_bytes) in tempfile.gettempdir(), plus the live pages in database.sqlite_temp_dir() for the VACUUM; the unscrubbed include_credentials copy needs the file size only. _scrub_journal_db_to_temp preflights before mkstemp, runs the copy and the scrub in one try, removes the copy and its -wal/-shm/-journal (_unlink_sqlite_files) on any failure, and raises BackupInsufficientSpaceError from ENOSPC/EDQUOT or SQLITE_FULL anywhere in the cause chain (_is_disk_full). build_backup_artifact preflights the destination (the artifact estimate, doubled when encrypted; the journal.db part is the live pages unless include_credentials) together with the temp copy before writing, and after removing owned paths maps a disk-full error to BackupInsufficientSpaceError. _estimate_artifact_source_bytes gains include_credentials (default True keeps the file size). _logo_byte_budget reads free space through volume_free_bytes. POST /api/backup/save preflights the in-memory ZIP size on BACKUPS_DIR and maps a disk-full write (after unlinking) to the error; GET /create and POST /save answer 507 with its text. Scrubbed-temp cleanup in the two builders removes -wal/-shm too. backend/database.py: volume_free_bytes(path) (through _disk_usage) and sqlite_temp_dir(), used by _temp_dir_shares_volume and vacuum_if_space_allows; behaviour unchanged. backend/tasks/dbas_backup.py: a BackupInsufficientSpaceError's text is stored in the task result like BackupNotRestorableError. Backup contents and format are unchanged. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0250"
+  },
+  "cleanup_settings_retention_ui": {
+    "added_files": [
+      "frontend/src/components/CleanupSettingsRetentionFields.tsx",
+      "frontend/src/components/TaskEditorModal.dataRetention.test.tsx",
+      "frontend/src/utils/retentionInput.test.ts",
+      "frontend/src/utils/retentionInput.ts"
+    ],
+    "base_commit": "5f1180e4598c5eb9ef57fedefb3d34197f7e4244",
+    "beads": [
+      "enhancedchannelmanager-zbnw7"
+    ],
+    "changed_files": {
+      "backend/config.py": "f9be6319f5b46d3bf10cbf1f84334ad8e5c77d69d18967f37e3167546af669de",
+      "backend/main.py": "d927e5781c4286b5d80452ad7f74a5b4e832d31c7a4cf5f4d6d3919425d1ac6a",
+      "backend/routers/backup.py": "ca66d3b84974e4e1b129caf4dc83e8cace80d2038e6df9713871ec72d6b77bf7",
+      "backend/routers/settings.py": "d17d6d4eb9e5924ae7fcb1041d036ead1f9e5f94507fc29086cd3c39f94635d1",
+      "backend/tasks/cleanup.py": "3ef91be0aff5e72b38556cbd88255f171ca335bf71f668524a3f7067c62d4727",
+      "frontend/package.json": "636229236c4b065369c3a29c3118cc257b48fcbc342a2facc176820a2d57955c",
+      "frontend/src/components/BackupRetentionFields.tsx": "3312235e04984154e4390408cb6218ee8f7210f9943f88862eb5092ee796bd65",
+      "frontend/src/components/TaskEditorModal.tsx": "46804ec7dde16598cb95134a0b42a5211bcd7ad8b55c7bb3efefc55059b53bd7",
+      "frontend/src/components/settings/ChannelPipelineSafetyCap.test.tsx": "84e5b68a8f22b0903fa0226c9cbacbc847330cddfae95d7b470c288c69de3f8a",
+      "frontend/src/components/settings/DeduplicationSettingsSection.test.tsx": "77e35742d2473bc39118824d3241ac36e9fa230ae5d99b280ac63546cafed2b2",
+      "frontend/src/components/settings/EmbyIntegrationSection.test.tsx": "bbfc58dcaed040949d7f47c6ba538c325ce89d840ad4a28eaec92946c74a060c",
+      "frontend/src/components/settings/JellyfinIntegrationSection.test.tsx": "b7e0de3ba4fe68f517aa32fa06050f523ba6075e24f93c48e0bc40cfcbd713f9",
+      "frontend/src/components/settings/MultiProviderAutoSyncToggle.test.tsx": "dd7311bcf3ea5233742f01c04a9d32d244ce43a2d4ae311aa64c87fe580f5e63",
+      "frontend/src/components/settings/PlexIntegrationSection.test.tsx": "b2ab970afc88760b932a8b56e6b81af8090b6578aa314f2e02a4225e35e57ac8",
+      "frontend/src/components/settings/SmartSortCustomStreamsCriterion.test.tsx": "1fa35068bbb5eff959820aeb23d1612c963bffc9fb886320a113d04fe863c130",
+      "frontend/src/components/tabs/SettingsTab.alertMethodGate.test.tsx": "347111294ff2be213e3806b2a2f282047bf39645910e8c8ec7752f749409181c",
+      "frontend/src/components/tabs/SettingsTab.digest.test.tsx": "5a8af72dc813cc011727cf91d1079df630fbae9f27ae27725937bf9b9cdf3cde",
+      "frontend/src/components/tabs/SettingsTab.digestError.test.tsx": "14d0868d1de8c5fc6be118abe76bb192baa157c5e955a6815dae59cd5910ac0a",
+      "frontend/src/components/tabs/SettingsTab.notificationRedaction.test.tsx": "b06d9b8e25c0d70beb2f4e947d78d072310989ac88f6df24ad55a2b848f09f60",
+      "frontend/src/components/tabs/SettingsTab.timezoneControl.test.tsx": "002b5ee28749beb382d3e9521e381ee688c66bd53d9f8e0a0dc22a7763f28471",
+      "frontend/src/components/tabs/SettingsTab.timezoneGate.test.tsx": "6189516c26cc4a5320ec0eef48aba28ef4a35632cbcfb9e43d45c1376343bc55",
+      "frontend/src/services/api.ts": "df57d768c6b64499d88ec6cdaeea8c4550f5d7a8dc01112c4ef35d18aca0ab2e",
+      "frontend/src/test/mocks/settings.ts": "bb8c0088fee5329966d24a2b4fd40355f294a8e44b0b609706063569ab8b70be"
+    },
+    "previous_manifest_sha256": "10d38b9ef5ccc1488d54f2bf618cebfbc830e78b763977aecc350bd62fcb72f3",
+    "scope": "backend/config.py: m3u_snapshot_days defaults to 30 (DEFAULT_M3U_SNAPSHOT_DAYS; m3u_change_log_days and unique_client_connection_days stay 90 via DEFAULT_M3U_CHANGE_LOG_DAYS / DEFAULT_UNIQUE_CLIENT_CONNECTION_DAYS); a before-validator clamps the three to CLEANUP_RETENTION_MIN_DAYS..CLEANUP_RETENTION_MAX_DAYS (1..3650) and returns the field default for a non-integer. backend/routers/settings.py: SettingsRequest gains the three as Optional[StrictInt] 1..3650 (422 otherwise), applied only when supplied (preserve-on-omit), listed in _ADMIN_ONLY_SETTINGS_FIELDS; SettingsResponse and GET /api/settings return them. backend/tasks/cleanup.py: getattr fallbacks use the config defaults; comments. frontend/src/components/CleanupSettingsRetentionFields.tsx (new): the three inputs with plain-language hints and validation. frontend/src/components/TaskEditorModal.tsx: for the cleanup task, loads them with getSettings, renders them in Retention Settings, saves them with saveSettings over a fresh getSettings copy before updateTask, blocks Save while invalid. frontend/src/utils/retentionInput.ts (new): validateRetentionInteger moved out of BackupRetentionFields.tsx. frontend/src/services/api.ts: SettingsResponse and saveSettings types. New tests TaskEditorModal.dataRetention.test.tsx and retentionInput.test.ts; settings fixtures in frontend tests and src/test/mocks/settings.ts gain the three fields. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). No files are removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0251"
   }
 }

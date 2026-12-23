@@ -107,6 +107,8 @@ Typical large contributors and the action for each:
 | `session_telemetry` | Is the StatsV2RollupTask running and pruning? Read `ecm_telemetry_raw_rows_pruned`. | Investigate per `stats-v2-row-growth.md`. ADR-007 D1 caps raw rows at 30d. |
 | `bandwidth_daily` | This table has 1-year retention, so size > 100 MB is unusual. | Check polling cadence; usually a misconfiguration. |
 | `stream_stats` | Probe history. Default retention is 30d. | Trigger manual cleanup task. |
+| `m3u_snapshots` | One row per detected provider playlist change, ~650 KB each on a large provider (GH #1254). Default retention is 30d (90d before 0.18.2-0251; installs that saved settings earlier keep the 90 they stored). | Lower **M3U snapshot retention (days)** in the Database Cleanup task's Retention Settings, then run the task. |
+| `m3u_change_logs`, `unique_client_connections` | Default retention is 90d each. | Lower **M3U change log retention** / **Client connection history retention** in the same place, then run the task. |
 
 If a non-obvious table dominates, file a bead for retention investigation rather than ad-hoc deleting rows.
 
@@ -154,7 +156,7 @@ In WAL mode a VACUUM writes a compacted copy of the database into the WAL, so it
 [cleanup] VACUUM skipped: it needs about N MB free on the database volume and M MB is free.
 ```
 
-The prunes before it still ran, so the freed pages are reused by new writes and the file stops growing. To reclaim the space: lower the retention settings (`m3u_snapshot_days`, `m3u_change_log_days`, `unique_client_connection_days` in `settings.json`), free space on or grow the volume, then run Database Cleanup again.
+The prunes before it still ran, so the freed pages are reused by new writes and the file stops growing. To reclaim the space: lower the retention windows (Settings → Scheduled Tasks → Database Cleanup → **Edit** → Retention Settings: **M3U snapshot retention**, **M3U change log retention**, **Client connection history retention**; stored as `m3u_snapshot_days`, `m3u_change_log_days`, `unique_client_connection_days`), free space on or grow the volume, then run Database Cleanup again.
 
 If a VACUUM fails anyway (`VACUUM failed: database or disk is full`), ECM immediately truncates the WAL it left behind and logs `WAL truncated after the failed VACUUM`. If it logs `WAL could not be truncated` or `WAL not truncated ... (busy)` instead, free space on the volume and restart ECM: startup's TRUNCATE checkpoint releases it. Startup itself never VACUUMs (GH #1254).
 

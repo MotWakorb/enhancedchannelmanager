@@ -9,6 +9,8 @@ import { isDisplayableM3UAccount } from '../utils/m3uAccountVisibility';
 import { ScheduleEditor } from './ScheduleEditor';
 import { ModalOverlay } from './ModalOverlay';
 import { BackupRetentionFields } from './BackupRetentionFields';
+import { CleanupSettingsRetentionFields } from './CleanupSettingsRetentionFields';
+import type { CleanupSettingsRetention } from './CleanupSettingsRetentionFields';
 import { useOwnedDialog } from '../hooks/useOwnedDialog';
 import { useNotifications } from '../contexts/NotificationContext';
 import { useBackupDestinationPrompt } from '../contexts/BackupDestinationPromptContext';
@@ -39,6 +41,18 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
 
   // Backup retention inputs invalid (blocks Save; bead 1vm5r)
   const [retentionInvalid, setRetentionInvalid] = useState(false);
+
+  // Database Cleanup windows stored in the global settings, not the task
+  // config (bead zbnw7): loaded with getSettings, saved with saveSettings.
+  const isCleanupTask = task.task_id === 'cleanup';
+  const [settingsRetentionState, setSettingsRetentionState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [settingsRetention, setSettingsRetention] = useState<CleanupSettingsRetention | null>(null);
+  const [settingsRetentionDirty, setSettingsRetentionDirty] = useState(false);
+  const [settingsRetentionInvalid, setSettingsRetentionInvalid] = useState(false);
+  const updateSettingsRetention = useCallback((values: CleanupSettingsRetention) => {
+    setSettingsRetention(values);
+    setSettingsRetentionDirty(true);
+  }, []);
 
   // Alert configuration state
   const [sendAlerts, setSendAlerts] = useState(task.send_alerts ?? true);
@@ -224,6 +238,32 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
     return defaults;
   }, [task.task_id, channelGroups, settings]);
 
+  useEffect(() => {
+    if (!isCleanupTask) return;
+    let cancelled = false;
+    api.getSettings().then((loaded) => {
+      if (cancelled) return;
+      const values: CleanupSettingsRetention = {
+        m3u_snapshot_days: loaded.m3u_snapshot_days,
+        m3u_change_log_days: loaded.m3u_change_log_days,
+        unique_client_connection_days: loaded.unique_client_connection_days,
+      };
+      // A backend older than this bundle does not return them: show the
+      // load message rather than inputs that would post undefined.
+      if (!Object.values(values).every((v) => Number.isInteger(v))) {
+        setSettingsRetentionState('error');
+        return;
+      }
+      setSettingsRetention(values);
+      setSettingsRetentionState('ready');
+    }).catch((err) => {
+      if (cancelled) return;
+      logger.error('Failed to load cleanup retention settings', err);
+      setSettingsRetentionState('error');
+    });
+    return () => { cancelled = true; };
+  }, [isCleanupTask]);
+
   // Refresh schedules from server
   const refreshSchedules = useCallback(async () => {
     try {
@@ -278,6 +318,15 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
       // Include task-specific configuration
       if (taskConfigDirty) {
         config.config = taskConfig;
+      }
+
+      // Cleanup windows held in the global settings (bead zbnw7). Saved on a
+      // fresh copy of the stored settings so this cannot undo a change made
+      // elsewhere while the editor was open, and before the task so a refused
+      // settings save leaves the editor open with nothing half-saved.
+      if (isCleanupTask && settingsRetentionDirty && settingsRetention) {
+        const latest = await api.getSettings();
+        await api.saveSettings({ ...latest, ...settingsRetention });
       }
 
       await api.updateTask(task.task_id, config);
@@ -839,6 +888,19 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
                     the 1-3650 day cutoff. Accepted and rejected decisions stay.
                   </small>
                 </div>
+                {settingsRetentionState === 'ready' && settingsRetention && (
+                  <CleanupSettingsRetentionFields
+                    initial={settingsRetention}
+                    onChange={updateSettingsRetention}
+                    onInvalidChange={setSettingsRetentionInvalid}
+                  />
+                )}
+                {settingsRetentionState === 'error' && (
+                  <small className="form-hint form-hint-error" role="status">
+                    Could not load the M3U and client connection retention settings.
+                    Close and reopen this editor to change them.
+                  </small>
+                )}
                 <label className="config-checkbox">
                   <input
                     type="checkbox"
@@ -953,7 +1015,7 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
           <button
             className="modal-btn modal-btn-primary"
             onClick={handleSaveTask}
-            disabled={saving || retentionInvalid}
+            disabled={saving || retentionInvalid || settingsRetentionInvalid}
           >
             {saving ? 'Saving...' : 'Save Changes'}
           </button>
