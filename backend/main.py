@@ -93,6 +93,9 @@ install_observability(level=getattr(logging, initial_log_level))
 # (it configures them before importing the app and they do not propagate to
 # root), the same way ecm.log does (enhancedchannelmanager-f88y3.29).
 install_log_redaction()
+# warnings.warn() would print its text raw to stderr; route it through the
+# scrubbed handlers instead (enhancedchannelmanager-f88y3.31).
+logging.captureWarnings(True)
 
 # Exit-path diagnostics (bd-0gt2i / GH #546): make any silent process death
 # self-diagnosing from docker logs. atexit + sys.excepthook +

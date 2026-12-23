@@ -87,6 +87,7 @@ def isolated_root():
         yield root
     finally:
         log_redaction.uninstall_crash_hooks()
+        logging.captureWarnings(False)
         root.handlers[:] = saved[0]
         root.setLevel(saved[1])
 
@@ -205,3 +206,75 @@ def test_server_process_thread_crash_is_scrubbed(tmp_path):
     assert "still running" in result.stdout
     assert "worker-32" in result.stderr and "[F88Y3-32] worker" in result.stderr
     assert _leaked(result.stderr + result.stdout) == []
+
+
+# --- security review of 0252 --------------------------------------------------
+
+
+def test_server_process_crash_with_a_failing_log_call_prints_no_raw_traceback(tmp_path):
+    result = _run(
+        """
+        class Broken(logging.Filter):
+            def filter(self, record):
+                raise RuntimeError("filter broke")
+        logging.getLogger("ecm_mcp.crash").addFilter(Broken())
+        raise ValueError("[F88Y3-32] broken log " + LEAKY)
+        """,
+        tmp_path,
+    )
+
+    assert result.returncode == 1
+    assert "Error in sys.excepthook" not in result.stderr
+    assert "ValueError" in result.stderr
+    assert _leaked(result.stderr + result.stdout) == []
+
+
+def test_server_process_thread_crash_with_a_failing_log_call_is_clean(tmp_path):
+    result = _run(
+        """
+        class Broken(logging.Filter):
+            def filter(self, record):
+                raise RuntimeError("filter broke")
+        logging.getLogger("ecm_mcp.crash").addFilter(Broken())
+        def crash():
+            raise ValueError("[F88Y3-32] broken thread " + LEAKY)
+        worker = threading.Thread(target=crash, name="worker-32")
+        worker.start()
+        worker.join()
+        """,
+        tmp_path,
+    )
+
+    assert result.returncode == 0
+    assert "ValueError" in result.stderr
+    assert _leaked(result.stderr + result.stdout) == []
+
+
+def test_server_process_warnings_are_logged_scrubbed(tmp_path):
+    result = _run(
+        """
+        import warnings
+        warnings.warn("[F88Y3-32] warning " + LEAKY)
+        """,
+        tmp_path,
+    )
+
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert "[F88Y3-32] warning" in result.stderr and "py.warnings" in result.stderr
+    assert _leaked(result.stderr + result.stdout) == []
+
+
+def test_server_import_leaves_exactly_one_scrubbing_root_handler(tmp_path):
+    # FastMCP's configure_logging installs a RichHandler (whose tracebacks
+    # bypass formatters) if it runs first or with force=True.
+    result = _run(
+        """
+        handlers = logging.getLogger().handlers
+        print(len(handlers), type(handlers[0]).__name__,
+              type(handlers[0].formatter).__name__)
+        """,
+        tmp_path,
+    )
+
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert result.stdout.split() == ["1", "StreamHandler", "RedactingFormatter"]

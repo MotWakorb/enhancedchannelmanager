@@ -4,9 +4,11 @@ Bead enhancedchannelmanager-f88y3.32. The MCP image is built from
 ``mcp-server/`` alone, so ``mcp-server/log_redaction.py`` carries a small
 stdlib-only copy of the backend rules instead of importing ``log_utils``.
 This test pins each copied pattern and vocabulary to its backend source and
-runs one corpus through both scrubbers: a backend rule change that is not
-mirrored in the MCP copy fails here, in the backend suite, where both are
-importable.
+runs one corpus through both scrubbers, in the backend suite, where both are
+importable. It catches an edit to a copied rule on either side, and a corpus
+shape that either scrubber stops removing. It does NOT catch a new backend
+rule that was never copied: the backend scrubs far more shapes than the MCP
+copy does, and a shape outside the corpus is not compared.
 
 The secrets are built from patterned parts (docs/pytest_conventions.md).
 """

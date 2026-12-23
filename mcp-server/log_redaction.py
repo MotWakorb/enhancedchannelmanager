@@ -21,11 +21,13 @@ fit what this process logs:
 
 ``backend/tests/unit/test_f88y3_32_mcp_log_redaction_parity.py`` pins the
 copied patterns and vocabularies to the backend's and runs one corpus through
-both scrubbers, so a backend rule change that is not mirrored here fails CI.
+both scrubbers. It catches an edit to a copied rule; it does not catch a new
+backend rule that was never copied here.
 
 :func:`install_logging` replaces ``basicConfig``: every root handler's output
 is scrubbed, a formatting error writes a "withheld" line instead of letting
-``Handler.handleError`` print the raw arguments, and the crash hooks
+``Handler.handleError`` print the raw arguments, ``warnings.warn`` is routed
+through logging (``captureWarnings``), and the crash hooks
 (``sys.excepthook``, ``threading.excepthook``, ``sys.unraisablehook``) log a
 scrubbed traceback instead of letting Python print the raw one to stderr.
 """
@@ -238,6 +240,30 @@ _hooks_installed = False
 _prev_hooks: dict = {}
 
 
+def _type_name(exc_type) -> str:
+    try:
+        return getattr(exc_type, "__name__", None) or repr(exc_type)
+    except Exception:  # noqa: BLE001 - a diagnostic must not raise
+        return "<unknown exception type>"
+
+
+def _write_fallback(prefix: str, exc_type) -> None:
+    """A fixed line naming only the exception type, for when logging failed.
+
+    A hook that raises makes Python print the raw traceback, so the log call
+    is guarded and this is what is left.
+    """
+    try:
+        stream = sys.__stderr__
+        if stream is not None:
+            stream.write("[MCP] %s: %s (details withheld: the log call failed)\n" % (
+                prefix, _type_name(exc_type),
+            ))
+            stream.flush()
+    except Exception:  # noqa: BLE001 - nothing left to report to
+        pass
+
+
 def _format_crash(exc_type, exc_value, exc_tb) -> str:
     try:
         text = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
@@ -252,6 +278,8 @@ def _sys_excepthook(exc_type, exc_value, exc_tb) -> None:
             "[MCP] Process dying: uncaught exception\n%s",
             _format_crash(exc_type, exc_value, exc_tb),
         )
+    except Exception:  # noqa: BLE001 - a raising hook makes Python print the raw traceback
+        _write_fallback("Process dying: uncaught exception", exc_type)
     finally:
         prev = _prev_hooks.get("sys")
         if prev is not None and prev is not sys.__excepthook__:
@@ -266,6 +294,8 @@ def _threading_excepthook(args) -> None:
             redact_text(repr(name)),
             _format_crash(args.exc_type, args.exc_value, args.exc_traceback),
         )
+    except Exception:  # noqa: BLE001 - a raising hook makes Python print the raw traceback
+        _write_fallback("Unhandled exception in a thread", args.exc_type)
     finally:
         prev = _prev_hooks.get("threading")
         if prev is not None and prev is not threading.__excepthook__:
@@ -285,7 +315,7 @@ def _unraisablehook(args) -> None:
             _format_crash(args.exc_type, args.exc_value, args.exc_traceback),
         )
     except Exception:  # noqa: BLE001 - runs during GC and shutdown; never raise
-        pass
+        _write_fallback("Exception ignored", args.exc_type)
     finally:
         prev = _prev_hooks.get("unraisable")
         if prev is not None and prev is not sys.__unraisablehook__:
@@ -338,4 +368,6 @@ def install_logging(level: int = logging.INFO, fmt: str = LOG_FORMAT) -> None:
     for handler in root.handlers:
         redact_handler_output(handler)
     root.setLevel(level)
+    # warnings.warn() would print its text raw to stderr.
+    logging.captureWarnings(True)
     install_crash_hooks()

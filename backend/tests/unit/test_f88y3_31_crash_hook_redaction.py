@@ -328,3 +328,106 @@ def test_process_unraisable_exception_is_scrubbed(tmp_path):
     assert "after finalizer" in result.stdout
     assert "[F88Y3-31] finalizer" in result.stderr
     assert _leaked(result.stderr + result.stdout) == []
+
+
+# --- logging itself fails inside a hook (security review of 0252) ----------
+
+
+class _RaisingFilter(logging.Filter):
+    def filter(self, record):  # noqa: A003 - stdlib signature
+        raise RuntimeError("filter broke")
+
+
+@pytest.fixture
+def raising_logger():
+    target = logging.getLogger("exit_diagnostics")
+    broken = _RaisingFilter()
+    target.addFilter(broken)
+    try:
+        yield
+    finally:
+        target.removeFilter(broken)
+
+
+def test_main_thread_hook_survives_a_failing_log_call(default_hooks, raising_logger, capfd):
+    error = _crash("[F88Y3-31] broken log")
+
+    sys.excepthook(type(error), error, error.__traceback__)  # must not raise
+
+    err = capfd.readouterr().err
+    assert "ValueError" in err and "[EXIT-DIAG]" in err
+    assert _leaked(err) == []
+
+
+def test_thread_hook_survives_a_failing_log_call(default_hooks, raising_logger, capfd):
+    error = _crash("[F88Y3-31] broken thread log")
+    args = types.SimpleNamespace(
+        exc_type=type(error), exc_value=error, exc_traceback=error.__traceback__,
+        thread=types.SimpleNamespace(name="worker-31"),
+    )
+
+    threading.excepthook(args)  # must not raise
+
+    err = capfd.readouterr().err
+    assert "ValueError" in err and "[EXIT-DIAG]" in err
+    assert _leaked(err) == []
+
+
+def test_thread_name_is_scrubbed(default_hooks, caplog):
+    error = _crash("[F88Y3-31] named")
+    args = types.SimpleNamespace(
+        exc_type=type(error), exc_value=error, exc_traceback=error.__traceback__,
+        thread=types.SimpleNamespace(name="poller " + WEBHOOK_URL),
+    )
+    with caplog.at_level(logging.CRITICAL, logger="exit_diagnostics"):
+        threading.excepthook(args)
+
+    [record] = [r for r in caplog.records if "[F88Y3-31] named" in r.getMessage()]
+    assert _leaked(record.getMessage()) == []
+    assert "poller" in record.getMessage()
+
+
+def test_process_crash_with_a_failing_log_call_prints_no_raw_traceback(tmp_path):
+    result = _run_app_script(
+        """
+        import logging
+        class Broken(logging.Filter):
+            def filter(self, record):
+                raise RuntimeError("filter broke")
+        logging.getLogger("exit_diagnostics").addFilter(Broken())
+        raise ValueError("[F88Y3-31] broken process " + LEAKY)
+        """,
+        tmp_path,
+    )
+
+    assert result.returncode == 1
+    assert "Error in sys.excepthook" not in result.stderr
+    assert "ValueError" in result.stderr
+    assert _leaked(result.stderr + result.stdout) == []
+
+
+# --- warnings go through the scrubbed log (security review of 0252) --------
+
+
+def test_app_warnings_are_logged_scrubbed_not_printed_raw(tmp_path):
+    script = textwrap.dedent(
+        """
+        import sys, warnings
+        sys.path.insert(0, {backend!r})
+        import main
+        warnings.warn("[F88Y3-31] warning " + {leaky!r})
+        """
+    ).format(backend=str(BACKEND_DIR), leaky=LEAKY_TEXT)
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=tmp_path,
+        env={**__import__("os").environ, "CONFIG_DIR": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+
+    assert result.returncode == 0, result.stderr[-3000:]
+    assert "[F88Y3-31] warning" in result.stderr
+    assert "py.warnings" in result.stderr  # logged, not printed by warnings
+    assert _leaked(result.stderr + result.stdout) == []

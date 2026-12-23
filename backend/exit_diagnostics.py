@@ -35,7 +35,13 @@ Every traceback and exception message is scrubbed with
 handlers, so a handler-less logger, ``logging.lastResort`` and
 ``Handler.handleError`` (which print a record's own text) see scrubbed text
 too. ``log_utils`` is imported lazily; if it cannot be, the text is withheld
-and only the exception type is logged.
+and only the exception type is logged. If the log call itself fails (a
+raising filter, ``MemoryError``), one fixed line naming only the exception type
+is written to ``sys.__stderr__`` instead, so Python never falls back to
+printing the raw traceback.
+
+Crash visibility therefore depends on logging: a log level above ERROR hides
+unraisable-exception lines, and above CRITICAL hides crashes too.
 
 Wiring: ``install()`` is called at import time from ``main.py``;
 ``install_loop_handler()`` is called from the FastAPI startup event once
@@ -71,6 +77,19 @@ def _scrub(text: str) -> str:
     except Exception:  # noqa: BLE001 - fail closed, never print unscrubbed text
         return _WITHHELD
     return redact_log_diagnostic(text)
+
+
+def _write_fallback(prefix: str, exc_type) -> None:
+    """A fixed line naming only the exception type, for when logging failed."""
+    try:
+        stream = sys.__stderr__
+        if stream is not None:
+            stream.write("%s %s: %s (details withheld: the log call failed)\n" % (
+                _PREFIX, prefix, _type_name(exc_type),
+            ))
+            stream.flush()
+    except Exception:  # noqa: BLE001 - nothing left to report to
+        pass
 
 
 def _type_name(exc_type) -> str:
@@ -145,9 +164,9 @@ def log_thread_exception(args) -> None:
     """Log an unhandled exception from a non-main thread (threading.excepthook)."""
     thread_name = args.thread.name if args.thread is not None else "<unknown>"
     logger.critical(
-        "%s Unhandled exception in thread %r: %s: %s\n%s",
+        "%s Unhandled exception in thread %s: %s: %s\n%s",
         _PREFIX,
-        thread_name,
+        _scrub(repr(thread_name)),
         _type_name(args.exc_type),
         _message(args.exc_value),
         _format_exception(args.exc_type, args.exc_value, args.exc_traceback),
@@ -210,6 +229,8 @@ def asyncio_exception_handler(loop, context) -> None:
 def _sys_excepthook(exc_type, exc_value, exc_tb) -> None:
     try:
         log_uncaught_exception(exc_type, exc_value, exc_tb)
+    except Exception:  # noqa: BLE001 - a raising hook makes Python print the raw traceback
+        _write_fallback("ECM process dying: uncaught exception", exc_type)
     finally:
         prev = _prev_sys_excepthook
         if prev is not None and prev is not sys.__excepthook__:
@@ -219,6 +240,8 @@ def _sys_excepthook(exc_type, exc_value, exc_tb) -> None:
 def _threading_excepthook(args) -> None:
     try:
         log_thread_exception(args)
+    except Exception:  # noqa: BLE001 - a raising hook makes Python print the raw traceback
+        _write_fallback("Unhandled exception in a thread", args.exc_type)
     finally:
         prev = _prev_threading_excepthook
         if prev is not None and prev is not threading.__excepthook__:
@@ -229,7 +252,7 @@ def _unraisablehook(args) -> None:
     try:
         log_unraisable_exception(args)
     except Exception:  # noqa: BLE001 - runs during GC and shutdown; never raise from it
-        pass
+        _write_fallback("Exception ignored", args.exc_type)
     finally:
         prev = _prev_unraisablehook
         if prev is not None and prev is not sys.__unraisablehook__:
