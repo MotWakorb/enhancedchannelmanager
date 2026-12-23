@@ -201,6 +201,9 @@ class TestUploadStaging:
                 self.fh.close()
                 return False
 
+            def close(self):
+                self.fh.close()
+
             def write(self, data):
                 self.fh.write(data[:10])
                 self.fh.flush()

@@ -999,6 +999,10 @@ def _request_body_route_limits() -> dict[str, int]:
         # own. Provider playlists with VOD run to hundreds of MiB, so this is
         # well above the 32 MiB default while still bounding the spool.
         "/api/m3u/upload": 512 * 1024 * 1024,
+        # Bead 73cht: neither handler has a cap of its own, so each keeps the
+        # default it already had. Listed so every upload route is named here.
+        "/api/channels/import-csv": request_body_limit.DEFAULT_BODY_LIMIT_BYTES,
+        "/api/tls/upload-cert": request_body_limit.DEFAULT_BODY_LIMIT_BYTES,
     }
 
 

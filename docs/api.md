@@ -16,7 +16,14 @@ Every request body has a size limit, enforced before ECM reads or parses the bod
 {"detail": "Request body too large (limit 33554432 bytes)", "max_bytes": 33554432}
 ```
 
-When the request declares a `Content-Length` above the limit, ECM refuses it without reading any of the body, and the route handler never runs. When the body has no `Content-Length` (chunked or streamed), ECM counts bytes as they arrive and refuses as soon as the count passes the limit, reading at most one transport chunk beyond it. On a non-exempt path with authentication enabled, an unauthenticated request still gets the auth middleware's **401** first.
+When the request declares a `Content-Length` above the limit, ECM refuses it without reading any of the body, and the route handler never runs. When the body has no `Content-Length` (chunked or streamed), ECM counts bytes as they arrive and refuses as soon as the count passes the limit, reading at most one transport chunk beyond it, and removes whatever it had written of the upload. On a non-exempt path with authentication enabled, an unauthenticated request still gets the auth middleware's **401** first.
+
+On the upload routes below, the route's own permission check also runs before any of the body is read (build 0.18.2-0259, bead `enhancedchannelmanager-73cht`). A signed-in user who is not an admin gets **403** without the server receiving the file, and `POST /api/backup/restore-initial` refuses on an instance that already has an operator account the same way. Then, before reading, ECM checks the volume the upload will be written to has room for the declared `Content-Length` plus 64 MiB, and answers **507** if it doesn't:
+
+- the three restore routes write the file straight to `/config/dbas/restore_uploads/`, so `/config` is checked, and the upload never goes to the temp directory;
+- every other upload route writes a file part over 1 MiB to the system temp directory (`/tmp` unless `TMPDIR` is set) while it is parsed, so for a body over 1 MiB that volume is checked.
+
+An upload request that has no file part where the route expects one gets **422**, as before.
 
 | Route | Limit |
 |-|-|
@@ -25,6 +32,7 @@ When the request declares a `Content-Length` above the limit, ECM refuses it wit
 | `POST /api/channel-pipeline/rules/analyze/from-bundle` (and the `/api/auto-creation` alias) | 128 MiB + 1 MiB |
 | `POST /api/channels/logos/upload` | 50 MiB + 1 MiB |
 | `POST /api/m3u/upload` | 512 MiB |
+| `POST /api/channels/import-csv`, `/api/tls/upload-cert` | 32 MiB (the default; neither has a cap of its own) |
 | `POST /api/session-start` | 4 KiB |
 | Every other route that answers without authentication (`/api/auth/login`, `/api/auth/setup`, `/api/auth/forgot-password` and the rest of the auth-exempt set) | 64 KiB |
 | Every other route | 32 MiB |
