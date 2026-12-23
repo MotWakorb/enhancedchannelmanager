@@ -1412,6 +1412,32 @@ def _scrub_journal_db_in_place(tmp_path: Path) -> None:
 
     try:
         cur = conn.cursor()
+        # Bead 5wbii: this copy is a private throwaway, so it is scrubbed with
+        # no journal at all. In the live database's WAL mode every DROP below
+        # rewrote the dropped table's freed pages into a WAL beside the copy and
+        # the VACUUM wrote the kept pages through it again, up to twice the
+        # live pages on the temp volume. With the journal off the drops zero
+        # pages in place and the VACUUM writes straight back into the file. A
+        # statement that fails part-way can then leave the file inconsistent,
+        # which is safe ONLY because every failure below raises and the caller
+        # deletes the copy; nothing here may catch a SQLite error and go on.
+        # The original mode is put back after the VACUUM and the result must
+        # pass quick_check before it is returned.
+        try:
+            original_journal_mode = str(
+                cur.execute("PRAGMA journal_mode").fetchone()[0]
+            ).lower()
+            switched = cur.execute("PRAGMA journal_mode = OFF").fetchone()
+        except sqlite3.DatabaseError as e:
+            raise BackupScrubError(
+                "could not turn journalling off on the journal.db copy"
+            ) from e
+        if original_journal_mode not in _RESTORABLE_JOURNAL_MODES or (
+            not switched or str(switched[0]).lower() != "off"
+        ):
+            raise BackupScrubError(
+                "could not turn journalling off on the journal.db copy"
+            )
         try:
             # secure_delete BEFORE any DELETE so freed pages are zeroed rather
             # than merely unlinked.
@@ -1500,6 +1526,22 @@ def _scrub_journal_db_in_place(tmp_path: Path) -> None:
 
         try:
             conn.commit()
+        except sqlite3.DatabaseError as e:
+            raise BackupScrubError(
+                "could not commit and compact the scrubbed journal.db copy"
+            ) from e
+        # The VACUUM builds a temporary database of the pages the copy still
+        # holds in SQLite's temp directory, then writes it back over the copy,
+        # which never grows. Those pages are known exactly only now, after the
+        # drops, so this is where they are checked (bead 5wbii); the check
+        # before the copy covered the copy itself.
+        _require_free_space([(
+            sqlite_temp_dir(),
+            _sqlite_live_bytes(tmp_path),
+            "SQLite's temporary database for the VACUUM of the backup's "
+            "journal.db copy",
+        )])
+        try:
             # VACUUM cannot run inside a transaction; the commit above closes the
             # implicit one sqlite3 opened for the DML.
             cur.execute("VACUUM")
@@ -1507,6 +1549,25 @@ def _scrub_journal_db_in_place(tmp_path: Path) -> None:
             raise BackupScrubError(
                 "could not commit and compact the scrubbed journal.db copy"
             ) from e
+        try:
+            restored = cur.execute(
+                "PRAGMA journal_mode = %s" % original_journal_mode.upper()
+            ).fetchone()
+            check = cur.execute("PRAGMA quick_check").fetchall()
+        except sqlite3.DatabaseError as e:
+            raise BackupScrubError(
+                "could not verify the scrubbed journal.db copy"
+            ) from e
+        if not restored or str(restored[0]).lower() != original_journal_mode:
+            raise BackupScrubError(
+                "could not restore the journal mode of the scrubbed journal.db copy"
+            )
+        if check != [("ok",)]:
+            # Never zip a copy SQLite itself does not vouch for. The rows are
+            # SQLite's own text; they are not logged here.
+            raise BackupScrubError(
+                "the scrubbed journal.db copy failed its integrity check"
+            )
 
         # Only when rows actually left. A table that was already empty says
         # nothing, and a WARNING that fires on every backup regardless is a
@@ -1921,6 +1982,10 @@ def _check_free_disk(target_dir: Path, required_bytes: int) -> None:
 
 _BYTES_PER_MB = 1024 * 1024
 
+# The journal modes a freshly opened SQLite file reports, and so the ones the
+# scrub can put back on its copy after running it with no journal (bead 5wbii).
+_RESTORABLE_JOURNAL_MODES = frozenset({"wal", "delete"})
+
 
 def _volume_id(path: Path):
     """Identity of the filesystem holding ``path``; an unreadable path stands alone."""
@@ -1955,26 +2020,23 @@ def _sqlite_live_bytes(path: Path) -> int:
 
 
 def _journal_copy_needs(src: Path, include_credentials: bool) -> list[tuple[Path, int, str]]:
-    """What the temp copy of ``src`` writes, as ``(directory, bytes, what)``.
+    """What the temp copy of ``src`` writes before it is scrubbed, as ``(directory, bytes, what)``.
 
-    The copy is the whole file, in the system temp directory. The scrub then
-    drops every non-permitted table with ``secure_delete`` on, which rewrites
-    each freed page into the copy's WAL, and VACUUMs, which writes the kept
-    pages through the same WAL and builds a temporary database of them in
-    SQLite's temp directory. Both are bounded by the source's live pages.
-    Measured: a 320 MB database whose largest dropped table was 246 MB took
-    the temp volume to 1.78 times the database's size. The credential-carrying
-    migration copy is not scrubbed, so it needs only the copy.
+    The copy is the whole file, in the system temp directory, and that is all
+    this checks up front (bead 5wbii). The scrub runs the copy with its
+    journal off, so the drops zero pages in place and add nothing; the
+    VACUUM's temporary database of the kept pages, in SQLite's temp
+    directory, is checked by :func:`_scrub_journal_db_in_place` after the
+    drops, when those pages are known. Measured on 0.26 to 3.1 GB databases
+    with 0 to 60 percent freelist and 1 or 40 percent of the live pages in kept
+    tables: the temp volume peaked 1.1 to 1.9 MB below the file's size plus
+    those kept pages, so the two checks together bound the peak and the
+    64 MiB headroom each keeps is the margin. When the copy kept the live
+    WAL mode the peak reached 2.0 times the file's size. The
+    credential-carrying migration copy is not scrubbed and needs only the copy
+    too.
     """
-    temp_dir = Path(tempfile.gettempdir())
-    size = src.stat().st_size
-    if include_credentials:
-        return [(temp_dir, size, "temporary copy of the database")]
-    live = _sqlite_live_bytes(src)
-    return [
-        (temp_dir, size + live, "temporary copy of the database and its WAL"),
-        (sqlite_temp_dir(), live, "SQLite temporary files for that copy's VACUUM"),
-    ]
+    return [(Path(tempfile.gettempdir()), src.stat().st_size, "temporary copy of the database")]
 
 
 def _require_free_space(needs: list[tuple[Path, int, str]]) -> None:
