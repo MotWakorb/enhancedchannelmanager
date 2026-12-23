@@ -254,6 +254,37 @@ def _redact_xc_path_shape(path: str) -> str:
 _TELEGRAM_BOT_SEGMENT_RE = re.compile(r"bot[0-9]{1,20}(?::|%3[Aa])")
 # The API version segment Discord allows between ``api`` and ``webhooks``.
 _API_VERSION_SEGMENT_RE = re.compile(r"[Vv][0-9]{1,4}")
+# Incoming-webhook secrets other services carry in the path
+# (enhancedchannelmanager-f88y3.34). The generic webhook alert method posts to
+# any URL, so each of these can be pasted into the Alert Methods dialog:
+#
+# * Slack: ``/services/<T…>/<B…>/<secret>``, ``/triggers/<T…>/<id>/<secret>``
+#   and ``/workflows/<T…>/<A…>/<id>/<secret>``. The team, bot and app ids
+#   (upper-case ``T``/``B``/``A`` followed by upper-case letters and digits)
+#   anchor the rule; only the secret goes.
+# * Microsoft Teams (Office 365 connector):
+#   ``/webhookb2/<tenant>@<group>/IncomingWebhook/<secret>/<owner>[/V2<token>]``.
+#   The (up to three) segments after ``IncomingWebhook`` go.
+# * Mattermost ``/hooks/<id>`` and Rocket.Chat ``/hooks/<id>/<token>``: up to
+#   two segments after ``hooks`` that are an opaque run of at least
+#   :data:`_HOOK_TOKEN_MIN_LENGTH` letters and digits, so a numeric id
+#   (``/repos/o/r/hooks/123``) and a page name (``/hooks/getting-started``)
+#   stay.
+# * Zapier ``/hooks/catch/<account>/<secret>``: the segment after the account.
+# * Home Assistant ``/api/webhook/<webhook id>``: the id is the secret.
+# * IFTTT ``/with/key/<key>``: the key.
+#
+# The query-borne secrets (Teams and Power Automate workflow ``sig=``, Google
+# Chat ``key=``/``token=``, Gotify and Pushover ``token=``, ntfy ``auth=``)
+# are credential-named query keys and need no path rule. Each test below is a
+# ``fullmatch`` of a bounded class on ONE already-split segment, or a set
+# lookup, so the rule stays linear in the path length.
+_SLACK_TEAM_ID_RE = re.compile(r"T[A-Z0-9]{6,20}")
+_SLACK_BOT_ID_RE = re.compile(r"B[A-Z0-9]{6,20}")
+_SLACK_APP_ID_RE = re.compile(r"A[A-Z0-9]{6,20}")
+_HOOK_TOKEN_MIN_LENGTH = 16
+_HOOK_TOKEN_RE = re.compile(r"[A-Za-z0-9]{%d,}" % _HOOK_TOKEN_MIN_LENGTH)
+_PATH_TOKEN_HINTS = ("webhook", "hooks", "services", "triggers", "workflows", "/key/")
 
 
 def _is_webhook_root(segments: list, idx: int) -> bool:
@@ -283,6 +314,10 @@ def _redact_token_path_segments(path: str) -> str:
       ``/api[/v<n>]/webhooks/<id>/<token>``. Only the token segment goes; the
       id, anything after the token and the query stay.
 
+    The incoming-webhook secrets of Slack, Microsoft Teams, Mattermost,
+    Rocket.Chat, Zapier, Home Assistant and IFTTT are masked the same way
+    (:func:`_webhook_secret_segments`, enhancedchannelmanager-f88y3.34).
+
     A token typed into the Alert Methods dialog and tested before it is saved
     is never registered with the literal sweep, so this structural rule is
     what removes it from an aiohttp error that quotes the request URL. The
@@ -290,7 +325,10 @@ def _redact_token_path_segments(path: str) -> str:
     linear in the path length. A path with neither shape comes back as it is.
     Idempotent: a masked segment matches neither shape again.
     """
-    if not path or ("bot" not in path and "ebhooks" not in path.lower()):
+    if not path:
+        return path
+    lowered = path.lower()
+    if "bot" not in path and not any(hint in lowered for hint in _PATH_TOKEN_HINTS):
         return path
     segments = path.split("/")
     out = list(segments)
@@ -304,9 +342,49 @@ def _redact_token_path_segments(path: str) -> str:
             and _is_webhook_root(segments, idx)
         ):
             out[idx + 2] = REDACTED
+        else:
+            for target in _webhook_secret_segments(segments, idx):
+                out[target] = REDACTED
     if out == segments:
         return path
     return "/".join(out)
+
+
+def _webhook_secret_segments(segments: list, idx: int) -> tuple:
+    """Indexes of the incoming-webhook secret segments that ``segments[idx]``
+    starts (see :data:`_PATH_TOKEN_HINTS`), or ``()``. Only non-empty
+    segments are returned."""
+    name = segments[idx].lower()
+    after = segments[idx + 1:idx + 5]
+    after += [""] * (4 - len(after))
+    if name == "services":
+        if (_SLACK_TEAM_ID_RE.fullmatch(after[0]) and _SLACK_BOT_ID_RE.fullmatch(after[1])
+                and after[2]):
+            return (idx + 3,)
+    elif name == "triggers":
+        if _SLACK_TEAM_ID_RE.fullmatch(after[0]) and after[1] and after[2]:
+            return (idx + 3,)
+    elif name == "workflows":
+        if (_SLACK_TEAM_ID_RE.fullmatch(after[0]) and _SLACK_APP_ID_RE.fullmatch(after[1])
+                and after[2] and after[3]):
+            return (idx + 4,)
+    elif name == "incomingwebhook":
+        # The secret, the owner id and the optional ``V2`` token.
+        return tuple(idx + 1 + offset for offset in range(3) if after[offset])
+    elif name == "hooks":
+        if after[0].lower() == "catch":
+            return (idx + 3,) if after[1] and after[2] else ()
+        return tuple(
+            idx + 1 + offset for offset in range(2)
+            if _HOOK_TOKEN_RE.fullmatch(after[offset])
+        )
+    elif name == "webhook":
+        if idx >= 1 and segments[idx - 1].lower() == "api" and after[0]:
+            return (idx + 1,)
+    elif name == "key":
+        if idx >= 1 and segments[idx - 1].lower() == "with" and after[0]:
+            return (idx + 1,)
+    return ()
 
 
 def _blank_pair(segments: list, user_idx: int, pass_idx: int) -> str:

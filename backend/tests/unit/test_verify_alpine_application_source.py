@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1239
+    assert len(manifest["files"]) == 1240
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -505,6 +505,63 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+LOG_SCRUB_WEBHOOK_SHAPES_PARITY_ADDED_FILES = frozenset(
+    {"mcp-server/tests/test_f88y3_34_37_log_redaction_shapes.py"}
+)
+LOG_SCRUB_WEBHOOK_SHAPES_PARITY_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/obfuscate.py",
+        "mcp-server/log_redaction.py",
+    }
+)
+
+
+def _before_log_scrub_webhook_shapes_parity(manifest):
+    key = "log_scrub_webhook_shapes_parity"
+    update = manifest[key]
+    assert update["base_commit"] == "2641e510fc75e8473e2d17037a5ba7f378984998"
+    assert update["beads"] == [
+        "enhancedchannelmanager-f88y3.34",
+        "enhancedchannelmanager-f88y3.35",
+        "enhancedchannelmanager-f88y3.37",
+    ]
+    assert update["version"] == "0.18.2-0254"
+    assert update["previous_manifest_sha256"] == (
+        "1bfa808b22f56217e1631840c46130c516fb12e3b254403d0b7d534ee02f9920"
+    )
+    assert set(update["added_files"]) == LOG_SCRUB_WEBHOOK_SHAPES_PARITY_ADDED_FILES
+    assert set(update["changed_files"]) == LOG_SCRUB_WEBHOOK_SHAPES_PARITY_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1239
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_log_scrub_webhook_shapes_parity_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_log_scrub_webhook_shapes_parity(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["log_scrub_webhook_shapes_parity"]
+        == manifest["log_scrub_webhook_shapes_parity"]
+    )
+
+
 M3U_SNAPSHOT_KEEP_NEWEST_ADDED_FILES = frozenset(
     {
         "backend/alembic/versions/"
@@ -523,6 +580,7 @@ M3U_SNAPSHOT_KEEP_NEWEST_CHANGED_FILES = frozenset(
 
 
 def _before_m3u_snapshot_keep_newest(manifest):
+    manifest = _before_log_scrub_webhook_shapes_parity(manifest)
     key = "m3u_snapshot_keep_newest"
     update = manifest[key]
     assert update["base_commit"] == "4278e7889ed43c524360901a45dbdb49a14342c4"

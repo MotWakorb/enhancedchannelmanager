@@ -1122,7 +1122,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "274ec18cca7eddad561a1e5025425918c0f008a7b29b86b0a695cfb2b9f18a46",
+      "sha256": "ec58a9eaeecdebeec69ae5d31b6c89b7ccdb03f18ee29bfa3135d049525ac749",
       "type": "file"
     },
     {
@@ -1176,7 +1176,7 @@
     {
       "executable": false,
       "path": "backend/obfuscate.py",
-      "sha256": "b782c306924e93605045e727ee630d6e2654be8ac29aaaaa379b6d1a01a2b606",
+      "sha256": "40a8953e255e3e55a3624ad68b5b13c8b4d27c149640759539d1dcce75d95a13",
       "type": "file"
     },
     {
@@ -1296,7 +1296,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "385efd13d771bb34d6017f14b86fad2c325c93852e3a87c87e65a7868764854f",
+      "sha256": "ef11e7a179fe7d52d555a06bedee651e6959dfc6b996a8c4446a49fcd878ee33",
       "type": "file"
     },
     {
@@ -2016,7 +2016,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "0e38c11044efac5c7d34a9ace248ab6694247e0f1fe4768ea2368e7d1bd5ba0e",
+      "sha256": "1a8da2a1a79906ab8fa6a94c046356d1a299fd793cebbaa98c2f772a6991e68c",
       "type": "file"
     },
     {
@@ -6800,7 +6800,7 @@
     {
       "executable": false,
       "path": "mcp-server/log_redaction.py",
-      "sha256": "a8b0b37c9ec6c17a7c2325dadde85869bb0395a3a55de99ff0cee22f7318f65a",
+      "sha256": "9cb1d5a4d08909077a849ccc6e98832ff8a4aa2403d379f54c700b53b9e8e076",
       "type": "file"
     },
     {
@@ -7041,6 +7041,12 @@
       "executable": false,
       "path": "mcp-server/tests/test_f88y3_32_log_redaction.py",
       "sha256": "e93f917f3f34fa5ba1f1131ae68fc3bc9c36166e18f3cc7c3bc9d498984a05e1",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "mcp-server/tests/test_f88y3_34_37_log_redaction_shapes.py",
+      "sha256": "7d3bb241951f93a54643e3e7cedcb64b21f0665bcf8ceb71c655259731b0a105",
       "type": "file"
     },
     {
@@ -11920,5 +11926,26 @@
     "previous_manifest_sha256": "43b632d267adbb778816a4ec4bbb5813cdc69ee31c9220c45a6acd4fce4901dc",
     "scope": "backend/tasks/cleanup.py: the m3u_snapshots age prune moves into _prune_m3u_snapshots, which deletes a row only when it is older than the m3u_snapshot_days cutoff AND the same m3u_account_id has a snapshot with a strictly later snapshot_time (correlated EXISTS on an aliased M3USnapshot), so each account's newest snapshot, the change detector's baseline, always survives. backend/routers/m3u.py: DELETE /api/m3u/accounts/{account_id} removes every m3u_snapshots row of the account after the upstream delete succeeds (_delete_account_snapshots; best-effort, a failure is logged and the response is unchanged). backend/alembic/versions/20261223_1200_0067_m3u_change_log_snapshot_index.py (new): revision 0067 creates idx_m3u_change_snapshot on m3u_change_logs(snapshot_id), the child key of the ON DELETE SET NULL foreign key, idempotent, destructive replay marker like 0052/0066; downgrade drops only that index. backend/models.py: M3UChangeLog declares the index. frontend/src/components/CleanupSettingsRetentionFields.tsx: the M3U snapshot retention hint says each provider's newest copy is kept. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). No files are removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0253"
+  },
+  "log_scrub_webhook_shapes_parity": {
+    "added_files": [
+      "mcp-server/tests/test_f88y3_34_37_log_redaction_shapes.py"
+    ],
+    "base_commit": "2641e510fc75e8473e2d17037a5ba7f378984998",
+    "beads": [
+      "enhancedchannelmanager-f88y3.34",
+      "enhancedchannelmanager-f88y3.35",
+      "enhancedchannelmanager-f88y3.37"
+    ],
+    "changed_files": {
+      "backend/main.py": "274ec18cca7eddad561a1e5025425918c0f008a7b29b86b0a695cfb2b9f18a46",
+      "backend/obfuscate.py": "b782c306924e93605045e727ee630d6e2654be8ac29aaaaa379b6d1a01a2b606",
+      "backend/routers/backup.py": "385efd13d771bb34d6017f14b86fad2c325c93852e3a87c87e65a7868764854f",
+      "frontend/package.json": "0e38c11044efac5c7d34a9ace248ab6694247e0f1fe4768ea2368e7d1bd5ba0e",
+      "mcp-server/log_redaction.py": "a8b0b37c9ec6c17a7c2325dadde85869bb0395a3a55de99ff0cee22f7318f65a"
+    },
+    "previous_manifest_sha256": "1bfa808b22f56217e1631840c46130c516fb12e3b254403d0b7d534ee02f9920",
+    "scope": "backend/obfuscate.py: _redact_token_path_segments also masks incoming-webhook secrets carried in a URL path, through the new _webhook_secret_segments (one already-split segment at a time, fullmatch of bounded classes or set lookups, at most four segments ahead): Slack /services/<T id>/<B id>/<secret>, /triggers/<T id>/<id>/<secret> and /workflows/<T id>/<A id>/<id>/<secret>; Microsoft Teams /IncomingWebhook/ and up to three segments after it; Mattermost and Rocket.Chat /hooks/ and up to two following segments of 16 or more letters and digits; Zapier /hooks/catch/<account>/<secret>; Home Assistant /api/webhook/<id>; IFTTT /with/key/<key>. It is reached by every redactor that uses the obfuscate URL rules (persistent log scrub, log diagnostics, stored text, debug-bundle obfuscate_url/obfuscate_text). mcp-server/log_redaction.py: the hand-written subset of backend rules is replaced by a stdlib-only copy of log_utils._redact_persistent_string and every function, pattern and constant it reaches in backend/log_utils.py, backend/obfuscate.py, backend/cloud_storage/upload_security.py and backend/credential_sentinel.py (definitions copied unchanged apart from dropping the in-function imports of those modules and the obfuscate. prefix; URL_CREDENTIAL_QUERY_KEYS as a literal of the same value); redact_text calls the copied _redact_persistent_string; the registered-value store keeps its bounds (8 characters minimum, 32 values) and now sweeps every spelling _sensitive_forms yields (raw, percent-encoded, plus-encoded, JSON-escaped, quote-doubled); the formatter, install_logging and crash hooks are unchanged. mcp-server/tests/test_f88y3_34_37_log_redaction_shapes.py (new) tests the added shapes, encoded registered values and linear time. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). No files are removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0254"
   }
 }
