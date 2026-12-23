@@ -971,7 +971,7 @@ This is a test email from Enhanced Channel Manager.
             return success
 
         except Exception as e:
-            logger.error("[%s] Failed to send digest email: %s", self.task_id, e)
+            logger.error("[%s] Failed to send digest email: %s", self.task_id, redact_exception_text(e))
             return False
 
     async def _send_custom_email_with_config(
@@ -1056,7 +1056,7 @@ This is a test email from Enhanced Channel Manager.
             return True
 
         except Exception as e:
-            logger.error("[%s] SMTP error: %s", self.task_id, e)
+            logger.error("[%s] SMTP error: %s", self.task_id, redact_exception_text(e))
             return False
 
     async def _send_digest_discord(

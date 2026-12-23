@@ -13,6 +13,8 @@ import stat
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from log_redaction import register_sensitive_values
+
 logger = logging.getLogger(__name__)
 
 # Dedicated credential projection (enhancedchannelmanager-04c0u.8). ECM writes
@@ -235,6 +237,8 @@ def get_mcp_backend_credentials() -> tuple[str, str]:
         confirmation_key = str(data.get("confirmation_key") or "")
     except (OSError, json.JSONDecodeError, TypeError):
         return "", ""
+    # Scrub them from every later log line (enhancedchannelmanager-f88y3.32).
+    register_sensitive_values(backend_key, confirmation_key)
     return backend_key, confirmation_key
 
 
@@ -349,4 +353,6 @@ def get_mcp_api_key_status() -> tuple[str, str]:
     key = lines[0] if lines else ""
     if not key:
         return "", "field_empty"
+    # Scrub it from every later log line (enhancedchannelmanager-f88y3.32).
+    register_sensitive_values(key)
     return key, "ok"

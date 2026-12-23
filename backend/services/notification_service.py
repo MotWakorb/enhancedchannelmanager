@@ -12,6 +12,7 @@ from typing import Optional
 
 from config import get_settings
 from database import get_session
+from log_utils import redact_exception, redact_exception_text
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +42,7 @@ def task_start_alerts_enabled(task_id: str) -> bool:
         finally:
             session.close()
     except Exception as e:
-        logger.warning("[NOTIFY-SVC] Failed to read alert config for task %s: %s", task_id, e)
+        logger.warning("[NOTIFY-SVC] Failed to read alert config for task %s: %s", task_id, redact_exception_text(e))
     return False
 
 
@@ -140,7 +141,7 @@ async def create_notification_internal(
         logger.debug("[NOTIFY-SVC] Created notification: type=%s source=%s source_id=%s", notification_type, source, source_id)
         return result
     except Exception as e:
-        logger.exception("[NOTIFY-SVC] Failed to create notification: %s", e)
+        logger.error("[NOTIFY-SVC] Failed to create notification: %s", redact_exception(e))
         return None
     finally:
         session.close()
@@ -193,7 +194,7 @@ async def update_notification_internal(
         logger.debug("[NOTIFY-SVC] Updated notification %s: %s - %s", notification_id, notification_type or 'same type', message[:50] if message else 'same message')
         return result
     except Exception as e:
-        logger.exception("[NOTIFY-SVC] Failed to update notification %s: %s", notification_id, e)
+        logger.error("[NOTIFY-SVC] Failed to update notification %s: %s", notification_id, redact_exception(e))
         session.rollback()
         return None
     finally:
@@ -223,7 +224,7 @@ async def delete_notifications_by_source_internal(source: str) -> int:
             logger.debug("[NOTIFY-SVC] Deleted %s notification(s) with source '%s'", deleted, source)
         return deleted
     except Exception as e:
-        logger.exception("[NOTIFY-SVC] Failed to delete notifications by source '%s': %s", source, e)
+        logger.error("[NOTIFY-SVC] Failed to delete notifications by source '%s': %s", source, redact_exception(e))
         session.rollback()
         return 0
     finally:
@@ -287,7 +288,7 @@ async def _dispatch_to_alert_channels(
         finally:
             method_session.close()
     except Exception as e:
-        logger.error("[NOTIFY-SVC] Failed to read enabled alert methods: %s", e)
+        logger.error("[NOTIFY-SVC] Failed to read enabled alert methods: %s", redact_exception_text(e))
 
     has_ntfy_method = "ntfy" in enabled_method_types
     queue_webhook = send_webhook and "webhook" in enabled_method_types
@@ -376,7 +377,7 @@ async def _dispatch_to_alert_channels(
             for channel, queued in queued_channels.items():
                 if queued:
                     results[channel] = False
-            logger.error("[NOTIFY-SVC] Failed to queue alert methods: %s", e)
+            logger.error("[NOTIFY-SVC] Failed to queue alert methods: %s", redact_exception_text(e))
 
     # Log summary
     sent = [k for k, v in results.items() if v is True]

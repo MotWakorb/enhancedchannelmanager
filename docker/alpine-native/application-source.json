@@ -531,7 +531,7 @@
     {
       "executable": false,
       "path": "backend/alert_methods.py",
-      "sha256": "2033d1d4c9dbd50c03d32ec46224914b3dced0fe751991a5f6aa4ac2a5487f84",
+      "sha256": "e274db679e2eb1a64a8a5ddaa84231bfb35cd53813a667d8aec67f774a2c7f6b",
       "type": "file"
     },
     {
@@ -549,7 +549,7 @@
     {
       "executable": false,
       "path": "backend/alert_methods_smtp.py",
-      "sha256": "f5220f121587fdbf49b65d93670295efbbbccc817e73d3985831816068e39ef4",
+      "sha256": "4156d7dc9b139bbc230f65a84a34f9b8f0f0d924b72a0cfd5a542bde54e13db9",
       "type": "file"
     },
     {
@@ -1050,7 +1050,7 @@
     {
       "executable": false,
       "path": "backend/exit_diagnostics.py",
-      "sha256": "f410d77e3e6a343fec8305fddba516d8f54630bfd98c77d2378048d29c09fa34",
+      "sha256": "f908ac1abe6fbe5470ea59a93876963a0a061078e07144d18884abf6b3cb5160",
       "type": "file"
     },
     {
@@ -1116,7 +1116,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "16382d1d5fe82453f4bba83ca2c3b3eab05c37851f58100d98bf71d0327e7fff",
+      "sha256": "42cf2055eb0ce0611cdaf486460f3ae2f76f18eeaed4d93f139cc317d0d2bf7c",
       "type": "file"
     },
     {
@@ -1290,7 +1290,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "e3740a56cbe5ac2de54ee2f1feb018dd089855175a9697e65a729e9c22ab7588",
+      "sha256": "c6a6971eccf22dc879c29d08dfa961d0add3ac259137de645927cf0e8fd5885b",
       "type": "file"
     },
     {
@@ -1644,7 +1644,7 @@
     {
       "executable": false,
       "path": "backend/services/notification_service.py",
-      "sha256": "a534286b9e07e9c7bc3f054dd96a6a981f20dc5f461aa3ca97e5e9b75ff90263",
+      "sha256": "d6960422042d7ea2ffdc0dd330e773721f01a4fdf674cc57e4f221fbb6a6ac12",
       "type": "file"
     },
     {
@@ -1824,7 +1824,7 @@
     {
       "executable": false,
       "path": "backend/tasks/m3u_digest.py",
-      "sha256": "960fa2e02cde6591df5a5fbb4c46add9f2034d89b7bb4af43b972de9d1969404",
+      "sha256": "7c7cd3bc2ec3efb9589690749192057e4cc439fd2d615763aa1af795fd6550e5",
       "type": "file"
     },
     {
@@ -2010,7 +2010,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "c38bdceec9c781ea629a92e1b82092be97d0dcf2156d3bd38f38532c30f7c3d7",
+      "sha256": "ab38302fee6451773203deb525293b0af8846dd182d163dc74760bd2b1e5ff94",
       "type": "file"
     },
     {
@@ -6782,13 +6782,19 @@
     {
       "executable": false,
       "path": "mcp-server/config.py",
-      "sha256": "91dd21f7ec3723a97c5b69e645ddef6cfac7889f60dc83179844b6c2a97d4532",
+      "sha256": "da069093a7f1671568c45ed57a7dfe7cf385c810e0638d2dfdffcb43de44b1ad",
       "type": "file"
     },
     {
       "executable": false,
       "path": "mcp-server/ecm_client.py",
       "sha256": "336cfcb48e7a05ed06a8173da7fb016f3c8b379bb06a5e45f71f7ba54417a0f7",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "mcp-server/log_redaction.py",
+      "sha256": "a8b0b37c9ec6c17a7c2325dadde85869bb0395a3a55de99ff0cee22f7318f65a",
       "type": "file"
     },
     {
@@ -6824,7 +6830,7 @@
     {
       "executable": false,
       "path": "mcp-server/server.py",
-      "sha256": "e1e02535f1afff281fbda0c76e1abe1326aaa712bf0bdd63664225d24dc58fed",
+      "sha256": "d475a44349f9661c101b3abdd0364c4c9684ae956dc42431692831ab9e94a8bd",
       "type": "file"
     },
     {
@@ -7023,6 +7029,12 @@
       "executable": false,
       "path": "mcp-server/tests/test_emby.py",
       "sha256": "546257a690f0ba41d6adae84224438ec6fa16e38d3d2d0817d386923871d09a5",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "mcp-server/tests/test_f88y3_32_log_redaction.py",
+      "sha256": "e93f917f3f34fa5ba1f1131ae68fc3bc9c36166e18f3cc7c3bc9d498984a05e1",
       "type": "file"
     },
     {
@@ -11854,5 +11866,32 @@
     "previous_manifest_sha256": "10d38b9ef5ccc1488d54f2bf618cebfbc830e78b763977aecc350bd62fcb72f3",
     "scope": "backend/config.py: m3u_snapshot_days defaults to 30 (DEFAULT_M3U_SNAPSHOT_DAYS; m3u_change_log_days and unique_client_connection_days stay 90 via DEFAULT_M3U_CHANGE_LOG_DAYS / DEFAULT_UNIQUE_CLIENT_CONNECTION_DAYS); a before-validator clamps the three to CLEANUP_RETENTION_MIN_DAYS..CLEANUP_RETENTION_MAX_DAYS (1..3650) and returns the field default for a non-integer. backend/routers/settings.py: SettingsRequest gains the three as Optional[StrictInt] 1..3650 (422 otherwise), applied only when supplied (preserve-on-omit), listed in _ADMIN_ONLY_SETTINGS_FIELDS; SettingsResponse and GET /api/settings return them. backend/tasks/cleanup.py: getattr fallbacks use the config defaults; comments. frontend/src/components/CleanupSettingsRetentionFields.tsx (new): the three inputs with plain-language hints and validation. frontend/src/components/TaskEditorModal.tsx: for the cleanup task, loads them with getSettings, renders them in Retention Settings, saves them with saveSettings over a fresh getSettings copy before updateTask, blocks Save while invalid. frontend/src/utils/retentionInput.ts (new): validateRetentionInteger moved out of BackupRetentionFields.tsx. frontend/src/services/api.ts: SettingsResponse and saveSettings types. New tests TaskEditorModal.dataRetention.test.tsx and retentionInput.test.ts; settings fixtures in frontend tests and src/test/mocks/settings.ts gain the three fields. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). No files are removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0251"
+  },
+  "log_scrub_crash_hooks_mcp": {
+    "added_files": [
+      "mcp-server/log_redaction.py",
+      "mcp-server/tests/test_f88y3_32_log_redaction.py"
+    ],
+    "base_commit": "d2a0e8e5088385b15b1ce200dc2f55f3d2f36b6f",
+    "beads": [
+      "enhancedchannelmanager-f88y3.31",
+      "enhancedchannelmanager-f88y3.32",
+      "enhancedchannelmanager-f88y3.30"
+    ],
+    "changed_files": {
+      "backend/alert_methods.py": "2033d1d4c9dbd50c03d32ec46224914b3dced0fe751991a5f6aa4ac2a5487f84",
+      "backend/alert_methods_smtp.py": "f5220f121587fdbf49b65d93670295efbbbccc817e73d3985831816068e39ef4",
+      "backend/exit_diagnostics.py": "f410d77e3e6a343fec8305fddba516d8f54630bfd98c77d2378048d29c09fa34",
+      "backend/main.py": "16382d1d5fe82453f4bba83ca2c3b3eab05c37851f58100d98bf71d0327e7fff",
+      "backend/routers/backup.py": "e3740a56cbe5ac2de54ee2f1feb018dd089855175a9697e65a729e9c22ab7588",
+      "backend/services/notification_service.py": "a534286b9e07e9c7bc3f054dd96a6a981f20dc5f461aa3ca97e5e9b75ff90263",
+      "backend/tasks/m3u_digest.py": "960fa2e02cde6591df5a5fbb4c46add9f2034d89b7bb4af43b972de9d1969404",
+      "frontend/package.json": "c38bdceec9c781ea629a92e1b82092be97d0dcf2156d3bd38f38532c30f7c3d7",
+      "mcp-server/config.py": "91dd21f7ec3723a97c5b69e645ddef6cfac7889f60dc83179844b6c2a97d4532",
+      "mcp-server/server.py": "e1e02535f1afff281fbda0c76e1abe1326aaa712bf0bdd63664225d24dc58fed"
+    },
+    "previous_manifest_sha256": "0744a89feaa4179019ca32ac4b4e73f884d8285623c83551128a97f35e883eae",
+    "scope": "backend/exit_diagnostics.py: sys.excepthook and threading.excepthook no longer chain to the interpreter's own printers (sys.__excepthook__, threading.__excepthook__), which printed the raw traceback to stderr after the scrubbed log line; any other previously installed hook is still called. A new sys.unraisablehook logs unraisable exceptions the same way and is restored by uninstall(). Every traceback, exception message and thread name is pre-scrubbed with log_utils.redact_log_diagnostic before it is logged (withheld, type kept, if log_utils cannot be imported); the asyncio loop handler and BaseExceptionContainmentMiddleware share it. If the log call itself raises, each hook writes one fixed line naming only the exception type to sys.__stderr__. Exit status is unchanged. backend/main.py: logging.captureWarnings(True) after install_log_redaction(), so warnings are logged scrubbed. mcp-server/log_redaction.py (new): a stdlib-only copy of the backend log scrub rules the MCP server needs, a never-raising redacting formatter, install_logging (replaces logging.basicConfig; also captureWarnings) and the same crash hooks with the same fallback. mcp-server/server.py: install_logging at import; main() runs uvicorn with log_config=None so its loggers reach the scrubbed root handler. mcp-server/config.py: the keys it reads are registered with the scrubber. mcp-server/tests/test_f88y3_32_log_redaction.py (new) tests it. backend/alert_methods.py, backend/alert_methods_smtp.py, backend/services/notification_service.py and backend/tasks/m3u_digest.py log redact_exception_text(e) or redact_exception(e) instead of the raw exception or logger.exception. Inventoried source changes are backend/alert_methods.py, backend/alert_methods_smtp.py, backend/exit_diagnostics.py, backend/main.py, backend/routers/backup.py, backend/services/notification_service.py, backend/tasks/m3u_digest.py, frontend/package.json, mcp-server/config.py, mcp-server/server.py (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json); 2 files are added: mcp-server/log_redaction.py, mcp-server/tests/test_f88y3_32_log_redaction.py. No files are removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0252"
   }
 }
