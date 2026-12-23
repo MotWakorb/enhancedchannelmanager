@@ -505,6 +505,51 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+RESTORE_ADDRESS_CHANGE_CLEAR_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/dbas/importers/ecm_settings.py",
+        "backend/routers/settings.py",
+    }
+)
+
+
+def _before_restore_address_change_clear(manifest):
+    key = "restore_address_change_clear"
+    update = manifest[key]
+    assert update["base_commit"] == "d044050bb0a44cd35c89ea830c4af134bae4c9a5"
+    assert update["beads"] == ["enhancedchannelmanager-vbbhy"]
+    assert update["version"] == "0.18.2-0261"
+    assert update["previous_manifest_sha256"] == (
+        "866be1a70ba6f96fc3bf5634cdca8c82401943ec1c5bd7d83d1b2da87206b30a"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == RESTORE_ADDRESS_CHANGE_CLEAR_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1246
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_restore_address_change_clear_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_restore_address_change_clear(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["restore_address_change_clear"] == manifest["restore_address_change_clear"]
+
+
 ADDRESS_CHANGE_REENTRY_ADDED_FILES = frozenset(
     {
         "frontend/src/components/tabs/SettingsTab.secretDestination.test.tsx",
@@ -527,6 +572,7 @@ ADDRESS_CHANGE_REENTRY_CHANGED_FILES = frozenset(
 
 
 def _before_address_change_reentry(manifest):
+    manifest = _before_restore_address_change_clear(manifest)
     key = "address_change_reentry"
     update = manifest[key]
     assert update["base_commit"] == "00675ffcb4243f63a4f676d986ecb18ef2454b91"

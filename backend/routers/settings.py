@@ -6,7 +6,8 @@ Extracted from main.py (Phase 2 of v0.13.0 backend refactor).
 import asyncio
 import copy
 import logging
-from typing import Optional
+from collections.abc import Mapping
+from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, StrictInt, field_validator
@@ -73,6 +74,7 @@ from log_utils import (
     redact_exception_text,
     redact_stored_credentials,
 )
+from credential_sentinel import is_redaction_sentinel
 from obfuscate import redact_url_credentials
 from operator_time import is_accepted_timezone_name
 from profile_recovery import recovery_destination
@@ -1083,6 +1085,103 @@ _SECRET_DESTINATIONS: tuple[tuple[str, str, str, str], ...] = (
     ("jellyfin_base_url", "jellyfin_api_key", "Jellyfin API key", "Jellyfin base URL"),
 )
 
+# Bead vbbhy: the pairs a settings restore checks. The four above, and the
+# Dispatcharr URL with each secret sent to it. Each secret is a group of fields:
+# the Dispatcharr API key is ``dispatcharr_api_key`` plus its legacy mirror
+# ``api_key`` (bd-jmi1c), which the settings loader promotes when the canonical
+# field is empty, so both must go or neither can be trusted. A restore never
+# refuses; it clears a secret whose destination it moves (secrets_a_restore_moves).
+_RESTORE_SECRET_DESTINATIONS: tuple[tuple[str, tuple[tuple[str, tuple[str, ...]], ...], str], ...] = tuple(
+    (destination, ((secret_label, (secret,)),), destination_label)
+    for destination, secret, secret_label, destination_label in _SECRET_DESTINATIONS
+) + (
+    (
+        "url",
+        (
+            ("Dispatcharr password", ("password",)),
+            ("Dispatcharr API key", ("dispatcharr_api_key", "api_key")),
+        ),
+        "Dispatcharr URL",
+    ),
+)
+
+# Destinations the save normalizes before it compares them
+# (_validate_outbound_base_url_on_save in update_settings).
+_BASE_URL_DESTINATIONS = frozenset({"url", "emby_base_url", "plex_base_url", "jellyfin_base_url"})
+
+
+def destination_changed(destination: str, new: Any, stored: Any) -> bool:
+    """Whether ``new`` moves the secret-bearing ``destination`` away from ``stored``.
+
+    The one comparison the save (:func:`_require_secret_for_new_destination`,
+    bead ivxuv) and every settings restore (bead vbbhy) make. An empty new
+    value is no move: the secret then goes nowhere. A base URL is compared as
+    the save stores it: the text as sent, then its normalized form
+    (:func:`_base_url_syntax`, scheme and authority only), so a path or an
+    upper-case scheme is not a move but different userinfo is. The SMTP host
+    is compared as typed. A value that does not parse is a move.
+    """
+    if not new or new == stored:
+        return False
+    if destination in _BASE_URL_DESTINATIONS and isinstance(new, str):
+        normalized, _ = _base_url_syntax(new)
+        if normalized is not None and normalized == stored:
+            return False
+    return True
+
+
+def secrets_a_restore_moves(
+    stored: Mapping[str, Any], restored: Mapping[str, Any], archived: Mapping[str, Any],
+) -> list[tuple[str, list[str], list[str]]]:
+    """The stored secrets a settings restore would keep for a new destination.
+
+    ``stored`` is the live settings, ``restored`` what the restore is about to
+    write, and ``archived`` the archive's own settings. For each pair whose
+    destination ``restored`` moves (:func:`destination_changed`), a stored,
+    non-empty secret field the archive carries no real value for (the key left
+    out, or the redaction placeholder) would be kept and sent to the new host.
+
+    Returns ``(destination label, fields to clear, secret labels)`` per moved
+    pair with something to clear, in table order. The labels name the secrets
+    the operator must enter again: a secret group the archive carries a real
+    value for in any field is not one (an archived legacy ``api_key`` becomes
+    the key once the stale canonical field is cleared), though its stale
+    fields are still cleared. Names only, never values.
+    """
+    def carried(field: str) -> bool:
+        return field in archived and not is_redaction_sentinel(archived[field])
+
+    moved = []
+    for destination, groups, destination_label in _RESTORE_SECRET_DESTINATIONS:
+        if not destination_changed(destination, restored.get(destination), stored.get(destination)):
+            continue
+        fields: list[str] = []
+        labels: list[str] = []
+        for label, members in groups:
+            stale = [field for field in members if stored.get(field) and not carried(field)]
+            if not stale:
+                continue
+            fields.extend(stale)
+            if not any(carried(field) for field in members):
+                labels.append(label)
+        if fields:
+            moved.append((destination_label, fields, labels))
+    return moved
+
+
+def restore_cleared_secret_note(
+    destination_label: str, secret_labels: list[str], *, is_dry_run: bool = False,
+) -> str:
+    """The operator note for one pair :func:`secrets_a_restore_moves` returned."""
+    secrets = " and ".join(secret_labels)
+    pronoun = "them" if len(secret_labels) > 1 else "it"
+    verb = "would clear" if is_dry_run else "cleared"
+    return (
+        f"This backup changes the {destination_label} but does not carry the {secrets}, "
+        f"so the restore {verb} the saved {secrets} instead of sending {pronoun} to the new "
+        f"address. Enter the {secrets} again in Settings."
+    )
+
 
 def _require_secret_for_new_destination(
     request: SettingsRequest, current: DispatcharrSettings,
@@ -1098,10 +1197,8 @@ def _require_secret_for_new_destination(
     """
     missing = []
     for destination, secret, secret_label, destination_label in _SECRET_DESTINATIONS:
-        new_destination = getattr(request, destination)
         if (
-            new_destination
-            and new_destination != getattr(current, destination)
+            destination_changed(destination, getattr(request, destination), getattr(current, destination))
             and getattr(current, secret)
             and not getattr(request, secret)
         ):

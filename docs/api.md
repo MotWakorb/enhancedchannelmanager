@@ -2301,6 +2301,8 @@ Two notice types, both derived from the **live post-restore database** rather th
 | First-run setup required | The instance holds no rows in `users` after the restore. Expected when restoring a standard artifact onto an instance that had no accounts. |
 | Re-establish configured surfaces | A table in the re-establish set (`cloud_storage_targets`, `sync_targets`, `m3u_digest_settings`, `event_sync_exclusions`) had rows before the restore and none after. Row counts are compared on both sides of the file swap, so the notice names only what **this** instance lost. |
 
+Other notices report an archive value the restore would not write as it stands. One of them, added in build 0.18.2-0261 (bead `enhancedchannelmanager-vbbhy`), is the saved-secret-cleared notice. The archive changes the SMTP host, the Emby, Plex or Jellyfin base URL, or the Dispatcharr URL, but carries no real value for that service's secret: the key is missing or holds the redaction placeholder. The restore clears the stored secret instead of keeping it for the new host, and the notice names the service, not a field. The address is compared as `POST /api/settings` compares it. An archived real secret is restored as usual, and an unchanged address keeps the stored secret with no notice. `POST /api/backup/restore-yaml` reports the same case as a `warnings` entry. A DBAS restore reports it as a report `notes` entry and a `credential_reentry_details` row. A DBAS restore never changes the Dispatcharr URL, so it only reports this for the SMTP host and the media server base URLs. No response shape changes.
+
 `notices` is absent from a response served by a build predating it, and is an empty list in the ordinary case. Clients must tolerate both.
 
 #### Restore failure

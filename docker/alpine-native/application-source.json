@@ -930,7 +930,7 @@
     {
       "executable": false,
       "path": "backend/dbas/importers/ecm_settings.py",
-      "sha256": "9d6fffd18ba312f207cf2d583c17cdb044a9258d775bfe6eaf2437c5d22d75e0",
+      "sha256": "ba45670d921882728508c331211a56bba9224e3441a358edaa7cbd2c2d96a5e3",
       "type": "file"
     },
     {
@@ -1122,7 +1122,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "6805372d86b3953a5413a7d5d5cb3678cf3ca073438132aa699a6194ddd109b0",
+      "sha256": "3b31ff65afc795f1477fd175126c05b7eccfad4140d94b7fb1f68d93edf8bf42",
       "type": "file"
     },
     {
@@ -1296,7 +1296,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "e293211426195384a2006de47ca164f88611744ef315ecb9a19455cf1945585b",
+      "sha256": "2b2b83e01e0026cd015dc7908d4918093640db61454007640cca24282ce7c7dd",
       "type": "file"
     },
     {
@@ -1428,7 +1428,7 @@
     {
       "executable": false,
       "path": "backend/routers/settings.py",
-      "sha256": "eab4bb8165bb03379810aaaa371784ee86e00e0d14fb8b065bc8ed51694fcd23",
+      "sha256": "4bce00387fdaeed3bdf6c43a19404f7d72bcb9f3491135a474b06a3476f1095d",
       "type": "file"
     },
     {
@@ -2022,7 +2022,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "46b3ef01820e6dfc7f15524587c43d38027678a233af38608d9a56a1336650d0",
+      "sha256": "11515913d127d0ae05d76c37f76d091128c728814194ddbfc0750d3d31fb44de",
       "type": "file"
     },
     {
@@ -12097,5 +12097,22 @@
     "previous_manifest_sha256": "309cf95af76d99998d4fc2527075712f8ae12c6763ab430ac526184f530c63a6",
     "scope": "backend/routers/settings.py: _SECRET_DESTINATIONS pairs smtp_host with smtp_password, emby_base_url with emby_api_key, plex_base_url with plex_token and jellyfin_base_url with jellyfin_api_key. update_settings calls _require_secret_for_new_destination after the outbound base URL normalization and before the auth checks and any write: for each pair whose requested destination is non-empty, differs from the stored one, has a stored secret and no non-empty secret in the request, it collects '<label> is required when changing the <label>: send <secret> with the new <destination>' and raises one 400 joining them with '; '. POST /test-smtp falls back to the stored smtp_password only when smtp_host equals the stored host, otherwise returns success false asking for the password without connecting. SettingsResponse adds smtp_password_configured. _base_url_syntax holds the syntax half of _sanitize_base_url (scheme allowlist, hostname, port, scheme://netloc reconstruction), which now calls it before the host policy. frontend/src/utils/outboundBaseUrl.ts (added): normalizeOutboundBaseUrl ports _base_url_syntax (urlsplit's leading C0/space strip, tab/CR/LF removal, lowercased scheme, netloc to the first /?#, last-@ hostinfo, bracketed IPv6, port 0-65535; non-ASCII authority gives null), baseUrlChanged compares the typed text then its normalized form with the saved value, savedBaseUrl gives the value a save stores; outboundBaseUrlVectors.json (added) is asserted by outboundBaseUrl.test.ts (added) and by backend/tests/unit/test_outbound_base_url_vectors.py. frontend/src/components/tabs/SettingsTab.tsx: smtpPasswordConfigured and savedSecretDestinations (set on load and after a successful save, base URLs through savedBaseUrl) drive smtpPasswordRequired (raw host compare), embyApiKeyRequired, plexTokenRequired and jellyfinApiKeyRequired (baseUrlChanged); each shows a field-error hint under the secret field, handleSave refuses with one Save Failed toast naming the missing secrets, handleTestSmtp refuses a changed host; the stored-secret hints say a new address needs the secret again. frontend/src/services/api.ts: optional smtp_password_configured on SettingsResponse. The Emby, Plex and Jellyfin preserve-on-omit tests resend the stored base URL; SettingsTab.secretDestination.test.tsx is added. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0260"
+  },
+  "restore_address_change_clear": {
+    "added_files": [],
+    "base_commit": "d044050bb0a44cd35c89ea830c4af134bae4c9a5",
+    "beads": [
+      "enhancedchannelmanager-vbbhy"
+    ],
+    "changed_files": {
+      "backend/dbas/importers/ecm_settings.py": "9d6fffd18ba312f207cf2d583c17cdb044a9258d775bfe6eaf2437c5d22d75e0",
+      "backend/main.py": "6805372d86b3953a5413a7d5d5cb3678cf3ca073438132aa699a6194ddd109b0",
+      "backend/routers/backup.py": "e293211426195384a2006de47ca164f88611744ef315ecb9a19455cf1945585b",
+      "backend/routers/settings.py": "eab4bb8165bb03379810aaaa371784ee86e00e0d14fb8b065bc8ed51694fcd23",
+      "frontend/package.json": "46b3ef01820e6dfc7f15524587c43d38027678a233af38608d9a56a1336650d0"
+    },
+    "previous_manifest_sha256": "866be1a70ba6f96fc3bf5634cdca8c82401943ec1c5bd7d83d1b2da87206b30a",
+    "scope": "backend/routers/settings.py: destination_changed(destination, new, stored) is false for an empty or equal new value, and for a url, emby_base_url, plex_base_url or jellyfin_base_url whose _base_url_syntax form equals the stored value; _require_secret_for_new_destination now calls it. _RESTORE_SECRET_DESTINATIONS derives the four _SECRET_DESTINATIONS pairs and adds url with the Dispatcharr password group (password) and API key group (dispatcharr_api_key, api_key). secrets_a_restore_moves(stored, restored, archived) returns, per pair whose destination restored moves, the stored non-empty fields the archive carries no non-placeholder value for, and the labels of groups the archive carries no real value for in any field; restore_cleared_secret_note builds the operator note from the destination and secret labels (would clear on a dry run). backend/routers/backup.py: _clear_secrets_for_moved_destinations empties those fields in the merged settings and returns the cleared names and notes; _merge_settings_preserving_redacted calls it on the on-disk settings and takes an optional notices list, which _restore_from_zip passes as settings_notices; _restore_settings calls it on get_settings() and adds the notes to warnings, dropping the kept-existing-value warning for a cleared field. backend/dbas/importers/ecm_settings.py: _validated_value validates an archived value for its field on a scratch copy (validate_assignment); _secrets_for_moved_destinations compares the values import_ecm_settings would write (known, not excluded, not the placeholder, accepted by the model); each moved field is applied as empty, with a report note and a credential re-entry row labelled with the destination; every change is applied, cleared secrets first, to a model_copy(deep=True) of get_settings() and that copy is saved, so the shared settings object is never edited in place, and a value the model refuses is a per-key skip. restore_cleared_secret_note says them for two secrets. Both restores log one warning with the counts of destinations moved and secrets cleared, never a label, field name or value. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0261"
   }
 }
