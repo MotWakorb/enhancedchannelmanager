@@ -27,11 +27,13 @@ the resolver is patched as the kgz3k and Save tests patch it.
 """
 from __future__ import annotations
 
+import base64
 import ipaddress
 import logging
 import socket
 
 import pytest
+import yaml
 
 import config
 from credential_sentinel import REDACTION_SENTINEL
@@ -58,6 +60,16 @@ DNS = {
 RESOLVED: list[str] = []
 
 
+def numeric_host(host):
+    """The address getaddrinfo reads a numeric host as (``2852039166``,
+    ``0xa9fea9fe``, ``0251.0376.0251.0376``), with no lookup; None for a name."""
+    try:
+        infos = socket.getaddrinfo(host, None, flags=socket.AI_NUMERICHOST, proto=socket.IPPROTO_TCP)
+    except (socket.gaierror, UnicodeError):
+        return None
+    return [ipaddress.ip_address(info[4][0]) for info in infos]
+
+
 @pytest.fixture(autouse=True)
 def fake_dns(monkeypatch):
     """No real DNS: the chokepoint's one resolver, patched (``tests.conftest.patch_ssrf_dns``)."""
@@ -65,6 +77,9 @@ def fake_dns(monkeypatch):
 
     def resolve(host, port):
         RESOLVED.append(host)
+        numeric = numeric_host(host)
+        if numeric is not None:
+            return numeric
         if host not in DNS:
             raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
         return [ipaddress.ip_address(ip) for ip in DNS[host]]
@@ -92,10 +107,15 @@ BLOCKED = [
     ("lan_friendly", "http://rebind.evil.test:8096"),
     ("public_only", "http://lan.evil.test:8096"),
     ("lan_friendly", "file:///etc/passwd"),
+    # Numeric forms of 169.254.169.254 that getaddrinfo reads without a lookup.
+    ("lan_friendly", "http://2852039166"),
+    ("lan_friendly", "http://0xa9fea9fe"),
+    ("lan_friendly", "http://0251.0376.0251.0376"),
 ]
 BLOCKED_IDS = [
     "metadata", "metadata-path-public", "loopback-public", "private-public",
     "dns-rebind", "dns-private-public", "scheme",
+    "decimal-ip", "hex-ip", "octal-ip",
 ]
 
 # (live mode, archived URL, what is stored): accepted by the save.
@@ -121,11 +141,14 @@ def _refusal_notes(texts, service: str) -> list[str]:
     return [t for t in texts if service in t and "not restored" in t]
 
 
-def _assert_refusal_note(texts, service: str, url: str) -> None:
+def _assert_refusal_note(texts, service: str, url, reason: str = "") -> None:
     (note,) = _refusal_notes(texts, service)
-    assert "outbound policy" in note or "scheme" in note
+    if reason:
+        assert reason in note
+    else:
+        assert "outbound policy" in note or "scheme" in note
     # The archived URL can carry userinfo; the note names the service, not the URL.
-    assert url not in note
+    assert str(url) not in note
     assert ARCHIVED_SECRET not in note and STORED_SECRET not in note
     # Nothing was cleared, so no "enter it again" note for this service.
     assert not [t for t in texts if service in t and "again" in t]
@@ -486,3 +509,165 @@ def test_restore_logs_counts_not_names_or_urls(isolated_settings, tmp_path, capl
     for line in outbound:
         for word in ("Emby", "Plex", "emby_base_url", "plex_base_url", "user:pw", "127.0.0.1"):
             assert word not in line, line
+
+
+# --------------------------------------------------------------------------
+# Review round (B1, F2, F3)
+# --------------------------------------------------------------------------
+
+METADATA = "http://169.254.169.254:80"
+BINARY = "!!binary " + base64.b64encode(METADATA.encode()).decode()
+
+
+def _yaml_settings(fields: dict, overrides: str) -> dict:
+    """A YAML settings section as the YAML restore parses it (safe_load)."""
+    archived = _yaml_export_of(fields)
+    archived.update(yaml.safe_load(overrides))
+    return archived
+
+
+@pytest.mark.parametrize("destination,secret,service,stored", FIELDS, ids=FIELD_IDS)
+def test_yaml_binary_url_is_refused_not_coerced_past_the_check(
+    isolated_settings, destination, secret, service, stored,
+):
+    # B1: pydantic's lax str mode turns bytes into text after the check ran.
+    fields = _fields(destination, secret, stored, "lan_friendly")
+    _store_live(fields)
+    archived = _yaml_settings(
+        fields, "%s: %s\n%s: %s\n" % (destination, BINARY, secret, ARCHIVED_SECRET),
+    )
+    assert isinstance(archived[destination], bytes)
+
+    warnings = _yaml_restore_real(archived)
+
+    for _ in range(2):
+        live = config.get_settings()
+        assert getattr(live, destination) == stored
+        assert getattr(live, secret) == STORED_SECRET
+        config.clear_settings_cache()
+    _assert_refusal_note(warnings, service, METADATA, reason="not text")
+
+
+@pytest.mark.parametrize("destination,secret,service,stored", FIELDS, ids=FIELD_IDS)
+@pytest.mark.parametrize("bad", ["12345", "[http://169.254.169.254]", "true"], ids=["int", "list", "bool"])
+def test_yaml_non_text_url_is_refused_and_the_rest_restores(
+    isolated_settings, destination, secret, service, stored, bad,
+):
+    fields = _fields(destination, secret, stored, "lan_friendly")
+    _store_live(fields)
+    archived = _yaml_settings(
+        fields, "%s: %s\n%s: %s\nstats_poll_interval: 37\n" % (destination, bad, secret, ARCHIVED_SECRET),
+    )
+    assert not isinstance(archived[destination], str)
+
+    warnings = _yaml_restore_real(archived)
+
+    live = config.get_settings()
+    assert getattr(live, destination) == stored
+    assert getattr(live, secret) == STORED_SECRET
+    assert live.stats_poll_interval == 37
+    _assert_refusal_note(warnings, service, bad, reason="not text")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("destination,secret,service,stored", DBAS_FIELDS, ids=DBAS_FIELD_IDS)
+async def test_dbas_binary_url_is_checked_after_the_model_converts_it(
+    isolated_settings, destination, secret, service, stored,
+):
+    fields = _fields(destination, secret, stored, "lan_friendly")
+    _store_live(fields)
+
+    report = await _dbas_restore_real(
+        {**_yaml_export_of(fields), destination: METADATA.encode(), secret: ARCHIVED_SECRET}
+    )
+
+    live = config.get_settings()
+    assert getattr(live, destination) == stored
+    assert getattr(live, secret) == STORED_SECRET
+    assert len(_refusal_notes(report.notes, service)) == 1
+
+
+def _api_key_fields(mode: str = "lan_friendly") -> dict:
+    fields = _live_fields("url", "dispatcharr_api_key", "http://dispatcharr.stored:9191")
+    fields["ssrf_outbound_mode"] = mode
+    return fields
+
+
+ARCHIVED_LEGACY = "archived-" + "legacy-" + "value"
+
+
+@pytest.mark.parametrize("path", ["zip", "yaml"])
+def test_refused_dispatcharr_url_takes_neither_archived_api_key(isolated_settings, tmp_path, path):
+    # F2: the url row carries the password and both API key fields.
+    update = {
+        "url": "http://169.254.169.254",
+        "dispatcharr_api_key": ARCHIVED_SECRET,
+        "api_key": ARCHIVED_LEGACY,
+    }
+    if path == "zip":
+        restored, texts = _zip_restore(tmp_path, _api_key_fields(), update=update)
+        assert restored["api_key"] == STORED_SECRET
+        assert restored["dispatcharr_api_key"] == STORED_SECRET
+    else:
+        _store_live(_api_key_fields())
+        texts = _yaml_restore_real({**_yaml_export_of(_api_key_fields()), **update})
+    for _ in range(2):
+        live = config.get_settings()
+        assert live.url == "http://dispatcharr.stored:9191"
+        assert live.dispatcharr_api_key == STORED_SECRET
+        assert live.api_key in ("", STORED_SECRET)
+        assert ARCHIVED_LEGACY not in (live.api_key, live.dispatcharr_api_key)
+        config.clear_settings_cache()
+    (note,) = _refusal_notes(texts, "Dispatcharr")
+    assert "Dispatcharr API key" in note
+
+
+@pytest.mark.parametrize("destination,secret,service,stored", FIELDS, ids=FIELD_IDS)
+def test_yaml_refused_url_with_redacted_secret_keeps_the_stored_secret(
+    isolated_settings, destination, secret, service, stored,
+):
+    # F2: the refusal runs before vbbhy's clear, so the secret is neither cleared nor noted.
+    fields = _fields(destination, secret, stored, "lan_friendly")
+    _store_live(fields)
+
+    warnings = _yaml_restore_real({**_yaml_export_of(fields), destination: METADATA})
+
+    live = config.get_settings()
+    assert getattr(live, destination) == stored
+    assert getattr(live, secret) == STORED_SECRET
+    _assert_refusal_note(warnings, service, METADATA)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("destination,secret,service,stored", DBAS_FIELDS, ids=DBAS_FIELD_IDS)
+async def test_dbas_refused_url_with_redacted_secret_keeps_the_stored_secret(
+    isolated_settings, destination, secret, service, stored,
+):
+    fields = _fields(destination, secret, stored, "lan_friendly")
+    _store_live(fields)
+
+    report = await _dbas_restore_real({**_yaml_export_of(fields), destination: METADATA})
+
+    live = config.get_settings()
+    assert getattr(live, destination) == stored
+    assert getattr(live, secret) == STORED_SECRET
+    _assert_refusal_note(report.notes, service, METADATA)
+    assert not [r for r in report.credential_reentry_details if service in str(r)]
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_unknown_live_mode_is_read_as_the_runtime_reads_it(isolated_settings, tmp_path, path):
+    # F3: get_ssrf_mode reads "PUBLIC_ONLY" (wrong case) as lan_friendly, so the
+    # restore checks under lan_friendly too: a LAN address passes, metadata does not.
+    fields = _fields("emby_base_url", "emby_api_key", "http://emby.stored:8096", "PUBLIC_ONLY")
+    fields["plex_base_url"] = "http://plex.stored:32400"
+    live, texts = _mode_restore(
+        path, tmp_path, fields,
+        {"emby_base_url": "http://192.168.1.50:8096", "plex_base_url": METADATA},
+    )
+
+    assert live.emby_base_url == "http://192.168.1.50:8096"
+    assert live.plex_base_url == "http://plex.stored:32400"
+    assert _refusal_notes(texts, "Emby") == []
+    assert len(_refusal_notes(texts, "Plex")) == 1
+    assert _mode_notes(texts) == []

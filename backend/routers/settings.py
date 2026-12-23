@@ -1226,7 +1226,12 @@ def _restored_outbound_mode(
     """
     live_raw = stored.get("ssrf_outbound_mode")
     live = _known_outbound_mode(live_raw) or "lan_friendly"
-    if "ssrf_outbound_mode" in archived and not is_redaction_sentinel(archived["ssrf_outbound_mode"]):
+    if (
+        "ssrf_outbound_mode" in archived
+        and not is_redaction_sentinel(archived["ssrf_outbound_mode"])
+        # The live value itself, even one ECM does not know, changes nothing.
+        and not ("ssrf_outbound_mode" in stored and archived["ssrf_outbound_mode"] == live_raw)
+    ):
         wanted = _known_outbound_mode(archived["ssrf_outbound_mode"])
         if wanted is not None and _OUTBOUND_MODE_STRICTNESS[wanted] >= _OUTBOUND_MODE_STRICTNESS[live]:
             restored["ssrf_outbound_mode"] = wanted
@@ -1272,6 +1277,9 @@ def check_restored_outbound_settings(
     service are kept, so a secret the archive brought for the refused address
     is not taken. A restore never refuses as a whole.
 
+    A value that is not text (a YAML ``!!binary`` scalar, a number, a list) is
+    refused the same way rather than left for the model to convert.
+
     Returns the refused destination fields and the operator notes. The notes
     name the service and the reason, never the URL (it can carry userinfo).
     """
@@ -1291,13 +1299,22 @@ def check_restored_outbound_settings(
 
     refused: list[str] = []
     for destination, secret_fields, _, destination_label in _RESTORE_OUTBOUND_URLS:
-        value = restored.get(destination)
-        if not value or not isinstance(value, str) or value == stored.get(destination):
+        if destination not in restored:
             continue
-        sanitized, err = _sanitize_base_url(value, mode=mode)
-        if err is None and sanitized is not None:
-            restored[destination] = sanitized
-            continue
+        value = restored[destination]
+        if isinstance(value, str):
+            if not value or value == stored.get(destination):
+                continue
+            sanitized, err = _sanitize_base_url(value, mode=mode)
+            if err is None and sanitized is not None:
+                restored[destination] = sanitized
+                continue
+        else:
+            # Review B1: anything but text is refused, never left for the model
+            # to coerce after this check (pydantic's lax str mode turns YAML
+            # ``!!binary`` bytes into the very URL this check never saw). A
+            # value the model has already converted (DBAS) arrives as text.
+            err = "it is not text"
         brought = [
             label
             for label, members in next(
@@ -1316,14 +1333,14 @@ def check_restored_outbound_settings(
             keep_live(field)
         refused.append(destination)
         verb, kept = ("would not be", "would keep") if is_dry_run else ("was not", "kept")
-        secrets = ""
+        not_taken = ""
         if brought:
-            secrets = " and %s the backup's %s" % (
+            not_taken = " and %s the backup's %s" % (
                 "would not take" if is_dry_run else "did not take", " and ".join(brought),
             )
         notes.append(
             f"This backup's {destination_label} {verb} restored: {err}. The restore "
-            f"{kept} the current {destination_label}{secrets}. Check the address under Settings."
+            f"{kept} the current {destination_label}{not_taken}. Check the address under Settings."
         )
     return refused, notes
 
