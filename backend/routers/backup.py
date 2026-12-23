@@ -1093,6 +1093,75 @@ def _allocate_backup_file(path: Path) -> tuple[Path, BinaryIO]:
     raise FileExistsError("Could not allocate a unique backup filename")
 
 
+def _allocate_partial_backup_file(path: Path) -> tuple[Path, BinaryIO]:
+    """Create ``<path>.partial`` for ``POST /save`` to write, mode 0600, locked.
+
+    The final name appears only when :func:`_publish_partial_backup` links the
+    finished file to it, so a write killed partway leaves a ``.partial`` that
+    ``GET /saved`` and retention never match and the startup sweep removes,
+    not a truncated backup (bead ju784 review F5). The handle holds an
+    exclusive flock for as long as it is open, so the sweep in another process
+    never takes a file being written.
+    """
+    canonical = path
+    for _ in range(100):
+        partial = path.with_name(path.name + _SAVE_PARTIAL_SUFFIX)
+        try:
+            handle = _open_private_binary(partial, exclusive=True)
+        except FileExistsError:
+            path = canonical.with_name(canonical.stem + "-" + secrets.token_hex(4) + ".zip")
+            continue
+        try:
+            if _lock_new_temp(handle.fileno(), partial):
+                return partial, handle
+        except BaseException:
+            handle.close()
+            partial.unlink(missing_ok=True)
+            raise
+        handle.close()
+    raise FileExistsError("Could not allocate a unique backup filename")
+
+
+# Filesystems that cannot hard-link (some FUSE and SMB mounts).
+_NO_HARDLINK_ERRNOS = frozenset({errno.EPERM, errno.EXDEV, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EMLINK})
+
+
+def _publish_partial_backup(partial: Path, path: Path) -> Path:
+    """Give a finished ``.partial`` its final name without clobbering any file.
+
+    ``os.link`` fails if the name exists, so a backup another producer took in
+    the meantime (the DBAS task, a second ``/save``) is never replaced; the
+    name then gains the usual eight-hex suffix, as in
+    :func:`_allocate_backup_file`. Where hard links are not supported, the
+    final name is reserved with ``O_EXCL`` and the partial renamed over that
+    empty reservation. Returns the final path.
+    """
+    canonical = path
+    for attempt in range(100):
+        if attempt:
+            path = canonical.with_name(canonical.stem + "-" + secrets.token_hex(4) + ".zip")
+        if any(os.path.lexists(str(path) + suffix) for suffix in (".sha256", ".enc")):
+            continue
+        try:
+            os.link(partial, path)
+        except FileExistsError:
+            continue
+        except OSError as exc:
+            if exc.errno not in _NO_HARDLINK_ERRNOS:
+                raise
+            try:
+                _open_private_binary(path, exclusive=True).close()
+            except FileExistsError:
+                continue
+            os.replace(partial, path)
+            _fsync_directory_best_effort(path.parent)
+            return path
+        partial.unlink()
+        _fsync_directory_best_effort(path.parent)
+        return path
+    raise FileExistsError("Could not allocate a unique backup filename")
+
+
 def _write_private_bytes(path: Path, data: bytes) -> None:
     """Write a complete local backup artifact with mode ``0600``."""
     with _open_private_binary(path) as fh:
@@ -1335,12 +1404,87 @@ def _release_temp_lock(path: Path) -> None:
             logger.warning("[BACKUP] Could not release a backup temp lock: %s", type(exc).__name__)
 
 
-def _sweep_one(directory: Path, name: str, *, is_dir: bool, sidecars: tuple[str, ...],
-               uid: int, summary: dict) -> None:
-    """Remove one stale ECM temp (and its side files) if this process can lock it."""
-    path = directory / name
+_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY
+# A killed restore's decrypted plaintext copy (bead 52tym review F3), in the
+# restore pool or one level down in a saved-restore snapshot directory.
+_STALE_DECRYPT_RE = re.compile(r"ecm-restore-dec-[a-z0-9_]{8}\.zip")
+_SAVED_RESTORE_DIR_RE = re.compile(r"ecm-saved-restore-[a-z0-9_]{8}")
+# POST /save's in-progress file (review F5): the final name plus ".partial".
+_SAVE_PARTIAL_SUFFIX = ".partial"
+_STALE_SAVE_PARTIAL_RE = re.compile(
+    r"ecm-backup-[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{6}(?:-[0-9a-f]{8})?\.zip\.partial"
+)
+
+
+def _identity(info) -> tuple[int, int]:
+    return info.st_dev, info.st_ino
+
+
+def _unlink_if_unchanged(dfd: int, name: str, expected: tuple[int, int]) -> bool:
+    """Unlink ``name`` in ``dfd`` only if it still names the inode ``expected``.
+
+    Checked immediately before the unlink, through the directory's descriptor,
+    so a name replaced after it was checked (or locked) is left alone.
+    """
     try:
-        st = os.lstat(path)
+        current = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+    except FileNotFoundError:
+        return False
+    if _identity(current) != expected:
+        logger.warning(
+            "[BACKUP] Kept a backup temp file that was replaced while it was being swept"
+        )
+        return False
+    os.unlink(name, dir_fd=dfd)
+    return True
+
+
+def _sweep_plain_file(dfd: int, directory: Path, name: str, uid: int, summary: dict,
+                      expected: Optional[tuple[int, int]] = None) -> None:
+    """Unlink a regular file this user owns (and, if given, the inode ``expected``)."""
+    try:
+        st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+    except FileNotFoundError:
+        return
+    if st.st_uid != uid or not stat.S_ISREG(st.st_mode):
+        return
+    if expected is not None and _identity(st) != expected:
+        return
+    try:
+        removed = _unlink_if_unchanged(dfd, name, _identity(st))
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        logger.warning(
+            "[BACKUP] Could not remove a stale backup temp file %s: %s",
+            directory / name, type(exc).__name__,
+        )
+        return
+    if removed:
+        summary["removed_files"] += 1
+        summary["removed_bytes"] += st.st_size
+
+
+def _directory_contents_size(dfd: int, name: str) -> tuple[int, int]:
+    """(regular files, bytes) under ``name`` in ``dfd``, never following a symlink."""
+    files = size = 0
+    for _root, _dirs, entries, root_fd in os.fwalk(name, dir_fd=dfd, follow_symlinks=False):
+        for entry in entries:
+            try:
+                info = os.stat(entry, dir_fd=root_fd, follow_symlinks=False)
+            except OSError:
+                continue
+            if stat.S_ISREG(info.st_mode):
+                files += 1
+                size += info.st_size
+    return files, size
+
+
+def _sweep_one(dfd: int, directory: Path, name: str, *, is_dir: bool,
+               sidecars: tuple[str, ...], uid: int, summary: dict) -> None:
+    """Remove one stale ECM temp (and its side files) if this process can lock it."""
+    try:
+        st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
     except FileNotFoundError:
         return
     if st.st_uid != uid:
@@ -1349,12 +1493,12 @@ def _sweep_one(directory: Path, name: str, *, is_dir: bool, sidecars: tuple[str,
         return
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | (os.O_DIRECTORY if is_dir else 0)
     try:
-        fd = os.open(path, flags)
+        fd = os.open(name, flags, dir_fd=dfd)
     except OSError:
         return  # changed or vanished since the listing
     try:
-        held = os.fstat(fd)
-        if (held.st_dev, held.st_ino) != (st.st_dev, st.st_ino):
+        locked = _identity(st)
+        if _identity(os.fstat(fd)) != locked:
             return
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1365,95 +1509,155 @@ def _sweep_one(directory: Path, name: str, *, is_dir: bool, sidecars: tuple[str,
             # Cannot prove nobody holds it, so it stays.
             logger.warning(
                 "[BACKUP] Could not lock backup temp file %s to check it is unused: %s",
-                path, type(exc).__name__,
+                directory / name, type(exc).__name__,
             )
             return
-        # Under the lock: side files first, so none outlives its copy.
+        # Under the lock, and only while the name is still the locked inode:
+        # side files first, so none outlives its copy; each is re-checked
+        # against its own inode just before its unlink.
+        try:
+            still = _identity(os.stat(name, dir_fd=dfd, follow_symlinks=False))
+        except FileNotFoundError:
+            return
+        if still != locked:
+            logger.warning(
+                "[BACKUP] Kept a backup temp file that was replaced while it was being swept"
+            )
+            return
         for side in sidecars:
-            _sweep_plain_file(directory / side, uid, summary)
+            _sweep_plain_file(dfd, directory, side, uid, summary)
         if is_dir:
-            files = [p for p in path.rglob("*") if p.is_file() and not p.is_symlink()]
-            size = sum(p.lstat().st_size for p in files)
+            files, size = _directory_contents_size(dfd, name)
             try:
-                shutil.rmtree(path)
+                current = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+                if _identity(current) != locked:
+                    return
+                shutil.rmtree(name, dir_fd=dfd)
             except OSError as exc:
                 logger.warning(
                     "[BACKUP] Could not remove a stale backup temp file %s: %s",
-                    path, type(exc).__name__,
+                    directory / name, type(exc).__name__,
                 )
                 return
-            summary["removed_files"] += len(files)
+            summary["removed_files"] += files
             summary["removed_bytes"] += size
         else:
-            _sweep_plain_file(path, uid, summary)
+            _sweep_plain_file(dfd, directory, name, uid, summary, expected=locked)
     finally:
         os.close(fd)
 
 
-def _sweep_plain_file(path: Path, uid: int, summary: dict) -> None:
-    """Unlink a regular file this user owns; anything else is left alone."""
-    try:
-        st = os.lstat(path)
-    except FileNotFoundError:
-        return
-    if st.st_uid != uid or not stat.S_ISREG(st.st_mode):
-        return
-    try:
-        os.unlink(path)
-    except FileNotFoundError:
-        return
-    except OSError as exc:
-        logger.warning(
-            "[BACKUP] Could not remove a stale backup temp file %s: %s",
-            path, type(exc).__name__,
-        )
-        return
-    summary["removed_files"] += 1
-    summary["removed_bytes"] += st.st_size
+# What each swept directory may hold: (pattern, is_dir, has SQLite side files).
+_TEMP_DIR_KINDS = (
+    (_STALE_COPY_RE, False, True),
+    (_STALE_ZIP_RE, False, False),
+    (_STALE_WORKSPACE_RE, True, False),
+)
+_RESTORE_POOL_KINDS = ((_STALE_DECRYPT_RE, False, False),)
+_BACKUPS_DIR_KINDS = ((_STALE_SAVE_PARTIAL_RE, False, False),)
 
 
-def _sweep_temp_dir(directory: Path, summary: dict) -> None:
-    try:
-        entries = [entry.name for entry in os.scandir(directory)]
-    except FileNotFoundError:
-        return
-    except OSError as exc:
-        logger.warning(
-            "[BACKUP] Could not list %s to sweep stale backup temp files: %s",
-            directory, type(exc).__name__,
-        )
-        return
+def _sweep_dir_fd(dfd: int, directory: Path, kinds, summary: dict) -> list[str]:
+    """Sweep one opened directory for ``kinds``; returns the names it listed."""
+    entries = os.listdir(dfd)
     names = set(entries)
     uid = os.geteuid()
     for name in sorted(entries):
-        if _STALE_COPY_RE.fullmatch(name):
-            _sweep_one(directory, name, is_dir=False,
-                       sidecars=tuple(name + s for s in _SQLITE_SIDE_SUFFIXES),
-                       uid=uid, summary=summary)
-        elif _STALE_ZIP_RE.fullmatch(name):
-            _sweep_one(directory, name, is_dir=False, sidecars=(), uid=uid, summary=summary)
-        elif _STALE_WORKSPACE_RE.fullmatch(name):
-            _sweep_one(directory, name, is_dir=True, sidecars=(), uid=uid, summary=summary)
+        for pattern, is_dir, has_sides in kinds:
+            if pattern.fullmatch(name):
+                sidecars = tuple(name + s for s in _SQLITE_SIDE_SUFFIXES) if has_sides else ()
+                _sweep_one(dfd, directory, name, is_dir=is_dir, sidecars=sidecars,
+                           uid=uid, summary=summary)
+                break
         else:
-            side = _STALE_COPY_SIDE_RE.fullmatch(name)
-            # A side file whose copy is still there goes with the copy, under its
-            # lock; one whose copy is gone belongs to no running backup.
-            if side and side.group(1) not in names and not os.path.lexists(directory / side.group(1)):
-                _sweep_plain_file(directory / name, uid, summary)
+            if kinds is _TEMP_DIR_KINDS:
+                side = _STALE_COPY_SIDE_RE.fullmatch(name)
+                # A side file whose copy is still there goes with the copy, under
+                # its lock; one whose copy is gone belongs to no running backup.
+                if side and side.group(1) not in names:
+                    try:
+                        os.stat(side.group(1), dir_fd=dfd, follow_symlinks=False)
+                    except FileNotFoundError:
+                        _sweep_plain_file(dfd, directory, name, uid, summary)
+    return entries
+
+
+def _sweep_temp_dir(directory: Path, summary: dict, kinds=_TEMP_DIR_KINDS) -> None:
+    try:
+        dfd = os.open(directory, _DIR_FLAGS)
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        logger.warning(
+            "[BACKUP] Could not open %s to sweep stale backup temp files: %s",
+            directory, type(exc).__name__,
+        )
+        return
+    try:
+        entries = _sweep_dir_fd(dfd, directory, kinds, summary)
+        if kinds is _RESTORE_POOL_KINDS:
+            uid = os.geteuid()
+            for name in entries:
+                if not _SAVED_RESTORE_DIR_RE.fullmatch(name):
+                    continue
+                try:
+                    st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+                    if st.st_uid != uid or not stat.S_ISDIR(st.st_mode):
+                        continue
+                    sub = os.open(name, _DIR_FLAGS | os.O_NOFOLLOW, dir_fd=dfd)
+                except OSError:
+                    continue
+                try:
+                    if _identity(os.fstat(sub)) == _identity(st):
+                        _sweep_dir_fd(sub, directory / name, kinds, summary)
+                finally:
+                    os.close(sub)
+    finally:
+        os.close(dfd)
+
+
+def _sweep_and_log(directory: Path, kinds, total: dict) -> None:
+    summary = {"removed_files": 0, "removed_bytes": 0, "skipped_in_use": 0}
+    try:
+        _sweep_temp_dir(directory, summary, kinds)
+    except Exception as exc:  # noqa: BLE001 - a sweep must never block startup
+        logger.warning(
+            "[BACKUP] Sweeping stale backup temp files in %s failed: %s",
+            directory, type(exc).__name__,
+        )
+    if summary["removed_files"]:
+        logger.info(
+            "[BACKUP] Removed %d stale backup temp file(s) (%.1f MB) from %s, "
+            "left by a backup or restore that did not finish",
+            summary["removed_files"], summary["removed_bytes"] / _BYTES_PER_MB, directory,
+        )
+    if summary["skipped_in_use"]:
+        logger.info(
+            "[BACKUP] Kept %d backup temp file(s) in %s that a running backup "
+            "or restore still holds",
+            summary["skipped_in_use"], directory,
+        )
+    for k in total:
+        total[k] += summary[k]
 
 
 def sweep_stale_backup_temps() -> dict:
     """Remove the temp files a killed backup or restore left behind. Never raises.
 
-    Swept: ``ecm-backup-journal-XXXXXXXX.db`` scrub copies with their
+    Swept, in the system temp directory and in SQLite's temp directory (the
+    two differ in the image: ``/tmp`` and ``/var/tmp``):
+    ``ecm-backup-journal-XXXXXXXX.db`` scrub copies with their
     ``-wal``/``-shm``/``-journal`` files, ``ecm-backup-download-XXXXXXXX.zip``
     legacy download ZIPs and ``ecm-legacy-restore-XXXXXXXX`` restore
-    workspaces, in the system temp directory and in SQLite's temp directory
-    (the two differ in the image: ``/tmp`` and ``/var/tmp``). Only exact name
-    matches owned by this user, of the right type and never through a
-    symlink; and only files this process can lock, so a file a running backup
-    or restore in any process still holds is kept. Called from
-    ``main.startup_event``. Logs counts and sizes, never contents.
+    workspaces. In the restore pool and its saved-restore snapshot
+    directories: ``ecm-restore-dec-XXXXXXXX.zip`` decrypted plaintext copies,
+    with no age floor. In the backups directory: ``POST /save``'s
+    ``ecm-backup-<ts>.zip.partial``. Only exact name matches owned by this
+    user, of the right type, opened through the directory's descriptor and
+    never through a symlink; only files this process can lock, so a file a
+    running backup or restore in any process still holds is kept; and each
+    unlink only if the name still refers to the inode that was checked.
+    Called from ``main.startup_event``. Logs counts and sizes, never contents.
 
     Returns ``{"removed_files", "removed_bytes", "skipped_in_use"}`` totals.
     """
@@ -1471,31 +1675,12 @@ def sweep_stale_backup_temps() -> dict:
         if key in seen:
             continue
         seen.add(key)
-        summary = {"removed_files": 0, "removed_bytes": 0, "skipped_in_use": 0}
-        try:
-            _sweep_temp_dir(directory, summary)
-        except Exception as exc:  # noqa: BLE001 - a sweep must never block startup
-            logger.warning(
-                "[BACKUP] Sweeping stale backup temp files in %s failed: %s",
-                directory, type(exc).__name__,
-            )
-        if summary["removed_files"]:
-            logger.info(
-                "[BACKUP] Removed %d stale backup temp file(s) (%.1f MB) from %s, "
-                "left by a backup or restore that did not finish",
-                summary["removed_files"], summary["removed_bytes"] / _BYTES_PER_MB, directory,
-            )
-        if summary["skipped_in_use"]:
-            logger.info(
-                "[BACKUP] Kept %d backup temp file(s) in %s that a running backup "
-                "or restore still holds",
-                summary["skipped_in_use"], directory,
-            )
-        for k in total:
-            total[k] += summary[k]
-    # The restore pool on /config holds upload copies a killed restore left;
-    # its own sweep (age-floored, see _sweep_stale_restore_temps) otherwise
-    # runs only when the next DBAS restore starts (bead 52tym).
+        _sweep_and_log(directory, _TEMP_DIR_KINDS, total)
+    _sweep_and_log(_DBAS_RESTORE_TMP_DIR, _RESTORE_POOL_KINDS, total)
+    _sweep_and_log(BACKUPS_DIR, _BACKUPS_DIR_KINDS, total)
+    # The restore pool's upload copies keep their age floor (see
+    # _sweep_stale_restore_temps); that sweep otherwise runs only when the
+    # next DBAS restore starts (bead 52tym).
     try:
         _sweep_stale_restore_temps(_DBAS_RESTORE_TMP_DIR)
     except Exception as exc:  # noqa: BLE001 - a sweep must never block startup
@@ -6232,8 +6417,10 @@ async def create_backup(_admin=RequireAdminIfEnabled):
 
     try:
         # Bead ju784: built in a temp file, not in memory, and streamed from it.
-        handle = _build_legacy_backup_temp()
+        # The name first (review F6): nothing after the build may fail before
+        # the response owns the open handle.
         filename = _get_backup_filename()
+        handle = _build_legacy_backup_temp()
 
         return _TempFileStreamingResponse(
             handle,
@@ -9158,23 +9345,31 @@ async def save_backup(_admin=RequireAdminIfEnabled):
         # (nh5gb's check, plus the scrub copy in the temp directory).
         _require_free_space(_legacy_zip_needs(BACKUPS_DIR, "the saved backup file"))
         # Allocate from the generated basename (not a resolved symlink target).
-        # O_EXCL is shared with DBAS so neither producer can truncate the other.
-        path, handle = _allocate_backup_file(BACKUPS_DIR / filename)
-        filename = path.name
+        # Written as <name>.partial under its lock, fsynced, then linked to a
+        # final name no other producer holds (review F5): a kill mid-write
+        # leaves a .partial, never a truncated ecm-backup-*.zip.
+        partial, handle = _allocate_partial_backup_file(BACKUPS_DIR / filename)
         try:
-            with handle:
+            try:
                 _write_backup_zip(handle)
+                handle.flush()
+                os.fsync(handle.fileno())
+                path = _publish_partial_backup(partial, BACKUPS_DIR / filename)
+            finally:
+                # Closing releases the lock, only after the final name exists.
+                handle.close()
         except BaseException as exc:
             try:
-                path.unlink(missing_ok=True)
+                partial.unlink(missing_ok=True)
             except OSError as e:
                 logger.warning(
                     "[BACKUP] Failed to remove partial saved backup %s: %s",
-                    filename, redact_exception_text(e),
+                    partial.name, redact_exception_text(e),
                 )
             if _is_disk_full(exc) and not isinstance(exc, BackupInsufficientSpaceError):
                 raise _out_of_space_error([BACKUPS_DIR, Path(tempfile.gettempdir())]) from exc
             raise
+        filename = path.name
         size_bytes = path.stat().st_size
         logger.info("[BACKUP] Saved backup %s (%d bytes)", filename, size_bytes)
         return {

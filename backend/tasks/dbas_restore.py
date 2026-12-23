@@ -51,8 +51,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
-import tempfile
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -402,7 +400,12 @@ class DbasRestoreTask(TaskScheduler):
         # larger than it, so the ciphertext's size is the need. Checked here,
         # not by mapping a write error, because decrypt_file deliberately turns
         # every failure (ENOSPC included) into the one wrong-passphrase error.
-        from routers.backup import BackupInsufficientSpaceError, _require_free_space
+        from routers.backup import (
+            BackupInsufficientSpaceError,
+            _create_locked_temp,
+            _hold_temp_lock,
+            _require_free_space,
+        )
 
         try:
             _require_free_space(
@@ -412,11 +415,15 @@ class DbasRestoreTask(TaskScheduler):
             )
         except BackupInsufficientSpaceError as exc:
             return artifact_path, None, self._fail(started_at, str(exc))  # stored-exception-text: BackupInsufficientSpaceError is fixed text by construction (volume path and MB figures)
-        fd, tmp_name = tempfile.mkstemp(
-            prefix="ecm-restore-dec-", suffix=".zip", dir=str(artifact_path.parent)
+        # The plaintext can carry credentials. Its descriptor stays open, holding
+        # an exclusive flock, until _cleanup_decrypted removes it, so the startup
+        # sweep (which has no age floor for this name) never takes a copy a
+        # running restore uses, and does take one a killed restore left (bead
+        # 52tym review F3).
+        fd, decrypted = _create_locked_temp(
+            "ecm-restore-dec-", ".zip", artifact_path.parent
         )
-        os.close(fd)
-        decrypted = Path(tmp_name)
+        _hold_temp_lock(decrypted, fd)
         loop = asyncio.get_running_loop()
         try:
             await loop.run_in_executor(
@@ -1141,6 +1148,8 @@ class DbasRestoreTask(TaskScheduler):
         operator's secrets in the clear, so it is ALWAYS removed regardless of
         ``cleanup_artifact`` — it must never linger on disk after the restore.
         """
+        from routers.backup import _release_temp_lock
+
         try:
             if decrypted_path.exists():
                 decrypted_path.unlink()
@@ -1151,3 +1160,6 @@ class DbasRestoreTask(TaskScheduler):
                 "[DBAS-RESTORE] Failed to clean up decrypted temp (%s)",
                 type(exc).__name__,
             )
+        finally:
+            # A copy that could not be removed is left for the startup sweep.
+            _release_temp_lock(decrypted_path)

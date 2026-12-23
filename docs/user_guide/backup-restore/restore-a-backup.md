@@ -33,7 +33,7 @@ ECM validates the artifact immediately on upload:
 
 If validation fails, ECM shows the error and makes no changes.
 
-The upload is written to `/config/dbas/restore_uploads/` before any of that, and is refused with HTTP 507 ("Insufficient free disk for the restore ...") if `/config` doesn't have room for it plus 64 MiB. An encrypted artifact is decrypted into a second copy beside it, so the restore also needs room for that copy; if it's short, the restore fails with the same message rather than a passphrase error.
+Before ECM sees the upload at all, the web server receiving it writes the whole file to the system temp directory (`/tmp` unless `TMPDIR` is set). ECM does not check free space for that first copy, so an upload larger than the free space in `/tmp` fails with an upload error instead of the message below (bead `enhancedchannelmanager-73cht` tracks this). ECM then writes its own copy to `/config/dbas/restore_uploads/` before any of the checks above, and refuses with HTTP 507 ("Insufficient free disk for the restore ...") if `/config` doesn't have room for it plus 64 MiB. An encrypted artifact is decrypted into a second copy beside it, so the restore also needs room for that copy. ECM checks for that room before it starts decrypting, and if it's short the restore fails with the same message instead of a passphrase error. If the disk fills up while the decryption is running anyway, the restore reports "Could not decrypt backup: wrong passphrase or corrupted artifact", the same error as a wrong passphrase. That is deliberate: decryption gives one identical error for every failure, so the error never reveals how far a passphrase got. Check free space on `/config` before you suspect the passphrase.
 
 ### Step 2: Run a dry-run preview (default)
 
@@ -150,7 +150,7 @@ A Full Backup restore that cannot finish puts back what it replaced. The **Resto
 
 In every case the reason is in the ECM log, on the lines that start with `[BACKUP]` or `[DATABASE]`.
 
-A Full Backup restore can also be refused for disk space, with HTTP 507, before it changes anything. It writes the backup's files three times before swapping them in: the upload itself into `/config/dbas/restore_uploads/`, a private copy of each file in the system temp directory (`/tmp` unless `TMPDIR` is set), and a copy beside each file it replaces in `/config`. ECM checks each of those volumes first, with 64 MiB to spare, and the message names the volume and the figures:
+A Full Backup restore can also be refused for disk space, with HTTP 507, before it changes anything. Once the web server has received the upload into the system temp directory (a copy ECM does not check; see [Step 1](#step-1-upload-the-artifact)), ECM writes the backup's files three more times before swapping them in: its own copy of the upload into `/config/dbas/restore_uploads/`, a private copy of each file in the system temp directory (`/tmp` unless `TMPDIR` is set), and a copy beside each file it replaces in `/config`. ECM checks each of those volumes first, with 64 MiB to spare, and the message names the volume and the figures:
 
 ```
 Insufficient free disk for the restore: it needs about 1530.2 MB free on the volume holding /tmp (staged copy of the backup's files) and 812.0 MB is free. Free space on that volume, then run the restore again.

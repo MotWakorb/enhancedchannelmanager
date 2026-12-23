@@ -444,7 +444,7 @@ class TestLegacyRoutes:
     ):
         _journal, patches = _legacy_patches(tmp_path)
         backups = tmp_path / "backups"
-        real_allocate = backup_mod._allocate_backup_file
+        real_allocate = backup_mod._allocate_partial_backup_file
 
         class _FullHandle:
             def __init__(self, handle):
@@ -462,11 +462,14 @@ class TestLegacyRoutes:
                 self.handle.flush()
                 raise OSError(errno.ENOSPC, "No space left on device")
 
+            def close(self):
+                self.handle.close()
+
         def _allocate(path):
             allocated, handle = real_allocate(path)
             return allocated, _FullHandle(handle)
 
-        monkeypatch.setattr(backup_mod, "_allocate_backup_file", _allocate)
+        monkeypatch.setattr(backup_mod, "_allocate_partial_backup_file", _allocate)
         for p in patches:
             p.start()
         try:
