@@ -6920,7 +6920,12 @@ class _RestoreUploadCopy:
         self._out.write(chunk)
 
     def finish(self) -> Path:
-        """Close the copy and return its path; 400 if nothing was written."""
+        """Close the copy and return its path; 400 if nothing was written.
+
+        Callers call this inside the ``try`` whose handler calls
+        :meth:`discard`: closing flushes the last buffered bytes, so it can
+        fail with ENOSPC like any write (bead 73cht).
+        """
         self._out.close()
         if self.total == 0:
             try:
@@ -6987,12 +6992,14 @@ async def _stream_upload_to_temp(
             if not chunk:
                 break
             copy.write(chunk)
+        # Inside the try: close() flushes the last buffered bytes, and a full
+        # disk there must remove the partial and answer 507 like any write.
+        return copy.finish()
     except BaseException as exc:
         replacement = copy.discard(exc)  # exception-handoff: discard() only classifies it as disk-full (_is_disk_full); never rendered
         if replacement is not None:
             raise replacement from exc
         raise
-    return copy.finish()
 
 
 async def _stream_request_upload_to_temp(
@@ -7023,12 +7030,14 @@ async def _stream_request_upload_to_temp(
             on_file_data=copy.write,
             text_fields=text_fields or {},
         )
+        # Inside the try: close() flushes the last buffered bytes, and a full
+        # disk there must remove the partial and answer 507 like any write.
+        return copy.finish(), parsed
     except BaseException as exc:
         replacement = copy.discard(exc)  # exception-handoff: discard() only classifies it as disk-full (_is_disk_full); never rendered
         if replacement is not None:
             raise replacement from exc
         raise
-    return copy.finish(), parsed
 
 
 @router.post("/restore-dbas", openapi_extra=_RESTORE_DBAS_OPENAPI)
