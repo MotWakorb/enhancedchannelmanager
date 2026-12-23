@@ -1213,6 +1213,10 @@ class M3UChangeLog(Base):
         Index("idx_m3u_change_time", change_time.desc()),
         Index("idx_m3u_change_account_time", m3u_account_id, change_time.desc()),
         Index("idx_m3u_change_type", change_type),
+        # The snapshot FK's child key (migration 0067, bead qbd8j): without it
+        # each snapshot the cleanup deletes scans the whole change log to
+        # apply ON DELETE SET NULL.
+        Index("idx_m3u_change_snapshot", snapshot_id),
     )
 
     def get_stream_names(self) -> list:

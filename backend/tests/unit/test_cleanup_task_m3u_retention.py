@@ -9,8 +9,9 @@ This bundle adds two age-based prune blocks to step 8 of ``CleanupTask``,
 BEFORE the VACUUM step:
 1. Delete ``m3u_change_logs`` rows older than ``m3u_change_log_days`` (default
    90) by ``change_time``.
-2. Delete ``m3u_snapshots`` rows older than ``m3u_snapshot_days`` (default 90)
-   by ``snapshot_time``.
+2. Delete ``m3u_snapshots`` rows older than ``m3u_snapshot_days`` (default 30)
+   by ``snapshot_time``, except each account's newest snapshot, which is the
+   change detector's baseline and is always kept (bead qbd8j).
 
 The change-log prune runs before the snapshot prune because the FK from
 ``m3u_change_logs.snapshot_id`` uses ON DELETE SET NULL — surviving change-log
@@ -189,6 +190,7 @@ class TestM3USnapshotPrune:
         session, task = _make_session_and_task(engine)
 
         _add_snapshot(session, age_days=100)
+        _add_snapshot(session, age_days=5)  # newer baseline, so the old one is eligible
 
         with patch("tasks.cleanup.get_session", return_value=session), \
              patch("config.get_settings", return_value=_settings()):
@@ -213,6 +215,145 @@ class TestM3USnapshotPrune:
         assert result.details["deleted"]["m3u_snapshots"] == 0
         errors = result.details.get("errors", [])
         assert not any("M3U" in e for e in errors)
+
+
+def _surviving_snapshot_ids(engine) -> set[int]:
+    SessionLocal = sessionmaker(bind=engine)
+    s = SessionLocal()
+    try:
+        return {r.id for r in s.query(M3USnapshot).all()}
+    finally:
+        s.close()
+
+
+class TestM3USnapshotPruneKeepsNewestPerAccount:
+    """Bead qbd8j: the age prune never deletes an account's newest snapshot.
+
+    The change detector diffs each refresh against the account's latest
+    snapshot (``M3UChangeDetector.get_latest_snapshot``). If retention deletes
+    it, the next refresh has no baseline and logs every group as added, which
+    floods M3U Changes and the change digest. An account whose provider has
+    not changed within the window has only old snapshots, so age alone is
+    not a safe criterion.
+    """
+
+    async def _run(self, engine, session, task, snapshot_days=30):
+        with patch("tasks.cleanup.get_session", return_value=session), \
+             patch("config.get_settings", return_value=_settings(snapshot_days=snapshot_days)):
+            return await task.execute()
+
+    @pytest.mark.asyncio
+    async def test_lone_old_snapshot_survives(self, tmp_path):
+        """An account's only snapshot, far past the window, is kept."""
+        engine = _make_engine(tmp_path / "lone.db")
+        Base.metadata.create_all(engine)
+        session, task = _make_session_and_task(engine)
+
+        only_id = _add_snapshot(session, age_days=200, m3u_account_id=7)
+
+        result = await self._run(engine, session, task)
+
+        assert _surviving_snapshot_ids(engine) == {only_id}
+        assert result.details["deleted"]["m3u_snapshots"] == 0
+
+    @pytest.mark.asyncio
+    async def test_several_old_snapshots_keep_only_newest(self, tmp_path):
+        """All snapshots past the window: only the newest one survives."""
+        engine = _make_engine(tmp_path / "several.db")
+        Base.metadata.create_all(engine)
+        session, task = _make_session_and_task(engine)
+
+        oldest = _add_snapshot(session, age_days=120, m3u_account_id=7)
+        newest = _add_snapshot(session, age_days=45, m3u_account_id=7)
+        middle = _add_snapshot(session, age_days=80, m3u_account_id=7)
+
+        result = await self._run(engine, session, task)
+
+        survivors = _surviving_snapshot_ids(engine)
+        assert survivors == {newest}, (oldest, middle, newest, survivors)
+        assert result.details["deleted"]["m3u_snapshots"] == 2
+
+    @pytest.mark.asyncio
+    async def test_newest_is_by_snapshot_time_not_id(self, tmp_path):
+        """"Newest" follows snapshot_time, the detector's baseline order,
+        even when a higher id carries an older snapshot_time."""
+        engine = _make_engine(tmp_path / "order.db")
+        Base.metadata.create_all(engine)
+        session, task = _make_session_and_task(engine)
+
+        newer_time_lower_id = _add_snapshot(session, age_days=40, m3u_account_id=7)
+        older_time_higher_id = _add_snapshot(session, age_days=90, m3u_account_id=7)
+        assert older_time_higher_id > newer_time_lower_id
+
+        await self._run(engine, session, task)
+
+        assert _surviving_snapshot_ids(engine) == {newer_time_lower_id}
+
+    @pytest.mark.asyncio
+    async def test_recent_snapshots_untouched(self, tmp_path):
+        """Snapshots inside the window all survive, and old ones of the same
+        account go because a newer baseline exists."""
+        engine = _make_engine(tmp_path / "recent.db")
+        Base.metadata.create_all(engine)
+        session, task = _make_session_and_task(engine)
+
+        old = _add_snapshot(session, age_days=60, m3u_account_id=7)
+        recent_a = _add_snapshot(session, age_days=10, m3u_account_id=7)
+        recent_b = _add_snapshot(session, age_days=1, m3u_account_id=7)
+
+        result = await self._run(engine, session, task)
+
+        assert _surviving_snapshot_ids(engine) == {recent_a, recent_b}
+        assert old not in _surviving_snapshot_ids(engine)
+        assert result.details["deleted"]["m3u_snapshots"] == 1
+
+    @pytest.mark.asyncio
+    async def test_accounts_are_independent(self, tmp_path):
+        """One account's recent snapshot does not count as another account's
+        baseline: each account keeps its own newest."""
+        engine = _make_engine(tmp_path / "accounts.db")
+        Base.metadata.create_all(engine)
+        session, task = _make_session_and_task(engine)
+
+        a_old = _add_snapshot(session, age_days=100, m3u_account_id=1)
+        a_newest_old = _add_snapshot(session, age_days=50, m3u_account_id=1)
+        b_old = _add_snapshot(session, age_days=70, m3u_account_id=2)
+        b_recent = _add_snapshot(session, age_days=2, m3u_account_id=2)
+        c_only = _add_snapshot(session, age_days=300, m3u_account_id=3)
+
+        result = await self._run(engine, session, task)
+
+        assert _surviving_snapshot_ids(engine) == {a_newest_old, b_recent, c_only}
+        assert {a_old, b_old}.isdisjoint(_surviving_snapshot_ids(engine))
+        assert result.details["deleted"]["m3u_snapshots"] == 2
+
+    @pytest.mark.asyncio
+    async def test_kept_baseline_prevents_all_added_flood(self, tmp_path):
+        """End to end with the real detector: after cleanup, an unchanged
+        provider's next refresh still finds its baseline and logs nothing."""
+        from m3u_change_detector import M3UChangeDetector
+
+        engine = _make_engine(tmp_path / "flood.db")
+        Base.metadata.create_all(engine)
+        session, task = _make_session_and_task(engine)
+
+        groups = [{"name": "G1", "stream_count": 5}]
+        _add_snapshot(session, age_days=60, m3u_account_id=7)
+
+        await self._run(engine, session, task)
+
+        SessionLocal = sessionmaker(bind=engine)
+        fresh = SessionLocal()
+        try:
+            change_set = M3UChangeDetector(fresh).detect_changes(
+                m3u_account_id=7, current_groups=groups, current_total_streams=5,
+            )
+        finally:
+            fresh.close()
+
+        assert change_set.previous_snapshot_id is not None
+        assert change_set.groups_added == []
+        assert change_set.streams_added == []
 
 
 # ============================================================================
@@ -293,6 +434,9 @@ class TestM3UChangeLogPrune:
         fresh_log_id = _add_change_log(
             session, age_days=5, snapshot_id=old_snap_id
         )
+        # A newer snapshot of the same account, so the old one is not the
+        # newest and is eligible (qbd8j keeps each account's newest).
+        newer_snap_id = _add_snapshot(session, age_days=5)
 
         with patch("tasks.cleanup.get_session", return_value=session), \
              patch("config.get_settings", return_value=_settings()):
@@ -301,8 +445,8 @@ class TestM3UChangeLogPrune:
         SessionLocal = sessionmaker(bind=engine)
         verify = SessionLocal()
         try:
-            # Snapshot must be gone (older than 90d window).
-            assert verify.query(M3USnapshot).count() == 0
+            # Old snapshot must be gone (older than 90d window).
+            assert {r.id for r in verify.query(M3USnapshot).all()} == {newer_snap_id}
             # Change-log row must SURVIVE (only 5 days old < 90d window).
             surviving_log = verify.query(M3UChangeLog).filter(
                 M3UChangeLog.id == fresh_log_id
@@ -401,7 +545,8 @@ class TestM3UPruneConfigDefaults:
         Base.metadata.create_all(engine)
         session, task = _make_session_and_task(engine)
 
-        _add_snapshot(session, age_days=100)
+        old_snap_id = _add_snapshot(session, age_days=100)
+        _add_snapshot(session, age_days=5)  # newer baseline (qbd8j)
         _add_change_log(session, age_days=100)
 
         # Empty-ish stub — the new steps use getattr(_, ..., 90) so absent knobs
@@ -418,7 +563,8 @@ class TestM3UPruneConfigDefaults:
         SessionLocal = sessionmaker(bind=engine)
         verify = SessionLocal()
         try:
-            assert verify.query(M3USnapshot).count() == 0, "100d-old snapshot pruned at default 90d"
+            assert verify.query(M3USnapshot).count() == 1, "100d-old snapshot pruned at default 90d"
+            assert verify.get(M3USnapshot, old_snap_id) is None
             assert verify.query(M3UChangeLog).count() == 0, "100d-old change-log pruned at default 90d"
         finally:
             verify.close()
@@ -433,7 +579,8 @@ class TestM3UPruneConfigDefaults:
         Base.metadata.create_all(engine)
         session, task = _make_session_and_task(engine)
 
-        _add_snapshot(session, age_days=40)
+        old_snap_id = _add_snapshot(session, age_days=40)
+        _add_snapshot(session, age_days=5)  # newer baseline (qbd8j)
         _add_change_log(session, age_days=40)
 
         stub = SimpleNamespace(
@@ -448,7 +595,8 @@ class TestM3UPruneConfigDefaults:
         SessionLocal = sessionmaker(bind=engine)
         verify = SessionLocal()
         try:
-            assert verify.query(M3USnapshot).count() == 0, "40d-old snapshot pruned at default 30d"
+            assert verify.query(M3USnapshot).count() == 1, "40d-old snapshot pruned at default 30d"
+            assert verify.get(M3USnapshot, old_snap_id) is None
             assert verify.query(M3UChangeLog).count() == 1, "40d-old change-log kept at default 90d"
         finally:
             verify.close()

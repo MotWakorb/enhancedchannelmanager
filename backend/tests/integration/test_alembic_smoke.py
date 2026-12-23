@@ -1944,11 +1944,11 @@ class TestSmartBootstrapFastPath:
             # A blanket ``upgrade head`` would reopen bd-ax3uj / bd-5w6jz.
             targets = [call.args[1] for call in mock_upgrade.call_args_list]
             # 0047 drops the two sync-target provisioning marker columns. 0052
-            # and 0066 explicitly opt into replay because the schema predicate
+            # 0066 and 0067 explicitly opt into replay because the schema predicate
             # cannot observe their index-only changes.
             assert targets == [
                 "0010", "0011", "0012", "0029", "0041", "0044", "0047",
-                "0052", "0066",
+                "0052", "0066", "0067",
             ], targets
             assert "head" not in targets, (
                 "a blanket `upgrade head` re-runs every pending migration — "
@@ -4606,7 +4606,7 @@ class TestFastPathDestructiveRevisions:
         """The fix NARROWS the fast path — it does not remove it.
 
         From 0040, destructive revisions 0041, 0044 and 0047 are pending, plus
-        the explicit replay markers of index-only 0052 and 0066. All must execute by id, never
+        the explicit replay markers of index-only 0052, 0066 and 0067. All must execute by id, never
         through a blanket ``upgrade head`` that re-runs the whole pending range
         (which would reopen bd-ax3uj / bd-5w6jz).
         """
@@ -4623,8 +4623,8 @@ class TestFastPathDestructiveRevisions:
                 database._bootstrap_alembic(engine)
 
             targets = [call.args[1] for call in mock_upgrade.call_args_list]
-            assert targets == ["0041", "0044", "0047", "0052", "0066"], (
-                "expected targeted upgrades to 0041, 0044, 0047, 0052 and 0066, "
+            assert targets == ["0041", "0044", "0047", "0052", "0066", "0067"], (
+                "expected targeted upgrades to 0041, 0044, 0047, 0052, 0066 and 0067, "
                 f"got {targets}"
             )
         finally:

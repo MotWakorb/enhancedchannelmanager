@@ -25,7 +25,8 @@ const FIELDS: { key: FieldKey; id: string; label: string; hint: string }[] = [
       "Each time ECM sees a provider's playlist change, it stores a copy of that provider's " +
       'group and stream list to work out what changed. On a large provider each copy can be ' +
       'about 650 KB, so this is often the biggest table. Copies older than this are deleted at ' +
-      'the next cleanup. Default 30.',
+      "the next cleanup, except each provider's newest copy, which ECM keeps to compare the " +
+      'next change against. Default 30.',
   },
   {
     key: 'm3u_change_log_days',

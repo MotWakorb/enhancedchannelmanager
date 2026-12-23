@@ -149,7 +149,11 @@ def test_smart_bootstrap_replays_0066_instead_of_stamping_past_it(tmp_path):
         for name, columns in EXPECTED.items():
             assert indexes[name] == columns
         with engine.connect() as conn:
-            assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0066"
+            # Bootstrap replays every later index-only revision too, so the
+            # database ends at the current head, not at 0066.
+            from alembic.script import ScriptDirectory
+            [head] = ScriptDirectory.from_config(_config(url)).get_heads()
+            assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == head
     finally:
         engine.dispose()
 

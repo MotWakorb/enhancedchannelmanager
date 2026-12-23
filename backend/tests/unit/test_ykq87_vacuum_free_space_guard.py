@@ -329,6 +329,13 @@ class TestCleanupTaskVacuum:
             snapshot_time=datetime.utcnow() - timedelta(days=200),
             groups_data="{}", total_streams=0,
         ))
+        # A newer snapshot of the same account, so the old one is not the
+        # account's newest and is prunable (bead qbd8j keeps the newest).
+        session.add(M3USnapshot(
+            m3u_account_id=1,
+            snapshot_time=datetime.utcnow() - timedelta(days=1),
+            groups_data="{}", total_streams=0,
+        ))
         session.commit()
         session.close()
         monkeypatch.setattr(database, "_disk_usage", lambda _path: _usage(0))
