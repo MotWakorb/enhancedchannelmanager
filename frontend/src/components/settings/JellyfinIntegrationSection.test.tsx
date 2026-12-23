@@ -401,9 +401,9 @@ describe('JellyfinIntegrationSection (bd-r5f0c.5 / W5)', () => {
       expect(screen.getByTestId('jellyfin-base-url-input')).toBeInTheDocument();
     });
 
-    fireEvent.change(screen.getByTestId('jellyfin-base-url-input'), {
-      target: { value: 'http://new-jellyfin:8096' },
-    });
+    // Bead ivxuv: the saved base URL. A new one needs the key typed again
+    // (SettingsTab.secretDestination.test.tsx), so the save goes to the saved
+    // server and still omits the blank field.
 
     fireEvent.click(screen.getByRole('button', { name: /save settings/i }));
 
@@ -412,7 +412,7 @@ describe('JellyfinIntegrationSection (bd-r5f0c.5 / W5)', () => {
     });
 
     const callArgs = vi.mocked(api.saveSettings).mock.calls[0][0];
-    expect(callArgs.jellyfin_base_url).toBe('http://new-jellyfin:8096');
+    expect(callArgs.jellyfin_base_url).toBe('http://old-jellyfin:8096');
     expect(callArgs).not.toHaveProperty('jellyfin_api_key');
   });
 });

@@ -495,9 +495,9 @@ describe('EmbyIntegrationSection (bd-8wc6q, epic bd-2cenq)', () => {
       expect(screen.getByTestId('emby-base-url-input')).toBeInTheDocument();
     });
 
-    fireEvent.change(screen.getByTestId('emby-base-url-input'), {
-      target: { value: 'http://new.emby:8096' },
-    });
+    // Bead ivxuv: the saved base URL. A new one needs the key typed again
+    // (SettingsTab.secretDestination.test.tsx), so the save goes to the saved
+    // server and still omits the blank field.
 
     fireEvent.click(screen.getByRole('button', { name: /save settings/i }));
 
@@ -506,7 +506,7 @@ describe('EmbyIntegrationSection (bd-8wc6q, epic bd-2cenq)', () => {
     });
 
     const callArgs = vi.mocked(api.saveSettings).mock.calls[0][0];
-    expect(callArgs.emby_base_url).toBe('http://new.emby:8096');
+    expect(callArgs.emby_base_url).toBe('http://old.emby:8096');
     // The blank password input must NOT be sent as an empty string — the
     // preserve-on-omit contract on the backend treats absence as "keep
     // the stored value" and an empty string as "clear it".

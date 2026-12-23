@@ -788,6 +788,13 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
   const [smtpUseTls, setSmtpUseTls] = useState(true);
   const [smtpUseSsl, setSmtpUseSsl] = useState(false);
   const [smtpConfigured, setSmtpConfigured] = useState(false);
+  // Bead ivxuv: whether a password is stored (never the password), and the
+  // saved host. A stored secret is only sent to its saved address, so a new
+  // SMTP host or media server base URL needs the secret typed again.
+  const [smtpPasswordConfigured, setSmtpPasswordConfigured] = useState(false);
+  const [savedSecretDestinations, setSavedSecretDestinations] = useState({
+    smtpHost: '', embyBaseUrl: '', plexBaseUrl: '', jellyfinBaseUrl: '',
+  });
   const [smtpTestEmail, setSmtpTestEmail] = useState('');
   const [smtpTesting, setSmtpTesting] = useState(false);
   const [smtpAlertMethodId, setSmtpAlertMethodId] = useState<number | null>(null);
@@ -1353,6 +1360,13 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
       setSmtpUseTls(settings.smtp_use_tls ?? true);
       setSmtpUseSsl(settings.smtp_use_ssl ?? false);
       setSmtpConfigured(settings.smtp_configured ?? false);
+      setSmtpPasswordConfigured(settings.smtp_password_configured ?? false);
+      setSavedSecretDestinations({
+        smtpHost: settings.smtp_host ?? '',
+        embyBaseUrl: settings.emby_base_url ?? '',
+        plexBaseUrl: settings.plex_base_url ?? '',
+        jellyfinBaseUrl: settings.jellyfin_base_url ?? '',
+      });
       setDiscordConfigured(settings.discord_configured ?? false);
       setWebhookConfigured(settings.webhook_configured ?? false);
       setNeedsRestart(false);
@@ -1686,6 +1700,18 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
     }
   };
 
+  // Bead ivxuv: each stored secret whose address the form changed while the
+  // secret field is blank. The backend refuses that save (400); the page asks
+  // first, the way it asks for the Dispatcharr password on a URL change.
+  const smtpPasswordRequired = smtpPasswordConfigured && !!smtpHost
+    && smtpHost !== savedSecretDestinations.smtpHost && !smtpPassword;
+  const embyApiKeyRequired = embyApiKeyConfigured && !!embyBaseUrl
+    && embyBaseUrl !== savedSecretDestinations.embyBaseUrl && !embyApiKey;
+  const plexTokenRequired = plexTokenConfigured && !!plexBaseUrl
+    && plexBaseUrl !== savedSecretDestinations.plexBaseUrl && !plexToken;
+  const jellyfinApiKeyRequired = jellyfinApiKeyConfigured && !!jellyfinBaseUrl
+    && jellyfinBaseUrl !== savedSecretDestinations.jellyfinBaseUrl && !jellyfinApiKey;
+
   const handleSave = async () => {
     if (!settingsInitialized || settingsLoading) return;
     if (!Number.isFinite(lowBitrateThreshold) || lowBitrateThreshold <= 0) {
@@ -1719,6 +1745,17 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
         notifications.error('Password is required when changing URL or username');
         return;
       }
+    }
+
+    const missingSecrets = [
+      smtpPasswordRequired && 'SMTP password is required when changing the SMTP host',
+      embyApiKeyRequired && 'Emby API key is required when changing the Emby base URL',
+      plexTokenRequired && 'Plex token is required when changing the Plex base URL',
+      jellyfinApiKeyRequired && 'Jellyfin API key is required when changing the Jellyfin base URL',
+    ].filter((message): message is string => Boolean(message));
+    if (missingSecrets.length > 0) {
+      notifications.error(missingSecrets.join('. '), 'Save Failed');
+      return;
     }
 
     if (streamSortPointRulesDirty && streamSortPointRules.some((rule) => Object.keys(validatePointRule(rule)).length > 0)) {
@@ -1852,6 +1889,13 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
         window.location.reload();
         return;
       }
+      // Bead ivxuv: what was just saved is the new baseline for the
+      // secret-follows-address check.
+      if (smtpPassword) setSmtpPasswordConfigured(true);
+      if (embyApiKey) setEmbyApiKeyConfigured(true);
+      if (plexToken) setPlexTokenConfigured(true);
+      if (jellyfinApiKey) setJellyfinApiKeyConfigured(true);
+      setSavedSecretDestinations({ smtpHost, embyBaseUrl, plexBaseUrl, jellyfinBaseUrl });
       // Clear SMTP password field after save
       setSmtpPassword('');
       // Update SMTP configured status
@@ -3795,6 +3839,11 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
       notifications.error('SMTP host, from email, and test recipient are required', 'SMTP Test');
       return;
     }
+    // Bead ivxuv: the backend uses the saved password for the saved host only.
+    if (smtpPasswordRequired) {
+      notifications.error('Enter the SMTP password to test a host other than the saved one.', 'SMTP Test');
+      return;
+    }
 
     setSmtpTesting(true);
 
@@ -4160,7 +4209,15 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
               onChange={(e) => setSmtpPassword(e.target.value)}
               placeholder="••••••••"
             />
-            <p className="field-hint">App password recommended for Gmail/OAuth providers</p>
+            <p className="field-hint">
+              App password recommended for Gmail/OAuth providers.
+              {smtpPasswordConfigured && ' A password is stored. Leave blank to keep it, unless you change the SMTP host: a new host needs the password again.'}
+            </p>
+            {smtpPasswordRequired && (
+              <p className="field-error" role="alert" data-testid="smtp-password-required-hint">
+                The SMTP host changed, so enter the password again. ECM only sends the saved password to the saved host.
+              </p>
+            )}
           </div>
         </div>
 
@@ -4391,7 +4448,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
             <label htmlFor="embyApiKey">Emby API key</label>
             <span className="form-description">
               Generate in Emby: Dashboard → API Keys → New API Key. Stored plaintext at rest, same as the
-              Dispatcharr API key. {embyApiKeyConfigured ? 'A key is currently stored — leave blank to keep it.' : 'No key stored.'}
+              Dispatcharr API key. {embyApiKeyConfigured ? 'A key is stored. Leave blank to keep it, unless you change the base URL: a new URL needs the key again.' : 'No key stored.'}
             </span>
             <input
               id="embyApiKey"
@@ -4403,6 +4460,11 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
               className="settings-text-input"
               autoComplete="new-password"
             />
+            {embyApiKeyRequired && (
+              <p className="field-error" role="alert" data-testid="emby-api-key-required-hint">
+                The base URL changed, so enter the API key again. ECM only sends the saved key to the saved server.
+              </p>
+            )}
           </div>
 
           <div className="integration-test-actions">
@@ -4556,7 +4618,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
                 discovery modal (bd-r5f0c.15 / W15) as a prominent callout. The SEC-1 test
                 asserts on the modal callout directly (bd-r5f0c.16 / W16). */}
             <span className="form-description" data-testid="plex-token-helper-text">
-              {plexTokenConfigured ? 'A token is currently stored — leave blank to keep it.' : 'No token stored.'}
+              {plexTokenConfigured ? 'A token is stored. Leave blank to keep it, unless you change the base URL: a new URL needs the token again.' : 'No token stored.'}
               {' '}
               <button
                 type="button"
@@ -4577,6 +4639,11 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
               className="settings-text-input"
               autoComplete="new-password"
             />
+            {plexTokenRequired && (
+              <p className="field-error" role="alert" data-testid="plex-token-required-hint">
+                The base URL changed, so enter the token again. ECM only sends the saved token to the saved server.
+              </p>
+            )}
           </div>
 
           <div className="integration-test-actions">
@@ -4665,7 +4732,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
             <label htmlFor="jellyfinApiKey">Jellyfin API key</label>
             <span className="form-description">
               Generate in Jellyfin: Dashboard → API Keys → New API Key. Stored plaintext at rest.
-              {jellyfinApiKeyConfigured ? ' A key is currently stored — leave blank to keep it.' : ' No key stored.'}
+              {jellyfinApiKeyConfigured ? ' A key is stored. Leave blank to keep it, unless you change the base URL: a new URL needs the key again.' : ' No key stored.'}
             </span>
             <input
               id="jellyfinApiKey"
@@ -4677,6 +4744,11 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
               className="settings-text-input"
               autoComplete="new-password"
             />
+            {jellyfinApiKeyRequired && (
+              <p className="field-error" role="alert" data-testid="jellyfin-api-key-required-hint">
+                The base URL changed, so enter the API key again. ECM only sends the saved key to the saved server.
+              </p>
+            )}
           </div>
 
           <div className="integration-test-actions">
