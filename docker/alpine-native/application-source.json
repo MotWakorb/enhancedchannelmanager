@@ -1122,7 +1122,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "bb4212fb63f63bd72ad86ed3aeaea89887d21ba2b13261c799ddce798b26d461",
+      "sha256": "6805372d86b3953a5413a7d5d5cb3678cf3ca073438132aa699a6194ddd109b0",
       "type": "file"
     },
     {
@@ -1296,7 +1296,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "b557e5abae683d2b1f902b44d99786aa5adb44b1850e833a6cc3a226b3c6ba50",
+      "sha256": "e293211426195384a2006de47ca164f88611744ef315ecb9a19455cf1945585b",
       "type": "file"
     },
     {
@@ -1428,7 +1428,7 @@
     {
       "executable": false,
       "path": "backend/routers/settings.py",
-      "sha256": "de4e02c4d28433d5577f7d62b534ecf7fde5aa447477baebaf9a55a303965378",
+      "sha256": "eab4bb8165bb03379810aaaa371784ee86e00e0d14fb8b065bc8ed51694fcd23",
       "type": "file"
     },
     {
@@ -2022,7 +2022,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "a931f32b8e36b1e3779207fd1bf95954a2b4f657bd2eda98dad976891638f47f",
+      "sha256": "46b3ef01820e6dfc7f15524587c43d38027678a233af38608d9a56a1336650d0",
       "type": "file"
     },
     {
@@ -4692,7 +4692,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/EmbyIntegrationSection.test.tsx",
-      "sha256": "dde3f1651c4dcaa242caf4d35b349dce54c32fba56f2ca9b311c48eb40ba7dbc",
+      "sha256": "d1bc27859a95f0679b2afd4dac465b09b39d0f63d13faad0c82a37f094d54ee8",
       "type": "file"
     },
     {
@@ -4734,7 +4734,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/JellyfinIntegrationSection.test.tsx",
-      "sha256": "609abb13f00ba52daaf696fd6b3a7a4d9d78348816515214d679b2e43028b44a",
+      "sha256": "4cdb66d77a4cbb5050acc595546d6ef00d3c46cd79fc433b46bc0e96ec9cb607",
       "type": "file"
     },
     {
@@ -4836,7 +4836,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/PlexIntegrationSection.test.tsx",
-      "sha256": "7d90b377bd3c8b87e11e6cd58633f55aa9f75faf18a0eb40507bca06ec4e80ac",
+      "sha256": "29b9c87addeee042ed8c4b8f674fe97e91fb4759f0c2afb18337539f92072bf0",
       "type": "file"
     },
     {
@@ -5321,6 +5321,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/tabs/SettingsTab.secretDestination.test.tsx",
+      "sha256": "380a7654b5808ad30c95b513d5167ee6140f670ab0f46813acd98b13ef92d0a2",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.sectionRail.test.tsx",
       "sha256": "ec239e5c1f99528b0407ce7fa9ce070fb2073208e994c6d74e2dd400d0344cb2",
       "type": "file"
@@ -5364,7 +5370,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.tsx",
-      "sha256": "7e1ec90070bacd9d59a4c2aba2eacf95e4cf220c27a22ea068bc9d07ed7dde1c",
+      "sha256": "df0cb462da4f92c2e35202109f150ee4bd6ef484826e98420695b9a4f71992d3",
       "type": "file"
     },
     {
@@ -6012,7 +6018,7 @@
     {
       "executable": false,
       "path": "frontend/src/services/api.ts",
-      "sha256": "cd0c91364fe0989674547c2e2030110fe923de3654d1329c8258cea0374b8159",
+      "sha256": "3b53b057c49766cab54fb71125d6f17005e77796c88719f6c859142089e41e60",
       "type": "file"
     },
     {
@@ -6565,6 +6571,24 @@
       "executable": false,
       "path": "frontend/src/utils/operatorTime.ts",
       "sha256": "53edeef253e66b7c31ef0677083828d73ae337d05d65a5d89557f8f0eb87f5c5",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/utils/outboundBaseUrl.test.ts",
+      "sha256": "151e5cce9fa848444ab25142befe4ef7d9151679797b8faf4b9b06003448bae5",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/utils/outboundBaseUrl.ts",
+      "sha256": "73a510219e4307c4ddfe593012ca2cff20a058961934ddaf44bf7ea7a9b6d359",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/utils/outboundBaseUrlVectors.json",
+      "sha256": "a8d488146b37d232b075a64f808a1ef43e661f28049cbddd4e02e64227b4c46d",
       "type": "file"
     },
     {
@@ -12047,5 +12071,31 @@
     "previous_manifest_sha256": "fe6f575ab07ec63860ee9058aed4aadabf5db664dbfacfbba070cabf984f01bd",
     "scope": "backend/upload_intake.py (added): declared_content_length; require_temp_room refuses 507 through routers.backup._require_free_space when Content-Length exceeds Starlette MultiPartParser.spool_max_size and tempfile.gettempdir() lacks room for it plus the headroom; upload_form parses request.form(max_files, max_fields) after that check and closes the form on exit; form_file and form_text return a part or raise the RequestValidationError FastAPI raised for a missing part; stream_multipart parses a multipart/form-data body with python_multipart.MultipartParser as request.stream() delivers it, hands one file part to a callback, keeps named text fields up to a byte limit (413), drops other parts, and refuses a second file part, more than 8 parts, a missing boundary or name, a malformed body and a body without its closing boundary with 400; multipart_openapi builds openapi_extra for a multipart body. No upload route declares a File, Form or Body parameter, so FastAPI solves its dependencies before any body byte is read: backend/routers/backup.py POST /restore, /restore-initial (after is_configured and _guard_initial_restore) and /restore-dbas read the file part through _stream_request_upload_to_temp, which writes it once into _DBAS_RESTORE_TMP_DIR through _RestoreUploadCopy (0600 mkstemp ecm-restore-*.zip, _RESTORE_MAX_UPLOAD_BYTES 413, Content-Length capped at that cap reserved by _require_free_space before the file is created and every chunk past it rechecked, 507 on ENOSPC including the final flush in finish(), which both callers run inside the try whose handler removes the partial), shared with _stream_upload_to_temp for the saved-backup snapshot; restore-dbas reads passphrase as a text field up to 1 MiB; /validate and /restore-yaml (sections text field, checked by _parse_selected_sections before the file is read) use upload_form. backend/routers/channels.py POST /logos/upload and /import-csv, backend/routers/m3u.py POST /upload (body moved to _save_m3u_upload), backend/tls/routes.py POST /upload-cert (cert_file, key_file, optional chain_file) and backend/routers/channel_pipeline.py POST /rules/analyze/from-bundle use upload_form; each route carries openapi_extra for its multipart body. backend/main.py: _request_body_route_limits lists /api/channels/import-csv and /api/tls/upload-cert at DEFAULT_BODY_LIMIT_BYTES; validation_exception_handler logs the Content-Length header and content type and never reads the request body. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). Adds backend/upload_intake.py; no files are removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0259"
+  },
+  "address_change_reentry": {
+    "added_files": [
+      "frontend/src/components/tabs/SettingsTab.secretDestination.test.tsx",
+      "frontend/src/utils/outboundBaseUrl.test.ts",
+      "frontend/src/utils/outboundBaseUrl.ts",
+      "frontend/src/utils/outboundBaseUrlVectors.json"
+    ],
+    "base_commit": "00675ffcb4243f63a4f676d986ecb18ef2454b91",
+    "beads": [
+      "enhancedchannelmanager-ivxuv"
+    ],
+    "changed_files": {
+      "backend/main.py": "bb4212fb63f63bd72ad86ed3aeaea89887d21ba2b13261c799ddce798b26d461",
+      "backend/routers/backup.py": "b557e5abae683d2b1f902b44d99786aa5adb44b1850e833a6cc3a226b3c6ba50",
+      "backend/routers/settings.py": "de4e02c4d28433d5577f7d62b534ecf7fde5aa447477baebaf9a55a303965378",
+      "frontend/package.json": "a931f32b8e36b1e3779207fd1bf95954a2b4f657bd2eda98dad976891638f47f",
+      "frontend/src/components/settings/EmbyIntegrationSection.test.tsx": "dde3f1651c4dcaa242caf4d35b349dce54c32fba56f2ca9b311c48eb40ba7dbc",
+      "frontend/src/components/settings/JellyfinIntegrationSection.test.tsx": "609abb13f00ba52daaf696fd6b3a7a4d9d78348816515214d679b2e43028b44a",
+      "frontend/src/components/settings/PlexIntegrationSection.test.tsx": "7d90b377bd3c8b87e11e6cd58633f55aa9f75faf18a0eb40507bca06ec4e80ac",
+      "frontend/src/components/tabs/SettingsTab.tsx": "7e1ec90070bacd9d59a4c2aba2eacf95e4cf220c27a22ea068bc9d07ed7dde1c",
+      "frontend/src/services/api.ts": "cd0c91364fe0989674547c2e2030110fe923de3654d1329c8258cea0374b8159"
+    },
+    "previous_manifest_sha256": "309cf95af76d99998d4fc2527075712f8ae12c6763ab430ac526184f530c63a6",
+    "scope": "backend/routers/settings.py: _SECRET_DESTINATIONS pairs smtp_host with smtp_password, emby_base_url with emby_api_key, plex_base_url with plex_token and jellyfin_base_url with jellyfin_api_key. update_settings calls _require_secret_for_new_destination after the outbound base URL normalization and before the auth checks and any write: for each pair whose requested destination is non-empty, differs from the stored one, has a stored secret and no non-empty secret in the request, it collects '<label> is required when changing the <label>: send <secret> with the new <destination>' and raises one 400 joining them with '; '. POST /test-smtp falls back to the stored smtp_password only when smtp_host equals the stored host, otherwise returns success false asking for the password without connecting. SettingsResponse adds smtp_password_configured. _base_url_syntax holds the syntax half of _sanitize_base_url (scheme allowlist, hostname, port, scheme://netloc reconstruction), which now calls it before the host policy. frontend/src/utils/outboundBaseUrl.ts (added): normalizeOutboundBaseUrl ports _base_url_syntax (urlsplit's leading C0/space strip, tab/CR/LF removal, lowercased scheme, netloc to the first /?#, last-@ hostinfo, bracketed IPv6, port 0-65535; non-ASCII authority gives null), baseUrlChanged compares the typed text then its normalized form with the saved value, savedBaseUrl gives the value a save stores; outboundBaseUrlVectors.json (added) is asserted by outboundBaseUrl.test.ts (added) and by backend/tests/unit/test_outbound_base_url_vectors.py. frontend/src/components/tabs/SettingsTab.tsx: smtpPasswordConfigured and savedSecretDestinations (set on load and after a successful save, base URLs through savedBaseUrl) drive smtpPasswordRequired (raw host compare), embyApiKeyRequired, plexTokenRequired and jellyfinApiKeyRequired (baseUrlChanged); each shows a field-error hint under the secret field, handleSave refuses with one Save Failed toast naming the missing secrets, handleTestSmtp refuses a changed host; the stored-secret hints say a new address needs the secret again. frontend/src/services/api.ts: optional smtp_password_configured on SettingsResponse. The Emby, Plex and Jellyfin preserve-on-omit tests resend the stored base URL; SettingsTab.secretDestination.test.tsx is added. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0260"
   }
 }
