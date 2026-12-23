@@ -11,7 +11,7 @@ import stat
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFEST_SHA256 = "13300ff8559cf1d77b0aea8f0ba76a2cf43619d2413cced12c2474522c94eef5"
+MANIFEST_SHA256 = "fe6f575ab07ec63860ee9058aed4aadabf5db664dbfacfbba070cabf984f01bd"
 IGNORED_DIRECTORIES = frozenset(
     {
         "node_modules",
@@ -347,6 +347,9 @@ def verify(root: Path, manifest: dict) -> dict:
         ),
         "apkindex_split_list_fields": manifest.get("apkindex_split_list_fields"),
         "settings_partial_save": manifest.get("settings_partial_save"),
+        "backup_temp_sweep_and_restore_space": manifest.get(
+            "backup_temp_sweep_and_restore_space"
+        ),
         "legacy_full_restore_round_trip": manifest.get(
             "legacy_full_restore_round_trip"
         ),

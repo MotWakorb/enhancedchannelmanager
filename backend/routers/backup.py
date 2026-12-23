@@ -8,6 +8,7 @@ YAML export: settings + DB tables + Dispatcharr state in a single file.
 import asyncio
 import contextvars
 import errno
+import fcntl
 import hashlib
 import io
 import json
@@ -20,6 +21,7 @@ import sqlite3
 import stat
 import string
 import tempfile
+import threading
 import time
 import zipfile
 from datetime import date, datetime, timezone
@@ -168,7 +170,7 @@ LEGACY_RESTORE_DIRS = ["uploads/logos", "tls", "m3u_uploads"]
 # scripts/check_version_consistency.py that used to fail the PR on divergence
 # were removed. Do NOT rename it, change its shape, or repurpose it. It is an INFORMATIONAL human-readable string ("which
 # ECM build produced this artifact") — it is NOT a compatibility gate.
-APP_VERSION = "0.18.2-0257"
+APP_VERSION = "0.18.2-0258"
 
 # DBAS backup-artifact schema version (ADR-008 D1 / ADR-012 D1). This is a
 # DEDICATED, MONOTONIC INTEGER that is DISTINCT from the human-readable
@@ -1091,6 +1093,75 @@ def _allocate_backup_file(path: Path) -> tuple[Path, BinaryIO]:
     raise FileExistsError("Could not allocate a unique backup filename")
 
 
+def _allocate_partial_backup_file(path: Path) -> tuple[Path, BinaryIO]:
+    """Create ``<path>.partial`` for ``POST /save`` to write, mode 0600, locked.
+
+    The final name appears only when :func:`_publish_partial_backup` links the
+    finished file to it, so a write killed partway leaves a ``.partial`` that
+    ``GET /saved`` and retention never match and the startup sweep removes,
+    not a truncated backup (bead ju784 review F5). The handle holds an
+    exclusive flock for as long as it is open, so the sweep in another process
+    never takes a file being written.
+    """
+    canonical = path
+    for _ in range(100):
+        partial = path.with_name(path.name + _SAVE_PARTIAL_SUFFIX)
+        try:
+            handle = _open_private_binary(partial, exclusive=True)
+        except FileExistsError:
+            path = canonical.with_name(canonical.stem + "-" + secrets.token_hex(4) + ".zip")
+            continue
+        try:
+            if _lock_new_temp(handle.fileno(), partial):
+                return partial, handle
+        except BaseException:
+            handle.close()
+            partial.unlink(missing_ok=True)
+            raise
+        handle.close()
+    raise FileExistsError("Could not allocate a unique backup filename")
+
+
+# Filesystems that cannot hard-link (some FUSE and SMB mounts).
+_NO_HARDLINK_ERRNOS = frozenset({errno.EPERM, errno.EXDEV, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EMLINK})
+
+
+def _publish_partial_backup(partial: Path, path: Path) -> Path:
+    """Give a finished ``.partial`` its final name without clobbering any file.
+
+    ``os.link`` fails if the name exists, so a backup another producer took in
+    the meantime (the DBAS task, a second ``/save``) is never replaced; the
+    name then gains the usual eight-hex suffix, as in
+    :func:`_allocate_backup_file`. Where hard links are not supported, the
+    final name is reserved with ``O_EXCL`` and the partial renamed over that
+    empty reservation. Returns the final path.
+    """
+    canonical = path
+    for attempt in range(100):
+        if attempt:
+            path = canonical.with_name(canonical.stem + "-" + secrets.token_hex(4) + ".zip")
+        if any(os.path.lexists(str(path) + suffix) for suffix in (".sha256", ".enc")):
+            continue
+        try:
+            os.link(partial, path)
+        except FileExistsError:
+            continue
+        except OSError as exc:
+            if exc.errno not in _NO_HARDLINK_ERRNOS:
+                raise
+            try:
+                _open_private_binary(path, exclusive=True).close()
+            except FileExistsError:
+                continue
+            os.replace(partial, path)
+            _fsync_directory_best_effort(path.parent)
+            return path
+        partial.unlink()
+        _fsync_directory_best_effort(path.parent)
+        return path
+    raise FileExistsError("Could not allocate a unique backup filename")
+
+
 def _write_private_bytes(path: Path, data: bytes) -> None:
     """Write a complete local backup artifact with mode ``0600``."""
     with _open_private_binary(path) as fh:
@@ -1122,7 +1193,15 @@ def _build_manifest(files: list[str]) -> dict:
 
 
 def _scrub_journal_db_to_temp(src: Path, include_credentials: bool = False) -> Path:
-    """Copy journal.db to a temp file and scrub it. Caller must unlink the path.
+    """Copy journal.db to a temp file and scrub it, and return the copy's path.
+
+    The copy is returned with its lock held (bead 4khr9). The caller must
+    remove it with :func:`_unlink_sqlite_files`, which deletes the copy and its
+    ``-wal``/``-shm``/``-journal`` files and releases the lock, normally in a
+    ``finally``. Never a plain ``Path.unlink()``: that deletes the file but
+    leaves its descriptor open and its entry in ``_HELD_TEMP_LOCKS``, which
+    leaks the descriptor for the life of the process (twelve tests that did
+    so leaked twelve, and broke a later test on the same worker).
 
     Three things happen, and ALL of them happen or the copy is destroyed and the
     backup fails (:class:`BackupScrubError` — no fail-open path survives):
@@ -1156,9 +1235,11 @@ def _scrub_journal_db_to_temp(src: Path, include_credentials: bool = False) -> P
     # Bead nh5gb: refuse before writing a byte when the temp volume cannot
     # hold the copy and what the scrub writes beside it.
     _require_free_space(_journal_copy_needs(src, include_credentials))
-    fd, tmp_name = tempfile.mkstemp(prefix="ecm-backup-journal-", suffix=".db")
-    os.close(fd)
-    tmp_path = Path(tmp_name)
+    # The descriptor stays open, holding the copy's lock, until
+    # _unlink_sqlite_files removes the copy, so the startup sweep in another
+    # process never takes a copy this backup still uses (bead 4khr9).
+    fd, tmp_path = _create_locked_temp(_JOURNAL_COPY_PREFIX, ".db", None)
+    _hold_temp_lock(tmp_path, fd)
     try:
         shutil.copyfile(src, tmp_path)
         if not include_credentials:
@@ -1167,7 +1248,7 @@ def _scrub_journal_db_to_temp(src: Path, include_credentials: bool = False) -> P
     except BaseException as exc:
         # This temp is an UNSCRUBBED (or partial) copy of the live database
         # sitting in the system temp dir. A failed copy or scrub must not leave
-        # it there — the caller only unlinks paths this function RETURNED, and
+        # it there — the caller only removes paths this function RETURNED, and
         # it is about to receive an exception instead. BaseException, not
         # Exception: a cancellation or a KeyboardInterrupt mid-scrub leaves
         # exactly the same file behind. The copy's WAL and shared-memory files
@@ -1189,19 +1270,436 @@ def _unlink_sqlite_files(path: Path) -> list[tuple[Path, OSError]]:
 
     Returns the ``(path, error)`` pairs that could not be removed, for the
     caller to log in its own words. Files that are already gone are not errors.
+    Then releases the lock a backup copy holds (bead 4khr9), so a file that
+    could not be removed is left for the next startup sweep.
     """
     failures: list[tuple[Path, OSError]] = []
-    for candidate in (
-        path,
-        Path(str(path) + "-wal"),
-        Path(str(path) + "-shm"),
-        Path(str(path) + "-journal"),
-    ):
-        try:
-            candidate.unlink(missing_ok=True)
-        except OSError as e:
-            failures.append((candidate, e))
+    try:
+        for candidate in (
+            path,
+            Path(str(path) + "-wal"),
+            Path(str(path) + "-shm"),
+            Path(str(path) + "-journal"),
+        ):
+            try:
+                candidate.unlink(missing_ok=True)
+            except OSError as e:
+                failures.append((candidate, e))
+    finally:
+        _release_temp_lock(path)
     return failures
+
+
+# ---------------------------------------------------------------------------
+# Backup and restore temp files, and the startup sweep (bead 4khr9)
+#
+# A backup or restore the process survives removes its temp files itself. One
+# killed outright (SIGKILL, the OOM killer, a lost container) runs no cleanup,
+# and its files stay in the temp directory: the journal.db copy is mode 0600
+# but holds the database before or partway through its scrub, and the space
+# it holds can make the next backup's free-space check refuse.
+#
+# Every such file is created through :func:`_create_locked_temp` or
+# :func:`_create_locked_temp_dir`, which hold an exclusive ``flock`` on it for
+# as long as it exists; :func:`sweep_stale_backup_temps` removes only files it
+# can lock itself. Startup ordering is not enough on its own: the HTTPS
+# subprocess (``tls.https_server``) is a second ``main:app`` process sharing
+# ``/tmp``, serves the backup routes, and runs the startup sweep whenever it
+# (re)starts, which can be while the main process is mid-backup.
+# ---------------------------------------------------------------------------
+
+_JOURNAL_COPY_PREFIX = "ecm-backup-journal-"
+_LEGACY_ZIP_TEMP_PREFIX = "ecm-backup-download-"
+_LEGACY_RESTORE_WORKSPACE_PREFIX = "ecm-legacy-restore-"
+_SQLITE_SIDE_SUFFIXES = ("-wal", "-shm", "-journal")
+# mkstemp/mkdtemp names are the prefix plus eight characters from tempfile's
+# alphabet (lower-case letters, digits, underscore), then the suffix.
+_STALE_COPY_RE = re.compile(r"ecm-backup-journal-[a-z0-9_]{8}\.db")
+_STALE_COPY_SIDE_RE = re.compile(r"(ecm-backup-journal-[a-z0-9_]{8}\.db)(?:-wal|-shm|-journal)")
+_STALE_ZIP_RE = re.compile(r"ecm-backup-download-[a-z0-9_]{8}\.zip")
+_STALE_WORKSPACE_RE = re.compile(r"ecm-legacy-restore-[a-z0-9_]{8}")
+# Errors meaning the filesystem cannot flock at all (as opposed to "held").
+_FLOCK_UNSUPPORTED_ERRNOS = frozenset(
+    {errno.ENOLCK, errno.EOPNOTSUPP, errno.ENOTSUP, errno.EINVAL, errno.ENOSYS}
+)
+
+# path -> the descriptor holding that temp file's lock. Released (closed) by
+# :func:`_unlink_sqlite_files` once the copy is removed.
+_HELD_TEMP_LOCKS: dict[str, int] = {}
+_HELD_TEMP_LOCKS_GUARD = threading.Lock()
+
+
+def _same_inode(fd: int, path: Path) -> bool:
+    """Whether ``path`` (not followed) still names the file open on ``fd``."""
+    try:
+        named = os.stat(path, follow_symlinks=False)
+    except FileNotFoundError:
+        return False
+    held = os.fstat(fd)
+    return (named.st_dev, named.st_ino) == (held.st_dev, held.st_ino)
+
+
+def _lock_new_temp(fd: int, path: Path) -> bool:
+    """Take the owner's lock on a temp ECM just created. False: it was swept first.
+
+    mkstemp and flock are two steps, so a sweep in another process can remove
+    the fresh name between them; the name is checked again under the lock.
+    A filesystem without flock leaves the file unlocked: the sweep cannot
+    lock it either, so it never removes it.
+    """
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+    except OSError as exc:
+        if exc.errno not in _FLOCK_UNSUPPORTED_ERRNOS:
+            raise
+        logger.debug("[BACKUP] Temp directory does not support flock; temp file not locked")
+        return True
+    return _same_inode(fd, path)
+
+
+def _create_locked_temp(prefix: str, suffix: str, directory: Optional[Path]) -> tuple[int, Path]:
+    """``mkstemp`` in ``directory`` (the system temp dir if None), with its lock held.
+
+    Returns ``(fd, path)``; the lock lasts as long as ``fd`` is open.
+    """
+    for _ in range(10):
+        kwargs = {} if directory is None else {"dir": str(directory)}
+        fd, name = tempfile.mkstemp(prefix=prefix, suffix=suffix, **kwargs)
+        path = Path(name)
+        try:
+            if _lock_new_temp(fd, path):
+                return fd, path
+        except BaseException:
+            os.close(fd)
+            path.unlink(missing_ok=True)
+            raise
+        os.close(fd)
+    raise OSError(errno.EAGAIN, "Could not create a locked backup temp file")
+
+
+def _create_locked_temp_dir(prefix: str) -> tuple[int, Path]:
+    """``mkdtemp`` in the system temp dir, with a lock held on the directory."""
+    for _ in range(10):
+        path = Path(tempfile.mkdtemp(prefix=prefix))
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except BaseException:
+            shutil.rmtree(path, ignore_errors=True)
+            raise
+        try:
+            if _lock_new_temp(fd, path):
+                return fd, path
+        except BaseException:
+            os.close(fd)
+            shutil.rmtree(path, ignore_errors=True)
+            raise
+        os.close(fd)
+    raise OSError(errno.EAGAIN, "Could not create a locked restore workspace")
+
+
+def _hold_temp_lock(path: Path, fd: int) -> None:
+    """Keep ``fd`` (and so the lock on ``path``) open until :func:`_release_temp_lock`.
+
+    Whoever calls this owns the release, on every path out: removing the file
+    alone does not close ``fd``.
+    """
+    with _HELD_TEMP_LOCKS_GUARD:
+        _HELD_TEMP_LOCKS[str(path)] = fd
+
+
+def _release_temp_lock(path: Path) -> None:
+    """Close the descriptor :func:`_hold_temp_lock` kept for ``path``, if any."""
+    with _HELD_TEMP_LOCKS_GUARD:
+        fd = _HELD_TEMP_LOCKS.pop(str(path), None)
+    if fd is not None:
+        try:
+            os.close(fd)
+        except OSError as exc:
+            logger.warning("[BACKUP] Could not release a backup temp lock: %s", type(exc).__name__)
+
+
+_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY
+# A killed restore's decrypted plaintext copy (bead 52tym review F3), in the
+# restore pool or one level down in a saved-restore snapshot directory.
+_STALE_DECRYPT_RE = re.compile(r"ecm-restore-dec-[a-z0-9_]{8}\.zip")
+_SAVED_RESTORE_DIR_RE = re.compile(r"ecm-saved-restore-[a-z0-9_]{8}")
+# POST /save's in-progress file (review F5): the final name plus ".partial".
+_SAVE_PARTIAL_SUFFIX = ".partial"
+_STALE_SAVE_PARTIAL_RE = re.compile(
+    r"ecm-backup-[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{6}(?:-[0-9a-f]{8})?\.zip\.partial"
+)
+
+
+def _identity(info) -> tuple[int, int]:
+    return info.st_dev, info.st_ino
+
+
+def _unlink_if_unchanged(dfd: int, name: str, expected: tuple[int, int]) -> bool:
+    """Unlink ``name`` in ``dfd`` only if it still names the inode ``expected``.
+
+    Checked immediately before the unlink, through the directory's descriptor,
+    so a name replaced after it was checked (or locked) is left alone.
+    """
+    try:
+        current = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+    except FileNotFoundError:
+        return False
+    if _identity(current) != expected:
+        logger.warning(
+            "[BACKUP] Kept a backup temp file that was replaced while it was being swept"
+        )
+        return False
+    os.unlink(name, dir_fd=dfd)
+    return True
+
+
+def _sweep_plain_file(dfd: int, directory: Path, name: str, uid: int, summary: dict,
+                      expected: Optional[tuple[int, int]] = None) -> None:
+    """Unlink a regular file this user owns (and, if given, the inode ``expected``)."""
+    try:
+        st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+    except FileNotFoundError:
+        return
+    if st.st_uid != uid or not stat.S_ISREG(st.st_mode):
+        return
+    if expected is not None and _identity(st) != expected:
+        return
+    try:
+        removed = _unlink_if_unchanged(dfd, name, _identity(st))
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        logger.warning(
+            "[BACKUP] Could not remove a stale backup temp file %s: %s",
+            directory / name, type(exc).__name__,
+        )
+        return
+    if removed:
+        summary["removed_files"] += 1
+        summary["removed_bytes"] += st.st_size
+
+
+def _directory_contents_size(dfd: int, name: str) -> tuple[int, int]:
+    """(regular files, bytes) under ``name`` in ``dfd``, never following a symlink."""
+    files = size = 0
+    for _root, _dirs, entries, root_fd in os.fwalk(name, dir_fd=dfd, follow_symlinks=False):
+        for entry in entries:
+            try:
+                info = os.stat(entry, dir_fd=root_fd, follow_symlinks=False)
+            except OSError:
+                continue
+            if stat.S_ISREG(info.st_mode):
+                files += 1
+                size += info.st_size
+    return files, size
+
+
+def _sweep_one(dfd: int, directory: Path, name: str, *, is_dir: bool,
+               sidecars: tuple[str, ...], uid: int, summary: dict) -> None:
+    """Remove one stale ECM temp (and its side files) if this process can lock it."""
+    try:
+        st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+    except FileNotFoundError:
+        return
+    if st.st_uid != uid:
+        return
+    if not (stat.S_ISDIR(st.st_mode) if is_dir else stat.S_ISREG(st.st_mode)):
+        return
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | (os.O_DIRECTORY if is_dir else 0)
+    try:
+        fd = os.open(name, flags, dir_fd=dfd)
+    except OSError:
+        return  # changed or vanished since the listing
+    try:
+        locked = _identity(st)
+        if _identity(os.fstat(fd)) != locked:
+            return
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            summary["skipped_in_use"] += 1
+            return
+        except OSError as exc:
+            # Cannot prove nobody holds it, so it stays.
+            logger.warning(
+                "[BACKUP] Could not lock backup temp file %s to check it is unused: %s",
+                directory / name, type(exc).__name__,
+            )
+            return
+        # Under the lock, and only while the name is still the locked inode:
+        # side files first, so none outlives its copy; each is re-checked
+        # against its own inode just before its unlink.
+        try:
+            still = _identity(os.stat(name, dir_fd=dfd, follow_symlinks=False))
+        except FileNotFoundError:
+            return
+        if still != locked:
+            logger.warning(
+                "[BACKUP] Kept a backup temp file that was replaced while it was being swept"
+            )
+            return
+        for side in sidecars:
+            _sweep_plain_file(dfd, directory, side, uid, summary)
+        if is_dir:
+            files, size = _directory_contents_size(dfd, name)
+            try:
+                current = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+                if _identity(current) != locked:
+                    return
+                shutil.rmtree(name, dir_fd=dfd)
+            except OSError as exc:
+                logger.warning(
+                    "[BACKUP] Could not remove a stale backup temp file %s: %s",
+                    directory / name, type(exc).__name__,
+                )
+                return
+            summary["removed_files"] += files
+            summary["removed_bytes"] += size
+        else:
+            _sweep_plain_file(dfd, directory, name, uid, summary, expected=locked)
+    finally:
+        os.close(fd)
+
+
+# What each swept directory may hold: (pattern, is_dir, has SQLite side files).
+_TEMP_DIR_KINDS = (
+    (_STALE_COPY_RE, False, True),
+    (_STALE_ZIP_RE, False, False),
+    (_STALE_WORKSPACE_RE, True, False),
+)
+_RESTORE_POOL_KINDS = ((_STALE_DECRYPT_RE, False, False),)
+_BACKUPS_DIR_KINDS = ((_STALE_SAVE_PARTIAL_RE, False, False),)
+
+
+def _sweep_dir_fd(dfd: int, directory: Path, kinds, summary: dict) -> list[str]:
+    """Sweep one opened directory for ``kinds``; returns the names it listed."""
+    entries = os.listdir(dfd)
+    names = set(entries)
+    uid = os.geteuid()
+    for name in sorted(entries):
+        for pattern, is_dir, has_sides in kinds:
+            if pattern.fullmatch(name):
+                sidecars = tuple(name + s for s in _SQLITE_SIDE_SUFFIXES) if has_sides else ()
+                _sweep_one(dfd, directory, name, is_dir=is_dir, sidecars=sidecars,
+                           uid=uid, summary=summary)
+                break
+        else:
+            if kinds is _TEMP_DIR_KINDS:
+                side = _STALE_COPY_SIDE_RE.fullmatch(name)
+                # A side file whose copy is still there goes with the copy, under
+                # its lock; one whose copy is gone belongs to no running backup.
+                if side and side.group(1) not in names:
+                    try:
+                        os.stat(side.group(1), dir_fd=dfd, follow_symlinks=False)
+                    except FileNotFoundError:
+                        _sweep_plain_file(dfd, directory, name, uid, summary)
+    return entries
+
+
+def _sweep_temp_dir(directory: Path, summary: dict, kinds=_TEMP_DIR_KINDS) -> None:
+    try:
+        dfd = os.open(directory, _DIR_FLAGS)
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        logger.warning(
+            "[BACKUP] Could not open %s to sweep stale backup temp files: %s",
+            directory, type(exc).__name__,
+        )
+        return
+    try:
+        entries = _sweep_dir_fd(dfd, directory, kinds, summary)
+        if kinds is _RESTORE_POOL_KINDS:
+            uid = os.geteuid()
+            for name in entries:
+                if not _SAVED_RESTORE_DIR_RE.fullmatch(name):
+                    continue
+                try:
+                    st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+                    if st.st_uid != uid or not stat.S_ISDIR(st.st_mode):
+                        continue
+                    sub = os.open(name, _DIR_FLAGS | os.O_NOFOLLOW, dir_fd=dfd)
+                except OSError:
+                    continue
+                try:
+                    if _identity(os.fstat(sub)) == _identity(st):
+                        _sweep_dir_fd(sub, directory / name, kinds, summary)
+                finally:
+                    os.close(sub)
+    finally:
+        os.close(dfd)
+
+
+def _sweep_and_log(directory: Path, kinds, total: dict) -> None:
+    summary = {"removed_files": 0, "removed_bytes": 0, "skipped_in_use": 0}
+    try:
+        _sweep_temp_dir(directory, summary, kinds)
+    except Exception as exc:  # noqa: BLE001 - a sweep must never block startup
+        logger.warning(
+            "[BACKUP] Sweeping stale backup temp files in %s failed: %s",
+            directory, type(exc).__name__,
+        )
+    if summary["removed_files"]:
+        logger.info(
+            "[BACKUP] Removed %d stale backup temp file(s) (%.1f MB) from %s, "
+            "left by a backup or restore that did not finish",
+            summary["removed_files"], summary["removed_bytes"] / _BYTES_PER_MB, directory,
+        )
+    if summary["skipped_in_use"]:
+        logger.info(
+            "[BACKUP] Kept %d backup temp file(s) in %s that a running backup "
+            "or restore still holds",
+            summary["skipped_in_use"], directory,
+        )
+    for k in total:
+        total[k] += summary[k]
+
+
+def sweep_stale_backup_temps() -> dict:
+    """Remove the temp files a killed backup or restore left behind. Never raises.
+
+    Swept, in the system temp directory and in SQLite's temp directory (the
+    two differ in the image: ``/tmp`` and ``/var/tmp``):
+    ``ecm-backup-journal-XXXXXXXX.db`` scrub copies with their
+    ``-wal``/``-shm``/``-journal`` files, ``ecm-backup-download-XXXXXXXX.zip``
+    legacy download ZIPs and ``ecm-legacy-restore-XXXXXXXX`` restore
+    workspaces. In the restore pool and its saved-restore snapshot
+    directories: ``ecm-restore-dec-XXXXXXXX.zip`` decrypted plaintext copies,
+    with no age floor. In the backups directory: ``POST /save``'s
+    ``ecm-backup-<ts>.zip.partial``. Only exact name matches owned by this
+    user, of the right type, opened through the directory's descriptor and
+    never through a symlink; only files this process can lock, so a file a
+    running backup or restore in any process still holds is kept; and each
+    unlink only if the name still refers to the inode that was checked.
+    Called from ``main.startup_event``. Logs counts and sizes, never contents.
+
+    Returns ``{"removed_files", "removed_bytes", "skipped_in_use"}`` totals.
+    """
+    total = {"removed_files": 0, "removed_bytes": 0, "skipped_in_use": 0}
+    try:
+        import database as _database
+
+        candidates = [Path(tempfile.gettempdir()), Path(_database.sqlite_temp_dir())]
+    except Exception as exc:  # noqa: BLE001 - a sweep must never block startup
+        logger.warning("[BACKUP] Could not resolve temp directories to sweep: %s", type(exc).__name__)
+        return total
+    seen: set[str] = set()
+    for directory in candidates:
+        key = os.path.realpath(directory)
+        if key in seen:
+            continue
+        seen.add(key)
+        _sweep_and_log(directory, _TEMP_DIR_KINDS, total)
+    _sweep_and_log(_DBAS_RESTORE_TMP_DIR, _RESTORE_POOL_KINDS, total)
+    _sweep_and_log(BACKUPS_DIR, _BACKUPS_DIR_KINDS, total)
+    # The restore pool's upload copies keep their age floor (see
+    # _sweep_stale_restore_temps); that sweep otherwise runs only when the
+    # next DBAS restore starts (bead 52tym).
+    try:
+        _sweep_stale_restore_temps(_DBAS_RESTORE_TMP_DIR)
+    except Exception as exc:  # noqa: BLE001 - a sweep must never block startup
+        logger.warning("[BACKUP] Sweeping the restore pool failed: %s", type(exc).__name__)
+    return total
 
 
 def _scrub_cell_value(value: str) -> Optional[str]:
@@ -1621,7 +2119,28 @@ def _scrub_journal_db_in_place(tmp_path: Path) -> None:
 
 
 def _create_backup_zip() -> io.BytesIO:
-    """Create a zip file containing all ECM config data."""
+    """The legacy backup ZIP in memory. Tests and small fixtures only.
+
+    The HTTP routes never call this (bead ju784): ``GET /create`` streams
+    :func:`_build_legacy_backup_temp`'s temp file and ``POST /save`` writes
+    :func:`_write_backup_zip` straight into the backups directory, because a
+    multi-gigabyte database held in a ``BytesIO`` can take the single worker
+    down with it.
+    """
+    buf = io.BytesIO()
+    _write_backup_zip(buf)
+    buf.seek(0)
+    return buf
+
+
+def _write_backup_zip(out: BinaryIO) -> list[str]:
+    """Write the legacy backup ZIP of all ECM config data to ``out``.
+
+    ``out`` is an open binary file; the ZIP is written through it member by
+    member (``ZipFile.write`` copies a file in chunks), never assembled in
+    memory. Returns the archived names. The scrubbed journal.db copy is
+    removed on every path, success or failure, before this returns.
+    """
     # Flush SQLite WAL so journal.db is self-contained before we zip it.
     # WAL mode is enabled by the engine-connect PRAGMA listener in
     # database.py, so the checkpoint is meaningful: without it, recent
@@ -1646,12 +2165,11 @@ def _create_backup_zip() -> io.BytesIO:
     except Exception as e:
         logger.warning("[BACKUP] WAL checkpoint failed (non-fatal): %s", redact_exception_text(e))
 
-    buf = io.BytesIO()
     files_added = []
     scrubbed_db_path: Optional[Path] = None
 
     try:
-        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
             # Add settings.json — written from the redacted dict so every field
             # in _SETTINGS_CREDENTIAL_FIELDS (the credential-class fields plus
             # the GET /api/settings read-redaction partition derived from
@@ -1696,9 +2214,131 @@ def _create_backup_zip() -> io.BytesIO:
                     path, redact_exception_text(e),
                 )
 
-    buf.seek(0)
     logger.info("[BACKUP] Backup created with %d files", len(files_added))
-    return buf
+    return files_added
+
+
+# Per-member allowance in the legacy ZIP size estimate: local header, central
+# directory entry (both carry the name) and the data descriptor.
+_ZIP_ENTRY_OVERHEAD_BYTES = 512
+# settings.json is archived from the redacted dict, re-indented, and the
+# manifest lists every member; both are small, so a fixed allowance covers them.
+_LEGACY_ZIP_FIXED_ALLOWANCE_BYTES = 1024 * 1024
+_LEGACY_ZIP_STREAM_CHUNK = 1024 * 1024
+
+
+def _legacy_zip_bytes_estimate() -> int:
+    """An upper bound on the legacy backup ZIP's size, from what it archives.
+
+    The members' current sizes (settings.json, journal.db, the logo uploads),
+    whose DEFLATE output is at most the input plus about 0.1 percent, plus a
+    per-member allowance and a fixed one. The scrubbed journal.db copy is
+    never larger than the file it was copied from.
+    """
+    total = _LEGACY_ZIP_FIXED_ALLOWANCE_BYTES
+    entries = 2  # settings.json and the manifest
+    for path in (CONFIG_FILE, JOURNAL_DB_FILE):
+        try:
+            total += path.stat().st_size
+            entries += 1
+        except OSError:
+            pass
+    for dir_rel in BACKUP_DIRS:
+        dir_path = CONFIG_DIR / dir_rel
+        if dir_path.is_dir():
+            for file_path in dir_path.rglob("*"):
+                try:
+                    if file_path.is_file():
+                        total += file_path.stat().st_size
+                        entries += 1
+                except OSError:
+                    continue
+    return total + total // 1000 + entries * _ZIP_ENTRY_OVERHEAD_BYTES
+
+
+def _legacy_zip_needs(zip_dir: Path, what: str) -> list[tuple[Path, int, str]]:
+    """Free-space needs of a legacy backup whose ZIP is written in ``zip_dir``.
+
+    The ZIP, plus the scrubbed journal.db copy that sits in the temp directory
+    while the ZIP is written (:func:`_journal_copy_needs`); when both are on
+    one volume they add up.
+    """
+    needs = [(zip_dir, _legacy_zip_bytes_estimate(), what)]
+    if JOURNAL_DB_FILE.exists():
+        needs.extend(_journal_copy_needs(JOURNAL_DB_FILE, include_credentials=False))
+    return needs
+
+
+def _build_legacy_backup_temp() -> BinaryIO:
+    """Write the legacy backup ZIP to a temp file; return it open at offset 0.
+
+    The file is created in the system temp directory, mode 0600, with its
+    sweep lock held (bead 4khr9), and is unlinked as soon as it is complete:
+    the returned handle is the only way to its bytes, so the space comes back
+    when the handle closes, whether the response finished, the client went
+    away, or the process died. On any failure the partial file is removed
+    before the exception propagates, and running out of space is
+    :class:`BackupInsufficientSpaceError`.
+    """
+    temp_dir = Path(tempfile.gettempdir())
+    _require_free_space(_legacy_zip_needs(temp_dir, "temporary backup ZIP"))
+    fd, path = _create_locked_temp(_LEGACY_ZIP_TEMP_PREFIX, ".zip", temp_dir)
+    try:
+        handle = os.fdopen(fd, "w+b")
+    except BaseException:
+        os.close(fd)
+        path.unlink(missing_ok=True)
+        raise
+    try:
+        _write_backup_zip(handle)
+        handle.flush()
+        handle.seek(0)
+    except BaseException as exc:
+        handle.close()
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as e:
+            logger.warning(
+                "[BACKUP] Failed to remove partial backup ZIP %s: %s",
+                path, redact_exception_text(e),
+            )
+        if _is_disk_full(exc) and not isinstance(exc, BackupInsufficientSpaceError):
+            raise _out_of_space_error([temp_dir]) from exc
+        raise
+    try:
+        path.unlink()
+    except OSError as e:
+        handle.close()
+        logger.warning(
+            "[BACKUP] Failed to remove backup ZIP temp %s: %s", path, redact_exception_text(e)
+        )
+        raise
+    return handle
+
+
+def _iter_open_file(handle: BinaryIO):
+    while chunk := handle.read(_LEGACY_ZIP_STREAM_CHUNK):
+        yield chunk
+
+
+class _TempFileStreamingResponse(StreamingResponse):
+    """A ``StreamingResponse`` of an open (already unlinked) file it closes when done.
+
+    Closing in ``__call__``'s ``finally`` covers a finished response, a client
+    that disconnects partway (Starlette raises out of ``__call__`` then, and a
+    background task would not run) and a cancelled request. Headers are
+    exactly a plain ``StreamingResponse``'s: no ``Content-Length``.
+    """
+
+    def __init__(self, handle: BinaryIO, **kwargs):
+        self._handle = handle
+        super().__init__(_iter_open_file(handle), **kwargs)
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self._handle.close()
 
 
 # ---------------------------------------------------------------------------
@@ -2060,7 +2700,9 @@ def _journal_copy_needs(src: Path, include_credentials: bool) -> list[tuple[Path
     return [(Path(tempfile.gettempdir()), src.stat().st_size, "temporary copy of the database")]
 
 
-def _require_free_space(needs: list[tuple[Path, int, str]]) -> None:
+def _require_free_space(
+    needs: list[tuple[Path, int, str]], *, operation: str = "backup"
+) -> None:
     """Raise :class:`BackupInsufficientSpaceError` unless every volume has room.
 
     ``needs`` is ``(path, bytes, what)``; needs on one volume add up, and each
@@ -2068,6 +2710,9 @@ def _require_free_space(needs: list[tuple[Path, int, str]]) -> None:
     and the logs still have room after the backup. A volume whose free space
     cannot be read does not block the backup: that is logged, and a write that
     then runs out of space removes its partial files and reports it.
+
+    ``operation`` names what is refused in the message: ``"backup"`` or, for
+    the restore paths (bead 52tym), ``"restore"``.
     """
     volumes: dict = {}
     for path, nbytes, what in needs:
@@ -2086,10 +2731,13 @@ def _require_free_space(needs: list[tuple[Path, int, str]]) -> None:
             continue
         if free < needed:
             message = (
-                "Insufficient free disk for the backup: it needs about %.1f MB "
+                "Insufficient free disk for the %s: it needs about %.1f MB "
                 "free on the volume holding %s (%s) and %.1f MB is free. Free "
-                "space on that volume, then run the backup again."
-                % (needed / _BYTES_PER_MB, path, "; ".join(whats), free / _BYTES_PER_MB)
+                "space on that volume, then run the %s again."
+                % (
+                    operation, needed / _BYTES_PER_MB, path, "; ".join(whats),
+                    free / _BYTES_PER_MB, operation,
+                )
             )
             logger.warning("[BACKUP] %s", message)
             raise BackupInsufficientSpaceError(message)
@@ -2123,6 +2771,17 @@ def _out_of_space_error(paths: list[Path]) -> BackupInsufficientSpaceError:
         "Insufficient free disk: the backup ran out of space while writing to "
         "the volume holding %s. Its partial files were removed. Free space on "
         "that volume, then run the backup again."
+        % " or ".join(str(p) for p in dict.fromkeys(paths))
+    )
+
+
+def _restore_out_of_space_detail(paths: list[Path]) -> str:
+    """Fixed text for a restore whose write ran out of space anyway (bead 52tym)."""
+    return (
+        "Insufficient free disk: the restore ran out of space while writing to "
+        "the volume holding %s. Its partial files were removed. Nothing was "
+        "changed: ECM is still running on your previous configuration. Free "
+        "space on that volume, then run the restore again."
         % " or ".join(str(p) for p in dict.fromkeys(paths))
     )
 
@@ -4113,7 +4772,11 @@ class _ValidatedLegacyBackup(dict):
 
     def __init__(self, manifest: dict):
         super().__init__(manifest)
-        self._workspace = Path(tempfile.mkdtemp(prefix="ecm-legacy-restore-"))
+        # The lock on the workspace keeps the startup sweep in another process
+        # off it while this restore runs (bead 4khr9).
+        self._workspace_lock, self._workspace = _create_locked_temp_dir(
+            _LEGACY_RESTORE_WORKSPACE_PREFIX
+        )
         os.chmod(self._workspace, stat.S_IRWXU)
         self._files: dict[str, BinaryIO] = {}
         self.staged_paths: dict[str, Path] = {}
@@ -4141,6 +4804,10 @@ class _ValidatedLegacyBackup(dict):
         staged.seek(0)
         return staged
 
+    def staged_size(self, name: str) -> int:
+        """Bytes staged for ``name``: what restoring it writes beside its destination."""
+        return os.fstat(self._files[name].fileno()).st_size
+
     def load_json(self, name: str, max_bytes: int):
         staged = self.file(name)
         chunks: list[bytes] = []
@@ -4160,9 +4827,16 @@ class _ValidatedLegacyBackup(dict):
             staged.close()
         self._files.clear()
         shutil.rmtree(self._workspace, ignore_errors=True)
+        lock, self._workspace_lock = getattr(self, "_workspace_lock", None), None
+        if lock is not None:
+            try:
+                os.close(lock)
+            except OSError:
+                pass
 
     def __del__(self):
-        self.close()
+        if hasattr(self, "_workspace"):
+            self.close()
 
 
 def _validate_backup_zip(zf: zipfile.ZipFile) -> _ValidatedLegacyBackup:
@@ -4202,14 +4876,30 @@ def _validate_backup_zip(zf: zipfile.ZipFile) -> _ValidatedLegacyBackup:
         if not str(resolved).startswith(str(CONFIG_DIR.resolve())):
             raise HTTPException(status_code=400, detail="Backup contains unsafe file paths")
 
+    restorable = {
+        name
+        for name in zf.namelist()
+        if name in {"settings.json", "journal.db"}
+        or any(name.startswith(directory + "/") for directory in LEGACY_RESTORE_DIRS)
+    }
+    # Bead 52tym: staging writes every restorable member into the private
+    # workspace in the system temp directory. The bomb guard above bounds the
+    # declared sizes, and a member cannot inflate past its declared size
+    # (zipfile stops reading there and fails the CRC), so the declared total
+    # is what staging writes.
+    staging_bytes = sum(
+        zf.getinfo(name).file_size for name in restorable if not name.endswith("/")
+    )
+    try:
+        _require_free_space(
+            [(Path(tempfile.gettempdir()), staging_bytes, "staged copy of the backup's files")],
+            operation="restore",
+        )
+    except BackupInsufficientSpaceError as exc:
+        raise HTTPException(status_code=507, detail=str(exc))  # local-exception-text: BackupInsufficientSpaceError is fixed text (volume path and MB figures)
+
     plan = _ValidatedLegacyBackup(manifest)
     try:
-        restorable = {
-            name
-            for name in zf.namelist()
-            if name in {"settings.json", "journal.db"}
-            or any(name.startswith(directory + "/") for directory in LEGACY_RESTORE_DIRS)
-        }
         if "settings.json" in restorable:
             info = zf.getinfo("settings.json")
             if info.file_size > _MAX_LEGACY_SETTINGS_BYTES:
@@ -4237,8 +4927,17 @@ def _validate_backup_zip(zf: zipfile.ZipFile) -> _ValidatedLegacyBackup:
     except (json.JSONDecodeError, UnicodeDecodeError, ValidationError, ValueError):
         plan.close()
         raise HTTPException(status_code=400, detail="Backup contains invalid settings.json")
-    except Exception:
+    except Exception as exc:
         plan.close()
+        if _is_disk_full(exc):
+            logger.warning(
+                "[BACKUP] Restore ran out of space while staging the backup: %s",
+                redact_exception_text(exc),
+            )
+            raise HTTPException(
+                status_code=507,
+                detail=_restore_out_of_space_detail([Path(tempfile.gettempdir())]),
+            ) from exc
         raise
 
     return plan
@@ -5388,6 +6087,9 @@ def _apply_legacy_restore(zf: zipfile.ZipFile, manifest) -> list[str]:
         return _restore_from_zip(zf, manifest)
     except (HTTPException, SettingsWriteTimeout, MCPApiKeyStorageError):
         raise
+    except BackupInsufficientSpaceError as exc:
+        # Refused before anything was staged on /config (bead 52tym).
+        raise HTTPException(status_code=507, detail=str(exc)) from exc  # local-exception-text: BackupInsufficientSpaceError is fixed text (volume path and MB figures)
     except LegacyRestoreRecoveryError as exc:
         logger.error(
             "[BACKUP] Restore failed and the prior state could not be confirmed: %s",
@@ -5408,6 +6110,14 @@ def _apply_legacy_restore(zf: zipfile.ZipFile, manifest) -> list[str]:
             "[BACKUP] Restore failed; the prior configuration is in place: %s",
             redact_exception(exc),
         )
+        if _is_disk_full(exc):
+            # Every stage was removed and any swap rolled back (a rollback that
+            # could not be confirmed is LegacyRestoreRecoveryError, above), so
+            # the operator is told the one thing to fix (bead 52tym).
+            raise HTTPException(
+                status_code=507,
+                detail=_restore_out_of_space_detail([CONFIG_DIR, Path(tempfile.gettempdir())]),
+            ) from exc
         raise LegacyRestoreFailed(LEGACY_RESTORE_FAILED_DETAIL) from exc
 
 
@@ -5508,6 +6218,33 @@ def _discard_restore_backups(records: list[dict]) -> None:
             _fsync_directory_best_effort(record["target"].parent)
 
 
+def _restore_stage_needs(manifest) -> list[tuple[Path, int, str]]:
+    """What :func:`_restore_from_zip` stages beside each destination, as free-space needs.
+
+    ``journal.db`` is staged in its own directory and each restored directory
+    tree beside itself, so each need is on the volume of that destination's
+    parent. ``settings.json`` goes through ``save_settings``, which is small
+    and handles its own temporary file.
+    """
+    needs: list[tuple[Path, int, str]] = []
+    if "journal.db" in manifest.staged_paths:
+        needs.append((
+            JOURNAL_DB_FILE.parent,
+            manifest.staged_size("journal.db"),
+            "staged copy of journal.db",
+        ))
+    for dir_rel in LEGACY_RESTORE_DIRS:
+        prefix = dir_rel + "/"
+        size = sum(
+            manifest.staged_size(name)
+            for name in manifest.staged_paths
+            if name.startswith(prefix)
+        )
+        if size:
+            needs.append(((CONFIG_DIR / dir_rel).parent, size, "staged copy of %s" % dir_rel))
+    return needs
+
+
 def _restore_from_zip(zf: zipfile.ZipFile, manifest: dict) -> list[str]:
     """Restore with destination-local atomic swaps and verified compensation.
 
@@ -5516,6 +6253,11 @@ def _restore_from_zip(zf: zipfile.ZipFile, manifest: dict) -> list[str]:
     swap or database initialization fails, prior inodes are renamed back and
     verified before the old database is reinitialized.
     """
+    # Bead 52tym: every member is written once more beside its destination
+    # before the swap, while the live files are still in place. Refuse before
+    # the first byte when a volume cannot hold those stages.
+    _require_free_space(_restore_stage_needs(manifest), operation="restore")
+
     restored: list[str] = []
     staged_items: list[tuple[Path, Path]] = []
     records: list[dict] = []
@@ -5688,11 +6430,14 @@ async def create_backup(_admin=RequireAdminIfEnabled):
     logger.info("[BACKUP] Creating backup")
 
     try:
-        buf = _create_backup_zip()
+        # Bead ju784: built in a temp file, not in memory, and streamed from it.
+        # The name first (review F6): nothing after the build may fail before
+        # the response owns the open handle.
         filename = _get_backup_filename()
+        handle = _build_legacy_backup_temp()
 
-        return StreamingResponse(
-            buf,
+        return _TempFileStreamingResponse(
+            handle,
             media_type="application/zip",
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
@@ -6081,6 +6826,11 @@ _STREAM_SOURCE_WORDING = {
     "upload": ("Uploaded artifact", "upload"),
     "saved": ("Saved backup", "saved backup"),
 }
+# What the copy is, in a free-space refusal (bead 52tym).
+_STREAM_SOURCE_SPACE_WORDING = {
+    "upload": "the uploaded backup",
+    "saved": "the copy of the saved backup",
+}
 
 
 async def _stream_upload_to_temp(
@@ -6101,9 +6851,35 @@ async def _stream_upload_to_temp(
     cleaned up in both cases. ``source`` selects the error wording
     (:data:`_STREAM_SOURCE_WORDING`) so a saved-backup snapshot does not report
     itself as an upload.
+
+    Bead 52tym: the size cap bounds the copy but not the volume it lands on.
+    ``UploadFile.size`` (what the server counted while receiving the body) is
+    checked against free space before the first byte, with the nh5gb
+    headroom, and every chunk past that size is checked again as it arrives,
+    so a missing or low size is not trusted. Both refuse with
+    ``HTTPException(507)``; a write that runs out of space anyway removes the
+    partial file and answers 507 too.
     """
     noun, log_noun = _STREAM_SOURCE_WORDING[source]
+    space_what = _STREAM_SOURCE_SPACE_WORDING[source]
     dest_dir.mkdir(parents=True, exist_ok=True)
+    declared = getattr(file, "size", None)
+    declared = declared if isinstance(declared, int) and declared > 0 else 0
+
+    def _require_room(nbytes: int) -> None:
+        try:
+            _require_free_space([(dest_dir, nbytes, space_what)], operation="restore")
+        except BackupInsufficientSpaceError as exc:
+            raise HTTPException(status_code=507, detail=str(exc))  # local-exception-text: BackupInsufficientSpaceError is fixed text (volume path and MB figures)
+
+    if declared > _RESTORE_MAX_UPLOAD_BYTES:
+        # Known oversize: refuse before writing up to the cap only to discard it.
+        logger.warning(
+            "[BACKUP] Refusing restore: %s exceeds size cap (%d bytes max)",
+            log_noun, _RESTORE_MAX_UPLOAD_BYTES,
+        )
+        raise HTTPException(status_code=413, detail=f"{noun} is too large")
+    _require_room(declared)
     fd, tmp_name = tempfile.mkstemp(prefix="ecm-restore-", suffix=".zip", dir=str(dest_dir))
     tmp_path = Path(tmp_name)
     # Owner read/write only — the artifact may carry sensitive (if redacted) data.
@@ -6131,16 +6907,27 @@ async def _stream_upload_to_temp(
                         log_noun, _RESTORE_MAX_UPLOAD_BYTES,
                     )
                     raise HTTPException(status_code=413, detail=f"{noun} is too large")
+                if total > declared:
+                    # Past what the preflight reserved: check this chunk's room.
+                    _require_room(len(chunk))
                 out.write(chunk)
-    except BaseException:
+    except BaseException as exc:
         try:
             if tmp_path.exists():
                 tmp_path.unlink()
-        except OSError as exc:
+        except OSError as cleanup_exc:
             logger.warning(
                 "[BACKUP] Failed to clean up partial restore upload: %s",
-                redact_exception_text(exc),
+                redact_exception_text(cleanup_exc),
             )
+        if not isinstance(exc, HTTPException) and _is_disk_full(exc):
+            logger.warning(
+                "[BACKUP] Restore %s ran out of space: %s",
+                log_noun, redact_exception_text(exc),
+            )
+            raise HTTPException(
+                status_code=507, detail=_restore_out_of_space_detail([dest_dir])
+            ) from exc
         raise
 
     if total == 0:
@@ -8552,8 +9339,6 @@ async def save_backup(_admin=RequireAdminIfEnabled):
     """
     logger.info("[BACKUP] Saving backup to disk")
     try:
-        buf = _create_backup_zip()
-        data = buf.getvalue()
         filename = _get_backup_filename()  # ecm-backup-<UTC ts>.zip
         BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
         # Two-layer guard, inlined (CodeQL py/path-injection, CWE-22/23/36/73/99
@@ -8569,25 +9354,41 @@ async def save_backup(_admin=RequireAdminIfEnabled):
             path.relative_to(safe_root)
         except (ValueError, OSError):
             raise HTTPException(status_code=400, detail="Invalid filename")
-        # Bead nh5gb: the ZIP is in memory and its size is known; refuse before
-        # writing when the backups volume cannot hold it plus headroom.
-        _require_free_space([(BACKUPS_DIR, len(data), "the saved backup file")])
+        # Bead ju784: the ZIP is written straight into the backups directory,
+        # never held in memory, so its size is estimated from what it archives
+        # (nh5gb's check, plus the scrub copy in the temp directory).
+        _require_free_space(_legacy_zip_needs(BACKUPS_DIR, "the saved backup file"))
         # Allocate from the generated basename (not a resolved symlink target).
-        # O_EXCL is shared with DBAS so neither producer can truncate the other.
-        path, handle = _allocate_backup_file(BACKUPS_DIR / filename)
-        filename = path.name
+        # Written as <name>.partial under its lock, fsynced, then linked to a
+        # final name no other producer holds (review F5): a kill mid-write
+        # leaves a .partial, never a truncated ecm-backup-*.zip.
+        partial, handle = _allocate_partial_backup_file(BACKUPS_DIR / filename)
         try:
-            with handle:
-                handle.write(data)
+            try:
+                _write_backup_zip(handle)
+                handle.flush()
+                os.fsync(handle.fileno())
+                path = _publish_partial_backup(partial, BACKUPS_DIR / filename)
+            finally:
+                # Closing releases the lock, only after the final name exists.
+                handle.close()
         except BaseException as exc:
-            path.unlink()
-            if _is_disk_full(exc):
-                raise _out_of_space_error([BACKUPS_DIR]) from exc
+            try:
+                partial.unlink(missing_ok=True)
+            except OSError as e:
+                logger.warning(
+                    "[BACKUP] Failed to remove partial saved backup %s: %s",
+                    partial.name, redact_exception_text(e),
+                )
+            if _is_disk_full(exc) and not isinstance(exc, BackupInsufficientSpaceError):
+                raise _out_of_space_error([BACKUPS_DIR, Path(tempfile.gettempdir())]) from exc
             raise
-        logger.info("[BACKUP] Saved backup %s (%d bytes)", filename, len(data))
+        filename = path.name
+        size_bytes = path.stat().st_size
+        logger.info("[BACKUP] Saved backup %s (%d bytes)", filename, size_bytes)
         return {
             "filename": filename,
-            "size_bytes": len(data),
+            "size_bytes": size_bytes,
             "created_at": datetime.fromtimestamp(
                 path.stat().st_mtime, tz=timezone.utc
             ).isoformat(),

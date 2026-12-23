@@ -173,7 +173,7 @@ handle authentication automatically when accessed through the web UI.
 Login endpoints are rate-limited to 5 requests per minute per IP address.
     """,
 
-    version="0.18.2-0257",
+    version="0.18.2-0258",
     openapi_tags=tags_metadata,
     docs_url="/api/docs",
     redoc_url="/api/redoc",
@@ -1396,6 +1396,14 @@ async def startup_event():
     logger.info("=" * 60)
     logger.info("[MAIN] Enhanced Channel Manager starting up%s", " (HTTPS subprocess)" if _is_https_subprocess else "")
     logger.info("[MAIN] Initial log level from environment: %s", initial_log_level)
+
+    # Remove the journal.db scrub copies and other temp files a killed backup or
+    # restore left in the temp directories (bead 4khr9). Runs before the task
+    # engine can start a backup in this process; a backup in another process
+    # (the HTTPS subprocess runs this startup too) holds a lock on each of its
+    # files, and the sweep skips anything locked. Never raises.
+    from routers.backup import sweep_stale_backup_temps
+    sweep_stale_backup_temps()
 
     # Materialize the private sidecar projection before the backend becomes
     # healthy. The MCP container waits on that health check, so its very first

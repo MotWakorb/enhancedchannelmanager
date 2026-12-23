@@ -910,7 +910,7 @@ def test_the_purge_is_logged_with_a_row_count_that_was_actually_measured(
     _seed_journal_db(journal)
     with caplog.at_level("WARNING", logger=backup_mod.logger.name):
         scrubbed = backup_mod._scrub_journal_db_to_temp(journal)
-    scrubbed.unlink()
+    backup_mod._unlink_sqlite_files(scrubbed)
 
     purge_lines = [
         r.getMessage() for r in caplog.records
@@ -936,7 +936,7 @@ def test_an_accountless_instance_logs_no_purge_warning(tmp_path, caplog):
     _create_auth_schema(journal)
     with caplog.at_level("WARNING", logger=backup_mod.logger.name):
         scrubbed = backup_mod._scrub_journal_db_to_temp(journal)
-    scrubbed.unlink()
+    backup_mod._unlink_sqlite_files(scrubbed)
 
     assert [
         r.getMessage() for r in caplog.records
@@ -1067,7 +1067,7 @@ def test_permitted_table_cells_are_scrubbed_of_url_credentials(tmp_path):
         finally:
             conn.close()
     finally:
-        scrubbed.unlink()
+        backup_mod._unlink_sqlite_files(scrubbed)
 
 
 # ---------------------------------------------------------------------------
@@ -1375,7 +1375,7 @@ def test_a_dropped_table_heals_empty_on_the_restore_that_recreates_it(tmp_path):
         restored = tmp_path / "restored.db"
         restored.write_bytes(scrubbed.read_bytes())
     finally:
-        scrubbed.unlink()
+        backup_mod._unlink_sqlite_files(scrubbed)
 
     engine = create_engine("sqlite:///%s" % restored)
     Base.metadata.create_all(engine)  # what init_db() does on every restore
@@ -1459,7 +1459,7 @@ def test_a_restore_keeps_the_owner_even_though_no_users_table_ships(tmp_path):
                 probe.close()
             live.write_bytes(artifact_db.read_bytes())  # the wholesale swap
         finally:
-            artifact_db.unlink()
+            backup_mod._unlink_sqlite_files(artifact_db)
 
         backup_mod._reassert_auth_rows_after_restore(prior)
 

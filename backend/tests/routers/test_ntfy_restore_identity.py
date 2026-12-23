@@ -85,7 +85,7 @@ def test_encrypted_credential_copy_is_byte_preserving_and_marker_free(tmp_path):
         assert MARKER.encode() not in copied.read_bytes()
         assert _configs(copied)[1]["topic"] == TOPIC
     finally:
-        copied.unlink()
+        backup_mod._unlink_sqlite_files(copied)
 
 
 def _restore(tmp_path, prior_type, prior_config, archived_type, archived_config):

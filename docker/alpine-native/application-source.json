@@ -1122,7 +1122,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "ef93e2548307e08c1d3d559ec82edcee2331b6641a05da7fcda43f2465804522",
+      "sha256": "a59826d0f458720e4ae0d3bd48076978d83c24cc560d57ffc51cafa6d2c60fb1",
       "type": "file"
     },
     {
@@ -1296,7 +1296,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "b29570c68527e22d6194f02831ed55f734d842791fac2f0921e70074755c9053",
+      "sha256": "6c311719c7767ae01f0051f6746edd4580500093ba9f9bbfa954ea2ffaa94d40",
       "type": "file"
     },
     {
@@ -1770,7 +1770,7 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_restore.py",
-      "sha256": "b1f238f26e1e48a0754a12e10fb26317eb55c268cc6db5f29c38baa6d36f0d3b",
+      "sha256": "1a6db96652f6371c8d99c316a348988ed2a0990e9073ebb1a8c16ae755be55e1",
       "type": "file"
     },
     {
@@ -2016,7 +2016,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "2fcbdc775cd3c0924755f0e0b226528f39f126e5b50d62101a43ba9e9c5eb0a2",
+      "sha256": "61321b9e8137ac048a5583e2456bc790681ba9f4a5d342cf34ab2e78bbbdd428",
       "type": "file"
     },
     {
@@ -12002,5 +12002,23 @@
     "previous_manifest_sha256": "632b7447ba6b464a921cf49b65feb5eb015a43c42eb9c7df93204e16118fd168",
     "scope": "backend/routers/settings.py: POST /api/settings applies only the fields a request sends. SettingsRequest.url defaults to \"\" instead of being required. update_settings first replaces each field of _FORM_FIELDS_FILLED_WHEN_OMITTED (every SettingsRequest field whose default is not None) that is absent from request.model_fields_set with a deep copy of the stored DispatcharrSettings attribute of the same name, via _with_omitted_form_fields_from_storage and model_copy(update=...), before the admin gate, the timezone and outbound-URL validation, the auth checks and every change-triggered side effect; fields whose default is None keep their existing omit handling. The per-field model_fields_set ternaries for stream_sort_tie_order, low_bitrate_threshold, deprioritize_low_bitrate, playback_reconnect_threshold, playback_start_failure_threshold, deprioritize_unstable, deprioritize_stalled, failed_stream_sort_order and stream_user_agent are replaced by the request value. disabled_builtin_tags and custom_normalization_tags are taken from normalization_settings only when that half is in its model_fields_set. In api_key mode, a request whose url differs from the stored url without a non-empty dispatcharr_api_key (or legacy api_key) is refused 400 before anything is written, as password mode refuses a url change without the password. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). Adds frontend/src/components/SettingsModal.apiKeyUrlChange.test.tsx, the vitest file pinning that the connection dialog sends the key with a new URL; no files are removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0257"
+  },
+  "backup_temp_sweep_and_restore_space": {
+    "added_files": [],
+    "base_commit": "fb5f6543267a50a46a2eae6f5322a58a057837e3",
+    "beads": [
+      "enhancedchannelmanager-4khr9",
+      "enhancedchannelmanager-ju784",
+      "enhancedchannelmanager-52tym"
+    ],
+    "changed_files": {
+      "backend/main.py": "ef93e2548307e08c1d3d559ec82edcee2331b6641a05da7fcda43f2465804522",
+      "backend/routers/backup.py": "b29570c68527e22d6194f02831ed55f734d842791fac2f0921e70074755c9053",
+      "backend/tasks/dbas_restore.py": "b1f238f26e1e48a0754a12e10fb26317eb55c268cc6db5f29c38baa6d36f0d3b",
+      "frontend/package.json": "2fcbdc775cd3c0924755f0e0b226528f39f126e5b50d62101a43ba9e9c5eb0a2"
+    },
+    "previous_manifest_sha256": "13300ff8559cf1d77b0aea8f0ba76a2cf43619d2413cced12c2474522c94eef5",
+    "scope": "backend/routers/backup.py: sweep_stale_backup_temps removes ecm-backup-journal-<8>.db scrub copies with their -wal/-shm/-journal files, ecm-backup-download-<8>.zip and ecm-legacy-restore-<8> workspaces from tempfile.gettempdir() and database.sqlite_temp_dir(): exact names, owned by geteuid, regular file (directory for the workspace), opened through the directory's fd with O_NOFOLLOW and same inode, and only under an exclusive non-blocking flock, which every such temp's creator (_create_locked_temp, _create_locked_temp_dir) holds for its lifetime; each unlink (side files included) and rmtree goes through dir_fd after re-checking that the name is still the locked inode. With the same checks it removes ecm-restore-dec-<8>.zip from the restore pool and its ecm-saved-restore-<8> directories with no age floor, and ecm-backup-<ts>(-<8hex>).zip.partial from BACKUPS_DIR; it also runs the age-floored restore-pool sweep. GET /create and POST /save write the legacy ZIP through _write_backup_zip to a temp file (unlinked once complete and streamed by _TempFileStreamingResponse, which closes it; the filename is computed before the build) or into BACKUPS_DIR as a locked <name>.partial that is fsynced and published by os.link to a final name it never clobbers (_allocate_partial_backup_file, _publish_partial_backup), never io.BytesIO, after a _require_free_space preflight of the ZIP estimate plus the scrub copy. _require_free_space takes operation=\"restore\"; restore upload streaming, legacy workspace staging, /config staging and the decrypt gate preflight free space and answer 507, ENOSPC included. backend/main.py: startup_event calls sweep_stale_backup_temps before the task engine starts. backend/tasks/dbas_restore.py: _decrypt_gate refuses before decrypting when the pool volume cannot hold the ciphertext's size, and creates the decrypted copy with _create_locked_temp, holding its flock until _cleanup_decrypted. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0258"
   }
 }

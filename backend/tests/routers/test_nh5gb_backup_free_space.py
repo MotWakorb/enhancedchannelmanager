@@ -154,7 +154,7 @@ class TestScrubCopyPreflight:
             assert out.parent == temp_dir
             assert out.exists()
         finally:
-            out.unlink()
+            backup_mod._unlink_sqlite_files(out)
 
     def test_the_vacuum_temp_database_counts_only_when_it_shares_the_volume(
         self, tmp_path, temp_dir, monkeypatch
@@ -172,7 +172,7 @@ class TestScrubCopyPreflight:
         temp_need = src.stat().st_size + _live_bytes(src) + HEADROOM
         with patch.object(database, "_disk_usage", return_value=_usage(temp_need)):
             out = backup_mod._scrub_journal_db_to_temp(src)
-        out.unlink()
+        backup_mod._unlink_sqlite_files(out)
 
     def test_a_pruned_freelist_does_not_count_against_the_backup(self, tmp_path, temp_dir):
         src = _make_db(tmp_path / "journal.db", dropped_rows=20, deleted_rows=400)
@@ -182,7 +182,7 @@ class TestScrubCopyPreflight:
         # Far short of three file sizes (the pre-5wbii worst case).
         with patch.object(database, "_disk_usage", return_value=_usage(size + 2 * live + HEADROOM)):
             out = backup_mod._scrub_journal_db_to_temp(src)
-        out.unlink()
+        backup_mod._unlink_sqlite_files(out)
 
     def test_the_unscrubbed_migration_copy_needs_only_the_copy(self, tmp_path, temp_dir):
         src = _make_db(tmp_path / "journal.db")
@@ -191,13 +191,13 @@ class TestScrubCopyPreflight:
             return_value=_usage(src.stat().st_size + HEADROOM),
         ):
             out = backup_mod._scrub_journal_db_to_temp(src, include_credentials=True)
-        out.unlink()
+        backup_mod._unlink_sqlite_files(out)
 
     def test_an_unmeasurable_volume_does_not_block_the_backup(self, tmp_path, temp_dir):
         src = _make_db(tmp_path / "journal.db")
         with patch.object(database, "_disk_usage", side_effect=OSError("statvfs failed")):
             out = backup_mod._scrub_journal_db_to_temp(src)
-        out.unlink()
+        backup_mod._unlink_sqlite_files(out)
 
 
 class TestScrubCopyRunsOutOfSpace:
@@ -444,7 +444,7 @@ class TestLegacyRoutes:
     ):
         _journal, patches = _legacy_patches(tmp_path)
         backups = tmp_path / "backups"
-        real_allocate = backup_mod._allocate_backup_file
+        real_allocate = backup_mod._allocate_partial_backup_file
 
         class _FullHandle:
             def __init__(self, handle):
@@ -462,11 +462,14 @@ class TestLegacyRoutes:
                 self.handle.flush()
                 raise OSError(errno.ENOSPC, "No space left on device")
 
+            def close(self):
+                self.handle.close()
+
         def _allocate(path):
             allocated, handle = real_allocate(path)
             return allocated, _FullHandle(handle)
 
-        monkeypatch.setattr(backup_mod, "_allocate_backup_file", _allocate)
+        monkeypatch.setattr(backup_mod, "_allocate_partial_backup_file", _allocate)
         for p in patches:
             p.start()
         try:

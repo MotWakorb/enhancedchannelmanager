@@ -413,7 +413,9 @@ async def test_saved_plain_backup_is_owner_only(tmp_path):
     payload = io.BytesIO(b"safe redacted archive")
     with (
         patch.object(backup_mod, "BACKUPS_DIR", tmp_path),
-        patch.object(backup_mod, "_create_backup_zip", return_value=payload),
+        patch.object(
+            backup_mod, "_write_backup_zip", side_effect=lambda out: out.write(payload.getvalue())
+        ),
         patch.object(
             backup_mod,
             "_get_backup_filename",
