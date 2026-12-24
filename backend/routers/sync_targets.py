@@ -42,6 +42,7 @@ from sqlalchemy import update
 
 from auth import RequireAdminIfEnabled
 from cloud_storage.crypto import encrypt_credentials, decrypt_credentials
+from credential_sentinel import is_redaction_sentinel
 from database import get_session
 from export_models import SyncTarget
 import journal
@@ -187,8 +188,35 @@ def _masked_credential_fields(creds, prefix: str = "") -> list[str]:
     return fields
 
 
+# The read shape's ``credentials`` when the stored ciphertext cannot be
+# decrypted (:func:`_serialize`). Never stored back (bead 5zt83).
+_UNREADABLE_CREDENTIALS_ERROR = "Could not decrypt"
+
+
+def _placeholder_credential_fields(creds, prefix: str = "") -> list[str]:
+    """The ``credentials`` keys whose value is ECM's ``***REDACTED***`` placeholder."""
+    fields: list[str] = []
+    if not isinstance(creds, dict):
+        return fields
+    for key, value in creds.items():
+        name = f"{prefix}{key}"
+        if is_redaction_sentinel(value):
+            fields.append(name)
+        elif isinstance(value, dict):
+            fields.extend(_placeholder_credential_fields(value, f"{name}."))
+    return fields
+
+
 def _refuse_masked_credentials(creds) -> None:
-    """400 when ``credentials`` echoes the masked values a read returns (bead ev1y8).
+    """400 when ``credentials`` echoes what a read returns instead of a secret.
+
+    Three read-side shapes, one check, on create and update:
+
+    * the unreadable shape (bead 5zt83): ``{"error": "Could not decrypt"}``, which
+      every read returns when the stored ciphertext cannot be decrypted. Stored
+      back, it would replace the ciphertext with a dict that cannot sign in;
+    * ECM's ``***REDACTED***`` placeholder (bead 5zt83) in any value;
+    * the masked values (bead ev1y8), below.
 
     Every read masks a credential value as ``"***"`` plus its last four
     characters (``"***"`` alone when it has eight or fewer). A client that
@@ -198,9 +226,34 @@ def _refuse_masked_credentials(creds) -> None:
     characters to the new host. So a value that is exactly ``"***"``
     followed by at most four characters is refused on create and update,
     whether or not the address moves. A real value that starts with ``"***"``
-    and is longer than seven characters is accepted. Names the fields, never
-    the values.
+    and is longer than seven characters is accepted (except the placeholder
+    above). Names the fields, never the values.
     """
+    if isinstance(creds, dict) and creds.get("error") == _UNREADABLE_CREDENTIALS_ERROR:
+        logger.warning("[SYNC] Sync target save refused: credentials echo the unreadable read shape")
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "credentials is the {\"error\": \"Could not decrypt\"} value ECM returns when "
+                "the stored credentials could not be decrypted, not a secret. Enter the real "
+                "credentials, or leave credentials out to keep the stored ones."
+            ),
+        )
+    placeholders = _placeholder_credential_fields(creds)
+    if placeholders:
+        logger.warning(
+            "[SYNC] Sync target save refused: %d credential field(s) hold the redaction placeholder",
+            len(placeholders),
+        )
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"{', '.join('credentials.' + field for field in placeholders)} "
+                f"{'hold' if len(placeholders) > 1 else 'holds'} ECM's redaction placeholder, "
+                "not the secret. Enter the real value, or leave credentials out to keep the "
+                "stored ones."
+            ),
+        )
     fields = _masked_credential_fields(creds)
     if fields:
         logger.warning(
@@ -522,7 +575,7 @@ def _serialize(target: SyncTarget, plaintext_creds: Optional[dict] = None) -> di
     else:
         decrypted = decrypt_credentials(target.credentials)
         if decrypted is None:
-            data["credentials"] = {"error": "Could not decrypt"}
+            data["credentials"] = {"error": _UNREADABLE_CREDENTIALS_ERROR}
         else:
             data["credentials"] = _mask_credentials(decrypted)
     return data

@@ -149,7 +149,9 @@ def register(mcp: FastMCP):
         REPLACES the stored one). The backend bumps credential_version only
         when credentials are actually written — a rename or enable-toggle
         does not. Send the real values: the masked values a read returns
-        ("***" and up to 4 characters) are refused.
+        ("***" and up to 4 characters), the {"error": "Could not decrypt"}
+        a read returns for credentials ECM cannot decrypt, and the
+        "***REDACTED***" placeholder are refused.
 
         Moving the target (bead ev1y8): a new base_url (another scheme, host,
         port, user name or path; a trailing slash or letter case of the scheme
