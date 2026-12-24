@@ -27,6 +27,7 @@ from dbas.restore_contracts import EntityType, FailureReason, RestoreReport
 from models import AlertMethod
 from routers import backup as backup_mod
 from tests._alert_dispatch_harness import alert_dispatch  # noqa: F401 -- fixture
+from tests.conftest import patch_ssrf_dns
 
 WEBHOOK = "https://discord.com/api/webhooks/" + "7070/" + "dbas" + "category"
 BOT_TOKEN = "135792468:" + "AAEdbascategory" + "token01"
@@ -111,9 +112,12 @@ def _clear(session):
     session.commit()
 
 
-async def _import(rows, *, selected=True, dry_run=False):
+async def _import(rows, *, selected=True, dry_run=False, ntfy_ips=("93.184.216.34",)):
+    # The ntfy server URL is checked against the outbound address policy on
+    # restore (bead tr6mh); its made-up host resolves to ``ntfy_ips``.
     report = RestoreReport(is_dry_run=dry_run)
-    await import_alert_methods(archive_rows=rows, selected=selected, report=report, is_dry_run=dry_run)
+    with patch_ssrf_dns(*ntfy_ips):
+        await import_alert_methods(archive_rows=rows, selected=selected, report=report, is_dry_run=dry_run)
     return report
 
 
@@ -321,6 +325,56 @@ async def test_dry_run_counts_and_writes_nothing(async_client, test_session, mon
 
     assert _snapshot(test_session) == {}
     assert report.category(EntityType.ALERT_METHOD).would_create == 4
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["lan_friendly", "public_only"])
+@pytest.mark.parametrize("ntfy_ips", [("169.254.169.254",), ("0.0.0.0",)])
+async def test_ntfy_server_on_an_always_denied_address_is_not_restored(
+    async_client, test_session, monkeypatch, mode, ntfy_ips,
+):
+    """Bead tr6mh: the archived ntfy server goes through the outbound policy
+    the generic webhook URL does on restore; a refused row is not written and
+    is reported as a validation failure."""
+    from security import ssrf
+    from security.ssrf import SSRFMode
+
+    _seed(test_session)
+    entities = _decode(await _produce(monkeypatch, include_credentials=True)).entities
+    _clear(test_session)
+    monkeypatch.setattr(ssrf, "get_ssrf_mode", lambda: SSRFMode(mode))
+
+    report = await _import(entities, ntfy_ips=ntfy_ips)
+
+    assert ("ntfy", "Phone") not in _snapshot(test_session)
+    cat = report.category(EntityType.ALERT_METHOD)
+    assert (cat.created, cat.failed) == (3, 1)
+    [failure] = cat.failure_details
+    assert failure.reason == FailureReason.VALIDATION_ERROR
+    assert "outbound address policy" in failure.message
+
+
+@pytest.mark.asyncio
+async def test_ntfy_server_on_the_lan_follows_the_mode_on_restore(
+    async_client, test_session, monkeypatch,
+):
+    from security import ssrf
+    from security.ssrf import SSRFMode
+
+    _seed(test_session)
+    entities = _decode(await _produce(monkeypatch, include_credentials=True)).entities
+    _clear(test_session)
+
+    monkeypatch.setattr(ssrf, "get_ssrf_mode", lambda: SSRFMode.PUBLIC_ONLY)
+    report = await _import(entities, ntfy_ips=("192.168.1.20",))
+    assert ("ntfy", "Phone") not in _snapshot(test_session)
+    assert report.category(EntityType.ALERT_METHOD).failed == 1
+
+    _clear(test_session)
+    monkeypatch.setattr(ssrf, "get_ssrf_mode", lambda: SSRFMode.LAN_FRIENDLY)
+    report = await _import(entities, ntfy_ips=("192.168.1.20",))
+    assert ("ntfy", "Phone") in _snapshot(test_session)
+    assert report.category(EntityType.ALERT_METHOD).failed == 0
 
 
 @pytest.mark.asyncio

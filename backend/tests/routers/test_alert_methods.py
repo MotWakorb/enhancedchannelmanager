@@ -13,6 +13,7 @@ from unittest.mock import MagicMock, AsyncMock, patch
 
 from fastapi import HTTPException
 from models import AlertMethod
+from tests.conftest import patch_ssrf_dns
 
 
 def _create_alert_method(session, **overrides):
@@ -172,6 +173,12 @@ class TestCreateAlertMethod:
 
 
 class TestNtfyOwnedInstanceWriteGate:
+    @pytest.fixture(autouse=True)
+    def _public_ntfy_host(self):
+        # Save checks the ntfy server against the outbound policy (bead tr6mh).
+        with patch_ssrf_dns("93.184.216.34"):
+            yield
+
     @staticmethod
     def _ntfy_body():
         return {
@@ -202,11 +209,14 @@ class TestNtfyOwnedInstanceWriteGate:
         ), patch(
             "auth.dependencies.get_current_user",
             new=AsyncMock(side_effect=HTTPException(status_code=401, detail="Not authenticated")),
-        ), patch("alert_methods_ntfy.aiohttp.ClientSession") as network:
+        ), patch("alert_methods_ntfy._transport") as network, patch(
+            "security.ssrf._resolve"
+        ) as lookup:
             response = await getattr(async_client, operation)(path, json=request)
 
         assert response.status_code == 401
         network.assert_not_called()
+        lookup.assert_not_called()
 
     @pytest.mark.parametrize("operation", ["post", "patch"])
     @pytest.mark.asyncio
@@ -256,6 +266,68 @@ class TestNtfyOwnedInstanceWriteGate:
 
         assert response.status_code == 200
         current_user.assert_not_awaited()
+
+
+class TestNtfyOutboundPolicyOnSave:
+    """Bead tr6mh: Save holds the ntfy server to the outbound address policy."""
+
+    @pytest.mark.parametrize("operation", ["post", "patch"])
+    @pytest.mark.parametrize("mode", ["lan_friendly", "public_only"])
+    @pytest.mark.asyncio
+    async def test_metadata_address_is_refused_and_nothing_is_stored(
+        self, operation, mode, async_client, test_session
+    ):
+        from security import ssrf
+        from security.ssrf import SSRFMode
+
+        body = {
+            "name": "Rebound ntfy",
+            "method_type": "ntfy",
+            "config": {"server_url": "https://ntfy.example.test", "topic": "ecm"},
+        }
+        path = "/api/alert-methods"
+        stored = None
+        if operation == "patch":
+            method = _create_alert_method(
+                test_session, method_type="ntfy", config=json.dumps(body["config"]),
+            )
+            stored = method.config
+            path += f"/{method.id}"
+            body = {"config": {"server_url": "https://rebind.example.test", "topic": "ecm"}}
+
+        with patch_ssrf_dns("169.254.169.254"), patch.object(
+            ssrf, "get_ssrf_mode", return_value=SSRFMode(mode),
+        ):
+            response = await getattr(async_client, operation)(path, json=body)
+
+        assert response.status_code == 400
+        assert "outbound address policy" in response.json()["detail"]
+        if operation == "patch":
+            test_session.refresh(method)
+            assert method.config == stored
+        else:
+            assert test_session.query(AlertMethod).filter_by(name="Rebound ntfy").count() == 0
+
+    @pytest.mark.asyncio
+    async def test_lan_server_is_refused_only_in_public_only(self, async_client):
+        from security import ssrf
+        from security.ssrf import SSRFMode
+
+        def body(name):
+            return {
+                "name": name,
+                "method_type": "ntfy",
+                "config": {"server_url": "http://ntfy.internal:8080", "topic": "ecm"},
+            }
+
+        with patch_ssrf_dns("192.168.1.20"):
+            with patch.object(ssrf, "get_ssrf_mode", return_value=SSRFMode.PUBLIC_ONLY):
+                refused = await async_client.post("/api/alert-methods", json=body("Public only"))
+            with patch.object(ssrf, "get_ssrf_mode", return_value=SSRFMode.LAN_FRIENDLY):
+                allowed = await async_client.post("/api/alert-methods", json=body("LAN friendly"))
+
+        assert refused.status_code == 400
+        assert allowed.status_code == 200
 
 
 class TestGetAlertMethod:
@@ -345,6 +417,14 @@ class TestUpdateAlertMethod:
 
     @pytest.mark.asyncio
     async def test_ntfy_patch_rejects_mask_literal_and_omission_replaces_config(
+        self, async_client, test_session
+    ):
+        with patch_ssrf_dns("93.184.216.34"):
+            await self._ntfy_patch_rejects_mask_literal_and_omission_replaces_config(
+                async_client, test_session,
+            )
+
+    async def _ntfy_patch_rejects_mask_literal_and_omission_replaces_config(
         self, async_client, test_session
     ):
         method = _create_alert_method(

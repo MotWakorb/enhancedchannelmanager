@@ -6,17 +6,20 @@ an ``alert_methods`` row, and every alert goes
 ``AlertMethodManager`` (severity and category filters, digest buffer) ->
 the method class (escaping, platform limits) -> ``aiohttp``. Tests that
 assert what a destination receives go through all of that here; only
-``aiohttp.ClientSession`` is replaced, by a recorder.
+``aiohttp.ClientSession`` (and the ntfy sender's httpx transport) is
+replaced, by a recorder.
 
 Import the fixture into a test module with::
 
     from tests._alert_dispatch_harness import alert_dispatch  # noqa: F401
 """
 import asyncio
+import functools
 import json
 from typing import Any, Dict, List, Optional
 from unittest.mock import patch
 
+import httpx
 import pytest
 from sqlalchemy.orm import sessionmaker
 
@@ -105,6 +108,15 @@ class _FakeSession:
 
     def get(self, url, **kwargs):
         return FakeResponse(200, {"ok": True, "result": {"username": "ecm_test_bot"}})
+
+
+def _ntfy_transport(outbox: Outbox) -> httpx.MockTransport:
+    """The ntfy sender's network: records the POST into ``outbox`` and answers 204."""
+    def _answer(request: httpx.Request) -> httpx.Response:
+        outbox.posts.append((str(request.url), None))
+        return httpx.Response(204)
+
+    return httpx.MockTransport(_answer)
 
 
 class AlertDispatch:
@@ -205,6 +217,10 @@ def alert_dispatch(monkeypatch, test_engine):
     outbox = Outbox()
     # Every sender reaches aiohttp.ClientSession through the one module object.
     monkeypatch.setattr("aiohttp.ClientSession", outbox)
+    # ntfy publishes through httpx on the SSRF-pinned transport (bead tr6mh);
+    # its network is the same recorder, answering 204 as above.
+    import alert_methods_ntfy
+    monkeypatch.setattr(alert_methods_ntfy, "_transport", functools.partial(_ntfy_transport, outbox))
 
     yield AlertDispatch(session_factory, outbox)
 
