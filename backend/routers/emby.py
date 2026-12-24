@@ -44,7 +44,8 @@ from services.notification_service import (
     delete_notifications_by_source_internal,
 )
 from log_utils import redact_exception
-from media_connection_errors import redact_media_diagnostic
+from media_connection_errors import outbound_refusal_message, redact_media_diagnostic
+from security.ssrf import SSRFError
 
 logger = logging.getLogger(__name__)
 
@@ -171,6 +172,9 @@ def _clear_logos_failure_detail(exc: BaseException) -> str:
         match = _EMBY_STATUS_MESSAGE_RE.match(str(exc))  # stored-exception-text: only the parsed integer status is kept
         if match:
             status = int(match.group(1))
+    if isinstance(cause, SSRFError):
+        # The client refused before connecting (bead cl8z5); the text is fixed.
+        return f"Clear Emby logos failed: {outbound_refusal_message('Emby', cause)}"
     if status == 401:
         return "Clear Emby logos failed: Emby rejected the API key (HTTP 401)."
     if status is not None:

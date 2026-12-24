@@ -5,9 +5,11 @@
 ``routers.settings._sanitize_base_url``: scheme allowlist, scheme and authority
 only, then the mode-aware host policy with one DNS lookup, where a host that
 does not resolve is not a denial (kgz3k, GH #754). Until this bead none of the
-settings restores ran it, and the runtime clients do not re-check, so a backup
-carrying ``emby_base_url=http://169.254.169.254`` and its own key made the
-poller call the metadata address.
+settings restores ran it, and the runtime clients did not re-check then, so a
+backup carrying ``emby_base_url=http://169.254.169.254`` and its own key made
+the poller call the metadata address. Since bead cl8z5 the Emby, Plex and
+Jellyfin clients also re-check every request (see
+``tests/security/test_cl8z5_media_client_outbound_pin.py``).
 
 A restore warns and keeps going, as vbbhy's does:
 
@@ -159,24 +161,25 @@ def _mode_notes(texts) -> list[str]:
 
 
 # --------------------------------------------------------------------------
-# The runtime client does not re-check: the restore is the last gate.
+# The runtime client re-checks too (bead cl8z5): the restore is not the last gate.
 # --------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_runtime_emby_client_calls_whatever_base_url_is_stored():
+async def test_runtime_emby_client_refuses_a_stored_denied_base_url():
     import respx
 
-    from emby_client import EmbyClient
+    from emby_client import EmbyClient, EmbyClientError
 
+    # Any request that got through would hit respx with no route and fail the test.
     with respx.mock(assert_all_called=False) as mock:
-        route = mock.get("http://169.254.169.254/Sessions").respond(200, json=[])
         client = EmbyClient(base_url="http://169.254.169.254", api_key=ARCHIVED_SECRET)
         try:
-            await client.get_sessions()
+            with pytest.raises(EmbyClientError, match="refused by the outbound address policy"):
+                await client.get_sessions()
         finally:
             await client.close()
-    assert route.called
+    assert len(mock.calls) == 0
 
 
 # --------------------------------------------------------------------------

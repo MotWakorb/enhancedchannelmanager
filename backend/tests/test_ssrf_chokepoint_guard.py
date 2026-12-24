@@ -68,6 +68,13 @@ SYNC_DIR = Path(__file__).resolve().parent.parent / "tasks"
 # local scheduler surface, not operator-configurable outbound destinations).
 _SYNC_GLOB = "dbas_sync*.py"
 
+# Media-server clients (bead enhancedchannelmanager-cl8z5). The Emby, Plex and
+# Jellyfin clients reach an operator-configured base URL, so they are the same
+# class of outbound request. Each imports httpx only to build a client on
+# security.stream_outbound.SSRFPinnedTransport and tags that import.
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+_MEDIA_CLIENTS = ("emby_client.py", "plex_client.py", "jellyfin_client.py")
+
 # Known pre-.8 baseline: modules that still make raw outbound calls today and
 # are scheduled to be migrated onto the chokepoint in bead .8. The guard
 # tolerates these specific modules so it does not falsely fail before .8, but
@@ -87,9 +94,11 @@ _PRE_8_BASELINE = {
 def _adapter_modules():
     cloud = [p for p in CLOUD_DIR.glob("*.py") if p.name != "__init__.py"]
     sync = list(SYNC_DIR.glob(_SYNC_GLOB))
+    media = [BACKEND_DIR / name for name in _MEDIA_CLIENTS]
     assert cloud, f"no cloud adapter cases discovered in {CLOUD_DIR}"
     assert sync, f"no sync adapter cases discovered in {SYNC_DIR}"
-    return sorted(set(cloud + sync))
+    assert all(p.is_file() for p in media), f"media clients missing: {media}"
+    return sorted(set(cloud + sync + media))
 
 
 def _has_allow_tag(source: str, lineno: int) -> bool:
@@ -181,6 +190,11 @@ class TestCloudStorageChokepointGuard:
             "sync remote-client factory is NOT scanned by the SSRF chokepoint "
             "guard — the D1 guard-extension AC is unenforced"
         )
+
+    def test_media_clients_are_in_scope(self):
+        """The Emby, Plex and Jellyfin clients are scanned (bead cl8z5)."""
+        scanned = {p.name for p in _adapter_modules()}
+        assert set(_MEDIA_CLIENTS) <= scanned
 
     # THE PROVISIONING-WRITER TESTS WERE DELETED HERE (2026-08-22).
     #

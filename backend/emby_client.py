@@ -21,10 +21,12 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
-import httpx
+import httpx  # ssrf-ok: every request goes through security.stream_outbound.SSRFPinnedTransport
 
 from log_utils import redact_exception
-from media_connection_errors import redact_media_diagnostic
+from media_connection_errors import outbound_refusal_message, redact_media_diagnostic
+from security.ssrf import SSRFError
+from security.stream_outbound import SSRFPinnedTransport
 
 logger = logging.getLogger(__name__)
 
@@ -155,7 +157,12 @@ class EmbyClient:
         # configured for reverse-proxy setups (``http://proxy/emby``).
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
-        self._client = httpx.AsyncClient(timeout=_DEFAULT_TIMEOUT)
+        # Bead cl8z5: the base URL is checked on Save, but a name can resolve
+        # differently later (DNS rebinding), so every request resolves once
+        # under the live outbound mode and connects to the checked address.
+        self._client = httpx.AsyncClient(
+            timeout=_DEFAULT_TIMEOUT, transport=SSRFPinnedTransport(),
+        )
 
     # ------------------------------------------------------------------
     # Public API
@@ -182,6 +189,8 @@ class EmbyClient:
         logger.debug("[EMBY] GET %s", redact_media_diagnostic(url, self.api_key))
         try:
             response = await self._client.request("GET", url, headers=headers)
+        except SSRFError as exc:
+            raise self._refusal("/Sessions", exc) from exc
         except httpx.HTTPError as exc:
             # ConnectError, ReadTimeout, RemoteProtocolError, etc. — any
             # transport-level failure. Wrap so callers see one exception
@@ -245,6 +254,8 @@ class EmbyClient:
         logger.debug("[EMBY] GET %s", url)
         try:
             response = await self._client.request("GET", url, headers=headers)
+        except SSRFError as exc:
+            raise self._refusal("/LiveTv/Channels", exc) from exc
         except httpx.HTTPError as exc:
             logger.warning(
                 "[EMBY] /LiveTv/Channels request failed: %s",
@@ -307,6 +318,8 @@ class EmbyClient:
         logger.debug("[EMBY] DELETE %s", url)
         try:
             response = await self._client.request("DELETE", url, headers=headers)
+        except SSRFError as exc:
+            raise self._refusal("image delete", exc) from exc
         except httpx.HTTPError as exc:
             logger.warning(
                 "[EMBY] image delete failed item=%s type=%s: %s",
@@ -353,6 +366,18 @@ class EmbyClient:
             )
             return False
         return True
+
+    def _refusal(self, what: str, exc: SSRFError) -> EmbyClientError:
+        """Log a connect-time outbound-policy refusal; return the error to raise.
+
+        The log keeps the chokepoint's reason (host and address) for the
+        operator; the raised message is fixed text (bead cl8z5).
+        """
+        logger.warning(
+            "[EMBY] %s refused before connecting: %s",
+            what, redact_media_diagnostic(str(exc), self.api_key),
+        )
+        return EmbyClientError(outbound_refusal_message("Emby", exc))
 
     # ------------------------------------------------------------------
     # Lifecycle

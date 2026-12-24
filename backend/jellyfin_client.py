@@ -43,10 +43,12 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
-import httpx
+import httpx  # ssrf-ok: every request goes through security.stream_outbound.SSRFPinnedTransport
 
 from log_utils import redact_exception_text, redact_stored_credentials
-from media_connection_errors import redact_media_diagnostic
+from media_connection_errors import outbound_refusal_message, redact_media_diagnostic
+from security.ssrf import SSRFError
+from security.stream_outbound import SSRFPinnedTransport
 
 logger = logging.getLogger(__name__)
 
@@ -168,9 +170,13 @@ class JellyfinClient:
         # Jellyfin auth: Authorization: MediaBrowser Token="<key>"
         # Note the quotes around the token value — this is Jellyfin's auth
         # scheme format. Emby uses X-Emby-Token without quotes.
+        # Bead cl8z5: the base URL is checked on Save, but a name can resolve
+        # differently later (DNS rebinding), so every request resolves once
+        # under the live outbound mode and connects to the checked address.
         self._client = httpx.AsyncClient(
             timeout=timeout,
             headers={"Authorization": f'MediaBrowser Token="{api_key}"'},
+            transport=SSRFPinnedTransport(),
         )
 
     # ------------------------------------------------------------------
@@ -197,6 +203,12 @@ class JellyfinClient:
         logger.debug("[JELLYFIN] GET %s", redact_media_diagnostic(url, self.api_key))
         try:
             response = await self._client.request("GET", url)
+        except SSRFError as exc:
+            logger.warning(
+                "[JELLYFIN] /Sessions refused before connecting: %s",
+                redact_media_diagnostic(str(exc), self.api_key),
+            )
+            raise JellyfinClientError(outbound_refusal_message("Jellyfin", exc)) from exc
         except httpx.HTTPError as exc:
             # ConnectError, ReadTimeout, RemoteProtocolError, etc. — any
             # transport-level failure. Wrap so callers see one exception
@@ -272,6 +284,12 @@ class JellyfinClient:
         logger.debug("[JELLYFIN] GET %s", redact_stored_credentials(url))
         try:
             response = await self._client.request("GET", url)
+        except SSRFError as exc:
+            logger.warning(
+                "[JELLYFIN] /Users/%s/Items/%s refused before connecting: %s",
+                user_id, item_id, redact_media_diagnostic(str(exc), self.api_key),
+            )
+            return None
         except httpx.HTTPError as exc:
             logger.warning(
                 "[JELLYFIN] /Users/%s/Items/%s request failed: %s",

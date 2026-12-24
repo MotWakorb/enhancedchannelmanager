@@ -64,10 +64,12 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-import httpx
+import httpx  # ssrf-ok: every request goes through security.stream_outbound.SSRFPinnedTransport
 
 from log_utils import redact_exception_text
-from media_connection_errors import redact_media_diagnostic
+from media_connection_errors import outbound_refusal_message, redact_media_diagnostic
+from security.ssrf import SSRFError
+from security.stream_outbound import SSRFPinnedTransport
 
 logger = logging.getLogger(__name__)
 
@@ -239,7 +241,10 @@ class PlexClient:
         # configured for reverse-proxy setups.
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
-        self._client = httpx.AsyncClient(timeout=timeout)
+        # Bead cl8z5: the base URL is checked on Save, but a name can resolve
+        # differently later (DNS rebinding), so every request resolves once
+        # under the live outbound mode and connects to the checked address.
+        self._client = httpx.AsyncClient(timeout=timeout, transport=SSRFPinnedTransport())
 
     # ------------------------------------------------------------------
     # Public API
@@ -511,10 +516,12 @@ class PlexClient:
         contract verbatim. All XML endpoints use the same
         ``X-Plex-Token`` header and same expected status codes.
 
-        SSRF posture: ``self.base_url`` was sanitized at client
-        construction time (bd-r5f0c.4 test-connection endpoint) — every
-        path concatenation here goes through that same trusted host.
-        We never accept a host override per-call.
+        SSRF posture: every path is joined to ``self.base_url``; no call
+        takes a host override. The base URL is checked on Save, and each
+        request is checked again by the client's pinned transport (bead
+        cl8z5): one lookup under the live outbound mode, every record
+        checked, and the connection made to the checked address. A refusal
+        raises :class:`PlexClientError` before any socket opens.
         """
         url = f"{self.base_url}{path}"
         headers = {"X-Plex-Token": self.api_key}
@@ -526,6 +533,12 @@ class PlexClient:
             response = await self._client.request(
                 "GET", url, headers=headers, params=params,
             )
+        except SSRFError as exc:
+            logger.warning(
+                "[PLEX] %s refused before connecting: %s", path,
+                redact_media_diagnostic(str(exc), self.api_key),
+            )
+            raise PlexClientError(outbound_refusal_message("Plex", exc)) from exc
         except httpx.HTTPError as exc:
             logger.warning(
                 "[PLEX] %s request failed: %s", path,
