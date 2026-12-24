@@ -140,7 +140,11 @@ def register(mcp: FastMCP):
         REPLACES the stored one; it is not merged field-by-field).
         The new dict must hold every key the provider requires, and a
         provider_type change must come with credentials for the new provider;
-        otherwise the update is refused (422) and nothing changes.
+        otherwise the update is refused (422) and nothing changes. Send the
+        real values: the masked values a read returns ("***" and up to 4
+        characters), the {"error": "Could not decrypt"} a read returns for
+        credentials ECM cannot decrypt, and the "***REDACTED***" placeholder
+        are refused (400).
 
         Args:
             target_id: The cloud target ID to update.

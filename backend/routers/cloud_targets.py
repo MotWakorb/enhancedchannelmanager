@@ -24,6 +24,7 @@ from database import get_session
 from export_models import CloudStorageTarget
 import journal
 import journal_residue
+from credential_echo import UNREADABLE_CREDENTIALS_ERROR, refuse_credential_echo
 from credential_sentinel import collect_credential_values
 from log_utils import exception_type_text, redact_exception, redact_exception_text
 from obfuscate import redact_text_url_credentials, scrub_credential_values
@@ -302,6 +303,17 @@ def _require_complete_credentials(provider_type: str, creds: dict) -> None:
         )
 
 
+def _refuse_credential_echo(creds) -> None:
+    """400 when ``credentials`` echoes a read instead of a secret (bead 2vnvb).
+
+    A read returns :func:`_mask_credentials` values, or the unreadable shape
+    when the ciphertext cannot be decrypted. Sent back on create or update,
+    the masks would pass the completeness check and replace the real secret.
+    The check is the one sync targets use (:mod:`credential_echo`).
+    """
+    refuse_credential_echo(creds, log_tag="CLOUD-TARGETS", subject="Cloud target")
+
+
 def _mask_credentials(creds: dict) -> dict:
     """Mask sensitive credential values, showing only last 4 chars."""
     masked = {}
@@ -348,7 +360,7 @@ async def list_cloud_targets(_admin=RequireAdminIfEnabled):
                 decrypted = decrypt_credentials(t.credentials)
                 data["credentials"] = _mask_credentials(decrypted)
             except Exception:
-                data["credentials"] = {"error": "Could not decrypt"}
+                data["credentials"] = {"error": UNREADABLE_CREDENTIALS_ERROR}
             result.append(data)
         return result
     finally:
@@ -387,6 +399,9 @@ async def create_cloud_target(
     outbound-policy write (``PATCH /api/settings/security``) and both ``/test``
     verbs still refuse this principal.
     """
+    # Before the completeness check: an echoed read (masked values, the
+    # placeholder, the unreadable shape) gets the 400 that says so (bead 2vnvb).
+    _refuse_credential_echo(req.credentials)
     _require_complete_credentials(req.provider_type, req.credentials)
     db = get_session()
     try:
@@ -461,6 +476,7 @@ async def update_cloud_target(
         # provider's keys under the new type.
         effective_provider = req.provider_type or target.provider_type
         if req.credentials is not None:
+            _refuse_credential_echo(req.credentials)
             _require_complete_credentials(effective_provider, req.credentials)
         elif effective_provider != target.provider_type:
             raise HTTPException(
