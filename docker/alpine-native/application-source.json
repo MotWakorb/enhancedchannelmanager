@@ -627,7 +627,7 @@
     {
       "executable": false,
       "path": "backend/auth/providers/dispatcharr.py",
-      "sha256": "d62717e8725b88392c1d579c03bd9ffe3877296aea8710b2822c7acbf176437d",
+      "sha256": "0b454ad3e703d226e68cf4f8b25e95fb8c2e20cc9a5255c48e609f9e45cc43b5",
       "type": "file"
     },
     {
@@ -1122,7 +1122,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "e465ad46586c75bbf1cc9c39db9a90746f052e2f1649668437cbedc3679fd612",
+      "sha256": "fa9f2bce3dcf7672b139d08c9f854ad2feb15c3b3819f8f72d7387d67f946c53",
       "type": "file"
     },
     {
@@ -1296,7 +1296,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "456b9fe639f80955febd736026c958d8bef6973f6f007e4c2e150870612a21cc",
+      "sha256": "cf9ac1283f12057c977342485d2f7cd4ef383e63ee747e607ed8f66ca15a29da",
       "type": "file"
     },
     {
@@ -1386,7 +1386,7 @@
     {
       "executable": false,
       "path": "backend/routers/m3u.py",
-      "sha256": "90a3b8a986594d56a52eac0d387ad1ea684644408d33b16619c5347f5e6f4f83",
+      "sha256": "079dcd53b6607966cd0b76e3c58fccbbcce7707266cf1cbd244ef3d772fd8225",
       "type": "file"
     },
     {
@@ -1428,7 +1428,7 @@
     {
       "executable": false,
       "path": "backend/routers/settings.py",
-      "sha256": "eb1c42bca4b7ba0c1743980e913d105f8a72c0889d4cd90e2f6009c4a0be7a23",
+      "sha256": "210f8668d3cbc64671af69b75fc2c4f87bb8e8b5eb8ec1290231499d5fe59b72",
       "type": "file"
     },
     {
@@ -1458,7 +1458,7 @@
     {
       "executable": false,
       "path": "backend/routers/sync_targets.py",
-      "sha256": "9c72ef784a7c7b9ee57565d28a68797e628c2394c2b1b960b2a9363a7294ca19",
+      "sha256": "79b3e5fc15e9857b6e5b4af9085b43f61a4c9855dc628133549fb2b735131151",
       "type": "file"
     },
     {
@@ -2028,7 +2028,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "12ec16a54ac38679c31b3838a9eba963c9eac028c366349bcc912e6596964a9e",
+      "sha256": "751db9d677e6a140ace99e91c21abd5cbc45b51b23e577debe4c470b41f9830c",
       "type": "file"
     },
     {
@@ -3012,7 +3012,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/M3UAccountModal.passwordHint.test.tsx",
-      "sha256": "2d4f435a7ee139414b78b37ccb91a9894f75d51af9532579d0cfafcc41dcd75b",
+      "sha256": "9acbd91f2dcb13966cd6641c04b7aa913b99d5b6bf4cad7350bb16923c5fed29",
       "type": "file"
     },
     {
@@ -3024,7 +3024,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/M3UAccountModal.tsx",
-      "sha256": "fa94b2af0028b924e03dbdae2e462806f165dbd7e10d2bbd5972ca557e9d452a",
+      "sha256": "3a3c2b24bd88737417379ecb38fcfe56245a71dd3968fa4da09b56ff914e2545",
       "type": "file"
     },
     {
@@ -5346,7 +5346,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.secretDestination.test.tsx",
-      "sha256": "380a7654b5808ad30c95b513d5167ee6140f670ab0f46813acd98b13ef92d0a2",
+      "sha256": "434b394665461a6af1f87094c75149f1fe1d5eb4c0a55eb16185bfb7f8dc840c",
       "type": "file"
     },
     {
@@ -5394,7 +5394,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.tsx",
-      "sha256": "df0cb462da4f92c2e35202109f150ee4bd6ef484826e98420695b9a4f71992d3",
+      "sha256": "12e12b75a6ccbad39971bdb3aae217fd20781ac49c6c5f7bc4652b7260a95858",
       "type": "file"
     },
     {
@@ -7135,6 +7135,12 @@
     },
     {
       "executable": false,
+      "path": "mcp-server/tests/test_g1aw4_sync_target_base_url_redaction.py",
+      "sha256": "ad69aa9fcf4767295317a8612fde25490bc4d1421abfbfde9e4cd6ef9ff83173",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "mcp-server/tests/test_gh1009_partial_failure_presentation.py",
       "sha256": "394788608a86a0e64c7c9de6a73483c6246232753d6d8b42fb4f84ae475fb1bb",
       "type": "file"
@@ -7598,7 +7604,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/sync_targets.py",
-      "sha256": "d515c40fe904026303c220484142f50863a4ae3a93a30c84cb423e4b58797619",
+      "sha256": "2daee604a0068f24ebd6a8cfac658134909ae1aaa0ee96f22ca39dbddb119b84",
       "type": "file"
     },
     {
@@ -12351,5 +12357,34 @@
     "previous_manifest_sha256": "2687e0d7b9be22460bcebbeca2686f3080fd446c18b80b955ca9db76cd5fde83",
     "scope": "Four operator-facing fixes (beads 3if4m, i9kqa, 6z7ws, kuul9). backend/routers/settings.py: POST /api/settings/test with a blank API key uses the stored key server-side when the stored install is in API key mode and destination_changed('url', ...) finds no move (_stored_key_for_connection_test); a moved URL is refused; no response carries the key. frontend/src/components/SettingsModal.tsx: tests a blank key on the stored URL of an API key install (baseUrlChanged) and shows a hint naming both rules. frontend/src/shared/common.css: .form-hint is display: block; frontend/src/components/TaskEditorModal.css drops the now-inherited display. frontend/src/services/httpClient.ts: fetchRefusalDetail re-requests a failed URL with credentials, aborts a success unread, and returns only a string detail from a JSON body of at most 8 KiB, control characters flattened, at most 300 characters; frontend/src/components/VideoPlayer.tsx shows it as text on an mpegts HTTP status failure. frontend/src/components/RestoreCompleteSummary.tsx and .css: report.notes render on every restore (minus the banner-shown pre-flight and unreadable-destination reasons); frontend/src/components/CredentialReentryNotice.tsx and .css: each row names where its credential is entered by entity_type and no row shows the destination id. backend/dbas/importers/m3u_accounts.py and backend/dbas/restore_orchestrator.py: the M3U group-selection and EPG download-wait notes name the account or source (operator_names.name_phrase) instead of its id; deferred auto-sync entries carry the account name as label. Inventoried source changes are backend/dbas/importers/m3u_accounts.py, backend/dbas/restore_orchestrator.py, backend/main.py, backend/routers/backup.py, backend/routers/settings.py, frontend/package.json and the nine frontend files above (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). Five frontend test files are added. Changed and added files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0269"
+  },
+  "destination_and_login_fixes": {
+    "added_files": [
+      "mcp-server/tests/test_g1aw4_sync_target_base_url_redaction.py"
+    ],
+    "base_commit": "37f214d2ab48306287c5dfb872277bdb0ed23c6a",
+    "beads": [
+      "enhancedchannelmanager-ekmum",
+      "enhancedchannelmanager-g1aw4",
+      "enhancedchannelmanager-mzsi9",
+      "enhancedchannelmanager-sx6mj"
+    ],
+    "changed_files": {
+      "backend/auth/providers/dispatcharr.py": "d62717e8725b88392c1d579c03bd9ffe3877296aea8710b2822c7acbf176437d",
+      "backend/main.py": "e465ad46586c75bbf1cc9c39db9a90746f052e2f1649668437cbedc3679fd612",
+      "backend/routers/backup.py": "456b9fe639f80955febd736026c958d8bef6973f6f007e4c2e150870612a21cc",
+      "backend/routers/m3u.py": "90a3b8a986594d56a52eac0d387ad1ea684644408d33b16619c5347f5e6f4f83",
+      "backend/routers/settings.py": "eb1c42bca4b7ba0c1743980e913d105f8a72c0889d4cd90e2f6009c4a0be7a23",
+      "backend/routers/sync_targets.py": "9c72ef784a7c7b9ee57565d28a68797e628c2394c2b1b960b2a9363a7294ca19",
+      "frontend/package.json": "12ec16a54ac38679c31b3838a9eba963c9eac028c366349bcc912e6596964a9e",
+      "frontend/src/components/M3UAccountModal.passwordHint.test.tsx": "2d4f435a7ee139414b78b37ccb91a9894f75d51af9532579d0cfafcc41dcd75b",
+      "frontend/src/components/M3UAccountModal.tsx": "fa94b2af0028b924e03dbdae2e462806f165dbd7e10d2bbd5972ca557e9d452a",
+      "frontend/src/components/tabs/SettingsTab.secretDestination.test.tsx": "380a7654b5808ad30c95b513d5167ee6140f670ab0f46813acd98b13ef92d0a2",
+      "frontend/src/components/tabs/SettingsTab.tsx": "df0cb462da4f92c2e35202109f150ee4bd6ef484826e98420695b9a4f71992d3",
+      "mcp-server/tools/sync_targets.py": "d515c40fe904026303c220484142f50863a4ae3a93a30c84cb423e4b58797619"
+    },
+    "previous_manifest_sha256": "bfbc5448620a76486d540214f42501939eb5522dde5b6eae82de4670815a9a97",
+    "scope": "Four secret-destination and login fixes (beads sx6mj, ekmum, g1aw4, mzsi9). backend/routers/settings.py: a save that turns SMTP encryption off (smtp_use_tls and smtp_use_ssl both false) or changes smtp_port, with smtp_host unchanged and a stored smtp_password, needs smtp_password in the same request (_smtp_connection_move); a change only between encrypted modes on the same port keeps it; POST /api/settings/test-smtp with a blank password and either change does not use the stored one; secrets_a_restore_moves clears the stored SMTP password with a note on a restore that makes either change. frontend/src/components/tabs/SettingsTab.tsx: blocks the save and shows a hint for either change. backend/routers/m3u.py: PUT and PATCH of an account whose effective type is XC and that has a stored password refuse a moved server_url or url (destination_changed with the path-keyed m3u_account_server_url) or a switch to XC unless password is sent; frontend/src/components/M3UAccountModal.tsx shows the rule. backend/routers/sync_targets.py: every read returns base_url with userinfo redacted; create, and update with a new base_url, refuse userinfo; an update that sends back the redacted read shape keeps the stored URL; mcp-server/tools/sync_targets.py redacts it in list_sync_targets and the delete preview. backend/auth/providers/dispatcharr.py: the user lookup only uses /api/accounts/users/me/ and fails the login (DispatcharrUserLookupError, or DispatcharrAuthenticationError on 401/403) unless the body carries a non-empty id and username; the legacy /api/accounts/me/ retry and the username-only external_id fallback are removed. Inventoried source changes are backend/auth/providers/dispatcharr.py, backend/main.py, backend/routers/backup.py, backend/routers/m3u.py, backend/routers/settings.py, backend/routers/sync_targets.py, frontend/package.json, the two frontend components above with their test files frontend/src/components/M3UAccountModal.passwordHint.test.tsx and frontend/src/components/tabs/SettingsTab.secretDestination.test.tsx, and mcp-server/tools/sync_targets.py (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). One MCP test file is added. Changed and added files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0270"
   }
 }
