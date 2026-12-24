@@ -329,6 +329,90 @@ class TestUpdateSyncTarget:
         client.call_endpoint.assert_not_called()
 
 
+class TestUpdateSyncTargetSecretDestination:
+    """Bead ev1y8 / ispab: the tool can carry the Schedules Direct password a
+    base URL move needs, and the backend's refusal reaches the caller."""
+
+    @pytest.mark.asyncio
+    async def test_forwards_the_schedules_direct_password_and_never_echoes_it(self):
+        mcp = _sync_mcp()
+        client = AsyncMock()
+        client.call_endpoint.return_value = {"id": 5, "name": "DR Site"}
+
+        with patch("tools.sync_targets.get_ecm_client", return_value=client):
+            result = await mcp.call_tool("update_sync_target", {
+                "target_id": 5,
+                "base_url": "https://dr2.example.com",
+                "credentials": {"api_key": "real-key-123456"},
+                "schedules_direct_password": "sd-secret-value",
+            })
+
+        body = client.call_endpoint.call_args.kwargs["body"]
+        assert body == {
+            "base_url": "https://dr2.example.com",
+            "credentials": {"api_key": "real-key-123456"},
+            "schedules_direct_password": "sd-secret-value",
+        }
+        text = _text(result)
+        assert "sd-secret-value" not in text
+        assert "real-key-123456" not in text
+
+    @pytest.mark.asyncio
+    async def test_an_empty_string_removes_it(self):
+        mcp = _sync_mcp()
+        client = AsyncMock()
+        client.call_endpoint.return_value = {"id": 5, "name": "DR Site"}
+
+        with patch("tools.sync_targets.get_ecm_client", return_value=client):
+            await mcp.call_tool(
+                "update_sync_target", {"target_id": 5, "schedules_direct_password": ""},
+            )
+
+        assert client.call_endpoint.call_args.kwargs["body"] == {"schedules_direct_password": ""}
+
+    def test_the_endpoint_contract_admits_it(self):
+        from _endpoint_contracts import ENDPOINTS
+
+        assert "schedules_direct_password" in ENDPOINTS["sync_update_target"].request_fields
+
+    def test_the_docstring_states_the_move_rule(self):
+        mcp = _sync_mcp()
+        tool = mcp._tool_manager.get_tool("update_sync_target")
+        assert "Moving the target" in tool.description
+        assert "schedules_direct_password" in tool.description
+
+    @pytest.mark.asyncio
+    async def test_the_backend_refusal_reaches_the_caller(self):
+        import httpx
+
+        from ecm_client import _http_error
+
+        refusal = (
+            "The Schedules Direct password is required when changing the sync target's "
+            "base URL: send schedules_direct_password with the new base_url, or an empty "
+            "string to remove it"
+        )
+        request = httpx.Request("PUT", "http://ecm.test/api/sync-targets/5")
+        response = httpx.Response(400, json={"detail": refusal}, request=request)
+        error = _http_error(
+            "PUT", "/api/sync-targets/5",
+            httpx.HTTPStatusError("400", request=request, response=response),
+        )
+        mcp = _sync_mcp()
+        client = AsyncMock()
+        client.call_endpoint.side_effect = error
+
+        with patch("tools.sync_targets.get_ecm_client", return_value=client):
+            result = await mcp.call_tool(
+                "update_sync_target", {"target_id": 5, "base_url": "https://dr2.example.com"},
+            )
+
+        text = _text(result)
+        assert "Error updating sync target 5" in text
+        assert "HTTP 400" in text
+        assert refusal in text
+
+
 class TestDeleteSyncTarget:
     @pytest.mark.asyncio
     async def test_preview_on_confirm_false_deletes_nothing(self):

@@ -126,7 +126,7 @@ describe('SyncTargetsCard', () => {
     fireEvent.change(screen.getByLabelText(/base url/i), {
       target: { value: 'https://b2.example.com' },
     });
-    fireEvent.change(screen.getByLabelText(/schedules direct password/i), {
+    fireEvent.change(screen.getByLabelText(/^schedules direct password$/i), {
       target: { value: 'sd-secret' },
     });
     fireEvent.click(screen.getByRole('button', { name: /create target/i }));
@@ -383,8 +383,10 @@ describe('SyncTargetsCard', () => {
           fireEvent.change(screen.getByLabelText(/^name$/i), { target: { value: 'Renamed B' } });
           break;
         case 'base URL':
+          // Not a new destination: any other path, host, port or user name
+          // needs the credentials again (bead ev1y8).
           fireEvent.change(screen.getByLabelText(/base url/i), {
-            target: { value: 'https://corrected-b.example.com' },
+            target: { value: 'HTTPS://B.example.com/' },
           });
           break;
         case 'credentials':
@@ -399,7 +401,7 @@ describe('SyncTargetsCard', () => {
           fireEvent.click(screen.getByRole('checkbox'));
           break;
         case 'Schedules Direct password':
-          fireEvent.change(screen.getByLabelText(/schedules direct password/i), {
+          fireEvent.change(screen.getByLabelText(/^schedules direct password$/i), {
             target: { value: 'new-sd-secret' },
           });
           break;
@@ -442,7 +444,7 @@ describe('SyncTargetsCard', () => {
     await renderCard();
     fireEvent.click(await screen.findByTestId('sync-target-edit-7'));
     fireEvent.change(screen.getByLabelText(/base url/i), {
-      target: { value: 'https://corrected-b.example.com' },
+      target: { value: 'HTTPS://B.example.com/' },
     });
     fireEvent.click(screen.getByTestId('sync-target-preview-7'));
 
@@ -481,7 +483,7 @@ describe('SyncTargetsCard', () => {
     expect(await screen.findByTestId('sync-target-apply-7')).toBeEnabled();
     fireEvent.click(screen.getByTestId('sync-target-edit-7'));
     fireEvent.change(screen.getByLabelText(/base url/i), {
-      target: { value: 'https://corrected-b.example.com' },
+      target: { value: 'HTTPS://B.example.com/' },
     });
     fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
     await waitFor(() => expect(notify.error).toHaveBeenCalledWith('Connection lost', 'Cross-Instance Sync'));
@@ -708,14 +710,16 @@ describe('SyncTargetsCard', () => {
   it('corrects the base URL WITHOUT touching sync_logos, enabled or the credentials', async () => {
     // The whole point of the bead: a typo fix must not cost the operator their
     // logo choice, their kill-switch state, or their stored secret. A PUT is
-    // partial, so the payload carries ONLY what the form edits.
+    // partial, so the payload carries ONLY what the form edits. The fix keeps
+    // the destination (case and a trailing slash only): any other path, host,
+    // port or user name needs the credentials again (bead ev1y8, covered below).
     (api.updateSyncTarget as Mock).mockResolvedValue({ ...TARGET });
     await renderCard([{ ...TARGET, sync_logos: true, enabled: false }]);
     await waitFor(() => expect(screen.getByText('Living Room B')).toBeInTheDocument());
 
     fireEvent.click(screen.getByTestId('sync-target-edit-7'));
     fireEvent.change(await screen.findByLabelText(/base url/i), {
-      target: { value: 'https://corrected-b.example.com' },
+      target: { value: 'HTTPS://B.example.com/' },
     });
     fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
 
@@ -724,7 +728,7 @@ describe('SyncTargetsCard', () => {
     expect(id).toBe(7);
     expect(payload).toEqual({
       name: 'Living Room B',
-      base_url: 'https://corrected-b.example.com',
+      base_url: 'HTTPS://B.example.com/',
       insecure: false,
     });
     // Explicit, because omission is the mechanism: naming any of these would
@@ -830,6 +834,223 @@ describe('SyncTargetsCard', () => {
     expect(await screen.findByTestId('stc-credentials-hint')).toHaveTextContent(
       /leave .*blank to keep the stored credentials/i,
     );
+  });
+
+  // -------------------------------------------------------------------------
+  // A new base URL needs the secrets again (bead ev1y8).
+  //
+  // The backend refuses a base URL that moves to another host, port or
+  // userinfo unless the same request carries the replica credentials and any
+  // stored Schedules Direct password, because otherwise the next sync would
+  // send the stored ones to the new address. The form asks first, the way the
+  // Settings page asks for a media server's key (bead ivxuv).
+  // -------------------------------------------------------------------------
+
+  async function editBaseUrl(target: api.SyncTarget, baseUrl: string, needsSd = false) {
+    await renderCard([target], needsSd);
+    await waitFor(() => expect(screen.getByText('Living Room B')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('sync-target-edit-7'));
+    fireEvent.change(await screen.findByLabelText(/base url/i), { target: { value: baseUrl } });
+  }
+
+  it('asks for the credentials when the base URL moves to another host, and says why', async () => {
+    await editBaseUrl(TARGET, 'https://other-b.example.com');
+
+    expect(screen.getByTestId('stc-credentials-required-hint')).toHaveTextContent(
+      /base URL changed.*username and password again/i,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+
+    await waitFor(() => expect(notify.error).toHaveBeenCalledTimes(1));
+    expect(notify.error.mock.calls[0][0]).toMatch(/username and password/i);
+    expect(api.updateSyncTarget).not.toHaveBeenCalled();
+  });
+
+  it('names the API key for an API key target', async () => {
+    await editBaseUrl({ ...TARGET, credentials: { api_key: '***key1' } }, 'https://other-b.example.com');
+
+    expect(screen.getByTestId('stc-credentials-required-hint')).toHaveTextContent(/API key again/i);
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+
+    await waitFor(() => expect(notify.error).toHaveBeenCalledTimes(1));
+    expect(notify.error.mock.calls[0][0]).toMatch(/API key/);
+    expect(api.updateSyncTarget).not.toHaveBeenCalled();
+  });
+
+  it('saves the move with the credentials entered', async () => {
+    (api.updateSyncTarget as Mock).mockResolvedValue({ ...TARGET });
+    await editBaseUrl(TARGET, 'https://other-b.example.com');
+    fireEvent.change(screen.getByLabelText(/username/i), { target: { value: 'admin' } });
+    fireEvent.change(screen.getByLabelText(/^password/i), { target: { value: 'secret-2' } });
+
+    expect(screen.queryByTestId('stc-credentials-required-hint')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+
+    await waitFor(() => expect(api.updateSyncTarget).toHaveBeenCalledTimes(1));
+    expect(api.updateSyncTarget).toHaveBeenCalledWith(7, {
+      name: 'Living Room B',
+      base_url: 'https://other-b.example.com',
+      insecure: false,
+      credentials: { username: 'admin', password: 'secret-2' },
+    });
+  });
+
+  it('asks for the credentials when only the path changes', async () => {
+    // A sync target sends every request to base URL + path, so behind a
+    // path-routed proxy the path picks the instance.
+    await editBaseUrl(TARGET, 'https://b.example.com/dispatcharr-c');
+
+    expect(screen.getByTestId('stc-credentials-required-hint')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+
+    await waitFor(() => expect(notify.error).toHaveBeenCalledTimes(1));
+    expect(api.updateSyncTarget).not.toHaveBeenCalled();
+  });
+
+  it('does not ask for a trailing slash or a scheme or host case change', async () => {
+    (api.updateSyncTarget as Mock).mockResolvedValue({ ...TARGET });
+    await editBaseUrl(TARGET, 'HTTPS://B.Example.com/');
+
+    expect(screen.queryByTestId('stc-credentials-required-hint')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+
+    await waitFor(() => expect(api.updateSyncTarget).toHaveBeenCalledTimes(1));
+    expect(notify.error).not.toHaveBeenCalled();
+  });
+
+  it('asks for a stored Schedules Direct password even with no Schedules Direct source here', async () => {
+    (api.updateSyncTarget as Mock).mockResolvedValue({ ...TARGET });
+    await editBaseUrl({ ...TARGET, has_schedules_direct_password: true }, 'https://other-b.example.com');
+    fireEvent.change(screen.getByLabelText(/username/i), { target: { value: 'admin' } });
+    fireEvent.change(screen.getByLabelText(/^password/i), { target: { value: 'secret-2' } });
+
+    // The field is shown because a password is stored, though no source needs it on create.
+    expect(screen.getByTestId('stc-sd-password-required-hint')).toHaveTextContent(
+      /base URL changed.*Schedules Direct password again/i,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await waitFor(() => expect(notify.error).toHaveBeenCalledTimes(1));
+    expect(notify.error.mock.calls[0][0]).toMatch(/Schedules Direct password/);
+    expect(notify.error.mock.calls[0][0]).not.toMatch(/username and password/i);
+    expect(api.updateSyncTarget).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText(/^schedules direct password$/i), {
+      target: { value: 'sd-2' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await waitFor(() => expect(api.updateSyncTarget).toHaveBeenCalledTimes(1));
+    expect(api.updateSyncTarget).toHaveBeenCalledWith(
+      7,
+      expect.objectContaining({ schedules_direct_password: 'sd-2' }),
+    );
+  });
+
+  // Bead ojpre: an explicit control removes a stored Schedules Direct password.
+  it('removing the stored Schedules Direct password satisfies a move and sends ""', async () => {
+    (api.updateSyncTarget as Mock).mockResolvedValue({ ...TARGET });
+    await editBaseUrl({ ...TARGET, has_schedules_direct_password: true }, 'https://other-b.example.com');
+    fireEvent.change(screen.getByLabelText(/username/i), { target: { value: 'admin' } });
+    fireEvent.change(screen.getByLabelText(/^password/i), { target: { value: 'secret-2' } });
+    expect(screen.getByTestId('stc-sd-password-hint')).not.toHaveTextContent(/leave blank/i);
+
+    fireEvent.click(screen.getByTestId('stc-sd-password-remove'));
+
+    expect(screen.queryByTestId('stc-sd-password-required-hint')).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/^schedules direct password$/i)).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await waitFor(() => expect(api.updateSyncTarget).toHaveBeenCalledTimes(1));
+    expect(api.updateSyncTarget).toHaveBeenCalledWith(
+      7,
+      expect.objectContaining({ schedules_direct_password: '' }),
+    );
+    expect(notify.error).not.toHaveBeenCalled();
+  });
+
+  it('offers removal without a move, and keeps the blank-box help then', async () => {
+    (api.updateSyncTarget as Mock).mockResolvedValue({ ...TARGET });
+    await renderCard([{ ...TARGET, has_schedules_direct_password: true }]);
+    await waitFor(() => expect(screen.getByText('Living Room B')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('sync-target-edit-7'));
+
+    expect(await screen.findByTestId('stc-sd-password-hint')).toHaveTextContent(
+      /leave blank to keep the stored one/i,
+    );
+    fireEvent.click(screen.getByTestId('stc-sd-password-remove'));
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+
+    await waitFor(() => expect(api.updateSyncTarget).toHaveBeenCalledTimes(1));
+    expect((api.updateSyncTarget as Mock).mock.calls[0][1]).toEqual({
+      name: 'Living Room B',
+      base_url: 'https://b.example.com',
+      insecure: false,
+      schedules_direct_password: '',
+    });
+  });
+
+  it('offers no removal control when no Schedules Direct password is stored', async () => {
+    await renderCard([TARGET], true);
+    await waitFor(() => expect(screen.getByText('Living Room B')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('sync-target-edit-7'));
+
+    expect(await screen.findByTestId('stc-sd-password-field')).toBeInTheDocument();
+    expect(screen.queryByTestId('stc-sd-password-remove')).not.toBeInTheDocument();
+  });
+
+  // Bead ev1y8 (N4): the backend refuses a query or fragment in a new base URL.
+  it.each(['https://b.example.com/?x=1', 'https://b.example.com#top', 'https://b.example.com?'])(
+    'refuses a new base URL with a query or fragment (%s) before saving',
+    async (baseUrl) => {
+      await editBaseUrl({ ...TARGET, credentials: {} }, baseUrl);
+
+      expect(screen.getByTestId('stc-base-url-query-hint')).toHaveTextContent(
+        /cannot contain a query \(\?\) or fragment \(#\)/,
+      );
+      fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+
+      await waitFor(() => expect(notify.error).toHaveBeenCalledTimes(1));
+      expect(notify.error.mock.calls[0][0]).toMatch(/query \(\?\) or fragment/);
+      expect(api.updateSyncTarget).not.toHaveBeenCalled();
+    },
+  );
+
+  it('refuses a query on create too', async () => {
+    await renderCard([TARGET]);
+    await waitFor(() => expect(screen.getByText('Living Room B')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /add sync target/i }));
+    fireEvent.change(await screen.findByLabelText(/^name/i), { target: { value: 'New B' } });
+    fireEvent.change(screen.getByLabelText(/base url/i), {
+      target: { value: 'https://new-b.example.com/?a=1' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /create target/i }));
+
+    await waitFor(() => expect(notify.error).toHaveBeenCalledTimes(1));
+    expect(api.createSyncTarget).not.toHaveBeenCalled();
+  });
+
+  it('leaves a stored base URL that already has a query alone', async () => {
+    (api.updateSyncTarget as Mock).mockResolvedValue({ ...TARGET });
+    await renderCard([{ ...TARGET, base_url: 'https://b.example.com/?legacy=1' }]);
+    await waitFor(() => expect(screen.getByText('Living Room B')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('sync-target-edit-7'));
+    fireEvent.change(await screen.findByLabelText(/^name/i), { target: { value: 'Renamed' } });
+
+    expect(screen.queryByTestId('stc-base-url-query-hint')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await waitFor(() => expect(api.updateSyncTarget).toHaveBeenCalledTimes(1));
+  });
+
+  it("shows the backend's refusal and keeps the form open", async () => {
+    // The form's check is advisory; the backend decides. Its 400 names each
+    // missing secret, and that message is what the operator sees.
+    const refusal =
+      "The sync target's username and password are required when changing its base URL: " +
+      'send credentials with the new base_url';
+    (api.updateSyncTarget as Mock).mockRejectedValue(new Error(refusal));
+    await editBaseUrl(TARGET, 'HTTPS://B.example.com/');
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+
+    await waitFor(() => expect(notify.error).toHaveBeenCalledWith(refusal, 'Cross-Instance Sync'));
+    expect(screen.getByLabelText(/base url/i)).toHaveValue('HTTPS://B.example.com/');
   });
 
   it('keeps icon names out of the target action buttons', async () => {

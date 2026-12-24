@@ -12,7 +12,7 @@ from typing import Any, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, StrictInt, field_validator
 from sqlalchemy.orm import Session
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import urlparse, urlsplit, urlunparse
 
 import journal
 import journal_residue
@@ -1105,24 +1105,70 @@ _RESTORE_SECRET_DESTINATIONS: tuple[tuple[str, tuple[tuple[str, tuple[str, ...]]
     ),
 )
 
+# Bead ev1y8: a sync target's base URL, for ``routers.sync_targets``. Unlike
+# the settings URLs it is stored as typed, and its path is part of the
+# destination (see :func:`sync_target_base_url_key`).
+SYNC_TARGET_BASE_URL = "sync_target_base_url"
+
 # Destinations the save normalizes before it compares them
 # (_validate_outbound_base_url_on_save in update_settings).
 _BASE_URL_DESTINATIONS = frozenset({"url", "emby_base_url", "plex_base_url", "jellyfin_base_url"})
+
+
+def sync_target_base_url_key(raw: str) -> Optional[str]:
+    """A sync target base URL as :func:`destination_changed` compares it, or ``None``.
+
+    A sync target sends every request to ``base_url + path``, so behind a
+    path-routed proxy the path selects the instance and is part of the
+    destination (bead ev1y8). The key is the scheme and host in lower case
+    (an IPv6 zone after ``%`` kept as typed), the userinfo and port as typed,
+    the path without trailing slashes, and any query or fragment. ``None``
+    when :func:`_base_url_syntax` refuses the URL, and for a non-ASCII
+    authority, which the frontend port cannot compare the way Python does: a
+    ``None`` key is always a move, so that only ever asks for the secrets.
+    ``frontend/src/utils/outboundBaseUrl.ts`` ports this
+    (``syncTargetBaseUrlKey``); both are held to
+    ``frontend/src/utils/syncTargetBaseUrlVectors.json``.
+    """
+    if not isinstance(raw, str):
+        return None
+    normalized, _ = _base_url_syntax(raw)
+    if normalized is None:
+        return None
+    parts = urlsplit(raw)
+    if not parts.netloc.isascii():
+        return None
+    userinfo, at, hostinfo = parts.netloc.rpartition("@")
+    zone = hostinfo.find("%") if hostinfo.startswith("[") else -1
+    host = hostinfo.lower() if zone == -1 else hostinfo[:zone].lower() + hostinfo[zone:]
+    key = f"{parts.scheme}://{userinfo}{at}{host}{parts.path.rstrip('/')}"
+    if parts.query:
+        key += f"?{parts.query}"
+    if parts.fragment:
+        key += f"#{parts.fragment}"
+    return key
 
 
 def destination_changed(destination: str, new: Any, stored: Any) -> bool:
     """Whether ``new`` moves the secret-bearing ``destination`` away from ``stored``.
 
     The one comparison the save (:func:`_require_secret_for_new_destination`,
-    bead ivxuv) and every settings restore (bead vbbhy) make. An empty new
-    value is no move: the secret then goes nowhere. A base URL is compared as
-    the save stores it: the text as sent, then its normalized form
-    (:func:`_base_url_syntax`, scheme and authority only), so a path or an
-    upper-case scheme is not a move but different userinfo is. The SMTP host
-    is compared as typed. A value that does not parse is a move.
+    bead ivxuv), every settings restore (bead vbbhy) and a sync target update
+    (bead ev1y8) make. An empty new value is no move: the secret then goes
+    nowhere. A settings base URL is compared as the save stores it: the text
+    as sent, then its normalized form (:func:`_base_url_syntax`, scheme and
+    authority only), so a path or an upper-case scheme is not a move but
+    different userinfo is. A sync target base URL is compared by
+    :func:`sync_target_base_url_key` on both sides, so its path is part of
+    the destination and only trailing slashes and the case of the scheme and
+    host are not. The SMTP host is compared as typed. A value that does not
+    parse is a move.
     """
     if not new or new == stored:
         return False
+    if destination == SYNC_TARGET_BASE_URL:
+        key = sync_target_base_url_key(new)
+        return key is None or key != sync_target_base_url_key(stored)
     if destination in _BASE_URL_DESTINATIONS and isinstance(new, str):
         normalized, _ = _base_url_syntax(new)
         if normalized is not None and normalized == stored:
