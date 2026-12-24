@@ -40,6 +40,18 @@ describe('baseUrlChanged', () => {
   it('compares the raw text when the URL is malformed', () => {
     expect(baseUrlChanged('emby.stored.test:8096', saved)).toBe(true);
   });
+
+  // Bead ev1y8: a sync target stores its base URL as typed, path included, so
+  // the saved side is normalized too, as `destination_changed` does.
+  it('normalizes a saved value that keeps its path', () => {
+    const withPath = 'https://b.example.com/dispatcharr';
+    expect(baseUrlChanged('https://b.example.com', withPath)).toBe(false);
+    expect(baseUrlChanged('https://b.example.com/other', withPath)).toBe(false);
+    expect(baseUrlChanged('HTTPS://b.example.com/other', withPath)).toBe(false);
+    expect(baseUrlChanged('https://b.example.com:8443/dispatcharr', withPath)).toBe(true);
+    expect(baseUrlChanged('https://admin@b.example.com/dispatcharr', withPath)).toBe(true);
+    expect(baseUrlChanged('https://c.example.com/dispatcharr', withPath)).toBe(true);
+  });
 });
 
 describe('savedBaseUrl', () => {

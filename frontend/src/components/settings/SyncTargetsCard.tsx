@@ -5,6 +5,7 @@ import { getDateLocale } from '../../utils/formatting';
 import { ModalOverlay } from '../ModalOverlay';
 import { TypeToConfirmDialog } from '../TypeToConfirmDialog';
 import { useOwnedDialog } from '../../hooks/useOwnedDialog';
+import { baseUrlChanged } from '../../utils/outboundBaseUrl';
 import '../ModalBase.css';
 import './SyncTargetsCard.css';
 
@@ -116,6 +117,44 @@ const EMPTY_FORM: TargetForm = {
  */
 function authModeOf(target: api.SyncTarget): TargetForm['authMode'] {
   return 'api_key' in target.credentials ? 'api_key' : 'password';
+}
+
+/** The credentials dict the form would send for its current auth mode. */
+function formCredentials(form: TargetForm): Record<string, string> {
+  return form.authMode === 'api_key'
+    ? { api_key: form.apiKey }
+    : { username: form.username, password: form.password };
+}
+
+/**
+ * The secrets a correction must carry because it moves the base URL (bead
+ * ev1y8, the Settings page's rule from bead ivxuv).
+ *
+ * The backend keeps a stored secret that a request leaves out, so without the
+ * secret a new base URL would have the next sync send the stored replica
+ * credentials and Schedules Direct password to the new address. It refuses
+ * that save (400); the form asks first. The comparison is the backend's
+ * (`baseUrlChanged`): a path or the scheme's case is not a move, another
+ * host, port or userinfo is. Stored credentials are judged by their keys,
+ * because the read shape masks every value, so the form may ask where the
+ * backend would not, never the other way round.
+ */
+function secretsForMovedBaseUrl(editing: api.SyncTarget | null, form: TargetForm) {
+  const typed = form.baseUrl.trim();
+  const moved = editing !== null && typed !== '' && baseUrlChanged(typed, editing.base_url);
+  const credentialsComplete = Object.values(formCredentials(form)).every((v) => v !== '');
+  return {
+    moved,
+    credentials: moved && Object.keys(editing.credentials).length > 0 && !credentialsComplete,
+    sdPassword:
+      moved && editing.has_schedules_direct_password && form.schedulesDirectPassword === '',
+    sdPasswordStored: moved && editing.has_schedules_direct_password,
+  };
+}
+
+/** Operator words for the credentials of a target in `mode`. */
+function credentialWords(mode: TargetForm['authMode']): string {
+  return mode === 'api_key' ? 'API key' : 'username and password';
 }
 
 export function SyncTargetsCard() {
@@ -263,10 +302,7 @@ export function SyncTargetsCard() {
     if (!form.name.trim() || !form.baseUrl.trim() || saving) return;
     if (editing && busyIds.has(editing.id)) return;
 
-    const credentials: Record<string, string> =
-      form.authMode === 'api_key'
-        ? { api_key: form.apiKey }
-        : { username: form.username, password: form.password };
+    const credentials = formCredentials(form);
     const credentialsComplete = Object.values(credentials).every((v) => v !== '');
     const credentialsTouched = Object.values(credentials).some((v) => v !== '');
 
@@ -279,6 +315,20 @@ export function SyncTargetsCard() {
               'a partial entry would replace it rather than add to it.'
             : 'Enter the username AND password in full. ECM cannot read the stored ' +
               'ones back, so a partial entry would replace them rather than add to them.',
+          'Cross-Instance Sync',
+        );
+        return;
+      }
+      const required = secretsForMovedBaseUrl(editing, form);
+      const missing = [
+        required.credentials &&
+          `Enter the ${credentialWords(form.authMode)} again`,
+        required.sdPassword && 'Enter the Schedules Direct password again',
+      ].filter((message): message is string => Boolean(message));
+      if (missing.length > 0) {
+        notifications.error(
+          `${missing.join('. ')}. The base URL changed, and ECM only sends the stored ` +
+            'secrets to the stored address.',
           'Cross-Instance Sync',
         );
         return;
@@ -520,6 +570,13 @@ export function SyncTargetsCard() {
 
   const updateForm = <K extends keyof TargetForm>(key: K, value: TargetForm[K]) =>
     setForm((prev) => ({ ...prev, [key]: value }));
+  const required = secretsForMovedBaseUrl(editing, form);
+  const credentialsRequiredHint = required.credentials && (
+    <p className="field-error" role="alert" data-testid="stc-credentials-required-hint">
+      The base URL changed, so enter the {credentialWords(form.authMode)} again. ECM only sends
+      the stored credentials to the stored address.
+    </p>
+  );
 
   return (
     <div className="backup-card sync-targets-card">
@@ -776,6 +833,7 @@ export function SyncTargetsCard() {
                   disabled={saving}
                   onChange={(e) => updateForm('password', e.target.value)}
                 />
+                {credentialsRequiredHint}
               </div>
             </>
           ) : (
@@ -789,10 +847,11 @@ export function SyncTargetsCard() {
                 disabled={saving}
                 onChange={(e) => updateForm('apiKey', e.target.value)}
               />
+              {credentialsRequiredHint}
             </div>
           )}
 
-          {needsSdPassword && (
+          {(needsSdPassword || required.sdPasswordStored) && (
             <div className="stc-field" data-testid="stc-sd-password-field">
               <label htmlFor="stc-sd-password">Schedules Direct password</label>
               <input
@@ -810,6 +869,12 @@ export function SyncTargetsCard() {
                 re-sent on every sync.
                 {editing && ' Leave blank to keep the stored one.'}
               </p>
+              {required.sdPassword && (
+                <p className="field-error" role="alert" data-testid="stc-sd-password-required-hint">
+                  The base URL changed, so enter the Schedules Direct password again. ECM only
+                  sends the stored password to the stored address.
+                </p>
+              )}
             </div>
           )}
 

@@ -89,11 +89,17 @@ export function normalizeOutboundBaseUrl(raw: string): string | null {
 
 /**
  * Whether a save of `typed` moves the base URL away from `saved`, as the
- * backend decides it: the typed text as sent, then its normalized form.
+ * backend's `destination_changed` decides it: the typed text as sent, then its
+ * normalized form against the saved value and the saved value's normalized
+ * form. The saved side matters for a sync target, which stores its base URL
+ * with its path (bead ev1y8); a settings URL is already stored normalized.
  */
 export function baseUrlChanged(typed: string, saved: string): boolean {
   if (typed === saved) return false;
-  return (normalizeOutboundBaseUrl(typed) ?? typed) !== saved;
+  const normalized = normalizeOutboundBaseUrl(typed);
+  if (normalized === null) return true;
+  if (normalized === saved) return false;
+  return !saved || normalized !== normalizeOutboundBaseUrl(saved);
 }
 
 /**
