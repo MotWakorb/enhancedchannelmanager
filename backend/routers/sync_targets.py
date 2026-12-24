@@ -91,13 +91,23 @@ def _validate_base_url(value: str) -> str:
     return candidate
 
 
-def _refuse_query_or_fragment(base_url: str) -> None:
-    """400 when a newly saved ``base_url`` carries ``?`` or ``#`` (bead ev1y8).
+def _refuse_new_base_url_shape(base_url: str) -> None:
+    """400 when a newly saved ``base_url`` has a shape ECM does not store.
 
-    The sync client appends the API path to ``base_url``, so a query or
-    fragment there would swallow the path, and it would make the same
-    destination compare as another. Checked only on a new value: a stored
-    row that already has one is left alone until someone changes it.
+    The one check for a NEW value, on create and on an update that changes the
+    URL. A stored row that already has one of these is left alone, and still
+    reads and syncs, until someone changes its URL.
+
+    * ``?`` or ``#`` (bead ev1y8): the sync client appends the API path to
+      ``base_url``, so a query or fragment there would swallow the path, and
+      it would make the same destination compare as another.
+    * A backslash anywhere (bead er5p5): ``https://evil.example\\@b.example.com``
+      is host ``b.example.com`` to ``urlsplit`` and httpx (what ECM checks and
+      connects to) but host ``evil.example`` to a browser, which reads ``\\``
+      as ``/``. The operator would see one address while sync uses another.
+    * Userinfo (bead g1aw4): a user name or password in the URL is a
+      credential outside the masked ``credentials`` field; every read
+      redacts one a stored row already has.
     """
     if "?" in base_url or "#" in base_url:
         logger.warning("[SYNC] Sync target save refused: base_url has a query or fragment")
@@ -106,6 +116,28 @@ def _refuse_query_or_fragment(base_url: str) -> None:
             detail=(
                 "base_url cannot contain a query (?) or fragment (#): ECM adds the "
                 "API path after the base URL. Remove everything from the ? or #."
+            ),
+        )
+    if "\\" in base_url:
+        logger.warning("[SYNC] Sync target save refused: base_url has a backslash")
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "base_url cannot contain a backslash (\\): a browser reads it as / and "
+                "would show a different host than the one ECM connects to. Use / instead."
+            ),
+        )
+    try:
+        netloc = urlsplit(base_url).netloc
+    except ValueError:
+        return  # _validate_base_url has already refused it
+    if "@" in netloc:
+        logger.warning("[SYNC] Sync target save refused: base_url has userinfo")
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "base_url cannot contain a user name or password (user:pass@ before the "
+                "host): send them in credentials instead."
             ),
         )
 
@@ -134,28 +166,6 @@ def _base_url_as_sent(target: SyncTarget, base_url: Optional[str]) -> Optional[s
     if base_url is not None and base_url != stored and base_url == redacted_base_url(stored):
         return stored
     return base_url
-
-
-def _refuse_userinfo(base_url: str) -> None:
-    """400 when a newly saved ``base_url`` carries userinfo (bead g1aw4).
-
-    A user name or password in the URL is a credential outside the masked
-    ``credentials`` field. Checked only on a new value: a row that already has
-    one keeps working, and every read redacts it.
-    """
-    try:
-        netloc = urlsplit(base_url).netloc
-    except ValueError:
-        return  # _validate_base_url has already refused it
-    if "@" in netloc:
-        logger.warning("[SYNC] Sync target save refused: base_url has userinfo")
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                "base_url cannot contain a user name or password (user:pass@ before the "
-                "host): send them in credentials instead."
-            ),
-        )
 
 
 # The read shape's mask (:func:`_mask_credentials`): "***" plus the last four
@@ -623,8 +633,7 @@ async def create_sync_target(
     ``ssrf_outbound_mode``) still refuses this principal.
     """
     _refuse_masked_credentials(req.credentials)
-    _refuse_query_or_fragment(req.base_url)
-    _refuse_userinfo(req.base_url)
+    _refuse_new_base_url_shape(req.base_url)
     db = get_session()
     try:
         existing = db.query(SyncTarget).filter(SyncTarget.name == req.name).first()
@@ -781,11 +790,9 @@ async def update_sync_target(
         # Bead ev1y8: before any field is assigned, so a refusal writes nothing.
         if req.credentials is not None:
             _refuse_masked_credentials(req.credentials)
-        if req.base_url is not None and req.base_url != target.base_url:
-            _refuse_query_or_fragment(req.base_url)
         _require_secrets_for_new_base_url(target, req)
         if req.base_url is not None and req.base_url != target.base_url:
-            _refuse_userinfo(req.base_url)
+            _refuse_new_base_url_shape(req.base_url)
         if _base_url_moves(target, req):
             _lock_secrets_as_read(
                 db, target_id, target.credentials, target.schedules_direct_password
