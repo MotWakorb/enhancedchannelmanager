@@ -5,7 +5,7 @@ import { getDateLocale } from '../../utils/formatting';
 import { ModalOverlay } from '../ModalOverlay';
 import { TypeToConfirmDialog } from '../TypeToConfirmDialog';
 import { useOwnedDialog } from '../../hooks/useOwnedDialog';
-import { baseUrlChanged } from '../../utils/outboundBaseUrl';
+import { syncTargetBaseUrlChanged } from '../../utils/outboundBaseUrl';
 import '../ModalBase.css';
 import './SyncTargetsCard.css';
 
@@ -134,14 +134,15 @@ function formCredentials(form: TargetForm): Record<string, string> {
  * secret a new base URL would have the next sync send the stored replica
  * credentials and Schedules Direct password to the new address. It refuses
  * that save (400); the form asks first. The comparison is the backend's
- * (`baseUrlChanged`): a path or the scheme's case is not a move, another
- * host, port or userinfo is. Stored credentials are judged by their keys,
+ * (`syncTargetBaseUrlChanged`): a trailing slash or the case of the scheme or
+ * host is not a move; another path, host, port or userinfo is, because a
+ * sync target sends every request to `base_url + path`. Stored credentials are judged by their keys,
  * because the read shape masks every value, so the form may ask where the
  * backend would not, never the other way round.
  */
 function secretsForMovedBaseUrl(editing: api.SyncTarget | null, form: TargetForm) {
   const typed = form.baseUrl.trim();
-  const moved = editing !== null && typed !== '' && baseUrlChanged(typed, editing.base_url);
+  const moved = editing !== null && typed !== '' && syncTargetBaseUrlChanged(typed, editing.base_url);
   const credentialsComplete = Object.values(formCredentials(form)).every((v) => v !== '');
   return {
     moved,

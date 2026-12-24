@@ -383,9 +383,10 @@ describe('SyncTargetsCard', () => {
           fireEvent.change(screen.getByLabelText(/^name$/i), { target: { value: 'Renamed B' } });
           break;
         case 'base URL':
-          // Same host: a new host needs the credentials again (bead ev1y8).
+          // Not a new destination: any other path, host, port or user name
+          // needs the credentials again (bead ev1y8).
           fireEvent.change(screen.getByLabelText(/base url/i), {
-            target: { value: 'https://b.example.com/corrected' },
+            target: { value: 'HTTPS://B.example.com/' },
           });
           break;
         case 'credentials':
@@ -443,7 +444,7 @@ describe('SyncTargetsCard', () => {
     await renderCard();
     fireEvent.click(await screen.findByTestId('sync-target-edit-7'));
     fireEvent.change(screen.getByLabelText(/base url/i), {
-      target: { value: 'https://b.example.com/corrected' },
+      target: { value: 'HTTPS://B.example.com/' },
     });
     fireEvent.click(screen.getByTestId('sync-target-preview-7'));
 
@@ -482,7 +483,7 @@ describe('SyncTargetsCard', () => {
     expect(await screen.findByTestId('sync-target-apply-7')).toBeEnabled();
     fireEvent.click(screen.getByTestId('sync-target-edit-7'));
     fireEvent.change(screen.getByLabelText(/base url/i), {
-      target: { value: 'https://b.example.com/corrected' },
+      target: { value: 'HTTPS://B.example.com/' },
     });
     fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
     await waitFor(() => expect(notify.error).toHaveBeenCalledWith('Connection lost', 'Cross-Instance Sync'));
@@ -709,16 +710,16 @@ describe('SyncTargetsCard', () => {
   it('corrects the base URL WITHOUT touching sync_logos, enabled or the credentials', async () => {
     // The whole point of the bead: a typo fix must not cost the operator their
     // logo choice, their kill-switch state, or their stored secret. A PUT is
-    // partial, so the payload carries ONLY what the form edits. The fix stays
-    // on the stored host: a new host needs the credentials again (bead ev1y8,
-    // covered below).
+    // partial, so the payload carries ONLY what the form edits. The fix keeps
+    // the destination (case and a trailing slash only): any other path, host,
+    // port or user name needs the credentials again (bead ev1y8, covered below).
     (api.updateSyncTarget as Mock).mockResolvedValue({ ...TARGET });
     await renderCard([{ ...TARGET, sync_logos: true, enabled: false }]);
     await waitFor(() => expect(screen.getByText('Living Room B')).toBeInTheDocument());
 
     fireEvent.click(screen.getByTestId('sync-target-edit-7'));
     fireEvent.change(await screen.findByLabelText(/base url/i), {
-      target: { value: 'https://b.example.com/dispatcharr' },
+      target: { value: 'HTTPS://B.example.com/' },
     });
     fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
 
@@ -727,7 +728,7 @@ describe('SyncTargetsCard', () => {
     expect(id).toBe(7);
     expect(payload).toEqual({
       name: 'Living Room B',
-      base_url: 'https://b.example.com/dispatcharr',
+      base_url: 'HTTPS://B.example.com/',
       insecure: false,
     });
     // Explicit, because omission is the mechanism: naming any of these would
@@ -894,9 +895,21 @@ describe('SyncTargetsCard', () => {
     });
   });
 
-  it('does not ask for a path or scheme-case change on the same host', async () => {
+  it('asks for the credentials when only the path changes', async () => {
+    // A sync target sends every request to base URL + path, so behind a
+    // path-routed proxy the path picks the instance.
+    await editBaseUrl(TARGET, 'https://b.example.com/dispatcharr-c');
+
+    expect(screen.getByTestId('stc-credentials-required-hint')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+
+    await waitFor(() => expect(notify.error).toHaveBeenCalledTimes(1));
+    expect(api.updateSyncTarget).not.toHaveBeenCalled();
+  });
+
+  it('does not ask for a trailing slash or a scheme or host case change', async () => {
     (api.updateSyncTarget as Mock).mockResolvedValue({ ...TARGET });
-    await editBaseUrl(TARGET, 'HTTPS://b.example.com/');
+    await editBaseUrl(TARGET, 'HTTPS://B.Example.com/');
 
     expect(screen.queryByTestId('stc-credentials-required-hint')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
@@ -939,11 +952,11 @@ describe('SyncTargetsCard', () => {
       "The sync target's username and password are required when changing its base URL: " +
       'send credentials with the new base_url';
     (api.updateSyncTarget as Mock).mockRejectedValue(new Error(refusal));
-    await editBaseUrl(TARGET, 'https://b.example.com/dispatcharr');
+    await editBaseUrl(TARGET, 'HTTPS://B.example.com/');
     fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
 
     await waitFor(() => expect(notify.error).toHaveBeenCalledWith(refusal, 'Cross-Instance Sync'));
-    expect(screen.getByLabelText(/base url/i)).toHaveValue('https://b.example.com/dispatcharr');
+    expect(screen.getByLabelText(/base url/i)).toHaveValue('HTTPS://B.example.com/');
   });
 
   it('keeps icon names out of the target action buttons', async () => {

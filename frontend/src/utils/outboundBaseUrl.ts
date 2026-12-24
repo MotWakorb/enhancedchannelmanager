@@ -43,6 +43,17 @@ function invalidPort(port: string): boolean {
  * secret where the save would not, never the other way round.
  */
 export function normalizeOutboundBaseUrl(raw: string): string | null {
+  const parsed = parseOutboundBaseUrl(raw);
+  return parsed && `${parsed.scheme}://${parsed.netloc}`;
+}
+
+/**
+ * The scheme, authority and everything after the authority, as Python's
+ * `urlsplit` reads them, or `null` when the save refuses the URL.
+ */
+function parseOutboundBaseUrl(
+  raw: string,
+): { scheme: string; netloc: string; remainder: string } | null {
   if (!raw) return null;
   let url = stripLeadingC0OrSpace(raw).replace(UNSAFE_URL_CHARACTERS, '');
 
@@ -84,22 +95,16 @@ export function normalizeOutboundBaseUrl(raw: string): string | null {
   }
   if (!hostname) return null;
   if (invalidPort(port)) return null;
-  return `${scheme}://${netloc}`;
+  return { scheme, netloc, remainder: end === -1 ? '' : rest.slice(end) };
 }
 
 /**
  * Whether a save of `typed` moves the base URL away from `saved`, as the
- * backend's `destination_changed` decides it: the typed text as sent, then its
- * normalized form against the saved value and the saved value's normalized
- * form. The saved side matters for a sync target, which stores its base URL
- * with its path (bead ev1y8); a settings URL is already stored normalized.
+ * backend decides it: the typed text as sent, then its normalized form.
  */
 export function baseUrlChanged(typed: string, saved: string): boolean {
   if (typed === saved) return false;
-  const normalized = normalizeOutboundBaseUrl(typed);
-  if (normalized === null) return true;
-  if (normalized === saved) return false;
-  return !saved || normalized !== normalizeOutboundBaseUrl(saved);
+  return (normalizeOutboundBaseUrl(typed) ?? typed) !== saved;
 }
 
 /**
@@ -109,4 +114,53 @@ export function baseUrlChanged(typed: string, saved: string): boolean {
 export function savedBaseUrl(typed: string, saved: string): string {
   if (typed === saved || !typed) return typed;
   return normalizeOutboundBaseUrl(typed) ?? typed;
+}
+
+/**
+ * A sync target base URL as the backend compares it (bead ev1y8), or `null`
+ * when the save refuses it. A port of `sync_target_base_url_key` in
+ * `backend/routers/settings.py`; both are held to
+ * `syncTargetBaseUrlVectors.json`.
+ *
+ * A sync target sends every request to `base_url + path`, so behind a
+ * path-routed proxy the path selects the instance: unlike the Settings URLs,
+ * the path is part of the destination. The key is the scheme and host in
+ * lower case, the userinfo and port as typed, the path without trailing
+ * slashes, and any query or fragment.
+ */
+export function syncTargetBaseUrlKey(raw: string): string | null {
+  const parsed = parseOutboundBaseUrl(raw);
+  if (!parsed) return null;
+  const at = parsed.netloc.lastIndexOf('@');
+  const netloc = parsed.netloc.slice(0, at + 1) + parsed.netloc.slice(at + 1).toLowerCase();
+  let path = parsed.remainder;
+  let fragment = '';
+  let query = '';
+  const hash = path.indexOf('#');
+  if (hash !== -1) {
+    fragment = path.slice(hash + 1);
+    path = path.slice(0, hash);
+  }
+  const question = path.indexOf('?');
+  if (question !== -1) {
+    query = path.slice(question + 1);
+    path = path.slice(0, question);
+  }
+  let key = `${parsed.scheme}://${netloc}${path.replace(/\/+$/, '')}`;
+  if (query) key += `?${query}`;
+  if (fragment) key += `#${fragment}`;
+  return key;
+}
+
+/**
+ * Whether an update of a sync target to `typed` moves its base URL away from
+ * `saved`, as the backend's `destination_changed` decides it. A path change
+ * is a move; a trailing slash or the case of the scheme or host is not. A URL
+ * that does not parse here is a move, so the form may ask where the backend
+ * would not, never the other way round.
+ */
+export function syncTargetBaseUrlChanged(typed: string, saved: string): boolean {
+  if (!typed || typed === saved) return false;
+  const key = syncTargetBaseUrlKey(typed);
+  return key === null || key !== syncTargetBaseUrlKey(saved);
 }

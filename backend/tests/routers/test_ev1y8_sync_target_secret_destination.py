@@ -13,11 +13,17 @@ function (``routers.settings.destination_changed``):
   missing secret, and nothing is written;
 * a changed base URL with the secrets is saved (an explicit empty Schedules
   Direct password removes it, so it goes nowhere, which also satisfies it);
-* a base URL that only differs as the comparison does not count (a path, the
-  scheme's case) needs no secret, and neither does a target with none stored;
+* a sync target sends every request to ``base_url + path``, so behind a
+  path-routed proxy the path selects the instance: a path change is a move,
+  like another host, port or userinfo;
+* a base URL that only differs by trailing slashes or the case of the scheme
+  or host needs no secret, and neither does a target with none stored;
 * an edit that leaves the base URL alone still saves.
 """
 from __future__ import annotations
+
+import json
+from pathlib import Path
 
 import pytest
 
@@ -129,9 +135,12 @@ class TestRefusedWithoutTheSecrets:
             # So is another port.
             "https://b.example.com:8443",
             "http://b.example.com:9191",
+            # And another path: behind a path-routed proxy it is another instance.
+            "https://b.example.com/dispatcharr",
+            "https://b.example.com/dispatcharr/",
         ],
     )
-    async def test_userinfo_or_port_is_a_move(self, async_client, test_session, new_url):
+    async def test_userinfo_port_or_path_is_a_move(self, async_client, test_session, new_url):
         target_id = await _create(async_client, credentials=PASSWORD_CREDS, sd_password=None)
         before = _snapshot(_row(test_session, target_id))
 
@@ -224,12 +233,12 @@ class TestNotAMove:
         [
             (STORED_URL, STORED_URL),
             (STORED_URL, "https://b.example.com/"),
-            (STORED_URL, "https://b.example.com/dispatcharr"),
+            (STORED_URL, "https://b.example.com///"),
             (STORED_URL, "HTTPS://b.example.com"),
-            # The stored URL keeps its path (sync targets store it as typed), and
-            # dropping or changing the path stays on the same host.
-            ("https://b.example.com/dispatcharr", "https://b.example.com"),
-            ("https://b.example.com/dispatcharr", "https://b.example.com/other"),
+            (STORED_URL, "https://B.Example.COM/"),
+            # The stored URL keeps its path (sync targets store it as typed).
+            ("https://b.example.com/dispatcharr", "https://b.example.com/dispatcharr/"),
+            ("https://b.example.com/dispatcharr/", "HTTPS://B.example.com/dispatcharr"),
         ],
     )
     async def test_needs_no_secret(self, async_client, test_session, stored_url, new_url):
@@ -267,13 +276,19 @@ class TestNotAMove:
     "new,stored,expected",
     [
         ("https://b.example.com", "https://b.example.com", False),
-        ("https://b.example.com/x", "https://b.example.com", False),
-        ("https://b.example.com", "https://b.example.com/x", False),
-        ("https://b.example.com/y", "https://b.example.com/x", False),
-        ("HTTPS://b.example.com/y", "https://b.example.com/x", False),
+        ("https://b.example.com/", "https://b.example.com", False),
+        ("HTTPS://B.example.com/x/", "https://b.example.com/x", False),
+        ("https://b.example.com/x", "https://b.example.com", True),
+        ("https://b.example.com", "https://b.example.com/x", True),
+        ("https://b.example.com/y", "https://b.example.com/x", True),
+        # The path keeps its case: a server may route on it.
+        ("https://b.example.com/X", "https://b.example.com/x", True),
         ("https://b.example.com:8443/x", "https://b.example.com/x", True),
         ("https://u@b.example.com/x", "https://b.example.com/x", True),
+        ("https://U@b.example.com/x", "https://u@b.example.com/x", True),
         ("https://c.example.com/x", "https://b.example.com/x", True),
+        ("not a url", "https://b.example.com", True),
+        ("https://b.example.com", "not a url", True),
         ("", "https://b.example.com", False),
     ],
 )
@@ -281,3 +296,23 @@ def test_the_comparison_is_the_settings_one(new, stored, expected):
     from routers.settings import SYNC_TARGET_BASE_URL, destination_changed
 
     assert destination_changed(SYNC_TARGET_BASE_URL, new, stored) is expected
+
+
+_VECTORS = json.loads(
+    (
+        Path(__file__).resolve().parents[3]
+        / "frontend" / "src" / "utils" / "syncTargetBaseUrlVectors.json"
+    ).read_text()
+)["vectors"]
+
+
+def test_there_are_vectors_to_check():
+    assert len(_VECTORS) > 20
+
+
+@pytest.mark.parametrize("vector", _VECTORS, ids=lambda v: repr(v["input"]))
+def test_the_key_matches_the_shared_vector(vector):
+    """The edit form (``syncTargetBaseUrlKey``) asks exactly when this would refuse."""
+    from routers.settings import sync_target_base_url_key
+
+    assert sync_target_base_url_key(vector["input"]) == vector["key"]

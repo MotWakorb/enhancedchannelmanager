@@ -137,11 +137,13 @@ fix that registration error before scheduling sync.
 **Changing a target's Base URL needs its credentials again.** Click the target's
 **Edit** button to correct it. Leaving the credential boxes blank keeps the stored
 ones, but only for the stored address: ECM never sends them to a new one. If you
-change the Base URL to another host, port or user name, the form asks for the
-username and password (or API key) again, and for the Schedules Direct password
-if one is stored, and **Save changes** refuses until you enter them. A path, a
-trailing slash or the letter case of `http`/`https` is not a new address and
-needs nothing.
+change the Base URL to another host, port, user name or path, the form asks for
+the username and password (or API key) again, and for the Schedules Direct
+password if one is stored, and **Save changes** refuses until you enter them. The
+path counts because ECM sends every request to the Base URL plus the API path,
+so behind a reverse proxy a different path can be a different Dispatcharr. A
+trailing slash, or the letter case of `http`/`https` or of the host name, is not
+a new address and needs nothing.
 
 ### Step 2: Run a preview
 

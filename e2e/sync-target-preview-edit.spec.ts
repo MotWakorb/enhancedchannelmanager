@@ -38,11 +38,12 @@ test('editing a previewed sync target requires a fresh preview before Apply', as
   await preview.click()
   await expect(apply).toBeEnabled()
   await page.getByTestId('sync-target-edit-7').click()
-  // Same host: a new host needs the credentials again (bead ev1y8).
-  await page.getByLabel('Base URL', { exact: true }).fill('https://replica.example.com/edited')
+  // Not a new destination: any other path, host, port or user name needs the
+  // credentials again (bead ev1y8).
+  await page.getByLabel('Base URL', { exact: true }).fill('HTTPS://Replica.example.com/')
   await page.getByRole('button', { name: /save changes/i }).click()
   await expect(page.locator('.stc-add-form')).toHaveCount(0)
-  await expect(page.getByTestId('sync-target-row-7')).toContainText('https://replica.example.com/edited')
+  await expect(page.getByTestId('sync-target-row-7')).toContainText('HTTPS://Replica.example.com/')
   await expect(preview).toBeEnabled()
   await expect(apply).toHaveCount(0)
   expect(saves).toBe(1)

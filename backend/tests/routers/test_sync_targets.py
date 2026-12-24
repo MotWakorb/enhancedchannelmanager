@@ -337,30 +337,31 @@ class TestUpdateSyncTarget:
     async def test_credentials_omitted_leaves_the_stored_secret_untouched(
         self, async_client, test_session
     ):
-        """Correcting only the base_url's path must not touch the stored credentials.
+        """A base_url edit that keeps the destination must not touch the credentials.
 
         Bead ``…-a3lby``: the UI leaves its credential boxes blank to mean "keep
         what is stored", which only works because an omitted ``credentials`` is
         not written. A partial write here would be worse than a no-op — the
         backend REPLACES the dict rather than merging into it. Since bead ev1y8
-        that holds only on the same host: a new host needs the credentials
-        (``test_ev1y8_sync_target_secret_destination.py``).
+        that holds only for an edit that keeps the destination (trailing slash,
+        scheme or host case): another path, host, port or userinfo needs the
+        credentials (``test_ev1y8_sync_target_secret_destination.py``).
         """
         created = await async_client.post(
             "/api/sync-targets",
             json={
                 "name": "keep-creds",
-                "base_url": "https://k.example.com/dispatcharr",
+                "base_url": "https://k.example.com",
                 "credentials": {"username": "admin", "password": "originalpass12"},
             },
         )
         tid = created.json()["id"]
 
         resp = await async_client.put(
-            f"/api/sync-targets/{tid}", json={"base_url": "https://k.example.com"}
+            f"/api/sync-targets/{tid}", json={"base_url": "HTTPS://K.example.com/"}
         )
         assert resp.status_code == 200
-        assert resp.json()["base_url"] == "https://k.example.com"
+        assert resp.json()["base_url"] == "HTTPS://K.example.com/"
         assert resp.json()["credential_version"] == 2  # base_url invalidates authorization
 
         test_session.expire_all()
