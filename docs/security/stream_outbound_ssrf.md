@@ -233,9 +233,11 @@ routers.
 
 Bead nhwb1 refused a redirect from a public address into the LAN band only on
 the M3U and XMLTV reads. Every other `stream_request` caller followed it under
-`lan_friendly`, and a direct stream preview relays the body to the browser, so
-a public provider could make ECM read a page on the operator's network and
-hand it over. `stream_request` now refuses that redirect by default
+`lan_friendly`, and a direct stream preview relays the body to the browser.
+A public provider could therefore make ECM fetch a page on the operator's
+network and show it in the browser of the ECM user who opened the preview
+(the body goes to that user, not back to the provider). `stream_request` now
+refuses that redirect by default
 (`refuse_public_to_lan_redirect=True`, bead `enhancedchannelmanager-7zp2t`), so
 every caller gets it, and the loopback relay inherits it for its first fetch
 and for every HLS resource it fetches for FFmpeg:
@@ -288,6 +290,19 @@ probes) and in the bitrate sample's own HLS walk (`served_from_public_address`
 in `security/stream_outbound.py`). Passthrough preview does not parse
 playlists: it relays the playlist's bytes, and ECM fetches nothing the
 playlist lists on that path.
+
+### What the rule does not stop
+
+The rule stops someone who controls a provider's responses (its redirects and
+the playlists it serves) but not its M3U entries. A provider writes the M3U,
+so a stream URL can itself be a LAN address, or a name that resolves into the
+LAN. No redirect is involved: under `lan_friendly` ECM connects to it as it
+would to any LAN source, and a passthrough preview relays the body raw to the
+browser. Refusing that would also refuse every legitimate LAN source (xTeVe,
+tvheadend, an HDHomeRun), so `public_only` is the setting that closes it. For
+the same reason a split-DNS cache that answers a public provider's name with a
+LAN address works for the stream URL itself, while a redirect or playlist
+entry from the public provider to that cache is refused.
 
 ## Redirect scheme downgrades
 

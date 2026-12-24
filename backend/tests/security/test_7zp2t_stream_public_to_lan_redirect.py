@@ -57,8 +57,14 @@ HOSTS = {
     "tvh.lan": "10.0.0.8",
     "cgnat.lan": "100.64.0.9",
     "loopback.lan": "127.0.0.1",
+    "mapped.lan": "::ffff:192.168.1.1",
+    "v6loop.lan": "::1",
+    "sixtofour.lan": "2002:c0a8:101::",
 }
-LAN_HOSTS = ["router.lan", "tvh.lan", "cgnat.lan", "loopback.lan"]
+LAN_HOSTS = [
+    "router.lan", "tvh.lan", "cgnat.lan", "loopback.lan",
+    "mapped.lan", "v6loop.lan", "sixtofour.lan",
+]
 REFUSED_DETAIL = (
     "The stream redirected to a local network address from a public one, "
     "which ECM refuses, so no connection was made."

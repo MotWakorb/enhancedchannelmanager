@@ -44,6 +44,11 @@ and a probe reports `Refusing a local network address listed by a playlist
 served from a public address`. A playlist served from your own network may
 list addresses on it.
 
+If you run a split-DNS cache that answers an internet provider's edge name
+with a local address, a redirect or playlist entry from the provider to that
+name is refused for the same reason. Point the stream URL at the cache
+directly.
+
 ### Preview a channel's actual output
 
 1. Open the channel's **Channel actions** menu and select **Preview**.
