@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1246
+    assert len(manifest["files"]) == 1247
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -505,6 +505,64 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+SYNC_TARGET_DESTINATION_MOVE_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/routers/settings.py",
+        "backend/routers/sync_targets.py",
+        "frontend/src/components/settings/SyncTargetsCard.test.tsx",
+        "frontend/src/components/settings/SyncTargetsCard.tsx",
+        "frontend/src/utils/outboundBaseUrl.test.ts",
+        "frontend/src/utils/outboundBaseUrl.ts",
+        "mcp-server/_endpoint_contracts.py",
+        "mcp-server/tests/test_jcj0f_cloud_sync_targets.py",
+        "mcp-server/tools/sync_targets.py",
+    }
+)
+
+
+def _before_sync_target_destination_move(manifest):
+    key = "sync_target_destination_move"
+    update = manifest[key]
+    assert update["base_commit"] == "f9e18af5097ee50e236bb162dd4e7c0358d12e96"
+    assert update["beads"] == [
+        "enhancedchannelmanager-ev1y8",
+        "enhancedchannelmanager-ispab",
+        "enhancedchannelmanager-ojpre",
+    ]
+    assert update["version"] == "0.18.2-0264"
+    assert update["previous_manifest_sha256"] == (
+        "39715298e1cef0d848ddc3952f2c1f304310d14de43067ce8e153184d7083500"
+    )
+    assert update["added_files"] == ["frontend/src/utils/syncTargetBaseUrlVectors.json"]
+    assert set(update["changed_files"]) == SYNC_TARGET_DESTINATION_MOVE_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1246
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_sync_target_destination_move_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_sync_target_destination_move(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["sync_target_destination_move"] == manifest["sync_target_destination_move"]
+
+
 MEDIA_CLIENT_OUTBOUND_PIN_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -520,6 +578,7 @@ MEDIA_CLIENT_OUTBOUND_PIN_CHANGED_FILES = frozenset(
 
 
 def _before_media_client_outbound_pin(manifest):
+    manifest = _before_sync_target_destination_move(manifest)
     key = "media_client_outbound_pin"
     update = manifest[key]
     assert update["base_commit"] == "e8267ea7fea6eed328eaf7efddd73e8339829001"

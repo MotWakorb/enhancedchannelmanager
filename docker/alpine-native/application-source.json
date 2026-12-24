@@ -1122,7 +1122,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "7bfb2b59c6209e8a27fc336a77d448edcaceaa67b1f123379d0ea4bf5b940f92",
+      "sha256": "8c5bbe51e827de0c7c38bce697fa5452829d2a434207567449bfab97cb9f660a",
       "type": "file"
     },
     {
@@ -1296,7 +1296,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "013a366cb2259cd6d5376176d4fc7f2526033f8443b16b0ac1ae1d5263bc9e4d",
+      "sha256": "cdc8eefe86720a5789d1177caa0b97f73dc92e17019a5d9b37c36da3a1e52cff",
       "type": "file"
     },
     {
@@ -1428,7 +1428,7 @@
     {
       "executable": false,
       "path": "backend/routers/settings.py",
-      "sha256": "7e8c3b36094d65b72919c58ca2e545b44b8f2be55a2bcb58bc9ea039289df8ea",
+      "sha256": "66f682b43d00facd197be100a05e6dd2e6505218e11f731eee848c2879c38c9d",
       "type": "file"
     },
     {
@@ -1458,7 +1458,7 @@
     {
       "executable": false,
       "path": "backend/routers/sync_targets.py",
-      "sha256": "ba17fb987c169af472878ee2f08d2b99ef54cac72cb131058e22b3f3afac6ef2",
+      "sha256": "9c72ef784a7c7b9ee57565d28a68797e628c2394c2b1b960b2a9363a7294ca19",
       "type": "file"
     },
     {
@@ -2022,7 +2022,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "a7a9869dfec71e3ce52f74a4bc01da5f7fdb4636a833d667ce95ae491ba2904e",
+      "sha256": "e4a226971000ac3f76c7441239cd0ab5da7ed5ed30dd58d0b0105dde1f89d076",
       "type": "file"
     },
     {
@@ -4878,13 +4878,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/SyncTargetsCard.test.tsx",
-      "sha256": "9db32d8406c5cf6914c5a0fafe0ae61b6713898b0890f7c147e01fb5499fcc56",
+      "sha256": "3d81dfee6eec02aaeb4f793f834a9dde9cc52bfdfda73236d278b29e4353e1f3",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/SyncTargetsCard.tsx",
-      "sha256": "62cfddf344ce7c3147218ecd342ff5f720e1b5f2da85addffd7987882c7715a0",
+      "sha256": "058c1c9f5955e78ac7b6a315282be5471cb257afb74036aa11c1886e4904090d",
       "type": "file"
     },
     {
@@ -6576,13 +6576,13 @@
     {
       "executable": false,
       "path": "frontend/src/utils/outboundBaseUrl.test.ts",
-      "sha256": "151e5cce9fa848444ab25142befe4ef7d9151679797b8faf4b9b06003448bae5",
+      "sha256": "eefd0810d7fe6532c97843d67208cda64def6e4219080e2f31e04ecec0ed144b",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/utils/outboundBaseUrl.ts",
-      "sha256": "73a510219e4307c4ddfe593012ca2cff20a058961934ddaf44bf7ea7a9b6d359",
+      "sha256": "8e1f2d1733762b8076371a330a134370511c74b9cb4115ba5da95c2ceb3ce2cf",
       "type": "file"
     },
     {
@@ -6679,6 +6679,12 @@
       "executable": false,
       "path": "frontend/src/utils/streamGroupCategories.ts",
       "sha256": "6830cdb37899ac3cbb2b1ebe1b43db13bfe3d1b188cdea99befb87e1b190d935",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/utils/syncTargetBaseUrlVectors.json",
+      "sha256": "bd4eddd8d910d7c21bf4366932b7111e96bbf870acb6a1425c3a1ced55fbf860",
       "type": "file"
     },
     {
@@ -6812,7 +6818,7 @@
     {
       "executable": false,
       "path": "mcp-server/_endpoint_contracts.py",
-      "sha256": "837830519908474b53629341cc0e9f0fab9572bcb27699b3c0fcc22e02fc960f",
+      "sha256": "6d6612f8b97a729014943e61f36fd45eab3fa997116a1e29d19a64385e637078",
       "type": "file"
     },
     {
@@ -7196,7 +7202,7 @@
     {
       "executable": false,
       "path": "mcp-server/tests/test_jcj0f_cloud_sync_targets.py",
-      "sha256": "67dc242eff1058962681f87ba43e71c39da182b59bb7e042d0801cb5e31360ee",
+      "sha256": "5508a44e7e1198519f05cd1050f48c28e9e542c2a21040fe220364990efa8abb",
       "type": "file"
     },
     {
@@ -7556,7 +7562,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/sync_targets.py",
-      "sha256": "49f8377dacb03273204be6eff71f3da579424e84e5b80eff6bc7176e40cc16fe",
+      "sha256": "d515c40fe904026303c220484142f50863a4ae3a93a30c84cb423e4b58797619",
       "type": "file"
     },
     {
@@ -12153,5 +12159,33 @@
     "previous_manifest_sha256": "c373b009ac4030b3eb94dd77a74c8efd0be0fe361c06922d2097565791b113cf",
     "scope": "backend/emby_client.py, backend/plex_client.py, backend/jellyfin_client.py: each builds its httpx.AsyncClient on security.stream_outbound.SSRFPinnedTransport() with no fixed mode, so every request reads the live ssrf_outbound_mode, resolves the host once, checks every record, fails closed on a lookup error (after the transport's EAI_AGAIN retries) and connects to the checked IP with the hostname kept for SNI, certificate verification and Host; redirects stay unfollowed. Each request site catches SSRFError, logs the reason through redact_media_diagnostic ('refused before connecting') and raises the client's error with outbound_refusal_message text; JellyfinClient.get_user_item returns None instead. backend/media_connection_errors.py: outbound_refusal_message(server, exc) gives fixed text for a policy refusal or a DNSResolutionError; media_connection_error takes a server name and returns that text first when an SSRFError is in the cause chain. backend/routers/settings.py: the Emby, Plex and Jellyfin test-connection routes pass the server name; the _host_denied_by_outbound_policy docstring and its DNS log line no longer claim a runtime re-check for every client (the Dispatcharr client still relies on the Save check). backend/routers/emby.py: _clear_logos_failure_detail reports an SSRFError cause with the refusal text, and _run_clear_logos ends the run at the first delete whose cause is an SSRFError (error notification, job failed) instead of counting it per channel. backend/security/ssrf.py: comments only. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0263"
+  },
+  "sync_target_destination_move": {
+    "added_files": [
+      "frontend/src/utils/syncTargetBaseUrlVectors.json"
+    ],
+    "base_commit": "f9e18af5097ee50e236bb162dd4e7c0358d12e96",
+    "beads": [
+      "enhancedchannelmanager-ev1y8",
+      "enhancedchannelmanager-ispab",
+      "enhancedchannelmanager-ojpre"
+    ],
+    "changed_files": {
+      "backend/main.py": "7bfb2b59c6209e8a27fc336a77d448edcaceaa67b1f123379d0ea4bf5b940f92",
+      "backend/routers/backup.py": "013a366cb2259cd6d5376176d4fc7f2526033f8443b16b0ac1ae1d5263bc9e4d",
+      "backend/routers/settings.py": "7e8c3b36094d65b72919c58ca2e545b44b8f2be55a2bcb58bc9ea039289df8ea",
+      "backend/routers/sync_targets.py": "ba17fb987c169af472878ee2f08d2b99ef54cac72cb131058e22b3f3afac6ef2",
+      "frontend/package.json": "a7a9869dfec71e3ce52f74a4bc01da5f7fdb4636a833d667ce95ae491ba2904e",
+      "frontend/src/components/settings/SyncTargetsCard.test.tsx": "9db32d8406c5cf6914c5a0fafe0ae61b6713898b0890f7c147e01fb5499fcc56",
+      "frontend/src/components/settings/SyncTargetsCard.tsx": "62cfddf344ce7c3147218ecd342ff5f720e1b5f2da85addffd7987882c7715a0",
+      "frontend/src/utils/outboundBaseUrl.test.ts": "151e5cce9fa848444ab25142befe4ef7d9151679797b8faf4b9b06003448bae5",
+      "frontend/src/utils/outboundBaseUrl.ts": "73a510219e4307c4ddfe593012ca2cff20a058961934ddaf44bf7ea7a9b6d359",
+      "mcp-server/_endpoint_contracts.py": "837830519908474b53629341cc0e9f0fab9572bcb27699b3c0fcc22e02fc960f",
+      "mcp-server/tests/test_jcj0f_cloud_sync_targets.py": "67dc242eff1058962681f87ba43e71c39da182b59bb7e042d0801cb5e31360ee",
+      "mcp-server/tools/sync_targets.py": "49f8377dacb03273204be6eff71f3da579424e84e5b80eff6bc7176e40cc16fe"
+    },
+    "previous_manifest_sha256": "39715298e1cef0d848ddc3952f2c1f304310d14de43067ce8e153184d7083500",
+    "scope": "A sync target's stored secrets never follow it to a new address (bead ev1y8). backend/routers/settings.py: SYNC_TARGET_BASE_URL and sync_target_base_url_key (scheme and host lower-cased, an IPv6 zone kept as typed, userinfo and port as typed, path without trailing slashes, then query and fragment; None when _base_url_syntax refuses the URL or the authority is not ASCII); destination_changed compares that destination by the key on both sides, the settings destinations unchanged. backend/routers/sync_targets.py: PUT /api/sync-targets/{id} refuses a moved base_url without credentials (when any are stored) and schedules_direct_password (when one is stored) with a 400 naming each, before anything is written, then runs a conditional no-op UPDATE matching the secrets the check read (409 on 0 rows) so the check and the write are one decision; create and update refuse credentials values that are the read shape's mask (\"***\" plus at most four characters) and a new base_url with ? or #. mcp-server/tools/sync_targets.py and mcp-server/_endpoint_contracts.py: update_sync_target takes an optional write-only schedules_direct_password (bead ispab). frontend/src/utils/outboundBaseUrl.ts: syncTargetBaseUrlKey and syncTargetBaseUrlChanged port the key, held with the backend to the added frontend/src/utils/syncTargetBaseUrlVectors.json. frontend/src/components/settings/SyncTargetsCard.tsx asks for the secrets on a move, refuses ? or #, and can remove a stored Schedules Direct password (bead ojpre); with their tests. Inventoried source changes are backend/main.py, backend/routers/backup.py, backend/routers/settings.py, backend/routers/sync_targets.py, frontend/package.json, frontend/src/components/settings/SyncTargetsCard.test.tsx, frontend/src/components/settings/SyncTargetsCard.tsx, frontend/src/utils/outboundBaseUrl.test.ts, frontend/src/utils/outboundBaseUrl.ts, mcp-server/_endpoint_contracts.py, mcp-server/tests/test_jcj0f_cloud_sync_targets.py, mcp-server/tools/sync_targets.py (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json); 1 file(s) added: frontend/src/utils/syncTargetBaseUrlVectors.json. No files are removed. Changed files are listed explicitly; backend/tests, docs, e2e and the changelog are not inventoried.",
+    "version": "0.18.2-0264"
   }
 }
