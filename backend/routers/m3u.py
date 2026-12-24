@@ -101,6 +101,56 @@ class _DispatcharrPassThroughBody(BaseModel):
         return self.model_dump(exclude_unset=True)
 
 
+def _require_password_for_new_xc_destination(data: dict, current: dict) -> None:
+    """400 when an M3U account write would send the stored password somewhere new.
+
+    Bead ekmum, the secret-destination rule of ivxuv/vbbhy for a secret
+    Dispatcharr holds. Dispatcharr keeps the stored password when a PUT or
+    PATCH leaves it out, and for an Xtream Codes (``XC``) account sends it, as
+    a query value, to ``server_url`` on every refresh. A ``STD`` account's
+    playlist URL is fetched as typed, with no username or password, so its
+    stored password goes nowhere.
+
+    So the body must carry a non-empty ``password`` when the account is XC
+    after the write, a password is stored, and either the server URL moves
+    (``server_url``, or the legacy ``url`` the MCP tool sends; compared by
+    :func:`routers.settings.destination_changed` with the path, as a sync
+    target base URL) or the account becomes XC (it never sent the password
+    before). ``current`` is the account as Dispatcharr returned it just now.
+    A username-only change is not a move: the password still goes to the
+    stored server. Raises before anything is forwarded; names fields only.
+    """
+    from routers.settings import M3U_ACCOUNT_SERVER_URL, destination_changed
+
+    if data.get("password") or not current.get("password"):
+        return
+    account_type = data.get("account_type") or current.get("account_type")
+    if account_type != "XC":
+        return
+    stored_url = current.get("server_url")
+    moved = any(
+        destination_changed(M3U_ACCOUNT_SERVER_URL, data.get(field), stored_url)
+        for field in ("server_url", "url")
+    )
+    becomes_xc = current.get("account_type") != "XC"
+    if not (moved or becomes_xc):
+        return
+    logger.warning(
+        "[M3U] Account update refused: password required for a changed server URL or account type",
+    )
+    if moved:
+        detail = (
+            "The account password is required when changing its server URL: "
+            "send password with the new server_url"
+        )
+    else:
+        detail = (
+            "The account password is required when changing the account to Xtream Codes: "
+            "send password with account_type XC"
+        )
+    raise HTTPException(status_code=400, detail=detail)
+
+
 class M3UFilterBody(_DispatcharrPassThroughBody):
     filter_type: str | None = None
     regex_pattern: str | None = None
@@ -919,6 +969,7 @@ async def update_m3u_account(account_id: int, body: M3UAccountBody, _admin=Requi
         data = body.forwarded()
         if data.get("server_url"):
             validate_url_scheme(data["server_url"], "server URL")
+        _require_password_for_new_xc_destination(data, before_account)
         result = await client.update_m3u_account(account_id, data)
 
         # Log to journal
@@ -961,6 +1012,7 @@ async def patch_m3u_account(account_id: int, body: M3UAccountBody, _admin=Requir
         data = body.forwarded()
         if data.get("server_url"):
             validate_url_scheme(data["server_url"], "server URL")
+        _require_password_for_new_xc_destination(data, before_account)
         result = await client.patch_m3u_account(account_id, data)
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[M3U] Patched M3U account %s in %.1fms", account_id, elapsed_ms)

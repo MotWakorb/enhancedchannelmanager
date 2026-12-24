@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1253
+    assert len(manifest["files"]) == 1254
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -505,6 +505,73 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+DESTINATION_AND_LOGIN_FIXES_ADDED_FILES = frozenset(
+    {
+        "mcp-server/tests/test_g1aw4_sync_target_base_url_redaction.py",
+    }
+)
+DESTINATION_AND_LOGIN_FIXES_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/auth/providers/dispatcharr.py",
+        "backend/routers/m3u.py",
+        "backend/routers/settings.py",
+        "backend/routers/sync_targets.py",
+        "frontend/src/components/M3UAccountModal.passwordHint.test.tsx",
+        "frontend/src/components/M3UAccountModal.tsx",
+        "frontend/src/components/tabs/SettingsTab.secretDestination.test.tsx",
+        "frontend/src/components/tabs/SettingsTab.tsx",
+        "mcp-server/tools/sync_targets.py",
+    }
+)
+
+
+def _before_destination_and_login_fixes(manifest):
+    key = "destination_and_login_fixes"
+    update = manifest[key]
+    assert update["base_commit"] == "37f214d2ab48306287c5dfb872277bdb0ed23c6a"
+    assert update["beads"] == [
+        "enhancedchannelmanager-ekmum",
+        "enhancedchannelmanager-g1aw4",
+        "enhancedchannelmanager-mzsi9",
+        "enhancedchannelmanager-sx6mj",
+    ]
+    assert update["version"] == "0.18.2-0270"
+    assert update["previous_manifest_sha256"] == (
+        "bfbc5448620a76486d540214f42501939eb5522dde5b6eae82de4670815a9a97"
+    )
+    assert set(update["added_files"]) == DESTINATION_AND_LOGIN_FIXES_ADDED_FILES
+    assert set(update["changed_files"]) == DESTINATION_AND_LOGIN_FIXES_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1253
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_destination_and_login_fixes_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_destination_and_login_fixes(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["destination_and_login_fixes"]
+        == manifest["destination_and_login_fixes"]
+    )
+
+
 OPERATOR_TEXT_FIXES_ADDED_FILES = frozenset(
     {
         "frontend/src/components/RestoreCompleteSummary.kuul9.test.tsx",
@@ -534,6 +601,7 @@ OPERATOR_TEXT_FIXES_CHANGED_FILES = frozenset(
 
 
 def _before_operator_text_fixes(manifest):
+    manifest = _before_destination_and_login_fixes(manifest)
     key = "operator_text_fixes"
     update = manifest[key]
     assert update["base_commit"] == "00117474860cd9127158bcbac101c202e809a628"

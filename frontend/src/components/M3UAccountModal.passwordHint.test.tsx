@@ -124,3 +124,98 @@ describe('M3UAccountModal — password hint (bead tsbdq)', () => {
     });
   });
 });
+
+// Bead ekmum: Dispatcharr sends an XC account's stored password to its server
+// URL on every refresh, so the backend refuses a new server URL (or a switch
+// to XtreamCodes) unless the password is sent with it. The modal asks first.
+describe('M3UAccountModal — a new server URL needs the password again (bead ekmum)', () => {
+  const NEED_HINT = /enter the password again/i;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  function serverUrlField(): HTMLInputElement {
+    return screen.getByLabelText(/Server URL/i) as HTMLInputElement;
+  }
+
+  function save() {
+    fireEvent.click(screen.getByRole('button', { name: /Save|Update/i }));
+  }
+
+  it('a changed server URL with the password blank shows the hint and does not save', async () => {
+    const api = await import('../services/api');
+    render(<M3UAccountModal {...BASE_PROPS} account={xcAccount('s3cret')} />);
+    expect(screen.queryByText(NEED_HINT)).not.toBeInTheDocument();
+
+    fireEvent.change(serverUrlField(), { target: { value: 'https://other.example' } });
+
+    expect(screen.getByText(NEED_HINT)).toBeInTheDocument();
+    save();
+    expect(api.updateM3UAccount).not.toHaveBeenCalled();
+  });
+
+  it('sends the typed password with the new server URL', async () => {
+    const api = await import('../services/api');
+    vi.mocked(api.updateM3UAccount).mockResolvedValue({} as never);
+    render(<M3UAccountModal {...BASE_PROPS} account={xcAccount('s3cret')} />);
+
+    fireEvent.change(serverUrlField(), { target: { value: 'https://other.example' } });
+    fireEvent.change(passwordField(), { target: { value: 'typed-value' } });
+    expect(screen.queryByText(NEED_HINT)).not.toBeInTheDocument();
+    save();
+
+    await vi.waitFor(() => expect(api.updateM3UAccount).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(api.updateM3UAccount).mock.calls[0][1]).toMatchObject({
+      server_url: 'https://other.example', password: 'typed-value',
+    });
+  });
+
+  it.each(['https://infinity.gives', 'https://infinity.gives/', 'HTTPS://INFINITY.GIVES'])(
+    'the stored URL respelled as %s saves with no password',
+    async (same) => {
+      const api = await import('../services/api');
+      vi.mocked(api.updateM3UAccount).mockResolvedValue({} as never);
+      render(<M3UAccountModal {...BASE_PROPS} account={xcAccount('s3cret')} />);
+
+      fireEvent.change(serverUrlField(), { target: { value: same } });
+      expect(screen.queryByText(NEED_HINT)).not.toBeInTheDocument();
+      save();
+
+      await vi.waitFor(() => expect(api.updateM3UAccount).toHaveBeenCalledTimes(1));
+      expect(vi.mocked(api.updateM3UAccount).mock.calls[0][1]).not.toHaveProperty('password');
+    },
+  );
+
+  it('a username-only change saves with no password', async () => {
+    const api = await import('../services/api');
+    vi.mocked(api.updateM3UAccount).mockResolvedValue({} as never);
+    render(<M3UAccountModal {...BASE_PROPS} account={xcAccount('s3cret')} />);
+
+    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'otheruser' } });
+    expect(screen.queryByText(NEED_HINT)).not.toBeInTheDocument();
+    save();
+
+    await vi.waitFor(() => expect(api.updateM3UAccount).toHaveBeenCalledTimes(1));
+  });
+
+  it('with no stored password, a new server URL shows only the missing-password hint', () => {
+    render(<M3UAccountModal {...BASE_PROPS} account={xcAccount(null)} />);
+
+    fireEvent.change(serverUrlField(), { target: { value: 'https://other.example' } });
+
+    expect(screen.queryByText(NEED_HINT)).not.toBeInTheDocument();
+  });
+
+  it('a STD account switched to XtreamCodes with a stored password asks for it', async () => {
+    const api = await import('../services/api');
+    const std = { ...xcAccount('s3cret'), account_type: 'STD' as const, server_url: 'https://infinity.gives/list.m3u' };
+    render(<M3UAccountModal {...BASE_PROPS} account={std} />);
+
+    fireEvent.click(screen.getByLabelText('XtreamCodes'));
+
+    expect(screen.getByText(NEED_HINT)).toBeInTheDocument();
+    save();
+    expect(api.updateM3UAccount).not.toHaveBeenCalled();
+  });
+});

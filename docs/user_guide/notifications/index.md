@@ -60,7 +60,7 @@ SMTP is configured **once, globally**. Both M3U Digest reports and per-task emai
 | **SMTP Port** | 587 (TLS), 465 (SSL), or 25 (unencrypted) | `587` |
 | **Security** | TLS, SSL, or None; TLS is the default | `TLS (STARTTLS)` |
 | **Username** | Optional. Usually your full email address | `you@example.com` |
-| **Password** | Optional. Use an app password for Gmail / OAuth providers. Leave blank to keep the stored one, unless you change SMTP Host: a new host needs the password again | (kept hidden) |
+| **Password** | Optional. Use an app password for Gmail / OAuth providers. Leave blank to keep the stored one, unless you change SMTP Host or SMTP Port or set Security to None: each needs the password again | (kept hidden) |
 | **From Email** | The sender address recipients see | `noreply@example.com` |
 | **From Name** | Display name in the From header | `ECM Alerts` |
 
@@ -73,6 +73,10 @@ SMTP is configured **once, globally**. Both M3U Digest reports and per-task emai
 5. A failed test surfaces the SMTP error verbatim (auth failure, connection refused, TLS handshake error, etc.). Read the error before changing settings.
 
 **Changing SMTP Host needs the password again.** ECM sends the stored password only to the host it was saved with, for saves and for **Send Test Email** alike. If a password is stored and you change SMTP Host, type the password too; the page shows a hint under the field and will not save or test until you do.
+
+**Setting Security to None needs the password again.** With Security set to None the password is sent unencrypted, so ECM does not send a password saved for a TLS or SSL connection that way. If a password is stored and you change Security from TLS or SSL to None, type the password too; the page shows a hint and will not save or test until you do. Switching between TLS and SSL, or from None to either, keeps the stored password. A restore whose backup sets Security to None without carrying the password clears the stored password and tells you to enter it again.
+
+**Changing SMTP Port needs the password again.** Another port on the same host can be another service, so ECM treats a new port like a new host: type the password with it, for saves and for **Send Test Email**. Changing only Security between TLS and SSL, on the same port, keeps the stored password; if you also move to port 465, type it. A restore whose backup changes the port without carrying the password clears the stored password and tells you to enter it again.
 
 The **Configured / Unconfigured** badge next to the SMTP heading reflects whether SMTP Host and From Email are both populated. It is independent of whether the test has been run.
 

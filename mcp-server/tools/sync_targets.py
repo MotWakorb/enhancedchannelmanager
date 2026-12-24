@@ -33,9 +33,22 @@ from mcp.server.fastmcp import FastMCP
 
 from _endpoint_contracts import ENDPOINTS
 from ecm_client import get_ecm_client
+from log_redaction import redact_url_credentials
 from tools._journal_residue import unwritten_note
 
 logger = logging.getLogger(__name__)
+
+
+def _shown_base_url(value) -> str:
+    """A target's ``base_url`` as these tools print it (bead g1aw4).
+
+    Userinfo (``user:pass@``) becomes ``***REDACTED***``; the scheme, host,
+    port and path stay. The backend read shape redacts it already; this holds
+    even for a response that does not.
+    """
+    if not isinstance(value, str):
+        return "?"
+    return redact_url_credentials(value)
 
 
 def register(mcp: FastMCP):
@@ -54,7 +67,7 @@ def register(mcp: FastMCP):
                 name = t.get("name", "?")
                 tid = t.get("id", "?")
                 enabled = "enabled" if t.get("enabled") else "disabled"
-                url = t.get("base_url", "?")
+                url = _shown_base_url(t.get("base_url"))
                 outcome = t.get("last_outcome")
                 outcome_str = f", last_outcome={outcome}" if outcome else ""
                 lines.append(f"  {name} (id={tid}) — {enabled}, {url}{outcome_str}")
@@ -201,7 +214,7 @@ def register(mcp: FastMCP):
                     ENDPOINTS["sync_get_target"], path_args={"target_id": target_id}
                 )
                 name = target.get("name", "?") if isinstance(target, dict) else "?"
-                url = target.get("base_url", "?") if isinstance(target, dict) else "?"
+                url = _shown_base_url(target.get("base_url")) if isinstance(target, dict) else "?"
                 return (
                     f"Sync target {target_id} '{name}' ({url}) will be deleted. "
                     f"Re-invoke with confirm=True to delete."
