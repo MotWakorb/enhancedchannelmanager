@@ -28,6 +28,16 @@ equivalent route from ECM). Do not copy provider URLs into support reports;
 they commonly contain credentials. Dispatcharr does not expose a supported
 raw-stream-by-ID proxy for ECM to use without changing channel state.
 
+A preview or probe refuses a redirect from a provider on the internet to an
+address on your local network, whichever **Where backups can be sent** choice
+is set. A preview then fails with `The stream redirected to a local network
+address from a public one, which ECM refuses, so no connection was made.`, and
+a probe reports `Refusing redirect from a public address to a local network
+address`. A stream on your own network (xTeVe, tvheadend, an HDHomeRun) is not
+affected, nor is one that redirects within your network or out to the
+internet. If a provider really does send you to a server on your own network,
+use that server's address as the stream URL.
+
 ### Preview a channel's actual output
 
 1. Open the channel's **Channel actions** menu and select **Preview**.

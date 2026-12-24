@@ -384,10 +384,12 @@ class SchemeDowngradeError(SSRFError):
 class PublicToLanRedirectError(SSRFError):
     """A redirect from a public address into the LAN band (bead nhwb1).
 
-    Refused for ECM's own M3U and XMLTV reads even under ``lan_friendly``: a
-    provider on the internet has no business sending ECM to an address on
-    the operator's network. A LAN source redirecting within the LAN, or out
-    to the internet, is not affected.
+    Refused on every ``security.stream_outbound.stream_request`` (ECM's own
+    M3U and XMLTV reads, stream previews, the loopback relay and the probes;
+    beads nhwb1 and 7zp2t) even under ``lan_friendly``: a provider on the
+    internet has no business sending ECM to an address on the operator's
+    network. A LAN source redirecting within the LAN, or out to the internet,
+    is not affected.
     """
 
 

@@ -165,9 +165,10 @@ also refused when:
 - it goes from `https` to `http`, as on every outbound path except stream
   media (see below);
 - it goes from a hop that connected to a public address to one in the LAN
-  band (RFC1918, `100.64.0.0/10`, loopback), whatever the mode. These reads
-  pass `refuse_public_to_lan_redirect=True`; a LAN source redirecting within
-  the LAN, or out to the internet, is unaffected;
+  band (RFC1918, `100.64.0.0/10`, loopback), whatever the mode. This holds
+  for every `stream_request` caller (see "Public-to-LAN redirects on stream
+  previews and probes" below); a LAN source redirecting within the LAN, or
+  out to the internet, is unaffected;
 - its `Location` is not an http or https URL (`file:`, `data:`, `gopher:`) or
   cannot be parsed. This holds for every `stream_request` caller.
 
@@ -176,11 +177,7 @@ A hop to another origin keeps only `Range`, `Accept`, `Accept-Encoding`,
 `Cookie`, a caller's own) stays with its origin. This also holds for every
 `stream_request` caller.
 
-Stream probes and previews do not pass `refuse_public_to_lan_redirect`, so a
-public provider may still redirect them into the LAN under `lan_friendly`.
-A direct preview relays the body to the browser, so that redirect is a
-readable request into the LAN, not a blind one; whether to refuse it there
-too is open.
+Stream previews and probes refuse the same redirect (next section).
 
 Bodies are read raw and bounded (`services/bounded_body.py`, bead
 `enhancedchannelmanager-eyjxn`). ECM asks for `Accept-Encoding: gzip` and
@@ -231,6 +228,49 @@ sent** card says so. Tests:
 `backend/tests/security/test_nhwb1_m3u_epg_fetch_outbound_pin.py`; the
 chokepoint guard (`backend/tests/test_ssrf_chokepoint_guard.py`) scans both
 routers.
+
+## Public-to-LAN redirects on stream previews and probes
+
+Bead nhwb1 refused a redirect from a public address into the LAN band only on
+the M3U and XMLTV reads. Every other `stream_request` caller followed it under
+`lan_friendly`, and a direct stream preview relays the body to the browser, so
+a public provider could make ECM read a page on the operator's network and
+hand it over. `stream_request` now refuses that redirect by default
+(`refuse_public_to_lan_redirect=True`, bead `enhancedchannelmanager-7zp2t`), so
+every caller gets it, and the loopback relay inherits it for its first fetch
+and for every HLS resource it fetches for FFmpeg:
+
+| Path | Module | Relays a body? | Refused |
+|-|-|-|-|
+| Direct stream preview, passthrough | `routers/stream_preview.py` (`stream_request`) | Yes, raw to the browser | Yes |
+| Direct stream preview, transcode and video-only | `routers/stream_preview.py` (relay, then FFmpeg) | Yes, as FFmpeg's output | Yes, first fetch and every HLS resource |
+| Dispatcharr channel preview, all modes | `routers/stream_preview.py` | Yes | Yes. A Dispatcharr on the LAN redirecting within the LAN is unaffected |
+| ffprobe metadata probe, resdet frame, black-screen detection | `stream_prober.py` (relay) | No: a measurement | Yes |
+| Bitrate sample, its HLS variant playlist and segments | `stream_prober.py` (`_bitrate_request`) | No: a measurement | Yes |
+| Playback sample | `tasks/playback_probe.py` (relay) | No: a measurement | Yes |
+
+The probes do not relay a body, but a followed redirect is still a request
+into the LAN, and what the probe measured (codec, resolution, bitrate, a
+playable stream or not) is reported. No documented flow needs it: a LAN
+source (xTeVe, tvheadend, an HDHomeRun) is reached directly or redirects
+within the LAN, and a provider's CDN is public. A provider that redirects to
+a CDN node on the operator's LAN would be refused; point the stream at that
+node instead. No ECM caller passes `refuse_public_to_lan_redirect=False`.
+
+A refused preview answers 403 with fixed text:
+
+```
+The stream redirected to a local network address from a public one, which ECM refuses, so no connection was made.
+```
+
+A refused probe is saved as an ECM-side error (no strike, like every other
+outbound-policy refusal), and the run report names it: `Refusing redirect from
+a public address to a local network address`. Tests:
+`backend/tests/security/test_7zp2t_stream_public_to_lan_redirect.py`.
+
+The rule covers redirects only. An HLS playlist served from a public address
+that names a segment on the LAN directly is fetched as its own request, which
+the address policy checks but this rule does not.
 
 ## Redirect scheme downgrades
 

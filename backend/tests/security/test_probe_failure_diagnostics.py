@@ -49,6 +49,7 @@ pytestmark = pytest.mark.usefixtures("vlc_stream_user_agent")
 from security import ssrf
 from security.ssrf import (
     MAX_REDIRECTS,
+    PublicToLanRedirectError,
     SSRFError,
     DNSResolutionError,
     SSRFMode,
@@ -145,6 +146,7 @@ class TestExceptionOriginClassification:
             ProbeStreamContentError,
             ResolutionDetectionError,
             DNSResolutionError,
+            PublicToLanRedirectError,
             StreamUserAgentError,
         }
 

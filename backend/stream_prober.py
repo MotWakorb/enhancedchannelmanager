@@ -30,7 +30,7 @@ from operator_names import (
 import safe_regex
 
 import httpx
-from security.ssrf import DNSResolutionError, SchemeDowngrade, SSRFError
+from security.ssrf import DNSResolutionError, PublicToLanRedirectError, SchemeDowngrade, SSRFError
 from security.stream_outbound import (
     DIRECT_FORMAT_WHITELIST,
     RELAY_FORMAT_WHITELIST,
@@ -297,6 +297,9 @@ OPERATOR_SAFE_EXCEPTION_TYPES: tuple = (
     ProbeStreamContentError,  # likewise
     ResolutionDetectionError,
     DNSResolutionError,
+    # Raised only in security.stream_outbound, with one fixed message (bead
+    # 7zp2t): a probe the provider redirected into the LAN says so by name.
+    PublicToLanRedirectError,
     StreamUserAgentError,
 )
 

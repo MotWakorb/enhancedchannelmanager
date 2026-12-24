@@ -18,6 +18,13 @@ takes an explicit ``scheme_downgrade`` argument that defaults to
 :func:`~security.ssrf.validate_redirect`. Provider probes and direct previews
 explicitly opt in; the authenticated Dispatcharr channel proxy keeps REFUSE.
 The scoped policies are enforced by tests/security/test_preview_provider_policy.py.
+
+Public-to-LAN redirects (beads nhwb1 and 7zp2t)
+-----------------------------------------------
+``stream_request`` refuses a redirect from a public address into the LAN band
+by default, so every preview, relay fetch and probe refuses it as ECM's own
+M3U and XMLTV reads do. Tests:
+tests/security/test_7zp2t_stream_public_to_lan_redirect.py.
 """
 
 from __future__ import annotations
@@ -329,7 +336,7 @@ async def stream_request(
     transport: httpx.AsyncBaseTransport | None = None,
     initial_target: ResolvedTarget | None = None,
     scheme_downgrade: SchemeDowngrade = SchemeDowngrade.REFUSE,
-    refuse_public_to_lan_redirect: bool = False,
+    refuse_public_to_lan_redirect: bool = True,
 ) -> AsyncIterator[httpx.Response]:
     """Open a pinned streaming GET, revalidating and capping redirects.
 
@@ -346,11 +353,16 @@ async def stream_request(
     :func:`~security.ssrf.validate_redirect`. It defaults to REFUSE; provider
     probes and direct stream previews opt in at their call sites.
 
-    ``refuse_public_to_lan_redirect`` (bead nhwb1): a redirect from a hop that
-    connected to a public address to one in the LAN band (RFC1918,
-    ``100.64/10``, loopback) is refused with ``PublicToLanRedirectError``,
-    whatever the mode. LAN to LAN and LAN to public are not affected. ECM's
-    own M3U and XMLTV reads set it; stream probes and previews do not.
+    ``refuse_public_to_lan_redirect`` (beads nhwb1 and 7zp2t): a redirect
+    from a hop that connected to a public address to one in the LAN band
+    (RFC1918, ``100.64/10``, loopback) is refused with
+    ``PublicToLanRedirectError``, whatever the mode. LAN to LAN and LAN to
+    public are not affected. It is on by default, so it covers every caller:
+    ECM's own M3U and XMLTV reads, stream previews (whose body reaches the
+    browser, so a followed redirect would be a readable request into the
+    LAN), the loopback relay's every fetch, and the probes. No caller turns
+    it off; ``False`` exists for a future caller with a documented need, and
+    naming it is the only way to get it.
     """
 
     if transport is not None and scheme_downgrade is not SchemeDowngrade.REFUSE:
