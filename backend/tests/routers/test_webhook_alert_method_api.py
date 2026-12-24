@@ -94,7 +94,8 @@ class TestCreate:
     @pytest.mark.parametrize("url, ips", [
         ("https://169.254.169.254/latest/meta-data/", ()),
         ("https://hooks.example.com/x", ("169.254.169.254",)),
-        ("https://[fd00::1]/x", ()),
+        # AWS IMDS inside IPv6 ULA (ULA itself is the LAN band since bead m1s9w)
+        ("https://[fd00:ec2::254]/x", ()),
         ("ftp://hooks.example.com/x", ()),
     ])
     async def test_create_refuses_ssrf_targets(self, async_client, test_session, url, ips):
