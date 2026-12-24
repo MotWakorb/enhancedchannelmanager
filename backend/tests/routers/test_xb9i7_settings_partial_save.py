@@ -418,6 +418,32 @@ async def test_api_key_install_changing_the_url_with_the_key_is_saved(real_setti
 
 
 @pytest.mark.asyncio
+async def test_a_changed_url_purges_the_m3u_baseline_markers(real_settings, test_session):
+    """Bead eq3sx: the markers name the old server's account ids. Left in
+    place, a different server's account with a colliding id would have its
+    first listing treated as a lost baseline and not logged."""
+    from datetime import datetime
+    from models import M3UAccountBaseline
+
+    _api_key_install()
+    test_session.add(M3UAccountBaseline(m3u_account_id=3, first_captured_at=datetime.utcnow()))
+    test_session.commit()
+
+    with patch("routers.settings.get_session", return_value=test_session), \
+         patch(
+             "routers.settings._rebuild_background_services_after_settings_change",
+             AsyncMock(),
+         ):
+        await _save({
+            "url": "http://other.test:9191",
+            "dispatcharr_api_key": "<synthetic-new-key>",
+        })
+
+    test_session.expire_all()
+    assert test_session.query(M3UAccountBaseline).count() == 0
+
+
+@pytest.mark.asyncio
 async def test_api_key_install_resending_the_same_url_needs_no_key(real_settings):
     """The MCP priority tool and the UI's own read-change-write saves send the
     stored URL back unchanged; that is not a URL change."""

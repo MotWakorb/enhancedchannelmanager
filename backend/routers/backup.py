@@ -171,7 +171,7 @@ LEGACY_RESTORE_DIRS = ["uploads/logos", "tls", "m3u_uploads"]
 # scripts/check_version_consistency.py that used to fail the PR on divergence
 # were removed. Do NOT rename it, change its shape, or repurpose it. It is an INFORMATIONAL human-readable string ("which
 # ECM build produced this artifact") — it is NOT a compatibility gate.
-APP_VERSION = "0.18.2-0272"
+APP_VERSION = "0.18.2-0273"
 
 # DBAS backup-artifact schema version (ADR-008 D1 / ADR-012 D1). This is a
 # DEDICATED, MONOTONIC INTEGER that is DISTINCT from the human-readable
@@ -439,6 +439,18 @@ _STANDARD_ARTIFACT_TABLES: dict[str, str] = {
     "m3u_change_exclusions": (
         "Account/group display preferences for Insights / M3U Changes; no "
         "credentials. Uses the standard free-text credential scrub."
+    ),
+    # Trade-off: restored against a different Dispatcharr whose account ids
+    # collide with these, a colliding provider's first listing is stored
+    # quietly instead of being logged as added. Accepted: without the rows,
+    # every provider's next capture after any restore floods M3U Changes.
+    "m3u_account_baselines": (
+        "Which M3U accounts ECM has captured a change baseline for (account "
+        "id, first capture time, last known name). The artifact drops "
+        "m3u_snapshots, so a restored install has no previous listing; these "
+        "rows tell the change detector the baseline was lost rather than never "
+        "taken, and the next capture is stored quietly instead of logging every "
+        "group and stream as added."
     ),
 }
 

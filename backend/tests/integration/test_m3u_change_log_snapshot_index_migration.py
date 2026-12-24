@@ -128,11 +128,19 @@ def test_smart_bootstrap_replays_0067_instead_of_stamping_past_it(tmp_path):
     command.upgrade(_config(url), "0066")
     engine = create_engine(url)
     try:
+        # Tables later revisions add, as create_all() builds them, so the
+        # live schema covers every model table and column.
+        from models import M3UAccountBaseline
+        M3UAccountBaseline.__table__.create(engine)
         assert database._schema_matches_head(engine) is True
         database._bootstrap_alembic(engine)
         assert _indexes(engine)[INDEX] == COLUMNS
         with engine.connect() as conn:
-            assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0067"
+            # Bootstrap replays every later replay-marked revision too, so the
+            # database ends at the current head, not at 0067.
+            from alembic.script import ScriptDirectory
+            [head] = ScriptDirectory.from_config(_config(url)).get_heads()
+            assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == head
     finally:
         engine.dispose()
 

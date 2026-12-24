@@ -2057,13 +2057,15 @@ async def update_settings(
 
         # Also clear all data tied to the old server
         from models import (
-            M3UChangeLog, M3USnapshot, ChannelWatchStats, HiddenChannelGroup,
-            ChannelBandwidth, ChannelPopularityScore, UniqueClientConnection,
-            SessionTelemetry,
+            M3UAccountBaseline, M3UChangeLog, M3USnapshot, ChannelWatchStats,
+            HiddenChannelGroup, ChannelBandwidth, ChannelPopularityScore,
+            UniqueClientConnection, SessionTelemetry,
         )
         with get_session() as db:
             changes_deleted = db.query(M3UChangeLog).delete()
             snapshots_deleted = db.query(M3USnapshot).delete()
+            # The old server's account ids; a new server's are all new.
+            db.query(M3UAccountBaseline).delete()
             # Legacy aggregate (no longer written post bd-skqln.3 step (d))
             # — kept here so reset semantics still purge any pre-cutover rows.
             watch_stats_deleted = db.query(ChannelWatchStats).delete()

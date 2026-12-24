@@ -1164,6 +1164,34 @@ class M3USnapshot(Base):
         return f"<M3USnapshot(id={self.id}, m3u_account_id={self.m3u_account_id}, total_streams={self.total_streams})>"
 
 
+class M3UAccountBaseline(Base):
+    """One row per M3U account whose change baseline ECM has stored.
+
+    The change detector diffs each listing against the account's newest
+    snapshot. With no snapshot it cannot tell a provider it has never
+    captured, whose first listing is logged as added, from one whose
+    baseline was lost, whose listing is stored quietly as the new baseline
+    (bead eq3sx). This row is that evidence. Retention never prunes it.
+    ECM's account delete, the Dispatcharr URL-change purge and Database
+    Cleanup (for accounts no longer in Dispatcharr) remove it.
+
+    ``account_name`` is the name at the latest capture, kept so operator
+    text can name an account after Dispatcharr has forgotten it.
+    """
+    __tablename__ = "m3u_account_baselines"
+
+    m3u_account_id = Column(Integer, primary_key=True, autoincrement=False)
+    first_captured_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    account_name = Column(String(255), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("m3u_account_id > 0", name="ck_m3u_account_baseline_account"),
+    )
+
+    def __repr__(self):
+        return f"<M3UAccountBaseline(m3u_account_id={self.m3u_account_id})>"
+
+
 class M3UChangeExclusion(Base):
     """Exact provider/group identities hidden by the shared Changes view."""
     __tablename__ = "m3u_change_exclusions"
