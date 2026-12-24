@@ -43,7 +43,7 @@ def test_candidate_installs_signed_native_and_alpine_busybox_and_preserves_incom
     assert "install_alpine_native.py" in text
     assert "--mount=type=bind,from=native-packages" in text
     # BusyBox is Alpine's signed package (bead zazmk.1), not an owned product.
-    assert "'busybox>=1.37.0-r32' busybox-binsh ssl_client" in text
+    assert "'busybox>=1.37.0-r35' busybox-binsh ssl_client" in text
     assert "busybox-packages" not in text and "busybox_provider" not in text
     assert "apk query --from installed --format json --all-matches" in text
     assert "source-and-advisory-closure=pending" in text

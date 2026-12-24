@@ -99,7 +99,7 @@ def _has_canonical_mcp_instructions(dockerfile: str) -> bool:
         "RUN apk upgrade --no-cache && apk add --no-cache "
         f"'libcrypto3>={MCP_OPENSSL_MINIMUM}' 'libssl3>={MCP_OPENSSL_MINIMUM}' "
         "'libuuid>=2.42.3-r1' 'musl>=1.2.6-r3' 'musl-utils>=1.2.6-r3' "
-        "'sqlite-libs>=3.54.1-r0' "
+        "'sqlite-libs>=3.54.1-r1' 'busybox>=1.37.0-r35' "
         "&& addgroup -g 1000 appgroup "
         "&& adduser -D -u 1000 -G appgroup appuser",
         "COPY requirements.txt .",
@@ -372,7 +372,11 @@ def check_repository(root: Path) -> list[str]:
             )
         failures.append(
             "MCP image must enforce the reviewed sqlite-libs package floor: "
-            "'sqlite-libs>=3.54.1-r0' requires the canonical MCP Docker instruction sequence"
+            "'sqlite-libs>=3.54.1-r1' requires the canonical MCP Docker instruction sequence"
+        )
+        failures.append(
+            "MCP image must enforce the reviewed busybox package floor: "
+            "'busybox>=1.37.0-r35' requires the canonical MCP Docker instruction sequence"
         )
         failures.append(
             "MCP image must ship without pip: the exact pip removal after the "

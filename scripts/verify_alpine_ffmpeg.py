@@ -43,9 +43,9 @@ ROOT = Path(__file__).resolve().parents[1]
 REFERENCE = ROOT / "docker/alpine-native/ffmpeg-baseline.json"
 REFERENCE_SHA256 = "35db09aa725abe8b1a6e8a1cbd98d7a323a6839c13518fe6cb3b854b9e3c0dda"
 FIXTURE_HASHES = {
-    "runtime_checks.py": "0e876df6ecd00291262f6893e4e721362fa05bcd75071d765d14c1afb22709d2",
+    "runtime_checks.py": "5fb21aa2f3e81893b090db368c28ca46bd2dc6098a949a0619d3ba1413026203",
     "rare_inputs.json": "7be7374b29e2c4ac43871b2fb1dff27eaa599a8ef434c2c914c53ca9981c0071",
-    "alpine_runtime_metadata.py": "e5ce1226e1771d69d414fae17c109923ae9e5287579c89faf1b889ae832c1bc5",
+    "alpine_runtime_metadata.py": "fd00403952386debca51b2a52e4024236ff894d00de69acd2085f801221d0d71",
 }
 EXECUTABLES = {"ffmpeg": "/usr/bin/ffmpeg", "ffprobe": "/usr/bin/ffprobe"}
 CATEGORIES = ("encoders", "decoders", "demuxers", "muxers", "filters", "protocols")

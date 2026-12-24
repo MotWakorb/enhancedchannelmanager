@@ -240,7 +240,7 @@ RETIRED_BUSYBOX_FILES = [
     "scripts/prepare_busybox_cache.py",
     "scripts/probe_busybox_runtime.py",
 ]
-BUSYBOX_REQUIREMENT = "'busybox>=1.37.0-r32' busybox-binsh ssl_client"
+BUSYBOX_REQUIREMENT = "'busybox>=1.37.0-r35' busybox-binsh ssl_client"
 
 
 def test_owned_busybox_builder_is_gone_and_alpines_package_is_installed(composition):
@@ -249,8 +249,8 @@ def test_owned_busybox_builder_is_gone_and_alpines_package_is_installed(composit
     The owned 1.37.0 build (44 Alpine patches plus ECM's CVE-2025-60876 and
     numeric-timezone patches) is removed with its stages, sources and scripts.
     The runtime installs busybox, busybox-binsh and ssl_client from the signed
-    stable feed at or above 1.37.0-r32. CVE-2025-60876 is vendor-unfixed and
-    tracked, not patched by ECM.
+    stable feed at or above 1.37.0-r35, the first Alpine release that fixes
+    CVE-2025-60876 (bead yoq8i raised the floor from r32).
     """
     text = composition.render(ROOT)
     aliases = {

@@ -73,12 +73,12 @@ OWNED_FFMPEG = re.compile(
 )
 
 # BusyBox is Alpine's signed package (PO decision 2026-12-09, bead
-# enhancedchannelmanager-zazmk.1). 1.37.0-r32 is the current stable release.
-# The retired owned build was 1.37.0_p20261109-r0, which apk orders ABOVE r32,
+# enhancedchannelmanager-zazmk.1). 1.37.0-r35 is the floor: the first Alpine
+# v3.24 release whose secfixes list CVE-2025-60876 (bead yoq8i raised it from
+# r32). The retired owned build was 1.37.0_p20261109-r0, which apk orders ABOVE r35,
 # so the version must be a plain Alpine release and the installed record must
 # carry the aports commit Alpine's builder stamps (the owned build had none).
-# CVE-2025-60876 (wget) is vendor-unfixed and tracked, not patched by ECM.
-BUSYBOX_FLOOR = ((1, 37, 0), 32)
+BUSYBOX_FLOOR = ((1, 37, 0), 35)
 BUSYBOX_FILES = {
     "busybox": ("/bin/busybox",),
     "busybox-binsh": ("/bin/sh",),
@@ -261,7 +261,7 @@ def busybox_runtime_packages(command, root: Path = Path("/")) -> dict:
     assert len(versions) == 1, "BusyBox packages are not one Alpine busybox release"
     version = versions.pop()
     assert vendor_busybox_current(version), (
-        "Alpine busybox " + str(version) + " is below the 1.37.0-r32 floor"
+        "Alpine busybox " + str(version) + " is below the 1.37.0-r35 floor"
     )
     records = {}
     database = (root / "lib/apk/db/installed").read_text()

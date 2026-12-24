@@ -89,7 +89,7 @@ def test_policy_accepts_reviewed_self_contained_alpine_graph(tmp_path):
     ("FROM apk-source-builder AS rust-source-builder", "FROM runtime-base AS rust-source-builder"),
     ("--runtime-inventory /proof/runtime-inventory.json", "--runtime-inventory /tmp/stale-inventory.json"),
     ("install_alpine_native.py --arch", "echo install_alpine_native.py --arch"),
-    ("'busybox>=1.37.0-r32' busybox-binsh", "busybox busybox-binsh"),
+    ("'busybox>=1.37.0-r35' busybox-binsh", "busybox busybox-binsh"),
     ("/usr/share/ecm/sources/apk/", "/tmp/withheld-sources/"),
     # input-preparer's first recipe COPY (it copied docker/native/ before fvbx4).
     (
@@ -322,20 +322,24 @@ def test_policy_enforces_fixed_mcp_libuuid_package_floor(tmp_path, replacement):
         "",
         "'sqlite-libs>=3.53.4-r0'",
         "'sqlite-libs>=3.54.0-r0'",
+        # The previous floor: it fixes the ten library CVEs but is not the
+        # release whose secfixes list CVE-2026-119586 (bead 4izbc).
+        "'sqlite-libs>=3.54.1-r0'",
         "sqlite-libs",
         # Lookalikes: a floor on a different package leaves sqlite-libs unfloored.
-        "'sqlite-libs-dev>=3.54.1-r0'",
-        "'sqlite>=3.54.1-r0'",
+        "'sqlite-libs-dev>=3.54.1-r1'",
+        "'sqlite>=3.54.1-r1'",
     ],
 )
 def test_policy_enforces_fixed_mcp_sqlite_libs_package_floor(tmp_path, replacement):
     # Alpine v3.24 sqlite-libs 3.54.1-r0 fixes CVE-2026-119373, CVE-2026-119374
     # and CVE-2026-119379; a stale 3.53.4-r0 layer failed both MCP Trivy scans.
+    # 3.54.1-r1 is Alpine's release for CVE-2026-119586 (a CLI-only patch).
     gate = _load_gate()
     _copy_policy_files(gate, tmp_path)
     dockerfile = tmp_path / "mcp-server/Dockerfile"
     contents = dockerfile.read_text(encoding="utf-8")
-    required = "'sqlite-libs>=3.54.1-r0'"
+    required = "'sqlite-libs>=3.54.1-r1'"
     assert required in contents
     assert gate.check_repository(tmp_path) == []
     dockerfile.write_text(
@@ -348,6 +352,39 @@ def test_policy_enforces_fixed_mcp_sqlite_libs_package_floor(tmp_path, replaceme
 
     assert any("sqlite-libs package floor" in failure for failure in failures), failures
 
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        "",
+        "'busybox>=1.37.0-r32'",
+        "'busybox>=1.37.0-r34'",
+        "busybox",
+        # Lookalikes: a floor on a different package leaves busybox unfloored.
+        "'busybox-binsh>=1.37.0-r35'",
+        "'busybox-extras>=1.37.0-r35'",
+    ],
+)
+def test_policy_enforces_fixed_mcp_busybox_package_floor(tmp_path, replacement):
+    # Alpine v3.24 busybox 1.37.0-r35 is the first release whose secfixes list
+    # CVE-2025-60876 (bead yoq8i); the MCP base image ships busybox.
+    gate = _load_gate()
+    _copy_policy_files(gate, tmp_path)
+    dockerfile = tmp_path / "mcp-server/Dockerfile"
+    contents = dockerfile.read_text(encoding="utf-8")
+    required = "'busybox>=1.37.0-r35'"
+    assert required in contents
+    assert gate.check_repository(tmp_path) == []
+    dockerfile.write_text(
+        f"# Retain reviewed floor {required}\n"
+        + contents.replace(required, replacement, 1),
+        encoding="utf-8",
+    )
+
+    failures = gate.check_repository(tmp_path)
+
+    assert any("busybox package floor" in failure for failure in failures), failures
 
 MCP_BUILD_JOBS = ("build-mcp-amd64", "build-mcp-arm64")
 
