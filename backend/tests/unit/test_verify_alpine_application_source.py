@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1248
+    assert len(manifest["files"]) == 1253
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -505,6 +505,77 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+OPERATOR_TEXT_FIXES_ADDED_FILES = frozenset(
+    {
+        "frontend/src/components/RestoreCompleteSummary.kuul9.test.tsx",
+        "frontend/src/components/SettingsModal.blankKey.test.tsx",
+        "frontend/src/components/VideoPlayer.refusalDetail.test.tsx",
+        "frontend/src/cssAudits/formHintBlock.audit.test.ts",
+        "frontend/src/services/httpClient.refusalDetail.test.ts",
+    }
+)
+OPERATOR_TEXT_FIXES_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/dbas/importers/m3u_accounts.py",
+        "backend/dbas/restore_orchestrator.py",
+        "backend/routers/settings.py",
+        "frontend/src/components/CredentialReentryNotice.css",
+        "frontend/src/components/CredentialReentryNotice.tsx",
+        "frontend/src/components/RestoreCompleteSummary.css",
+        "frontend/src/components/RestoreCompleteSummary.tsx",
+        "frontend/src/components/SettingsModal.tsx",
+        "frontend/src/components/TaskEditorModal.css",
+        "frontend/src/components/VideoPlayer.tsx",
+        "frontend/src/services/httpClient.ts",
+        "frontend/src/shared/common.css",
+    }
+)
+
+
+def _before_operator_text_fixes(manifest):
+    key = "operator_text_fixes"
+    update = manifest[key]
+    assert update["base_commit"] == "00117474860cd9127158bcbac101c202e809a628"
+    assert update["beads"] == [
+        "enhancedchannelmanager-3if4m",
+        "enhancedchannelmanager-6z7ws",
+        "enhancedchannelmanager-i9kqa",
+        "enhancedchannelmanager-kuul9",
+    ]
+    assert update["version"] == "0.18.2-0269"
+    assert update["previous_manifest_sha256"] == (
+        "2687e0d7b9be22460bcebbeca2686f3080fd446c18b80b955ca9db76cd5fde83"
+    )
+    assert set(update["added_files"]) == OPERATOR_TEXT_FIXES_ADDED_FILES
+    assert set(update["changed_files"]) == OPERATOR_TEXT_FIXES_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1248
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_operator_text_fixes_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_operator_text_fixes(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["operator_text_fixes"] == manifest["operator_text_fixes"]
+
+
 ALPINE_VENDOR_FIX_FLOORS_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -514,6 +585,7 @@ ALPINE_VENDOR_FIX_FLOORS_CHANGED_FILES = frozenset(
 
 
 def _before_alpine_vendor_fix_floors(manifest):
+    manifest = _before_operator_text_fixes(manifest)
     key = "alpine_vendor_fix_floors"
     update = manifest[key]
     assert update["base_commit"] == "207e81f3cb67e6f5c330a40267a3dfdb7a306bf0"
