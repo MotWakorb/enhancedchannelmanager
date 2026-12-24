@@ -552,6 +552,11 @@ _STANDARD_ARTIFACT_EXCLUDED: dict[str, str] = {
         "Provider add/remove change history, including stream name lists. Observed "
         "history, not configuration."
     ),
+    "m3u_account_baselines": (
+        "Which providers ECM has captured a change baseline for, with their last "
+        "known names. Meaningless without the snapshots it vouches for, which the "
+        "artifact also does not carry."
+    ),
     # (g) Transient workflow state that regenerates.
     "pending_merges": "The merge review queue — transient, regenerates on the next run.",
     "pending_merge_journal": "Merge review action history, keyed by actor_token_id.",

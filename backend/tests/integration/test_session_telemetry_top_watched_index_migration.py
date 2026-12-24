@@ -143,6 +143,10 @@ def test_smart_bootstrap_replays_0066_instead_of_stamping_past_it(tmp_path):
     command.upgrade(_config(url), "0065")
     engine = create_engine(url)
     try:
+        # Tables later revisions add, as create_all() builds them, so the
+        # live schema covers every model table and column.
+        from models import M3UAccountBaseline
+        M3UAccountBaseline.__table__.create(engine)
         assert database._schema_matches_head(engine) is True
         database._bootstrap_alembic(engine)
         indexes = _indexes(engine)

@@ -57,6 +57,12 @@ Use `remove` with the same identity to restore it. These are reversible display 
 
 **Result:** You can confirm, by name, exactly which streams were added or removed. This is the fastest way to tell "this is the seasonal channel coming back" from "this is provider noise I don't want."
 
+### Understand a provider's first entries
+
+The first time ECM captures a provider, it has nothing to compare with, so it logs the provider's whole listing as added: every group and its streams. That happens once per provider.
+
+ECM remembers which providers it has captured. If it later finds no earlier listing for a provider it already knows (releases before 0.18.2-0253 could lose it during Database Cleanup), it does not log the whole listing as added again. It stores the listing as the new starting point and writes one Journal entry: "Re-established the M3U change baseline for '<provider>'". Changes after that are logged as usual.
+
 ## Going deeper
 
 - [Set Up Your First Channels](../getting-started/your-first-channels.md#3-choose-which-stream-groups-to-sync): where you actually act on a change, enabling or disabling a stream group in M3U Manager.

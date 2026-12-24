@@ -14,7 +14,7 @@ from cache import get_cache
 from config import get_settings, save_settings
 from dispatcharr_client import get_client
 from log_utils import redact_exception, redact_exception_text, stored_exception_text
-from operator_names import UNNAMED_M3U_ACCOUNT, display_name
+from operator_names import UNNAMED_M3U_ACCOUNT, display_name, usable_name
 from task_scheduler import TaskScheduler, TaskResult, ScheduleConfig, ScheduleType
 from task_registry import register_task
 from tasks.m3u_digest import send_immediate_digest
@@ -480,6 +480,39 @@ def _inventory_unsafe_to_diff(account: dict) -> Optional[str]:
     return None
 
 
+def _journal_baseline_reestablished(
+    account_id: int, account_name: Optional[str], groups: list, total_streams: int,
+) -> None:
+    """Tell the operator, once, that a lost change baseline was re-established
+    instead of logging the whole listing as added (bead eq3sx).
+
+    Best-effort: the snapshot is already committed, so a journal failure is
+    logged and the capture still succeeds.
+    """
+    import journal
+
+    label = f"'{account_name}'" if account_name else UNNAMED_M3U_ACCOUNT
+    try:
+        journal.log_entry(
+            category="m3u",
+            action_type="update",
+            entity_id=account_id,
+            entity_name=account_name or UNNAMED_M3U_ACCOUNT,
+            description=(
+                f"Re-established the M3U change baseline for {label}: ECM "
+                "had no earlier listing to compare with, so this listing of "
+                f"{len(groups)} groups and {total_streams} streams was stored "
+                "without logging it as added"
+            ),
+            user_initiated=False,
+        )
+    except Exception as exc:  # noqa: BLE001 - the capture itself succeeded
+        logger.warning(
+            "[M3U-CHANGE] %s: could not journal the re-established baseline: %s",
+            account_name or UNNAMED_M3U_ACCOUNT, redact_exception(exc),
+        )
+
+
 async def _capture_m3u_changes_locked(
     account_id: int,
     account_name: str,
@@ -636,6 +669,9 @@ async def _capture_m3u_changes_locked(
             # capture the same inventory again.
             dispatcharr_updated_at=pulled_from_timestamp,
             commit=False,
+            # Dispatcharr's own name, not the display text, which can be a
+            # placeholder phrase for an unnamed account.
+            account_name=usable_name(after_pull.get("name")),
         )
         if change_set.has_changes:
             detector.persist_changes(change_set, commit=False)
@@ -646,6 +682,11 @@ async def _capture_m3u_changes_locked(
     finally:
         db.close()
     _UNCAPTURED_STREAKS.pop(account_id, None)
+
+    if change_set.baseline_reestablished:
+        _journal_baseline_reestablished(
+            account_id, usable_name(after_pull.get("name")), current_groups, total_streams,
+        )
 
     if not change_set.has_changes:
         logger.debug("[M3U-CHANGE] No changes detected for %s", account_name)
