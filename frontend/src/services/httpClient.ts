@@ -315,6 +315,75 @@ export async function fetchText(url: string, options?: RequestInit, logPrefix = 
   }
 }
 
+/** Longest refusal message fetchRefusalDetail returns, ellipsis included. */
+export const REFUSAL_DETAIL_MAX_LENGTH = 300;
+/** Most of an error body fetchRefusalDetail reads. An ECM refusal is far smaller. */
+const REFUSAL_BODY_MAX_BYTES = 8 * 1024;
+// eslint-disable-next-line no-control-regex -- matching control characters is the point: they are flattened to spaces
+const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]+/g;
+
+async function readBounded(response: Response, maxBytes: number): Promise<string | null> {
+  const reader = response.body?.getReader();
+  if (!reader) return null;
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) return null;
+      chunks.push(value);
+    }
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+/**
+ * The server's refusal message for a failed GET of `url`, or `null`.
+ *
+ * For a request made outside this client, such as the stream preview, which
+ * mpegts.js loads and reports by HTTP status alone (bead
+ * enhancedchannelmanager-6z7ws). Requests `url` again with the same
+ * credentials. A success response is abandoned unread; for a failure, only a
+ * string `detail` from a JSON body of at most 8 KiB is taken, with control
+ * characters flattened and the length bounded. Nothing else in the body, and
+ * never the URL, reaches the caller. Display the result as text.
+ */
+export async function fetchRefusalDetail(url: string): Promise<string | null> {
+  const controller = new AbortController();
+  try {
+    const response = await fetch(url, { credentials: 'include', signal: controller.signal });
+    if (response.ok || !(response.headers.get('Content-Type') ?? '').includes('application/json')) {
+      return null;
+    }
+    const text = await readBounded(response, REFUSAL_BODY_MAX_BYTES);
+    if (text === null) return null;
+    const body: unknown = JSON.parse(text);
+    const detail = body !== null && typeof body === 'object' ? (body as Record<string, unknown>).detail : undefined;
+    if (typeof detail !== 'string') return null;
+    const clean = detail.replace(CONTROL_CHARS_RE, ' ').replace(/\s+/g, ' ').trim();
+    if (!clean) return null;
+    return clean.length > REFUSAL_DETAIL_MAX_LENGTH
+      ? `${clean.slice(0, REFUSAL_DETAIL_MAX_LENGTH - 1)}…`
+      : clean;
+  } catch (error) {
+    logger.debug('fetchRefusalDetail: no refusal detail', error);
+    return null;
+  } finally {
+    // Never keep a response open: a preview that now succeeds would stream.
+    controller.abort();
+  }
+}
+
 /** Most retries fetchJsonRetrying503 makes after the first 503. */
 export const RETRY_503_MAX_RETRIES = 4;
 const RETRY_503_DEFAULT_SECONDS = 15;
