@@ -20,7 +20,11 @@ The scoped policies are enforced by tests/security/test_preview_provider_policy.
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
+import contextvars
+import functools
+import time
 from dataclasses import dataclass, field
 import ipaddress
 import re
@@ -49,6 +53,21 @@ from security.ssrf import (
 # Two short retries only for EAI_AGAIN: 100ms then 200ms. Validation runs in a
 # worker thread; every successful answer still passes the complete SSRF policy.
 DNS_RETRY_DELAYS = (0.1, 0.2)
+# The whole check (every attempt and the backoff between them) for one request
+# must finish inside this budget (bead 2of26). SSRFPinnedTransport uses the
+# request's own connect timeout; this is for a request without one and for
+# validate_outbound_target. It matches the websockets default open_timeout.
+DEFAULT_LOOKUP_TIMEOUT = 10.0
+# getaddrinfo cannot be interrupted: a lookup abandoned at its deadline keeps
+# its thread until the resolver gives up. The lookups therefore run on their
+# own small pool, not the event loop's default executor, so a dead resolver can
+# hold at most this many threads and cannot starve other to_thread work. A
+# lookup still queued when its caller gives up is cancelled before it starts,
+# so the queue holds only lookups whose callers are still waiting.
+LOOKUP_WORKERS = 16
+_LOOKUP_EXECUTOR = ThreadPoolExecutor(
+    max_workers=LOOKUP_WORKERS, thread_name_prefix="ecm-outbound-lookup",
+)
 RETRYABLE_STREAM_HTTP_STATUSES = frozenset({500, 502, 503, 504, 520})
 
 
@@ -99,30 +118,58 @@ async def _stream_cleanup(close):
             # Cancellation and programming errors retain their original cause.
 
 
-async def _validate_with_dns_retry(validator, *args, **kwargs):
-    for attempt in range(len(DNS_RETRY_DELAYS) + 1):
-        try:
-            return await asyncio.to_thread(validator, *args, **kwargs)
-        except DNSResolutionError as exc:
-            if not exc.transient or attempt == len(DNS_RETRY_DELAYS):
-                raise
-            await asyncio.sleep(DNS_RETRY_DELAYS[attempt])
+async def _in_lookup_thread(validator, *args, **kwargs):
+    # Like asyncio.to_thread (context variables carried), on the lookup pool.
+    # Cancelling the await cancels a lookup that has not started; one that has
+    # runs on, and its answer is discarded.
+    call = functools.partial(contextvars.copy_context().run, validator, *args, **kwargs)
+    return await asyncio.wrap_future(_LOOKUP_EXECUTOR.submit(call))
 
 
-async def validate_outbound_target(url: str, mode: SSRFMode | None = None) -> ResolvedTarget:
+async def _validate_with_dns_retry(validator, *args, lookup_timeout: float | None = None,
+                                   **kwargs):
+    """Run ``validator`` off the loop, retrying a transient lookup failure.
+
+    Every attempt and every backoff together finish within ``lookup_timeout``
+    seconds (``DEFAULT_LOOKUP_TIMEOUT`` when None; bead 2of26). A slow or dead
+    resolver then fails closed as an unresolvable name (a transient
+    ``DNSResolutionError``) at the deadline instead of stalling the caller for
+    several resolver timeouts.
+    """
+    budget = DEFAULT_LOOKUP_TIMEOUT if lookup_timeout is None else lookup_timeout
+    try:
+        async with asyncio.timeout(budget):
+            for attempt in range(len(DNS_RETRY_DELAYS) + 1):
+                try:
+                    return await _in_lookup_thread(validator, *args, **kwargs)
+                except DNSResolutionError as exc:
+                    if not exc.transient or attempt == len(DNS_RETRY_DELAYS):
+                        raise
+                    await asyncio.sleep(DNS_RETRY_DELAYS[attempt])
+    except TimeoutError as exc:
+        raise DNSResolutionError(transient=True) from exc
+
+
+async def validate_outbound_target(
+    url: str,
+    mode: SSRFMode | None = None,
+    *,
+    lookup_timeout: float = DEFAULT_LOOKUP_TIMEOUT,
+) -> ResolvedTarget:
     """Check ``url`` once and return the address to connect to.
 
     For a caller that opens its own socket rather than going through
     :class:`SSRFPinnedTransport` (the Dispatcharr ``channel_stats`` WebSocket,
-    bead 8mpbh). The lookup runs off the event loop with the same bounded
-    retries for a transient failure; ``mode`` defaults to the live one.
+    bead 8mpbh). The lookup runs off the event loop with the same retries for
+    a transient failure, all within ``lookup_timeout`` seconds; ``mode``
+    defaults to the live one.
 
     Raises:
         SSRFError: the address is refused, or (``DNSResolutionError``) the
-            name did not resolve.
+            name did not resolve within ``lookup_timeout``.
     """
     return await _validate_with_dns_retry(
-        validate_outbound_url, url, mode or get_ssrf_mode(),
+        validate_outbound_url, url, mode or get_ssrf_mode(), lookup_timeout=lookup_timeout,
     )
 
 
@@ -155,6 +202,12 @@ class SSRFPinnedTransport(httpx.AsyncBaseTransport):
         mode = self._mode or get_ssrf_mode()
         prepared_target = request.extensions.get("ssrf_prepared_target")
         from_url = request.extensions.get("ssrf_from_url")
+        # The lookup is part of connecting (bead 2of26): it and the socket
+        # connect share the request's connect timeout, as when httpcore did the
+        # lookup itself. With no connect timeout the lookup still has a bound.
+        timeouts = request.extensions.get("timeout") or {}
+        connect_timeout = timeouts.get("connect")
+        started = time.monotonic()
         if prepared_target is not None:
             target = prepared_target
         elif from_url:
@@ -164,9 +217,16 @@ class SSRFPinnedTransport(httpx.AsyncBaseTransport):
                 original_url,
                 mode,
                 scheme_downgrade=self._scheme_downgrade,
+                lookup_timeout=connect_timeout,
             )
         else:
-            target = await _validate_with_dns_retry(validate_outbound_url, original_url, mode)
+            target = await _validate_with_dns_retry(
+                validate_outbound_url, original_url, mode, lookup_timeout=connect_timeout,
+            )
+        extensions = {**request.extensions, "sni_hostname": target.hostname}
+        if connect_timeout is not None:
+            remaining = max(connect_timeout - (time.monotonic() - started), 0.001)
+            extensions["timeout"] = {**timeouts, "connect": remaining}
 
         target_origin = (target.scheme, target.hostname.lower(), target.port)
         if self._origin is not None and target_origin != self._origin:
@@ -185,10 +245,7 @@ class SSRFPinnedTransport(httpx.AsyncBaseTransport):
             url=request.url.copy_with(host=host, port=target.port),
             headers=request.headers,
             stream=request.stream,
-            extensions={
-                **request.extensions,
-                "sni_hostname": target.hostname,
-            },
+            extensions=extensions,
         )
         pinned_request.headers["Host"] = target.host_header
         return await self._inner.handle_async_request(pinned_request)

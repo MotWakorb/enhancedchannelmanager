@@ -3439,7 +3439,8 @@ async def _servers_cut_off_by_mode(settings, current, wanted) -> list[str]:
     Returns:
         Display names, in a fixed order, of the servers that would be cut off.
     """
-    from security.ssrf import DNSResolutionError, SSRFError, validate_outbound_url
+    from security.ssrf import DNSResolutionError, SSRFError
+    from security.stream_outbound import validate_outbound_target
 
     candidates = [("Dispatcharr", settings.url)]
     for name, enabled, url in (
@@ -3447,27 +3448,29 @@ async def _servers_cut_off_by_mode(settings, current, wanted) -> list[str]:
         ("Plex", settings.plex_enabled, settings.plex_base_url),
         ("Jellyfin", settings.jellyfin_enabled, settings.jellyfin_base_url),
     ):
-        if enabled:
+        if enabled and url:
             candidates.append((name, url))
+    candidates = [(name, url) for name, url in candidates if url]
 
-    def refused(url: str, mode) -> Optional[bool]:
-        """True if ``mode`` refuses ``url``, False if it allows it, None if unknown."""
+    async def refused(url: str, mode) -> Optional[bool]:
+        """True if ``mode`` refuses ``url``, False if it allows it, None if unknown.
+
+        The lookup is bounded (bead 2of26); one that times out is unknown.
+        """
         try:
-            validate_outbound_url(url, mode)
+            await validate_outbound_target(url, mode)
         except DNSResolutionError:
             return None
         except SSRFError:
             return True
         return False
 
-    cut_off = []
-    for name, url in candidates:
-        if not url:
-            continue
-        if await asyncio.to_thread(refused, url, wanted) is not True:
-            continue
-        if await asyncio.to_thread(refused, url, current) is False:
-            cut_off.append(name)
+    async def is_cut_off(url: str) -> bool:
+        return await refused(url, wanted) is True and await refused(url, current) is False
+
+    # Concurrently, so a slow resolver costs one lookup budget, not one per server.
+    results = await asyncio.gather(*(is_cut_off(url) for _, url in candidates))
+    cut_off = [name for (name, _), hit in zip(candidates, results) if hit]
     return cut_off
 
 

@@ -287,7 +287,13 @@ async def test_timeout_values_reach_pinned_provider_request(provider):
     _, calls, _ = provider
     timeout = httpx.Timeout(connect=2, read=65, write=3, pool=4)
     async with outbound.validated_subprocess_input(URL, timeout=timeout, startup_timeout=1):
-        assert calls[0].extensions["timeout"] == timeout.as_dict()
+        sent = dict(calls[0].extensions["timeout"])
+    # The lookup spends part of the connect timeout (bead 2of26); the connect
+    # gets the rest. The other timeouts reach the request unchanged.
+    assert 0 < sent.pop("connect") <= 2
+    expected = timeout.as_dict()
+    expected.pop("connect")
+    assert sent == expected
 
 
 @pytest.mark.asyncio
