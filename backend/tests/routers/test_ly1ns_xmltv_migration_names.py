@@ -5,7 +5,7 @@ Their errors reach the operator as the 4xx/502 detail, and read "XMLTV source
 4471 has no downloadable URL" and the like. They now name the source; with no
 usable name they say so in words.
 """
-from unittest.mock import patch
+import contextlib
 
 import httpx
 import pytest
@@ -19,20 +19,12 @@ SOURCE_ID = 4471
 async def _detail(source, content=None):
     from routers.epg import _load_xmltv_migration_index
 
-    patches = []
+    served = contextlib.nullcontext()
     if content is not None:
-        patches.append(patch(
-            "routers.epg.httpx.AsyncClient",
-            return_value=_FakeEPGHTTPClient({source["url"]: content}),
-        ))
-    for p in patches:
-        p.start()
-    try:
+        served = _FakeEPGHTTPClient({source["url"]: content}).installed()
+    with served:
         with pytest.raises(HTTPException) as exc:
             await _load_xmltv_migration_index(source)
-    finally:
-        for p in patches:
-            p.stop()
     return exc.value.detail
 
 
@@ -73,11 +65,11 @@ async def test_unreadable_source_names_the_source():
     from routers.epg import _load_xmltv_migration_index
 
     class _Failing(_FakeEPGHTTPClient):
-        def stream(self, method, url, *args, **kwargs):
-            raise httpx.ConnectError("down", request=httpx.Request(method, url))
+        def _answer(self, request):
+            raise httpx.ConnectError("down", request=request)
 
     url = "https://epg.test/down.xml"
-    with patch("routers.epg.httpx.AsyncClient", return_value=_Failing({})):
+    with _Failing({}).installed():
         with pytest.raises(HTTPException) as exc:
             await _load_xmltv_migration_index({"id": SOURCE_ID, "name": "TV Guide", "url": url})
     assert exc.value.status_code == 502

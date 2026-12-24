@@ -10,7 +10,7 @@ import re
 import time
 from typing import Optional
 
-import httpx
+import httpx  # ssrf-ok: provider fetches go through security.stream_outbound.stream_request
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict
 
@@ -26,7 +26,15 @@ from config import (
 )
 from channel_group_delete import group_delete_failure_detail, read_group_name
 from dispatcharr_client import get_client, upstream_http_exception
-from log_utils import journal_url_origin, redact_exception, redact_log_diagnostic
+from log_utils import (
+    journal_url_origin,
+    redact_exception,
+    redact_exception_text,
+    redact_log_diagnostic,
+)
+from operator_names import name_phrase
+from security.ssrf import SSRFError, outbound_source_refusal_message
+from security.stream_outbound import stream_request
 from alert_methods import send_alert
 from tasks.m3u_digest import send_immediate_digest
 from tasks.m3u_refresh import (
@@ -52,6 +60,11 @@ import journal_residue
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/m3u", tags=["M3U"])
+
+# The stream-metadata read of an account's M3U playlist (bead nhwb1). The
+# connect timeout also bounds the pinned transport's lookup of the provider's
+# name (bead 2of26), so a dead resolver fails the read in seconds, not minutes.
+M3U_FETCH_TIMEOUT = httpx.Timeout(60.0, connect=10.0)
 
 # The request-body keys a journal row may carry (enhancedchannelmanager-f88y3.20).
 # An allowlist, not a denylist: the account body also carries the password,
@@ -644,11 +657,26 @@ async def get_m3u_stream_metadata(account_id: int):
 
         # Fetch the M3U file. The URL can carry Xtream Codes credentials, and
         # httpx error text quotes it, so the response names only the status.
+        # stream_request checks the address of every request and every
+        # redirect hop against the live outbound mode before it connects, and
+        # connects to the checked address (bead nhwb1): a provider name that
+        # rebinds, or a redirect, cannot point ECM at the metadata address or,
+        # under Public internet only, at the LAN. An https to http redirect is
+        # refused, as for every outbound path but stream media.
         try:
-            async with httpx.AsyncClient(timeout=60.0) as http_client:
-                response = await http_client.get(m3u_url, follow_redirects=True)
+            async with stream_request(m3u_url, timeout=M3U_FETCH_TIMEOUT) as response:
                 response.raise_for_status()
+                await response.aread()
                 m3u_content = response.text
+        except SSRFError as e:
+            # The chokepoint's text names the host and address, never the
+            # query; it is scrubbed anyway. The answer is the fixed text.
+            logger.warning(
+                "[M3U] Fetch of the M3U file for account %s refused before connecting: %s",
+                account_id, redact_exception_text(e),
+            )
+            reason = outbound_source_refusal_message(name_phrase(account, "M3U account"), e)
+            raise HTTPException(status_code=502, detail=f"Failed to fetch M3U file: {reason}") from None
         except httpx.HTTPError as e:
             logger.error(
                 "[M3U] Failed to fetch M3U file for account %s: %s",

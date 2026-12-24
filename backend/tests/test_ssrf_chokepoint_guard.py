@@ -87,13 +87,22 @@ _DISPATCHARR_CLIENTS = (
     "channel_stats_subscriber.py",
 )
 
-# In the media and Dispatcharr clients a tagged import is not enough on its
-# own: what the module does with httpx and websockets is checked too
-# (``_unpinned_outbound``). Every httpx client must be built with
-# ``transport=SSRFPinnedTransport(...)``, and every WebSocket connect must pass
-# ``host=`` (the checked address); anything else would resolve the name and
-# connect by itself.
-_PINNED_CLIENT_MODULES = _MEDIA_CLIENTS + _DISPATCHARR_CLIENTS
+# ECM's own reads of provider URLs (bead nhwb1): the M3U playlist for stream
+# metadata, and XMLTV sources for the LCN lookups and the guide migration. The
+# URLs come from M3U accounts and EPG sources (an Xtream Codes playlist URL
+# carries the account's credentials). Both routers fetch only through
+# security.stream_outbound.stream_request and import httpx for its timeout and
+# exception types.
+_PROVIDER_FETCH_MODULES = ("routers/m3u.py", "routers/epg.py")
+
+# In the media and Dispatcharr clients and the provider-fetch routers a tagged
+# import is not enough on its own: what the module does with httpx and
+# websockets is checked too (``_unpinned_outbound``). Every httpx client must
+# be built with ``transport=SSRFPinnedTransport(...)``, every
+# ``stream_request`` call may pass only that as its transport, and every
+# WebSocket connect must pass ``host=`` (the checked address); anything else
+# would resolve the name and connect by itself.
+_PINNED_CLIENT_MODULES = _MEDIA_CLIENTS + _DISPATCHARR_CLIENTS + _PROVIDER_FETCH_MODULES
 
 # Known pre-.8 baseline: modules that still make raw outbound calls today and
 # are scheduled to be migrated onto the chokepoint in bead .8. The guard
@@ -116,11 +125,13 @@ def _adapter_modules():
     sync = list(SYNC_DIR.glob(_SYNC_GLOB))
     media = [BACKEND_DIR / name for name in _MEDIA_CLIENTS]
     dispatcharr = [BACKEND_DIR / name for name in _DISPATCHARR_CLIENTS]
+    provider_fetch = [BACKEND_DIR / name for name in _PROVIDER_FETCH_MODULES]
     assert cloud, f"no cloud adapter cases discovered in {CLOUD_DIR}"
     assert sync, f"no sync adapter cases discovered in {SYNC_DIR}"
     assert all(p.is_file() for p in media), f"media clients missing: {media}"
     assert all(p.is_file() for p in dispatcharr), f"Dispatcharr clients missing: {dispatcharr}"
-    return sorted(set(cloud + sync + media + dispatcharr))
+    assert all(p.is_file() for p in provider_fetch), f"provider-fetch routers missing: {provider_fetch}"
+    return sorted(set(cloud + sync + media + dispatcharr + provider_fetch))
 
 
 # What a pinned-client module may use from httpx (bead 8mpbh, review S2):
@@ -266,6 +277,17 @@ def _unpinned_outbound(source: str):
             findings.append((node.lineno, f"httpx.{member}"))
             continue
 
+        # stream_request builds its own pinned client; a transport handed to
+        # it replaces that one, so only SSRFPinnedTransport(...) may be.
+        if isinstance(node, ast.Call) and (
+            (isinstance(node.func, ast.Name) and node.func.id == "stream_request")
+            or (isinstance(node.func, ast.Attribute) and node.func.attr == "stream_request")
+        ):
+            transport = _keyword(node, "transport")
+            if transport is not None and not _is_pinned_transport(transport):
+                findings.append((node.lineno, "stream_request with an unpinned transport"))
+            continue
+
         # WebSocket connects.
         is_connect = (
             isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in ws_connects
@@ -399,6 +421,25 @@ class TestCloudStorageChokepointGuard:
         unpinned = source.replace("transport=SSRFPinnedTransport(", "_unpinned=SSRFPinnedTransport(")
         assert _unpinned_outbound(unpinned)
 
+    def test_provider_fetch_routers_are_in_scope(self):
+        """The M3U and EPG routers' own provider fetches are scanned (bead nhwb1)."""
+        scanned = set(_adapter_modules())
+        assert {BACKEND_DIR / name for name in _PROVIDER_FETCH_MODULES} <= scanned
+        assert set(_PROVIDER_FETCH_MODULES) <= set(_PINNED_CLIENT_MODULES)
+
+    @pytest.mark.parametrize("name", _PROVIDER_FETCH_MODULES)
+    def test_the_real_router_fails_once_it_fetches_on_its_own(self, name):
+        """Red-before-green on the real routers: a plain client in place of stream_request."""
+        source = (BACKEND_DIR / name).read_text()
+        assert "stream_request(" in source
+        assert _unpinned_outbound(source.replace("stream_request(", "httpx.AsyncClient().stream("))
+
+    @pytest.mark.parametrize("name", _PROVIDER_FETCH_MODULES)
+    def test_the_real_router_fails_once_its_httpx_import_is_untagged(self, name):
+        source = (BACKEND_DIR / name).read_text()
+        assert not _forbidden_outbound_nodes(source)
+        assert _forbidden_outbound_nodes(source.replace("# ssrf-ok:", "# (tag removed):"))
+
     def test_the_real_websocket_fails_once_its_host_is_dropped(self):
         source = (BACKEND_DIR / "channel_stats_subscriber.py").read_text()
         assert "host=str(target.ip)" in source
@@ -435,6 +476,9 @@ class TestCloudStorageChokepointGuard:
         "import websockets.asyncio.client as wsc\nwsc.connect('ws://h/')\n",
         "class S:\n    def go(self):\n        return self._connect_factory('ws://h/')\n",
         "from websockets.asyncio.client import connect as c\nopen_ws = c\n",
+        # stream_request handed a transport that is not the pinned one.
+        "import httpx\nstream_request(url, transport=Other())\n",
+        "import httpx\nstream_outbound.stream_request(url, transport=SSRFPinnedTransport)\n",
     ])
     def test_each_bypass_is_caught(self, source):
         """Every bypass named in the 8mpbh review is a finding (synthetic source)."""
@@ -455,6 +499,10 @@ class TestCloudStorageChokepointGuard:
             "            timeout=httpx.Timeout(1.0),\n"
             "            transport=SSRFPinnedTransport(inner_factory=_socket_transport),\n"
             "        )\n"
+            "    def fetch(self, url):\n"
+            "        return stream_request(url, timeout=httpx.Timeout(1.0))\n"
+            "    def fetch_pinned(self, url):\n"
+            "        return stream_request(url, transport=SSRFPinnedTransport(mode=m))\n"
             "    def use(self, http: httpx.AsyncClient) -> httpx.Response:\n"
             "        try:\n"
             "            return self._connect_factory('ws://h/', host='1.2.3.4', port=1)\n"

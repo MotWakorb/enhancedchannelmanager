@@ -1,5 +1,8 @@
 """SSRF-safe outbound helpers for stream preview and probing.
 
+``stream_request`` also carries ECM's own reads of M3U playlists and XMLTV
+sources (``routers/m3u.py``, ``routers/epg.py``; bead nhwb1).
+
 HTTP callers connect to the address returned by the shared SSRF validator and
 manually follow redirects so every hop is validated and pinned independently.
 HTTP subprocess inputs use ECM's tokenized loopback relay; direct UDP/RTP/RTMP
@@ -260,13 +263,23 @@ class SSRFPinnedTransport(httpx.AsyncBaseTransport):
 async def stream_request(
     url: str,
     *,
+    method: str = "GET",
     headers: Mapping[str, str] | None = None,
     timeout: httpx.Timeout | float | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
     initial_target: ResolvedTarget | None = None,
     scheme_downgrade: SchemeDowngrade = SchemeDowngrade.REFUSE,
 ) -> AsyncIterator[httpx.Response]:
-    """Open a pinned streaming GET, revalidating and capping redirects.
+    """Open a pinned streaming request, revalidating and capping redirects.
+
+    Every request, each redirect hop included, goes through
+    :class:`SSRFPinnedTransport` under the live outbound mode: one bounded
+    lookup, every record checked, then a connection to the checked address.
+    The chain stops at :data:`~security.ssrf.MAX_REDIRECTS` hops. The body is
+    not read here: the caller streams it from the yielded response.
+
+    ``method`` is ``GET`` by default; the EPG LCN lookup sends ``HEAD`` first
+    (bead nhwb1). A redirect keeps the method.
 
     ``scheme_downgrade`` is forwarded to the transport and from there to
     :func:`~security.ssrf.validate_redirect`. It defaults to REFUSE; provider
@@ -295,7 +308,7 @@ async def stream_request(
         from_url: str | None = None
         depth = 0
         while True:
-            request = client.build_request("GET", current_url, headers=current_headers)
+            request = client.build_request(method, current_url, headers=current_headers)
             if from_url is None and initial_target is not None:
                 request.extensions["ssrf_prepared_target"] = initial_target
             elif from_url is not None:
