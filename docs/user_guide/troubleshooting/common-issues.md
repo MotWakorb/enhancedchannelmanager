@@ -167,8 +167,29 @@ internet only** is what makes a loopback, LAN, or `100.64.0.0/10` peer URL start
 
 One deliberate exception on the settings path: a host that cannot be **resolved**
 at all is not treated as a policy denial. A LAN media server that happens to be
-powered off stays saveable, and the connection is re-validated before ECM ever
-actually connects to it.
+powered off stays saveable.
+
+The save is not the only check. Every request ECM makes to Emby, Plex, or
+Jellyfin looks the hostname up again, checks every address it gets under the
+mode in effect at that moment, and connects to the address it checked. A name
+that later starts answering with a refused address (DNS rebinding), or that
+cannot be resolved when ECM connects, is refused before any connection is
+made. Test Connection and the logs then report one of these, naming the server:
+
+```
+Emby server address is refused by the outbound address policy, so no connection was made.
+Emby server address could not be resolved, so no connection was made. Check the address and DNS.
+```
+
+The log line carries the reason (prefix `[EMBY]`, `[PLEX]`, or `[JELLYFIN]`,
+text `refused before connecting`). Changing **Where backups can be sent**
+applies to the next request; no restart is needed. The Dispatcharr URL is
+checked on save only.
+
+Because ECM connects to the address it checked, the HTTP proxy environment
+variables (`HTTP_PROXY`, `HTTPS_PROXY`) do not apply to Emby, Plex, or
+Jellyfin requests. The Base URL has to be reachable from the container
+directly.
 
 ## Requests fail in bursts behind a reverse proxy
 

@@ -13,6 +13,23 @@ remain denied in both modes. RFC1918, shared-address-space, and loopback targets
 remain available only in `lan_friendly` mode so configured local IPTV and
 Dispatcharr installations continue to work.
 
+## Media-server clients
+
+The Emby, Plex, and Jellyfin clients (`emby_client.py`, `plex_client.py`,
+`jellyfin_client.py`) send every request through the same pinned transport,
+`SSRFPinnedTransport`, under the live `ssrf_outbound_mode` (bead
+`enhancedchannelmanager-cl8z5`). Their base URL is also checked on Save and on
+restore by `_sanitize_base_url`, which lets a name that does not resolve
+through; that check alone left a DNS-rebinding window, because the name was
+resolved again at connect time. Now each request resolves the name once,
+checks every answer, and connects to the checked address with the hostname kept
+for `Host`, SNI and certificate verification. A lookup failure fails closed
+after the transient retries described below. A refusal raises the client's own
+error with fixed text naming the server, and the reason goes to the server log
+through the media redactor. The clients do not follow redirects. Because the
+transport is explicit, httpx's environment proxy settings do not apply to these
+clients. Tests: `backend/tests/security/test_cl8z5_media_client_outbound_pin.py`.
+
 ## Redirect scheme downgrades
 
 Redirect re-validation refuses an `https` → `http` downgrade by default.
