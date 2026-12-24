@@ -50,6 +50,40 @@ layout. None of the four owned subjects is silently removed from the pending set
 > nothing. When Alpine fixes a tracked record, adopt and verify the fix under
 > its bead, then remove the record or set its `acknowledged_fixed_version`.
 
+> **Update 2026-12-24 (beads `enhancedchannelmanager-4izbc.3`,
+> `enhancedchannelmanager-yoq8i` and `enhancedchannelmanager-4izbc`).** Alpine
+> v3.24 shipped vendor fixes for three tracked records: GLib `2.88.4-r1`
+> (CVE-2026-58016), BusyBox `1.37.0-r35` (CVE-2025-60876) and SQLite
+> `3.54.1-r1` (CVE-2026-119586). The 3.24-stable APKBUILDs list each under
+> `secfixes`, and so does the v3.24 main secdb. The three records now carry
+> `acknowledged_fixed_version` in `scripts/alpine_tracked_advisories.json`, and
+> the watch reports them `ACKNOWLEDGED_FIXED` with no warnings. Both images now
+> require the fixed releases: `busybox>=1.37.0-r35` in the ECM and MCP
+> Dockerfiles and in the ECM scan and runtime gates; `glib` `2.88.4-r1` and
+> `sqlite-libs` `3.54.1-r1` in the ECM scan gate
+> (`scripts/check_native_image_scan.py`); and `sqlite-libs>=3.54.1-r1` in the
+> MCP Dockerfile, enforced by `scripts/check_mcp_supply_chain.py`.
+>
+> The published `dev` images for build 0.18.2-0266 (GIT_COMMIT `913695373`)
+> already carry the fixed releases on both architectures. The four images were
+> pulled by digest, and `/lib/apk/db/installed` was copied out of a created,
+> never-started container (`docker create`, `docker cp`). The arm64 images were
+> not executed.
+>
+> | Image | Platform | Manifest digest | `glib` | `busybox`, `busybox-binsh`, `ssl_client` | `sqlite-libs` |
+> | --- | --- | --- | --- | --- | --- |
+> | ECM | linux/amd64 | `sha256:8c86d859e380c82c3985f497a5ae155769eadf42e37dfa9e284ee3a77c7fed00` | `2.88.4-r1` | `1.37.0-r35` | `3.54.1-r1` |
+> | ECM | linux/arm64 | `sha256:e83ab4592974f5edddf5d9104f0c400bd2bd18b05718939d4f5735f9f678b356` | `2.88.4-r1` | `1.37.0-r35` | `3.54.1-r1` |
+> | MCP | linux/amd64 | `sha256:07841dcc42636d59874126f414367e5fc475c61fff19ac6cc029648252797185` | not installed | `1.37.0-r35` | `3.54.1-r1` |
+> | MCP | linux/arm64 | `sha256:a381078ced7d7f47192d59b827fc44d9b70a72c6c867597b44f2c11d8aacb00a` | not installed | `1.37.0-r35` | `3.54.1-r1` |
+>
+> Every installed record carries Alpine's aports commit: `glib` `5f610f5e`,
+> `busybox` `6886ccb0` and `sqlite-libs` `89bcb58d`, the same on both
+> architectures and in both images. No image has the `sqlite` CLI package. This
+> is package-identity evidence; no per-CVE regression or exploit test was run.
+> The 0.18.2-0266 images were built under the old `busybox>=1.37.0-r32` floor,
+> so the raised floors first apply to the next build.
+
 ## Evidence and limitations
 
 - Native CI run [42753734801](https://github.com/MotWakorb/enhancedchannelmanager/actions/runs/42753734801)
@@ -93,7 +127,7 @@ native artifact ZIPs remain separately hash-bound at the recorded retention root
 | **CVE-2016-2781**, coreutils | Requires `chroot --userspec` with a shared controlling terminal/session. ECM's Python/shell callsite survey found no `chroot` invocation; identity switching uses su-exec (gosu before bead `enhancedchannelmanager-zazmk.2`). This is not whole-image non-reachability proof. | **Operational mitigation; no verified universal package fix.** Keep untrusted child execution away from a privileged shared terminal, and review session/TTY isolation. Do not assume the container host disables TIOCSTI, or silently change CLI semantics under the compatibility contract. |
 | **CVE-2026-56391**, coreutils | `uniq.c` in the exact 9.11 archive retains the incorrect fixed-pointer scan. | **Yes:** upstream [`d64e35a8`](https://git.savannah.gnu.org/cgit/coreutils.git/commit/?id=d64e35a8a4c0e4608321433e0d84d917e4e36371). Code hunk applies with fuzz zero. Port and run the original tests with real musl multibyte locales; no test skipping as a substitute. |
 | **CVE-2026-56392**, coreutils | `unexpand.c` retains overflow-prone allocation. Subsequent upstream corrections also address wide blanks and negative-width whitespace, explicitly including musl. | **Yes:** use the reviewed sequence [`b60a159f`](https://git.savannah.gnu.org/cgit/coreutils.git/commit/?id=b60a159fdc5bfcf9988d3a4cb6f53abe8ad5d35d), [`4ade9cf7`](https://git.savannah.gnu.org/cgit/coreutils.git/commit/?id=4ade9cf77f6c7b39e3fdc5ce97a778f8e294694c), [`52e5694f`](https://git.savannah.gnu.org/cgit/coreutils.git/commit/?id=52e5694f4136b34e12e5e7997949bbc63430cbba), not just the first allocation change. All three code hunks apply sequentially with fuzz zero. Full tests/NEWS integration and native regression proof remain. |
-| **CVE-2026-58016**, GLib | Exact 2.88.1 source has the incorrect `<node>` parent condition. No direct D-Bus parser call was found in ECM application code; native/transitive users remain a separate question. | **Yes:** upstream [`c9da977c`](https://gitlab.gnome.org/GNOME/glib/-/commit/c9da977c178fbfc0e4caf99f9fdf5dc433d6fcc2), with companion [`656ad458`](https://gitlab.gnome.org/GNOME/glib/-/commit/656ad4582cb1d7a7fa8bafe3ce8aec6aa3c17da0). Assertions alone are not the fix. Parser code applies, but the complete test patch has a registration-context conflict in this source release. Port the registration rather than dropping the upstream regression. |
+| **CVE-2026-58016**, GLib | Exact 2.88.1 source has the incorrect `<node>` parent condition. No direct D-Bus parser call was found in ECM application code; native/transitive users remain a separate question. | **Yes:** upstream [`c9da977c`](https://gitlab.gnome.org/GNOME/glib/-/commit/c9da977c178fbfc0e4caf99f9fdf5dc433d6fcc2), with companion [`656ad458`](https://gitlab.gnome.org/GNOME/glib/-/commit/656ad4582cb1d7a7fa8bafe3ce8aec6aa3c17da0). Assertions alone are not the fix. Parser code applies, but the complete test patch has a registration-context conflict in this source release. Port the registration rather than dropping the upstream regression. **Update 2026-12-24: vendor-fixed.** Alpine v3.24 `glib-2.88.4-r1` carries `CVE-2026-58016.patch` (3.24-stable APKBUILD and secdb `secfixes`). The published 0.18.2-0266 ECM image runs it on both architectures, and the scan gate requires `2.88.4-r1` or later (bead `enhancedchannelmanager-4izbc.3`). The MCP image ships no GLib. |
 
 The coreutils probes above intentionally applied **code hunks only** to
 disposable source files. They do not assert that whole upstream patches/tests
@@ -123,7 +157,7 @@ include the follow-up correcting the initial incomplete fix.
 | **CVE-2026-119378** | R-Tree use-after-free | [`d21bd37c`](https://github.com/sqlite/sqlite/commit/d21bd37c7cfc1b85b17a6703555f0926b6236e04). |
 | **CVE-2026-119379** | Session changeset overflow | [`64459c87`](https://github.com/sqlite/sqlite/commit/64459c87cc702d600704fb77ee40ca1782398a52). |
 | **CVE-2026-119591** | Count-of-view optimization depth | [`eff50a06`](https://github.com/sqlite/sqlite/commit/eff50a067c55f972909e7780e506e91382d08de2). |
-| **CVE-2026-119586** | C CLI `.recover` command injection | **Not fixed by claiming 3.54.1:** the advisory covers the CLI through that release. Both candidate captures contain `sqlite-libs`, not the `sqlite` CLI package, and owned payload inventories contain no replacement CLI. ECM does contain operator recovery advice in `backend/database.py`; absence in the image is not clearance for an externally installed tool or an unsafe recovery pipeline. |
+| **CVE-2026-119586** | C CLI `.recover` command injection | **Not fixed by claiming 3.54.1:** the advisory covers the CLI through that release. Both candidate captures contain `sqlite-libs`, not the `sqlite` CLI package, and owned payload inventories contain no replacement CLI. ECM does contain operator recovery advice in `backend/database.py`; absence in the image is not clearance for an externally installed tool or an unsafe recovery pipeline. **Update 2026-12-24: vendor-fixed in the CLI.** Alpine v3.24 `sqlite-3.54.1-r1` adds `CVE-2026-119586.patch`, which changes only `shell.c`, the CLI's source. `sqlite-libs-3.54.1-r1` is the same library code rebuilt. Neither image ships the `sqlite` package, and both now require `sqlite-libs` `3.54.1-r1` or later. The record is acknowledged (bead `enhancedchannelmanager-4izbc`). The recovery advice still applies: an external `sqlite3` CLI older than the fix remains affected. |
 
 **Recommended library approach:** a reviewed same-ABI, feature-preserving
 Alpine-native SQLite build from the complete corrected release, or an Alpine
@@ -162,7 +196,8 @@ silently removed or replaced with BusyBox behavior to make the finding disappear
 
 **Update 2026-12-09 (bead `enhancedchannelmanager-zazmk.1`):** `busybox`,
 `busybox-binsh` and `ssl_client` are no longer owned subjects. ECM installs
-Alpine's signed `1.37.0-r32` or later, and their advisories are scanned
+Alpine's signed `1.37.0-r32` or later (`1.37.0-r35` or later since bead
+`enhancedchannelmanager-yoq8i`, 2026-12-24), and their advisories are scanned
 against the real Alpine version. The table below is the record of the owned
 build; the BusyBox disposition is in the next section.
 
@@ -177,14 +212,15 @@ build; the BusyBox disposition is in the next section.
 
 Bead `enhancedchannelmanager-zazmk.1`, PO decision 2026-12-09 ("switch now,
 track the CVEs"). The owned 1.37.0 build is removed; the image runs Alpine's
-`busybox`, `busybox-binsh` and `ssl_client` `1.37.0-r32`.
+`busybox`, `busybox-binsh` and `ssl_client`, `1.37.0-r32` at the switch and
+`1.37.0-r35` or later since bead `enhancedchannelmanager-yoq8i` (2026-12-24).
 
 | Record | Disposition |
 | --- | --- |
 | CVE-2026-140044 | Vendor-fixed in `1.37.0-r32` (APKBUILD and secdb `secfixes`); ECM requires `1.37.0-r32` or later. |
-| CVE-2025-60876 | **Vendor-unfixed.** The 3.24 `1.37.0-r32` APKBUILD has no wget patch, the 3.24 secdb lists no fix, and Alpine's tracker marks every 3.24 and edge release `fixed: false` (checked 2026-12-09). It stays tracked until Alpine ships a fix; it is not waived. |
+| CVE-2025-60876 | **Vendor-fixed in `1.37.0-r35`** (3.24-stable APKBUILD and secdb `secfixes`, checked 2026-12-24); ECM requires `1.37.0-r35` or later in both images, and the record is acknowledged. Until then it was vendor-unfixed: the 3.24 `1.37.0-r32` APKBUILD had no wget patch, the 3.24 secdb listed no fix, and Alpine's tracker marked every 3.24 and edge release `fixed: false` (checked 2026-12-09). |
 
-Exposure of CVE-2025-60876 in ECM: the flaw needs a caller to pass an
+Exposure of CVE-2025-60876 in ECM while it was unfixed: the flaw needs a caller to pass an
 untrusted URL to BusyBox `wget`. A search of the backend, `entrypoint.sh`, the
 Dockerfile healthcheck, the compose files and the scheduled tasks finds no call
 to `wget` or `ssl_client`; the healthcheck and the backend use Python HTTP
@@ -192,8 +228,8 @@ clients. Neither GNU wget nor curl is installed, so `wget` on `PATH` is
 BusyBox's, reachable only by an operator running it by hand inside the
 container. Trivy's Alpine data lists fixed versions only, so the image scan
 will not report this record; this table is the
-record (tracking bead `enhancedchannelmanager-yoq8i`), and the floor is raised
-when Alpine ships a fix.
+record (tracking bead `enhancedchannelmanager-yoq8i`). Alpine shipped the fix
+in `1.37.0-r35`, and the floor was raised to it on 2026-12-24.
 
 The owned build's numeric-timezone `date` patch is not carried over. GNU
 `coreutils` is installed and owns `/bin/date` in the image, so `date` is GNU's,
@@ -388,6 +424,11 @@ Follow-up tracking under the original assessment issue:
 - `enhancedchannelmanager-m8m42`: libxml2 moved to Alpine's packaged build
   (2026-12-09); CVE-2025-8732 remains vendor-unfixed.
 - `enhancedchannelmanager-zazmk.1`: BusyBox moved to Alpine's packaged build
-  (2026-12-09); CVE-2025-60876 remains vendor-unfixed.
-- `enhancedchannelmanager-yoq8i`: track BusyBox CVE-2025-60876 until Alpine
-  ships a fix, then raise the BusyBox floor to it.
+  (2026-12-09).
+- `enhancedchannelmanager-yoq8i`: Alpine fixed BusyBox CVE-2025-60876 in
+  `1.37.0-r35`; the BusyBox floor was raised to it on 2026-12-24.
+- `enhancedchannelmanager-4izbc.3`: Alpine fixed GLib CVE-2026-58016 in
+  `2.88.4-r1`; the ECM scan gate requires it since 2026-12-24.
+- `enhancedchannelmanager-4izbc`: Alpine fixed the SQLite CLI CVE-2026-119586
+  in `3.54.1-r1`; neither image ships the CLI, and both require
+  `sqlite-libs` `3.54.1-r1` or later since 2026-12-24.

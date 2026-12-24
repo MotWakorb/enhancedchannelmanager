@@ -90,6 +90,9 @@ ALPINE_PACKAGE_FLOORS = {
     "aom-libs": (3, 14, 1),
     "fontconfig": (2, 17, 1),
     "freetype": (2, 14, 3),
+    # The base image's GLib. The revision floor below requires 2.88.4-r1 or
+    # later, Alpine's release carrying CVE-2026-58016.patch (bead 4izbc.3).
+    "glib": (2, 88, 4),
     "harfbuzz": (13, 2, 1),
     "lame-libs": (3, 100),
     "libass": (0, 17, 4),
@@ -107,6 +110,11 @@ ALPINE_PACKAGE_FLOORS = {
     "musl": (1, 2, 6),
     "musl-utils": (1, 2, 6),
     "opus": (1, 6, 1),
+    # The base image's SQLite library. The revision floor below requires
+    # 3.54.1-r1 or later: r0 fixes the ten library CVEs (bead 4izbc.1) and r1
+    # is the release whose secfixes list CVE-2026-119586 (bead 4izbc). That
+    # patch changes only the CLI's shell.c, which no ECM image ships.
+    "sqlite-libs": (3, 54, 1),
     "x264-libs": (0, 164, 3108),
     "x265-libs": (4, 1),
 }
@@ -133,10 +141,11 @@ ALPINE_FFMPEG_PACKAGES = (
 
 # BusyBox is Alpine's signed package since bead enhancedchannelmanager-zazmk.1.
 # busybox, busybox-binsh and ssl_client must be one plain Alpine release at or
-# above 1.37.0-r32. The retired owned build, 1.37.0_p20261109-r0, does not match
-# the plain release form, so it cannot pass as newer. CVE-2025-60876 is
-# vendor-unfixed in every Alpine release and tracked, not waived.
-ALPINE_BUSYBOX_FLOOR = ((1, 37, 0), 32)
+# above 1.37.0-r35. The retired owned build, 1.37.0_p20261109-r0, does not match
+# the plain release form, so it cannot pass as newer. r35 is the first Alpine
+# v3.24 release whose secfixes list CVE-2025-60876 (bead yoq8i raised the floor
+# from r32).
+ALPINE_BUSYBOX_FLOOR = ((1, 37, 0), 35)
 ALPINE_BUSYBOX_PACKAGES = ("busybox", "busybox-binsh", "ssl_client")
 
 
@@ -436,7 +445,7 @@ def check_report(
                 )
             if not alpine_busybox_current(installed):
                 failures.append(
-                    "missing/outdated vendor Alpine busybox 1.37.0-r32 package set"
+                    "missing/outdated vendor Alpine busybox 1.37.0-r35 package set"
                 )
             if not alpine_su_exec_current(installed):
                 failures.append(
@@ -474,6 +483,12 @@ def check_report(
                     )
                 elif name == "libuuid" and match[1] == "2.42.3" and int(match[2]) < 1:
                     failures.append("missing vendor-fixed Alpine libuuid revision")
+                elif name == "glib" and match[1] == "2.88.4" and int(match[2]) < 1:
+                    failures.append("missing vendor-fixed Alpine glib revision")
+                elif (
+                    name == "sqlite-libs" and match[1] == "3.54.1" and int(match[2]) < 1
+                ):
+                    failures.append("missing vendor-fixed Alpine sqlite-libs revision")
                 elif (
                     name == "libxml2" and match[1] == "2.13.9" and int(match[2]) < 5
                 ):

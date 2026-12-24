@@ -26,7 +26,8 @@
       "repository": "main",
       "advisories": ["CVE-2026-119586"],
       "tracking": "enhancedchannelmanager-4izbc",
-      "note": "The sqlite CLI, which neither image ships."
+      "acknowledged_fixed_version": "3.54.1-r1",
+      "note": "A sqlite CLI (.recover) flaw, which neither image ships. Alpine's 3.54.1-r1 patch changes only shell.c, so sqlite-libs r1 carries the same library code as r0. Published 0.18.2-0266 ECM and MCP images carry sqlite-libs 3.54.1-r1 and no sqlite package on amd64 and arm64; both images require 3.54.1-r1 or later."
     },
     {
       "source": "coreutils",
@@ -45,7 +46,9 @@
       "source": "glib",
       "repository": "main",
       "advisories": ["CVE-2026-58016"],
-      "tracking": "enhancedchannelmanager-4izbc.3"
+      "tracking": "enhancedchannelmanager-4izbc.3",
+      "acknowledged_fixed_version": "2.88.4-r1",
+      "note": "Alpine shipped CVE-2026-58016.patch in 2.88.4-r1; the published 0.18.2-0266 ECM image carries it on amd64 and arm64 and the ECM scan gate requires 2.88.4-r1 or later. The MCP image ships no GLib."
     },
     {
       "source": "tar",
@@ -63,7 +66,9 @@
       "source": "busybox",
       "repository": "main",
       "advisories": ["CVE-2025-60876"],
-      "tracking": "enhancedchannelmanager-yoq8i"
+      "tracking": "enhancedchannelmanager-yoq8i",
+      "acknowledged_fixed_version": "1.37.0-r35",
+      "note": "Alpine fixed it in 1.37.0-r35; the published 0.18.2-0266 ECM and MCP images carry it on amd64 and arm64, and both images require 1.37.0-r35 or later."
     },
     {
       "source": "libxml2",

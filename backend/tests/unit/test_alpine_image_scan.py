@@ -155,16 +155,20 @@ def test_real_final_scans_refuse_the_original_scanner_invisible_owned_package(
     # These images predate beads m8m42, fvbx4, zazmk.3, zazmk.1 and zazmk.2:
     # they carried the owned libxml2, FFmpeg, librsvg, BusyBox and gosu builds,
     # so the vendor-package requirements and the no-librsvg rule refuse them.
+    # Their glib 2.88.1-r1 and sqlite-libs 3.53.4-r0 are below the vendor-fixed
+    # floors (beads 4izbc.3 and 4izbc), so those refuse them too.
     # The base report never detected gosu's Go binary (bead zazmk.2 makes Go
     # absence the Alpine expectation, so that is no longer a failure).
     assert failures == [
         "complete Alpine scan/query/database identity or source/checksum mismatch",
         "missing required Alpine ECM runtime providers",
         "missing/outdated vendor Alpine ffmpeg 8.1.4-r0 package set",
-        "missing/outdated vendor Alpine busybox 1.37.0-r32 package set",
+        "missing/outdated vendor Alpine busybox 1.37.0-r35 package set",
         "missing/outdated vendor Alpine su-exec 0.3-r0 package",
         "librsvg present in the image without review (bead zazmk.3)",
+        "missing/outdated expected Alpine package glib",
         "missing/outdated expected Alpine package libxml2",
+        "missing/outdated expected Alpine package sqlite-libs",
     ]
     if architecture == "amd64":
         comprehensive = recorded["comprehensive_report"]
@@ -220,6 +224,55 @@ def test_vendor_libxml2_must_be_present_at_the_vendor_fixed_revision(
     else:
         assert libxml2 == ["missing vendor-fixed Alpine libxml2 revision"]
 
+
+
+@pytest.mark.parametrize(
+    "name,version,failure",
+    [
+        # glib: 2.88.4-r1 carries CVE-2026-58016.patch (bead 4izbc.3).
+        ("glib", None, "missing/outdated expected Alpine package glib"),
+        ("glib", "2.88.1-r1", "missing/outdated expected Alpine package glib"),
+        ("glib", "2.88.4-r0", "missing vendor-fixed Alpine glib revision"),
+        ("glib", "2.88.4-r1", None),
+        ("glib", "2.88.4-r2", None),
+        ("glib", "2.88.5-r0", None),
+        ("glib", "2.90.0-r0", None),
+        ("glib", "unparsable", "missing/outdated expected Alpine package glib"),
+        # sqlite-libs: 3.54.1-r0 fixes the ten library CVEs (bead 4izbc.1);
+        # 3.54.1-r1 is the release whose secfixes list CVE-2026-119586 (bead
+        # 4izbc). That patch changes only the CLI's shell.c, so the library is
+        # unchanged, but the floor is the vendor's fixed release.
+        ("sqlite-libs", None, "missing/outdated expected Alpine package sqlite-libs"),
+        ("sqlite-libs", "3.53.4-r0", "missing/outdated expected Alpine package sqlite-libs"),
+        ("sqlite-libs", "3.54.1-r0", "missing vendor-fixed Alpine sqlite-libs revision"),
+        ("sqlite-libs", "3.54.1-r1", None),
+        ("sqlite-libs", "3.54.1-r2", None),
+        ("sqlite-libs", "3.54.2-r0", None),
+        ("sqlite-libs", "3.55.0-r0", None),
+    ],
+)
+def test_vendor_glib_and_sqlite_libs_must_be_at_the_vendor_fixed_revision(
+    scan, name, version, failure
+):
+    """GLib and SQLite come from the base image; the scan holds their floors."""
+    path = ROOT / "backend/tests/fixtures/native_scan/alpine-ecm-20261110-amd64.json.gz"
+    recorded = json.loads(gzip.decompress(path.read_bytes()))
+    report = recorded["report"]
+    packages = report["Results"][0]["Packages"]
+    row = next(p for p in packages if p["Name"] == name)
+    if version is None:
+        packages.remove(row)
+    else:
+        row["Version"] = version
+    failures = scan.check_report(
+        report,
+        recorded["identity"],
+        recorded["scanner"],
+        "amd64",
+        recorded["runtime_inventory"],
+    )
+    found = [f for f in failures if f.endswith(" " + name) or f" {name} " in f]
+    assert found == ([] if failure is None else [failure])
 
 FFMPEG_PACKAGES = [
     "ffmpeg",
@@ -399,24 +452,31 @@ def test_librsvg_must_not_return_owned_or_alpine_without_review(scan, route):
 
 
 BUSYBOX_PACKAGES = ["busybox", "busybox-binsh", "ssl_client"]
-BUSYBOX_FAILURE = "missing/outdated vendor Alpine busybox 1.37.0-r32 package set"
+BUSYBOX_FAILURE = "missing/outdated vendor Alpine busybox 1.37.0-r35 package set"
 
 
 @pytest.mark.parametrize(
     "versions,fixed",
     [
-        (dict.fromkeys(BUSYBOX_PACKAGES, "1.37.0-r32"), True),
-        (dict.fromkeys(BUSYBOX_PACKAGES, "1.37.0-r33"), True),
+        (dict.fromkeys(BUSYBOX_PACKAGES, "1.37.0-r35"), True),
+        (dict.fromkeys(BUSYBOX_PACKAGES, "1.37.0-r36"), True),
         (dict.fromkeys(BUSYBOX_PACKAGES, "1.38.0-r0"), True),
-        # The retired owned build (bead zazmk.1); apk orders it above r32.
+        # The retired owned build (bead zazmk.1); apk orders it above r35.
         (dict.fromkeys(BUSYBOX_PACKAGES, "1.37.0_p20261109-r0"), False),
+        # r32 to r34 are Alpine's own releases without the CVE-2025-60876 fix.
+        (dict.fromkeys(BUSYBOX_PACKAGES, "1.37.0-r34"), False),
+        (dict.fromkeys(BUSYBOX_PACKAGES, "1.37.0-r32"), False),
         (dict.fromkeys(BUSYBOX_PACKAGES, "1.37.0-r31"), False),
-        (dict.fromkeys(BUSYBOX_PACKAGES[:-1], "1.37.0-r32"), False),
-        ({**dict.fromkeys(BUSYBOX_PACKAGES, "1.37.0-r32"), "ssl_client": "1.37.0-r33"}, False),
+        (dict.fromkeys(BUSYBOX_PACKAGES[:-1], "1.37.0-r35"), False),
+        ({**dict.fromkeys(BUSYBOX_PACKAGES, "1.37.0-r35"), "ssl_client": "1.37.0-r36"}, False),
     ],
 )
-def test_vendor_busybox_must_be_alpine_at_the_r32_floor(scan, versions, fixed):
-    """BusyBox is Alpine's package since bead zazmk.1; 1.37.0-r32 is the floor."""
+def test_vendor_busybox_must_be_alpine_at_the_r35_floor(scan, versions, fixed):
+    """BusyBox is Alpine's package since bead zazmk.1; 1.37.0-r35 is the floor.
+
+    Bead yoq8i raised it from r32: r35 is the first Alpine v3.24 release whose
+    secfixes list CVE-2025-60876.
+    """
     path = ROOT / "backend/tests/fixtures/native_scan/alpine-ecm-20261110-amd64.json.gz"
     recorded = json.loads(gzip.decompress(path.read_bytes()))
     report = recorded["report"]

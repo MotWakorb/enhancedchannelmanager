@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "version": "0.18.2-0267",
+  "version": "0.18.2-0268",
   "created": "2026-11-18T20:52:32Z",
   "kind": "source-manifest",
   "channel": "dev",
@@ -24,20 +24,20 @@
     ]
   },
   "sources": {
-    "Dockerfile": "sha256:766acc881f0e29b0bcd17143a548353cce041556f6d3b9495cefd9bde6c50921",
+    "Dockerfile": "sha256:0475f484da3c58edb0ab647e3a647b6f148e3b9f6e61f267eb89ef69801c7c65",
     "backend/requirements.txt": "sha256:ac51f73be7d456849f45b316b12a09fbc9094862751153cab21b6b863b9247de",
     "docker/alpine-native/Dockerfile.backend-test": "sha256:0e6327c6a0529982487c00c4803da5b81a8024362e24b27e2ade666eb123084b",
-    "docker/alpine-native/Dockerfile.candidate": "sha256:d5925e980f8d6175bfc39b216dc5a154b80e861911bacacb7b6ec783ea4334d0",
+    "docker/alpine-native/Dockerfile.candidate": "sha256:6ca40354cebbedef75165eab83b2751f66b3543d9b0fc5f8fb28cf9208c31f00",
     "docker/alpine-native/Dockerfile.inputs": "sha256:c0c4ee69d44053278c54f79a9c2742b9efe737b7e356d2d8b495d27f8d4d2c40",
     "docker/alpine-native/Dockerfile.packages": "sha256:c0c05ed2af2d4d976284334dbca62625bf01d8a0b29e18f4772dff8319cd485f",
     "docker/alpine-native/Dockerfile.resdet": "sha256:9faead49870765cdac2c0f0050be6d88cf2ba9effc0b1abf3ac454972e8d41ce",
-    "docker/alpine-native/README.md": "sha256:e303bd57239433627e3dcdb9768407fddce2ade0c93e0c4d403e8ae6be65e7f1",
-    "docker/alpine-native/application-source.json": "sha256:26a6d177db447c2fca0ea5d320bc1b16499914de98a43509a62e1663f49aefac",
+    "docker/alpine-native/README.md": "sha256:10e6196e9b15454efc41c873d4795338d4715a8b77f08a93f568202d899dd7fd",
+    "docker/alpine-native/application-source.json": "sha256:2687e0d7b9be22460bcebbeca2686f3080fd446c18b80b955ca9db76cd5fde83",
     "docker/alpine-native/ffmpeg-baseline.json": "sha256:35db09aa725abe8b1a6e8a1cbd98d7a323a6839c13518fe6cb3b854b9e3c0dda",
     "docker/trust/README.md": "sha256:bac4f29677b1a02e25bd767881a4e9047ce0ff1e013aa23600c0766b594d42ad",
     "docker/trust/emsign-ecc-root-ca-g3.pem": "sha256:36e68e205b53c67c7a013894e0d5c8583063468118d1ce78ecbc2200d1dd185c",
     "frontend/package-lock.json": "sha256:1e3a3ab638b98a61ce7ab482cfe7c5dd07aaf9552de31fabdfc18a0e83599611",
-    "mcp-server/Dockerfile": "sha256:e72f83e2ad52094acda50c2993bef5856bde5cec85e8257314c1f0cfbee6766d",
+    "mcp-server/Dockerfile": "sha256:7502f6d31b82be773842b18457bd2cc93c40b5fd4be101c24c5706ac061cdef3",
     "mcp-server/requirements.txt": "sha256:1f48599a132ac846f239a2a981d978ebc0194e29b15ba5cee95a062166b8fe91",
     "sbom/native-dependencies.json": "sha256:530f7498262e5c38541513e01ca12b4f6964b61b80273f75ec8956ff5e17a82a",
     "scripts/aggregate_flakes.py": "sha256:6f55c5e89b7ef7f7686ec0810f13859856cdc72190fbbc57650564db46c77e13",
@@ -58,8 +58,8 @@
     "scripts/candidate_download.py": "sha256:c0e83464cd64ba84f4c18676d486dbd6b66fb8961d02eee604a4b8abc621c3b6",
     "scripts/candidate_image.py": "sha256:b3fb78417afa1a7e656317850d7c932386f3e82a97580abea67c32e66362b2fd",
     "scripts/check_bundled_openssl.py": "sha256:ef5a29561ba02e6abb8e00191eb456b8f56405fb322b6e3fb2d21da9968c6890",
-    "scripts/check_mcp_supply_chain.py": "sha256:33781e0c3577daa3930ae2f766f9109f6eac188720051713b607760bd96828b7",
-    "scripts/check_native_image_scan.py": "sha256:d241a44ed1656dc5c8109199c98dd53ca776d5b042b630617138bc7ef09289f3",
+    "scripts/check_mcp_supply_chain.py": "sha256:5bc7eec6c816b3e620bfaacf042468f6fdf127b01b984013d5fc34d962699eb0",
+    "scripts/check_native_image_scan.py": "sha256:4a324e1647eab61c56b92d83b32b4c8244f057bcdd9826182e51c348b99b8a19",
     "scripts/check_publish.py": "sha256:4ad7d71bb148f1bae2b66cb66acd50a82579b94802f4f4291279fbec40a6d6b6",
     "scripts/ci_junit_summary.py": "sha256:13403e8ecec0b3e8c97a4fd7e49ccb9fd3083d7794c83d2048d74b0ac364e3cd",
     "scripts/ci_transient_rerun.py": "sha256:28039b27c03fde5fb8393e0b6e509af89e2512247996f6a703331af4b348dba5",
@@ -69,7 +69,7 @@
     "scripts/compose_alpine_dockerfile.py": "sha256:dd1c5839b4636a6ae9ac1d04c28fcfc9d96acbc332984e214e9ff5dfa2ec9ec3",
     "scripts/dependency_change_policy.py": "sha256:20e495015a522c4133175ed5a31b973b416847c8e7125235dcbbd3b9de4c11d0",
     "scripts/gate_runner.py": "sha256:953ee765ef21b98a81f1928bc3842ab8900593f129a31917bf028146cc14f507",
-    "scripts/generate_sbom.py": "sha256:e68fe9a04426705a23625edbef3625f83b93886fe1193b4df95e6f2870aa46bf",
+    "scripts/generate_sbom.py": "sha256:dca95ab0e4274b31c18be502105a28ecf29eba2e2c2a3cf238511aaac2fdedd4",
     "scripts/gh_watch_budget.py": "sha256:1523aba7b06774eee612fd6793fd6cb9a1b97ddd7af49f5acc446108e1558957",
     "scripts/image_publish_policy.py": "sha256:d5404fbac08cf1fc4e573e2e353e591dbe02eb6ecfa4d183cefc2d14547486a1",
     "scripts/install_alpine_native.py": "sha256:ca3e3f340f9b6826dd217ccfdd5d46f5bd96e54065378be000feee84c6f89bef",
@@ -90,9 +90,9 @@
     "scripts/retain_alpine_owned_evidence.py": "sha256:84bf32253e2be577ac6b2ee6c172502f50f40df17e8b2069276c0b0f97f871de",
     "scripts/retained/package_alpine_native-v1.py.gz": "sha256:fc139f8955cd75e7ee18241e0089074df3db3e259ab4e2497ce4f2da5d030404",
     "scripts/source_cache.py": "sha256:1b8775da7d9bbb67db56e5c8fc8886ce9ca55ee9e1d3a7acfb7d5b6abc4c6339",
-    "scripts/verify_alpine_application_source.py": "sha256:217c3204b398ceec540f40743d699ed994ea9545427a0e83cb315bd1fe98285f",
+    "scripts/verify_alpine_application_source.py": "sha256:4c7a5a6dc5b196864cac5edfbea77bdd7fabc51508392df658442652ea946759",
     "scripts/verify_alpine_external_sources.py": "sha256:afddf76deb2a7e1ca97cde8462d13753730af036f310f30f8dc996d2b195c777",
-    "scripts/verify_alpine_ffmpeg.py": "sha256:9fe5fd889ac277af9d2d457817ad6d2729134850046cff8d041ea372b8901a46",
+    "scripts/verify_alpine_ffmpeg.py": "sha256:3fad04bd3fb20628d2c8dd416df063dacb08df60b7fa7632a580448f087dbd5d",
     "scripts/verify_alpine_owned_sources.py": "sha256:acb173409b5b2847e2ddd482acfb6c7a1b145ba170af0815964561c7dbdd9e10",
     "scripts/verify_alpine_python_base.py": "sha256:0263c5befee062031068ba8298ff20e24e9dd402b0d58901ff37e7c0d498468e",
     "scripts/verify_alpine_runtime_sources.py": "sha256:e619de07065e3ae0a3f6ef0243a430cc3b0f756d464d79afc5655cfc6d503d06",
@@ -130,7 +130,7 @@
           ]
         ]
       },
-      "sha256": "da40e85a124a8b588995a45c3b04e5dac12971908868be7884068253e66d2c22"
+      "sha256": "353b52b0bcdc166ae6ab3c3774f6fe90121bf96480933bc1f261076d2164c7ee"
     },
     {
       "path": "mcp.spdx.json",
@@ -141,7 +141,7 @@
         "packages": [],
         "relationships": []
       },
-      "sha256": "939dc68e96cda3bee29b24df184df81308d4521de53cb142c44d992fb6a6097a"
+      "sha256": "9097681d7f5438d847e017664f7324e132d6a3c11303f99dd9ad9288786df554"
     }
   ]
 }

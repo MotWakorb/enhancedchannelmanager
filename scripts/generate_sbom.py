@@ -939,7 +939,12 @@ def _validate_suse_stages(stages: list[dict[str, Any]], source: str) -> None:
 # their preparer. CI overrides the stage with a verified source-input cache;
 # without it the stage is empty and the preparers fetch as before. Every other
 # stage and instruction is byte-identical.
-ALPINE_GRAPH_SHA256 = "5ad0282e8cf1afeab2831b0462ee4cc54117e16bd43585924d89a763f45ebba7"
+# Re-pinned for bead enhancedchannelmanager-yoq8i (34829965...d616), relative
+# to 5ad0282e...bba7: exactly one instruction changed. The runtime-base
+# stable-feed apk add raises 'busybox>=1.37.0-r32' to 'busybox>=1.37.0-r35', the
+# first Alpine v3.24 busybox release whose secfixes list CVE-2025-60876. Every
+# other stage and instruction is byte-identical.
+ALPINE_GRAPH_SHA256 = "348299650e33bdfecdffdd39bfdb3b1cbd429cddac9e8c34f408a7fd4194d616"
 ALPINE_RESDET_DOCUMENT_SHA256 = "43b58514faeddd9bc81580c464a9d2097a5079fa7fca644e632b40536c66817e"
 
 

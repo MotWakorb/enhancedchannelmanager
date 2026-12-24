@@ -1,0 +1,704 @@
+C:Q1Knb/XsusgSLK0sxt3DbtcmEK7ms=
+P:busybox
+V:1.37.0-r35
+A:x86_64
+S:505165
+I:813480
+T:Size optimized toolbox of many common UNIX utilities
+U:https://busybox.net/
+L:GPL-2.0-only
+o:busybox
+m:Sören Tempel <soeren+alpine@soeren-tempel.net>
+t:1797524148
+c:6886ccb041fe43c9cf0f1a76ad3d9a1f2a24785c
+D:so:libc.musl-x86_64.so.1
+p:cmd:busybox=1.37.0-r35
+
+C:Q1WY3q3Sm+VbDGHYiwZA2qwiY6F1k=
+P:busybox-binsh
+V:1.37.0-r35
+A:x86_64
+S:1567
+I:1
+T:busybox ash /bin/sh
+U:https://busybox.net/
+L:GPL-2.0-only
+o:busybox
+m:Sören Tempel <soeren+alpine@soeren-tempel.net>
+t:1797524148
+c:6886ccb041fe43c9cf0f1a76ad3d9a1f2a24785c
+k:100
+D:busybox=1.37.0-r35
+p:/bin/sh cmd:sh=1.37.0-r35
+
+C:Q1lAI63dOKzQCFJQYtQqAhzt9+jzc=
+P:busybox-doc
+V:1.37.0-r35
+A:x86_64
+S:46550
+I:47051
+T:Size optimized toolbox of many common UNIX utilities (documentation)
+U:https://busybox.net/
+L:GPL-2.0-only
+o:busybox
+m:Sören Tempel <soeren+alpine@soeren-tempel.net>
+t:1797524148
+c:6886ccb041fe43c9cf0f1a76ad3d9a1f2a24785c
+i:docs busybox=1.37.0-r35
+
+C:Q1EFmfkjp24yn5Y3N24HI3Y6aJfWo=
+P:busybox-extras
+V:1.37.0-r35
+A:x86_64
+S:63095
+I:110033
+T:Additional binaries of Busybox
+U:https://busybox.net/
+L:GPL-2.0-only
+o:busybox
+m:Sören Tempel <soeren+alpine@soeren-tempel.net>
+t:1797524148
+c:6886ccb041fe43c9cf0f1a76ad3d9a1f2a24785c
+D:busybox=1.37.0-r35 so:libc.musl-x86_64.so.1
+p:cmd:busybox-extras=1.37.0-r35
+
+C:Q1/f++65xuVZpHJlEQA/nzmV46838=
+P:busybox-extras-openrc
+V:1.37.0-r35
+A:x86_64
+S:2365
+I:1241
+T:Size optimized toolbox of many common UNIX utilities
+U:https://busybox.net/
+L:GPL-2.0-only
+o:busybox
+m:Sören Tempel <soeren+alpine@soeren-tempel.net>
+t:1797524148
+c:6886ccb041fe43c9cf0f1a76ad3d9a1f2a24785c
+D:openrc>=0.24.1-r6 busybox-extras
+
+C:Q1NrffsxGfiXIcBDdWyRrUlnAHReY=
+P:busybox-ifupdown
+V:1.37.0-r35
+A:x86_64
+S:1326
+I:0
+T:placeholder package for busybox ifupdown
+U:https://busybox.net/
+L:GPL-2.0-only
+o:busybox
+m:Sören Tempel <soeren+alpine@soeren-tempel.net>
+t:1797524148
+c:6886ccb041fe43c9cf0f1a76ad3d9a1f2a24785c
+k:200
+p:ifupdown-any
+
+C:Q1y4D0QLpKrcpc1Pc1GO/fOQpXdwQ=
+P:busybox-mdev-openrc
+V:1.37.0-r35
+A:x86_64
+S:2038
+I:745
+T:Size optimized toolbox of many common UNIX utilities
+U:https://busybox.net/
+L:GPL-2.0-only
+o:busybox
+m:Sören Tempel <soeren+alpine@soeren-tempel.net>
+t:1797524148
+c:6886ccb041fe43c9cf0f1a76ad3d9a1f2a24785c
+k:30
+D:openrc>=0.24.1-r6 mdev-conf
+p:dev-openrc
+
+C:Q167mUWbo4KhbGLQdYDJhLxUltEY4=
+P:busybox-openrc
+V:1.37.0-r35
+A:x86_64
+S:3760
+I:2619
+T:Size optimized toolbox of many common UNIX utilities
+U:https://busybox.net/
+L:GPL-2.0-only
+o:busybox
+m:Sören Tempel <soeren+alpine@soeren-tempel.net>
+t:1797524148
+c:6886ccb041fe43c9cf0f1a76ad3d9a1f2a24785c
+D:openrc>=0.24.1-r6
+
+C:Q1FEPD7ctw2CO6eUgNkU5vu73Pz8Y=
+P:busybox-static
+V:1.37.0-r35
+A:x86_64
+S:641825
+I:1038696
+T:Statically linked Busybox
+U:https://busybox.net/
+L:GPL-2.0-only
+o:busybox
+m:Sören Tempel <soeren+alpine@soeren-tempel.net>
+t:1797524148
+c:6886ccb041fe43c9cf0f1a76ad3d9a1f2a24785c
+p:cmd:busybox.static=1.37.0-r35
+
+C:Q1t+e+Y+WDVtl4BzJrgEVG57RcWWA=
+P:busybox-suid
+V:1.37.0-r35
+A:x86_64
+S:3930
+I:14224
+T:suid binaries of Busybox
+U:https://busybox.net/
+L:GPL-2.0-only
+o:busybox
+m:Sören Tempel <soeren+alpine@soeren-tempel.net>
+t:1797524148
+c:6886ccb041fe43c9cf0f1a76ad3d9a1f2a24785c
+D:busybox=1.37.0-r35 so:libc.musl-x86_64.so.1
+p:cmd:bbsuid=1.37.0-r35
+
+C:Q1mRbEfXW9K+sC2wp7w3my62N2aSo=
+P:cairo
+V:1.18.4-r1
+A:x86_64
+S:514692
+I:1082208
+T:A vector graphics library
+U:https://cairographics.org/
+L:LGPL-2.1-or-later OR MPL-1.1
+o:cairo
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1769625899
+c:e54632f6ef658146c2393a8cbd0368a3707d4991
+D:so:libX11.so.6 so:libXext.so.6 so:libXrender.so.1 so:libc.musl-x86_64.so.1 so:libfontconfig.so.1 so:libfreetype.so.6 so:libpixman-1.so.0 so:libpng16.so.16 so:libxcb-render.so.0 so:libxcb-shm.so.0 so:libxcb.so.1 so:libz.so.1
+p:so:libcairo-script-interpreter.so.2=2.11804.4 so:libcairo.so.2=2.11804.4
+
+C:Q1YlXP4WUQYH+pkPutTHNYuASXy2c=
+P:cairo-dbg
+V:1.18.4-r1
+A:x86_64
+S:2257821
+I:5006072
+T:A vector graphics library (debug symbols)
+U:https://cairographics.org/
+L:LGPL-2.1-or-later OR MPL-1.1
+o:cairo
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1769625899
+c:e54632f6ef658146c2393a8cbd0368a3707d4991
+D:!cairo-gobject<1.18.4-r1 !cairo-gobject>1.18.4-r1 !cairo-tools<1.18.4-r1 !cairo-tools>1.18.4-r1 !cairo<1.18.4-r1 !cairo>1.18.4-r1
+
+C:Q1yhoMXzrOkODY0KguvDJxvEIEHH4=
+P:cairo-dev
+V:1.18.4-r1
+A:x86_64
+S:38384
+I:175344
+T:A vector graphics library (development files)
+U:https://cairographics.org/
+L:LGPL-2.1-or-later OR MPL-1.1
+o:cairo
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1769625899
+c:e54632f6ef658146c2393a8cbd0368a3707d4991
+D:cairo-tools=1.18.4-r1 cairo-gobject=1.18.4-r1 cairo=1.18.4-r1 pc:fontconfig>=2.13.0 pc:freetype2>=23.0.17 pc:glib-2.0>=2.14 pc:gobject-2.0 pc:libpng>=1.4.0 pc:pixman-1>=0.40.0 pc:x11 pc:xcb-render>=1.6 pc:xcb-shm pc:xcb>=1.6 pc:xext pc:xrender>=0.6 pc:zlib pkgconfig
+p:pc:cairo-fc=1.18.4 pc:cairo-ft=1.18.4 pc:cairo-gobject=1.18.4 pc:cairo-pdf=1.18.4 pc:cairo-png=1.18.4 pc:cairo-ps=1.18.4 pc:cairo-script-interpreter=1.18.4 pc:cairo-script=1.18.4 pc:cairo-svg=1.18.4 pc:cairo-tee=1.18.4 pc:cairo-xcb-shm=1.18.4 pc:cairo-xcb=1.18.4 pc:cairo-xlib-xrender=1.18.4 pc:cairo-xlib=1.18.4 pc:cairo=1.18.4
+
+C:Q1lxnQ8gTlrmEIbdTcgxwjKVKpfdU=
+P:cairo-doc
+V:1.18.4-r1
+A:x86_64
+S:233935
+I:2217317
+T:A vector graphics library (documentation)
+U:https://cairographics.org/
+L:LGPL-2.1-or-later OR MPL-1.1
+o:cairo
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1769625899
+c:e54632f6ef658146c2393a8cbd0368a3707d4991
+i:docs cairo=1.18.4-r1
+
+C:Q14cxB+Zzh6FTaYfIEEdZqUvMtHkI=
+P:cairo-gobject
+V:1.18.4-r1
+A:x86_64
+S:9384
+I:30416
+T:A vector graphics library (gobject bindings)
+U:https://cairographics.org/
+L:LGPL-2.1-or-later OR MPL-1.1
+o:cairo
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1769625899
+c:e54632f6ef658146c2393a8cbd0368a3707d4991
+D:so:libcairo.so.2 so:libglib-2.0.so.0 so:libgobject-2.0.so.0
+p:so:libcairo-gobject.so.2=2.11804.4
+
+C:Q1O43yhtiEDyluikyjIXah2/tODx0=
+P:cairo-static
+V:1.18.4-r1
+A:x86_64
+S:11929844
+I:15186514
+T:A vector graphics library (static library)
+U:https://cairographics.org/
+L:LGPL-2.1-or-later OR MPL-1.1
+o:cairo
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1769625899
+c:e54632f6ef658146c2393a8cbd0368a3707d4991
+D:cairo-dev
+
+C:Q140UjfXZKduppqy5BiAEzg6lagXw=
+P:cairo-tools
+V:1.18.4-r1
+A:x86_64
+S:7080
+I:16904
+T:A vector graphics library (development tools)
+U:https://cairographics.org/
+L:LGPL-2.1-or-later OR MPL-1.1
+o:cairo
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1769625899
+c:e54632f6ef658146c2393a8cbd0368a3707d4991
+D:so:libc.musl-x86_64.so.1 so:libz.so.1
+p:cmd:cairo-trace=1.18.4-r1
+
+C:Q14eIjTKNrYX47wLiklrV7GBnUurw=
+P:coreutils
+V:9.11-r0
+A:x86_64
+S:568079
+I:1152880
+T:The basic file, shell and text manipulation utilities
+U:https://www.gnu.org/software/coreutils/
+L:GPL-3.0-or-later
+o:coreutils
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1777791558
+c:8e261cdab4fd1bc77881cbff73b9ea962e9bd49f
+D:coreutils-env=9.11-r0 coreutils-fmt=9.11-r0 coreutils-sha512sum=9.11-r0 /bin/sh so:libacl.so.1 so:libattr.so.1 so:libc.musl-x86_64.so.1 so:libcrypto.so.3 so:libutmps.so.0.1
+p:cmd:[=9.11-r0 cmd:b2sum=9.11-r0 cmd:base32=9.11-r0 cmd:base64=9.11-r0 cmd:basename=9.11-r0 cmd:basenc=9.11-r0 cmd:cat=9.11-r0 cmd:chgrp=9.11-r0 cmd:chmod=9.11-r0 cmd:chown=9.11-r0 cmd:chroot=9.11-r0 cmd:cksum=9.11-r0 cmd:comm=9.11-r0 cmd:coreutils=9.11-r0 cmd:cp=9.11-r0 cmd:csplit=9.11-r0 cmd:cut=9.11-r0 cmd:date=9.11-r0 cmd:dd=9.11-r0 cmd:df=9.11-r0 cmd:dir=9.11-r0 cmd:dircolors=9.11-r0 cmd:dirname=9.11-r0 cmd:du=9.11-r0 cmd:echo=9.11-r0 cmd:expand=9.11-r0 cmd:expr=9.11-r0 cmd:factor=9.11-r0 cmd:false=9.11-r0 cmd:fold=9.11-r0 cmd:head=9.11-r0 cmd:hostid=9.11-r0 cmd:id=9.11-r0 cmd:install=9.11-r0 cmd:join=9.11-r0 cmd:link=9.11-r0 cmd:ln=9.11-r0 cmd:logname=9.11-r0 cmd:ls=9.11-r0 cmd:md5sum=9.11-r0 cmd:mkdir=9.11-r0 cmd:mkfifo=9.11-r0 cmd:mknod=9.11-r0 cmd:mktemp=9.11-r0 cmd:mv=9.11-r0 cmd:nice=9.11-r0 cmd:nl=9.11-r0 cmd:nohup=9.11-r0 cmd:nproc=9.11-r0 cmd:numfmt=9.11-r0 cmd:od=9.11-r0 cmd:paste=9.11-r0 cmd:pathchk=9.11-r0 cmd:pinky=9.11-r0 cmd:pr=9.11-r0 cmd:printenv=9.11-r0 cmd:printf=9.11-r0 cmd:ptx=9.11-r0 cmd:pwd=9.11-r0 cmd:readlink=9.11-r0 cmd:realpath=9.11-r0 cmd:rm=9.11-r0 cmd:rmdir=9.11-r0 cmd:seq=9.11-r0 cmd:sha1sum=9.11-r0 cmd:sha224sum=9.11-r0 cmd:sha256sum=9.11-r0 cmd:sha384sum=9.11-r0 cmd:shred=9.11-r0 cmd:shuf=9.11-r0 cmd:sleep=9.11-r0 cmd:sort=9.11-r0 cmd:split=9.11-r0 cmd:stat=9.11-r0 cmd:stdbuf=9.11-r0 cmd:stty=9.11-r0 cmd:sum=9.11-r0 cmd:sync=9.11-r0 cmd:tac=9.11-r0 cmd:tail=9.11-r0 cmd:tee=9.11-r0 cmd:test=9.11-r0 cmd:timeout=9.11-r0 cmd:touch=9.11-r0 cmd:tr=9.11-r0 cmd:true=9.11-r0 cmd:truncate=9.11-r0 cmd:tsort=9.11-r0 cmd:tty=9.11-r0 cmd:uname=9.11-r0 cmd:unexpand=9.11-r0 cmd:uniq=9.11-r0 cmd:unlink=9.11-r0 cmd:users=9.11-r0 cmd:vdir=9.11-r0 cmd:wc=9.11-r0 cmd:who=9.11-r0 cmd:whoami=9.11-r0 cmd:yes=9.11-r0
+
+C:Q1EhrdJJWIC5UxfjzxcHWqAdW3q1Y=
+P:coreutils-doc
+V:9.11-r0
+A:x86_64
+S:421823
+I:1208103
+T:The basic file, shell and text manipulation utilities (documentation)
+U:https://www.gnu.org/software/coreutils/
+L:GPL-3.0-or-later
+o:coreutils
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1777791558
+c:8e261cdab4fd1bc77881cbff73b9ea962e9bd49f
+i:docs coreutils=9.11-r0
+
+C:Q1KgvmcVwMUS67bCUfJWykZ0tz8k0=
+P:coreutils-env
+V:9.11-r0
+A:x86_64
+S:17662
+I:39472
+T:The basic file, shell and text manipulation utilities
+U:https://www.gnu.org/software/coreutils/
+L:GPL-3.0-or-later
+o:coreutils
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1777791558
+c:8e261cdab4fd1bc77881cbff73b9ea962e9bd49f
+D:so:libc.musl-x86_64.so.1
+p:cmd:env=9.11-r0
+
+C:Q1rBTYl0SjGdTYD+WOwkTGXb/uuZI=
+P:coreutils-fmt
+V:9.11-r0
+A:x86_64
+S:15651
+I:34968
+T:The basic file, shell and text manipulation utilities
+U:https://www.gnu.org/software/coreutils/
+L:GPL-3.0-or-later
+o:coreutils
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1777791558
+c:8e261cdab4fd1bc77881cbff73b9ea962e9bd49f
+D:so:libc.musl-x86_64.so.1
+p:cmd:fmt=9.11-r0
+
+C:Q1/fQRmap1QHeAsDGxeniz16EUluk=
+P:coreutils-sha512sum
+V:9.11-r0
+A:x86_64
+S:15578
+I:35056
+T:The basic file, shell and text manipulation utilities
+U:https://www.gnu.org/software/coreutils/
+L:GPL-3.0-or-later
+o:coreutils
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1777791558
+c:8e261cdab4fd1bc77881cbff73b9ea962e9bd49f
+D:so:libc.musl-x86_64.so.1 so:libcrypto.so.3
+p:cmd:sha512sum=9.11-r0
+
+C:Q10sTixilghjDlBMKTnscK6mItKm8=
+P:glib
+V:2.88.4-r1
+A:x86_64
+S:2062268
+I:5384780
+T:Low-level core library that forms the basis for projects such as GTK and GNOME
+U:https://developer.gnome.org/glib/
+L:LGPL-2.1-or-later
+o:glib
+m:team/gnome <achill@achill.org>
+t:1797854266
+c:5f610f5ee08259e73fa9f5cee64314f777abb8c5
+D:/bin/sh so:libc.musl-x86_64.so.1 so:libffi.so.8 so:libintl.so.8 so:libmount.so.1 so:libpcre2-8.so.0 so:libz.so.1
+p:cmd:gapplication=2.88.4-r1 cmd:gdbus=2.88.4-r1 cmd:gi-compile-repository=2.88.4-r1 cmd:gi-decompile-typelib=2.88.4-r1 cmd:gi-inspect-typelib=2.88.4-r1 cmd:gio-querymodules=2.88.4-r1 cmd:gio=2.88.4-r1 cmd:glib-compile-schemas=2.88.4-r1 cmd:gsettings=2.88.4-r1 so:libgio-2.0.so.0=0.8800.4 so:libgirepository-2.0.so.0=0.8800.4 so:libglib-2.0.so.0=0.8800.4 so:libgmodule-2.0.so.0=0.8800.4 so:libgobject-2.0.so.0=0.8800.4 so:libgthread-2.0.so.0=0.8800.4
+
+C:Q1xSzqMQg55ogYg7iabew8yHb44iI=
+P:glib-bash-completion
+V:2.88.4-r1
+A:x86_64
+S:5132
+I:14605
+T:Bash completions for glib
+U:https://developer.gnome.org/glib/
+L:LGPL-2.1-or-later
+o:glib
+m:team/gnome <achill@achill.org>
+t:1797854266
+c:5f610f5ee08259e73fa9f5cee64314f777abb8c5
+i:glib=2.88.4-r1 bash-completion
+
+C:Q1VNbPTal1rWnZt+AApCyxwd1D9VQ=
+P:glib-dbg
+V:2.88.4-r1
+A:x86_64
+S:6341702
+I:15514424
+T:Low-level core library that forms the basis for projects such as GTK and GNOME (debug symbols)
+U:https://developer.gnome.org/glib/
+L:LGPL-2.1-or-later
+o:glib
+m:team/gnome <achill@achill.org>
+t:1797854266
+c:5f610f5ee08259e73fa9f5cee64314f777abb8c5
+D:!glib-dev<2.88.4-r1 !glib-dev>2.88.4-r1 !glib<2.88.4-r1 !glib>2.88.4-r1
+
+C:Q1PQLkEh4UgNI3JKSUj3FvSWqUt3s=
+P:glib-dev
+V:2.88.4-r1
+A:x86_64
+S:1876235
+I:15556169
+T:Low-level core library that forms the basis for projects such as GTK and GNOME (development files)
+U:https://developer.gnome.org/glib/
+L:LGPL-2.1-or-later
+o:glib
+m:team/gnome <achill@achill.org>
+t:1797854266
+c:5f610f5ee08259e73fa9f5cee64314f777abb8c5
+D:bzip2-dev docbook-xml docbook-xsl gettext-dev libxml2-utils libxslt python3 py3-packaging glib=2.88.4-r1 pc:libffi>=3.0.0 pc:libpcre2-8>=10.32 pc:mount>=2.23 pc:zlib pkgconfig so:libc.musl-x86_64.so.1 so:libgio-2.0.so.0 so:libglib-2.0.so.0 so:libgobject-2.0.so.0 so:libintl.so.8
+p:cmd:gdbus-codegen=2.88.4-r1 cmd:glib-compile-resources=2.88.4-r1 cmd:glib-genmarshal=2.88.4-r1 cmd:glib-gettextize=2.88.4-r1 cmd:glib-mkenums=2.88.4-r1 cmd:gobject-query=2.88.4-r1 cmd:gresource=2.88.4-r1 cmd:gtester-report=2.88.4-r1 cmd:gtester=2.88.4-r1 pc:gio-2.0=2.88.4 pc:gio-unix-2.0=2.88.4 pc:girepository-2.0=2.88.4 pc:glib-2.0=2.88.4 pc:gmodule-2.0=2.88.4 pc:gmodule-export-2.0=2.88.4 pc:gmodule-no-export-2.0=2.88.4 pc:gobject-2.0=2.88.4 pc:gthread-2.0=2.88.4
+
+C:Q19cCXmnkPoVnpEpNwccO4RtNPmLo=
+P:glib-doc
+V:2.88.4-r1
+A:x86_64
+S:48529
+I:45042
+T:Low-level core library that forms the basis for projects such as GTK and GNOME (documentation)
+U:https://developer.gnome.org/glib/
+L:LGPL-2.1-or-later
+o:glib
+m:team/gnome <achill@achill.org>
+t:1797854266
+c:5f610f5ee08259e73fa9f5cee64314f777abb8c5
+i:docs glib=2.88.4-r1
+
+C:Q1OozlwAyQmER/Y/gHS7RAlij2f6U=
+P:glib-lang
+V:2.88.4-r1
+A:x86_64
+S:3109702
+I:10236823
+T:Languages for package glib
+U:https://developer.gnome.org/glib/
+L:LGPL-2.1-or-later
+o:glib
+m:team/gnome <achill@achill.org>
+t:1797854266
+c:5f610f5ee08259e73fa9f5cee64314f777abb8c5
+i:glib=2.88.4-r1 lang
+
+C:Q1Y8REYr7jYx0ILTBGIMEAdB67NvA=
+P:glib-static
+V:2.88.4-r1
+A:x86_64
+S:11288212
+I:29293560
+T:Low-level core library that forms the basis for projects such as GTK and GNOME (static library)
+U:https://developer.gnome.org/glib/
+L:LGPL-2.1-or-later
+o:glib
+m:team/gnome <achill@achill.org>
+t:1797854266
+c:5f610f5ee08259e73fa9f5cee64314f777abb8c5
+D:gettext-static
+
+C:Q1d0+wT1nmDtNCjdn3JK1mU6uofbo=
+P:libxml2
+V:2.13.9-r5
+A:x86_64
+S:495894
+I:1076192
+T:XML parsing library, version 2
+U:https://gitlab.gnome.org/GNOME/libxml2
+L:MIT
+o:libxml2
+m:Carlo Landmeter <clandmeter@alpinelinux.org>
+t:1795702478
+c:ec25eb188b4f924b346a39bbb40c15c5d384459f
+D:so:libc.musl-x86_64.so.1 so:liblzma.so.5 so:libz.so.1
+p:so:libxml2.so.2=2.13.9
+
+C:Q14XBYcu3rs3eVPTl94v6AtYZdge8=
+P:libxml2-dbg
+V:2.13.9-r5
+A:x86_64
+S:1633314
+I:3739392
+T:XML parsing library, version 2 (debug symbols)
+U:https://gitlab.gnome.org/GNOME/libxml2
+L:MIT
+o:libxml2
+m:Carlo Landmeter <clandmeter@alpinelinux.org>
+t:1795702478
+c:ec25eb188b4f924b346a39bbb40c15c5d384459f
+D:!libxml2-utils<2.13.9-r5 !libxml2-utils>2.13.9-r5 !libxml2<2.13.9-r5 !libxml2>2.13.9-r5 !py3-libxml2<2.13.9-r5 !py3-libxml2>2.13.9-r5
+
+C:Q1gFE/9uJ/lFgV8fGyCx+0Bfp1Ags=
+P:libxml2-dev
+V:2.13.9-r5
+A:x86_64
+S:87409
+I:420436
+T:XML parsing library, version 2 (development files)
+U:https://gitlab.gnome.org/GNOME/libxml2
+L:MIT
+o:libxml2
+m:Carlo Landmeter <clandmeter@alpinelinux.org>
+t:1795702478
+c:ec25eb188b4f924b346a39bbb40c15c5d384459f
+D:zlib-dev xz-dev libxml2-utils=2.13.9-r5 libxml2=2.13.9-r5 pc:liblzma pc:zlib pkgconfig
+p:cmd:xml2-config=2.13.9-r5 pc:libxml-2.0=2.13.9
+
+C:Q1pOd31VgY/gQ+MFRlPfltBgombQA=
+P:libxml2-doc
+V:2.13.9-r5
+A:x86_64
+S:296270
+I:2735236
+T:XML parsing library, version 2 (documentation)
+U:https://gitlab.gnome.org/GNOME/libxml2
+L:MIT
+o:libxml2
+m:Carlo Landmeter <clandmeter@alpinelinux.org>
+t:1795702478
+c:ec25eb188b4f924b346a39bbb40c15c5d384459f
+i:docs libxml2=2.13.9-r5
+
+C:Q1qs00kyjUhL2Q0Bpp4dYNoYTWChU=
+P:libxml2-static
+V:2.13.9-r5
+A:x86_64
+S:2948594
+I:7396024
+T:XML parsing library, version 2 (static library)
+U:https://gitlab.gnome.org/GNOME/libxml2
+L:MIT
+o:libxml2
+m:Carlo Landmeter <clandmeter@alpinelinux.org>
+t:1795702478
+c:ec25eb188b4f924b346a39bbb40c15c5d384459f
+D:libxml2-dev python3~3.14
+
+C:Q1hhjOWDbf4OcBRy9jifudtujgu9k=
+P:libxml2-utils
+V:2.13.9-r5
+A:x86_64
+S:28185
+I:82864
+T:XML utilities
+U:https://gitlab.gnome.org/GNOME/libxml2
+L:MIT
+o:libxml2
+m:Carlo Landmeter <clandmeter@alpinelinux.org>
+t:1795702478
+c:ec25eb188b4f924b346a39bbb40c15c5d384459f
+D:so:libc.musl-x86_64.so.1 so:libxml2.so.2
+p:cmd:xmlcatalog=2.13.9-r5 cmd:xmllint=2.13.9-r5
+
+C:Q1gBXgT8ZN2/2k2K3ci/y6pd4Z5mw=
+P:py3-libxml2
+V:2.13.9-r5
+A:x86_64
+S:163614
+I:747134
+T:libxml2 python3 bindings
+U:https://gitlab.gnome.org/GNOME/libxml2
+L:MIT
+o:libxml2
+m:Carlo Landmeter <clandmeter@alpinelinux.org>
+t:1795702478
+c:ec25eb188b4f924b346a39bbb40c15c5d384459f
+D:python3 python3~3.14 so:libc.musl-x86_64.so.1 so:libxml2.so.2
+p:py3.14:drv_libxml2=2.13.9-r5 py3.14:libxml2=2.13.9-r5
+
+C:Q1T+Ffbxrvo17eMMx4hJVZrZEHxzI=
+P:py3-libxml2-pyc
+V:2.13.9-r5
+A:x86_64
+S:233338
+I:958206
+T:Precompiled Python bytecode for py3-libxml2
+U:https://gitlab.gnome.org/GNOME/libxml2
+L:MIT
+o:libxml2
+m:Carlo Landmeter <clandmeter@alpinelinux.org>
+t:1795702478
+c:ec25eb188b4f924b346a39bbb40c15c5d384459f
+D:python3~3.14
+i:py3-libxml2=2.13.9-r5 pyc
+
+C:Q1uM2fIRJR5iCHbBMpy/4RgHATuXk=
+P:sqlite
+V:3.54.1-r1
+A:x86_64
+S:1121053
+I:2114144
+T:C library that implements an SQL database engine
+U:https://www.sqlite.org/
+L:blessing
+o:sqlite
+m:Jingyun Hua <huajingyun@loongson.cn>
+t:1797412285
+c:89bcb58d7a77890bb005e6d62cb20731fa2c0c02
+D:so:libc.musl-x86_64.so.1 so:libreadline.so.8
+p:cmd:sqlite3=3.54.1-r1
+
+C:Q1Yrhqt7pLErAz2yGPMaeNIL6ozM4=
+P:sqlite-dev
+V:3.54.1-r1
+A:x86_64
+S:188050
+I:735537
+T:C library that implements an SQL database engine (development files)
+U:https://www.sqlite.org/
+L:blessing
+o:sqlite
+m:Jingyun Hua <huajingyun@loongson.cn>
+t:1797412285
+c:89bcb58d7a77890bb005e6d62cb20731fa2c0c02
+D:sqlite=3.54.1-r1 sqlite-libs=3.54.1-r1 pkgconfig
+p:pc:sqlite3=3.54.1
+
+C:Q1ECJPnbf3EyPRl5myc2lbxEuFH40=
+P:sqlite-doc
+V:3.54.1-r1
+A:x86_64
+S:6059
+I:6226
+T:C library that implements an SQL database engine (documentation)
+U:https://www.sqlite.org/
+L:blessing
+o:sqlite
+m:Jingyun Hua <huajingyun@loongson.cn>
+t:1797412285
+c:89bcb58d7a77890bb005e6d62cb20731fa2c0c02
+i:docs sqlite=3.54.1-r1
+
+C:Q1NNJMVNKqqhzX/vZHE87Y0YoQgCo=
+P:sqlite-libs
+V:3.54.1-r1
+A:x86_64
+S:891645
+I:1664912
+T:C library that implements an SQL database engine (libraries)
+U:https://www.sqlite.org/
+L:blessing
+o:sqlite
+m:Jingyun Hua <huajingyun@loongson.cn>
+t:1797412285
+c:89bcb58d7a77890bb005e6d62cb20731fa2c0c02
+D:so:libc.musl-x86_64.so.1
+p:so:libsqlite3.so.0=3.54.1
+
+C:Q1FXSqhriGvMCuJx3+J3TIMccv4Hw=
+P:sqlite-static
+V:3.54.1-r1
+A:x86_64
+S:954131
+I:2265176
+T:C library that implements an SQL database engine (static library)
+U:https://www.sqlite.org/
+L:blessing
+o:sqlite
+m:Jingyun Hua <huajingyun@loongson.cn>
+t:1797412285
+c:89bcb58d7a77890bb005e6d62cb20731fa2c0c02
+D:sqlite-dev
+
+C:Q1BDXIGgw1bF4rB09JWa7AATzYJMw=
+P:ssl_client
+V:1.37.0-r35
+A:x86_64
+S:4685
+I:14384
+T:External ssl_client for busybox wget
+U:https://busybox.net/
+L:GPL-2.0-only
+o:busybox
+m:Sören Tempel <soeren+alpine@soeren-tempel.net>
+t:1797524148
+c:6886ccb041fe43c9cf0f1a76ad3d9a1f2a24785c
+D:so:libc.musl-x86_64.so.1 so:libcrypto.so.3 so:libssl.so.3
+p:cmd:ssl_client=1.37.0-r35
+i:busybox=1.37.0-r35 libssl3
+
+C:Q1slBpt2wTqI60LmIdYL8GN/FYXtY=
+P:tar
+V:1.35-r5
+A:x86_64
+S:209614
+I:409432
+T:Utility used to store, backup, and transport files
+U:https://www.gnu.org/software/tar/
+L:GPL-3.0-or-later
+o:tar
+m:qaqland <qaq@qaq.land>
+t:1771160091
+c:a9e2a2dc46f377eb25884f7fea9834492de7f518
+D:so:libacl.so.1 so:libc.musl-x86_64.so.1
+p:cmd:tar=1.35-r5
+
+C:Q1M9o+O3hRheeN7/FU2wYw/kTFgZ4=
+P:tar-doc
+V:1.35-r5
+A:x86_64
+S:211917
+I:700977
+T:Utility used to store, backup, and transport files (documentation)
+U:https://www.gnu.org/software/tar/
+L:GPL-3.0-or-later
+o:tar
+m:qaqland <qaq@qaq.land>
+t:1771160091
+c:a9e2a2dc46f377eb25884f7fea9834492de7f518
+i:docs tar=1.35-r5
+

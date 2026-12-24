@@ -134,8 +134,8 @@ source and fails if any ffmpeg/ffprobe spawn lacks `-protocol_whitelist` or
 Since bead `enhancedchannelmanager-zazmk.1` (recorded as an
 [ADR-017 amendment](../../docs/adr/ADR-017-stable-alpine-runtime.md)), ECM no
 longer builds BusyBox. `runtime-base` installs Alpine's signed `busybox`,
-`busybox-binsh` and `ssl_client`, `1.37.0-r32` or later, from the stable main
-feed (`apk add --no-cache 'busybox>=1.37.0-r32' busybox-binsh ssl_client`). The
+`busybox-binsh` and `ssl_client`, `1.37.0-r35` or later, from the stable main
+feed (`apk add --no-cache 'busybox>=1.37.0-r35' busybox-binsh ssl_client`). The
 `busybox-*` build stages, `docker/alpine-busybox/`, the `alpine-busybox.yml`
 workflow and the owned builder, installer, probe and cache scripts are gone.
 BusyBox's source, notices and advisories now come through the external APK
@@ -143,10 +143,12 @@ source delivery, and the owned-evidence namespace carries `ecm-owned-native`
 alone.
 
 The owned build's two extra patches are not carried over. CVE-2025-60876
-(BusyBox `wget` header injection) is vendor-unfixed in every Alpine 3.24
-release and is tracked in bead `enhancedchannelmanager-yoq8i`, not waived;
-ECM never runs BusyBox `wget` or `ssl_client`. The numeric-timezone `date` fix is moot: GNU `coreutils` owns
-`/bin/date` in the image, so `date` is never BusyBox's applet.
+(BusyBox `wget` header injection) was vendor-unfixed until Alpine v3.24
+`1.37.0-r35`; bead `enhancedchannelmanager-yoq8i` raised the floor from
+`1.37.0-r32` to it on 2026-12-24, in this image and the MCP image. ECM never
+runs BusyBox `wget` or `ssl_client`. The numeric-timezone `date` fix is moot:
+GNU `coreutils` owns `/bin/date` in the image, so `date` is never BusyBox's
+applet.
 
 The runtime gate (`tests/native_image/alpine_runtime_metadata.py`) requires the
 three packages from origin `busybox` at one plain Alpine release at or above
@@ -198,6 +200,15 @@ the same immutable image, including `.python-rundeps`; it does not replace the
 old RPM count with a smaller guessed Alpine count. Complete unsuppressed
 findings, HIGH/CRITICAL and reviewed-P1 checks remain required for promotion.
 Alpine package detection baselines are not RPM version-equivalence claims.
+
+The scan gate (`scripts/check_native_image_scan.py`) holds two base-image
+packages to their vendor-fixed releases: `glib` `2.88.4-r1` or later
+(CVE-2026-58016, bead `enhancedchannelmanager-4izbc.3`) and `sqlite-libs`
+`3.54.1-r1` or later (the release for the CLI-only CVE-2026-119586, bead
+`enhancedchannelmanager-4izbc`), alongside the BusyBox floor above. The
+published 0.18.2-0266 images already carry all three fixed releases on both
+architectures; see the
+[advisory assessment](../../docs/design/stable-alpine-advisory-feasibility.md).
 
 The component-compilation workflow `.github/workflows/alpine-native.yml`
 ("Alpine native compilation") runs only on manual `workflow_dispatch`; it no

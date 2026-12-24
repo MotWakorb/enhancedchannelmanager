@@ -5,6 +5,12 @@ official responses captured 2026-12-13: secdb v3.24 main.json (full body
 SHA256 3b4aada9...21cb) and the v3.24 main x86_64 APKINDEX (full archive SHA256
 cd3ad6c6...9990), keeping every record for the seven tracked source packages
 byte-for-byte. The "newly fixed" cases edit a copy of that real feed.
+
+The ``-20261224`` pair is trimmed the same way from the responses captured
+2026-12-24T12:11:38Z: secdb v3.24 main.json (full body SHA256
+fa231074...c943, Last-Modified 2026-12-22T06:32:13Z) and the v3.24 main x86_64
+APKINDEX (full archive SHA256 287932a1...4758). In it Alpine lists the GLib,
+BusyBox and SQLite CLI fixes that beads 4izbc.3, yoq8i and 4izbc acknowledge.
 """
 
 from __future__ import annotations
@@ -25,6 +31,8 @@ SCRIPT = REPO_ROOT / "scripts" / "report_alpine_advisory_fixes.py"
 FIXTURES = REPO_ROOT / "backend/tests/fixtures/alpine/advisory-watch"
 SECDB_MAIN = FIXTURES / "secdb-v3.24-main-20261213.json"
 APKINDEX_MAIN = FIXTURES / "APKINDEX-v3.24-main-x86_64-20261213.txt"
+SECDB_MAIN_20261224 = FIXTURES / "secdb-v3.24-main-20261224.json"
+APKINDEX_MAIN_20261224 = FIXTURES / "APKINDEX-v3.24-main-x86_64-20261224.txt"
 
 
 def _load():
@@ -354,12 +362,57 @@ def test_the_committed_tracked_list_covers_the_waiting_records():
 
 
 def test_the_committed_tracked_list_matches_the_recorded_feed():
-    """Against the real 2026-12-13 feed only the acknowledged SQLite ten are fixed."""
+    """Against the real 2026-12-24 feed, exactly the acknowledged fixes are fixed.
+
+    Those are the SQLite ten (3.54.1-r0), the SQLite CLI CVE-2026-119586
+    (3.54.1-r1), GLib CVE-2026-58016 (2.88.4-r1) and BusyBox CVE-2025-60876
+    (1.37.0-r35). Every other tracked advisory is still unfixed.
+    """
+    records = watch.load_tracked(json.loads(watch.TRACKED.read_text(encoding="utf-8")))
+    secdb = json.loads(SECDB_MAIN_20261224.read_text(encoding="utf-8"))
+    index = _apkindex_archive(APKINDEX_MAIN_20261224.read_text(encoding="utf-8"))
+
+    report = watch.build_report(records, _fetcher(secdb, index))
+
+    fixed = {
+        (row["source"], row["advisory"]): row["fixed_versions"]
+        for row in report["rows"]
+        if row["status"] == "ACKNOWLEDGED_FIXED"
+    }
+    assert fixed == {
+        **{
+            ("sqlite", f"CVE-2026-{number}"): ["3.54.1-r0"]
+            for number in (119371, 119372, 119373, 119374, 119375, 119376, 119377, 119378, 119379, 119591)
+        },
+        ("sqlite", "CVE-2026-119586"): ["3.54.1-r1"],
+        ("glib", "CVE-2026-58016"): ["2.88.4-r1"],
+        ("busybox", "CVE-2025-60876"): ["1.37.0-r35"],
+    }
+    assert {row["status"] for row in report["rows"]} == {"UNFIXED", "ACKNOWLEDGED_FIXED"}
+    assert report["warnings"] == []
+    current = {row["source"]: row["current"]["x86_64"] for row in report["rows"]}
+    assert current["glib"] == ["2.88.4-r1"]
+    assert current["busybox"] == ["1.37.0-r35"]
+    assert current["sqlite"] == ["3.54.1-r1"]
+
+
+def test_the_previous_recorded_feed_reports_the_acknowledged_fixes_absent():
+    """On the 2026-12-13 feed the three new acknowledgements are not yet listed.
+
+    That is the state the watch must flag if Alpine ever withdrew a fix.
+    """
     records = watch.load_tracked(json.loads(watch.TRACKED.read_text(encoding="utf-8")))
 
     report = watch.build_report(records, _fetcher(_real_secdb()))
 
-    statuses = {row["status"] for row in report["rows"]}
-    assert statuses == {"UNFIXED", "ACKNOWLEDGED_FIXED"}
-    assert sum(row["status"] == "ACKNOWLEDGED_FIXED" for row in report["rows"]) == 10
-    assert report["warnings"] == []
+    absent = {
+        (row["source"], row["advisory"])
+        for row in report["rows"]
+        if row["status"] == "ACKNOWLEDGED_FIX_ABSENT"
+    }
+    assert absent == {
+        ("sqlite", "CVE-2026-119586"),
+        ("glib", "CVE-2026-58016"),
+        ("busybox", "CVE-2025-60876"),
+    }
+    assert len(report["warnings"]) == 3

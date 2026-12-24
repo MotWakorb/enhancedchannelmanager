@@ -291,7 +291,7 @@ def _command(installed, libxml2_owner):
                     package = next(
                         n for n, files in BUSYBOX_FILES.items() if path in files
                     )
-                    lines.append(path + " is owned by " + package + "-1.37.0-r32")
+                    lines.append(path + " is owned by " + package + "-1.37.0-r35")
                 elif path == SU_EXEC_FILE:
                     lines.append(path + " is owned by su-exec-0.3-r0")
                 else:
@@ -518,8 +518,9 @@ def test_security_runtime_reports_the_vendor_ffmpeg_package(metadata, monkeypatc
 
 
 # Bead enhancedchannelmanager-zazmk.1: BusyBox is Alpine's signed package. The
-# retired owned build was 1.37.0_p20261109-r0, which apk orders ABOVE 1.37.0-r32,
-# so a plain version comparison would wrongly accept it.
+# retired owned build was 1.37.0_p20261109-r0, which apk orders ABOVE 1.37.0-r35,
+# so a plain version comparison would wrongly accept it. Bead yoq8i raised the
+# floor from r32 to r35, the first Alpine release that fixes CVE-2025-60876.
 BUSYBOX_FILES = {
     "busybox": ["/bin/busybox"],
     "busybox-binsh": ["/bin/sh"],
@@ -532,10 +533,12 @@ ALPINE_COMMIT = "c3ef5d10e6ef6528852c51f0564963e2f8c1be19"
 @pytest.mark.parametrize(
     "version,current",
     [
-        ("1.37.0-r32", True),
-        ("1.37.0-r33", True),
+        ("1.37.0-r35", True),
+        ("1.37.0-r36", True),
         ("1.37.1-r0", True),
         ("1.38.0-r0", True),
+        ("1.37.0-r34", False),
+        ("1.37.0-r32", False),
         ("1.37.0-r31", False),
         ("1.36.1-r40", False),
         (OWNED_BUSYBOX_VERSION, False),
@@ -543,13 +546,13 @@ ALPINE_COMMIT = "c3ef5d10e6ef6528852c51f0564963e2f8c1be19"
         ("garbage", False),
     ],
 )
-def test_vendor_busybox_floor_is_alpine_1_37_0_r32_not_an_owned_suffix(
+def test_vendor_busybox_floor_is_alpine_1_37_0_r35_not_an_owned_suffix(
     metadata, version, current
 ):
     assert metadata.vendor_busybox_current(version) is current
 
 
-def _busybox_installed(version="1.37.0-r32", origin="busybox", skip=None, versions=None):
+def _busybox_installed(version="1.37.0-r35", origin="busybox", skip=None, versions=None):
     return [
         {
             "name": name,
@@ -594,12 +597,12 @@ def test_vendor_busybox_runtime_binds_alpine_packages_and_shell(metadata, tmp_pa
     installed = _busybox_installed()
     _busybox_database(tmp_path, installed)
     result = metadata.busybox_runtime_packages(_busybox_command(installed), tmp_path)
-    assert result["package"] == "busybox" and result["version"] == "1.37.0-r32"
+    assert result["package"] == "busybox" and result["version"] == "1.37.0-r35"
     assert set(result["packages"]) == set(BUSYBOX_FILES)
     assert result["file_owners"] == [
-        "/bin/busybox is owned by busybox-1.37.0-r32",
-        "/bin/sh is owned by busybox-binsh-1.37.0-r32",
-        "/usr/bin/ssl_client is owned by ssl_client-1.37.0-r32",
+        "/bin/busybox is owned by busybox-1.37.0-r35",
+        "/bin/sh is owned by busybox-binsh-1.37.0-r35",
+        "/usr/bin/ssl_client is owned by ssl_client-1.37.0-r35",
     ]
     assert result["owned_busybox_copies"] == []
 
@@ -609,8 +612,8 @@ def test_vendor_busybox_runtime_binds_alpine_packages_and_shell(metadata, tmp_pa
     [
         ("absent-binsh", "missing official Alpine BusyBox package"),
         ("foreign-origin", "missing official Alpine BusyBox package"),
-        ("old-release", "1.37.0-r32 floor"),
-        ("owned-version", "1.37.0-r32 floor"),
+        ("old-release", "1.37.0-r35 floor"),
+        ("owned-version", "1.37.0-r35 floor"),
         ("mixed-versions", "one Alpine busybox release"),
         ("no-aports-commit", "not an Alpine-built package"),
         ("shell-owner", "not the official Alpine package"),
@@ -628,9 +631,9 @@ def test_vendor_busybox_runtime_rejects_missing_old_owned_or_substituted(
     installed = {
         "absent-binsh": _busybox_installed(skip="busybox-binsh"),
         "foreign-origin": _busybox_installed(origin="ecm-owned-busybox"),
-        "old-release": _busybox_installed(version="1.37.0-r31"),
+        "old-release": _busybox_installed(version="1.37.0-r34"),
         "owned-version": _busybox_installed(version=OWNED_BUSYBOX_VERSION),
-        "mixed-versions": _busybox_installed(versions={"ssl_client": "1.37.0-r33"}),
+        "mixed-versions": _busybox_installed(versions={"ssl_client": "1.37.0-r36"}),
     }.get(defect, _busybox_installed())
     _busybox_database(
         tmp_path, installed, commit=None if defect == "no-aports-commit" else ALPINE_COMMIT

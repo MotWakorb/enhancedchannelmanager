@@ -274,6 +274,37 @@ binary). The packager refuses an owned `gosu` component or artifact. Admitting
 gosu or another Go binary again needs an amendment to this ADR and a change to
 those checks.
 
+### Amendment 2026-12-24: vendor fixes for GLib, BusyBox and the SQLite CLI
+
+Beads `enhancedchannelmanager-4izbc.3`, `enhancedchannelmanager-yoq8i` and
+`enhancedchannelmanager-4izbc`. The text above stays as the record of the
+earlier decisions. Where it conflicts with this amendment, this amendment wins.
+
+Alpine v3.24 shipped fixes for three advisories ECM was waiting on under the
+vendor-only policy: GLib `2.88.4-r1` (CVE-2026-58016), BusyBox `1.37.0-r35`
+(CVE-2025-60876) and SQLite `3.54.1-r1` (CVE-2026-119586, whose patch changes
+only the CLI's `shell.c`). ECM adopts them without an owned build:
+
+- **BusyBox.** The ECM `runtime-base` and the MCP image install
+  `'busybox>=1.37.0-r35'`. The ECM runtime and scan gates require
+  `busybox`, `busybox-binsh` and `ssl_client` at one plain Alpine release at
+  or above `1.37.0-r35`. CVE-2025-60876 is no longer vendor-unfixed.
+- **GLib.** GLib comes from the base image's dependency graph, not from an
+  explicit `apk add`. The ECM scan gate requires `glib` `2.88.4-r1` or later,
+  as it already did for `libuuid` and `musl`. The MCP image has no GLib.
+- **SQLite.** The ECM scan gate requires `sqlite-libs` `3.54.1-r1` or later,
+  and the MCP image installs `'sqlite-libs>=3.54.1-r1'`. Neither image ships
+  the `sqlite` CLI package that CVE-2026-119586 affects; the floor follows the
+  vendor's fixed release.
+
+The published 0.18.2-0266 `dev` images (GIT_COMMIT `913695373`) already carry
+the fixed releases on linux/amd64 and linux/arm64 in both images; the installed
+APK databases, read from never-started containers, are recorded in
+[`stable-alpine-advisory-feasibility.md`](../design/stable-alpine-advisory-feasibility.md).
+`scripts/alpine_tracked_advisories.json` acknowledges the three records, so the
+Alpine Advisory Watch reports them `ACKNOWLEDGED_FIXED`, and it warns if Alpine
+ever withdraws one.
+
 ## Why change
 
 The previous security remediation selected Tumbleweed to obtain a sufficiently
