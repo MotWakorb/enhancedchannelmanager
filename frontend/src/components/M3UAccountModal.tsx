@@ -6,6 +6,7 @@ import { useAsyncOperation } from '../hooks/useAsyncOperation';
 import { ModalOverlay } from './ModalOverlay';
 import { useOwnedDialog } from '../hooks/useOwnedDialog';
 import { isHDHomerunLineupUrl } from '../utils/hdhomerun';
+import { syncTargetBaseUrlChanged } from '../utils/outboundBaseUrl';
 import './ModalBase.css';
 import './M3UAccountModal.css';
 
@@ -153,6 +154,16 @@ export const M3UAccountModal = memo(function M3UAccountModal({
     }
   }, [serverGroupDropdownOpen]);
 
+  // Bead ekmum: Dispatcharr sends an XtreamCodes account's stored password to
+  // its server URL on every refresh, so the backend refuses a new server URL,
+  // or a switch to XtreamCodes, unless the password is sent with it. The URL is
+  // compared as the backend compares it (path included; a trailing slash and
+  // the case of the scheme and host are not a change).
+  const xcPasswordRequired = isEdit && accountType === 'XC' && !storedPasswordMissing
+    && !password.trim()
+    && (account.account_type !== 'XC'
+      || syncTargetBaseUrlChanged(serverUrl.trim(), account.server_url || ''));
+
   const handleSave = async () => {
     // Validation
     if (!name.trim()) {
@@ -181,6 +192,10 @@ export const M3UAccountModal = memo(function M3UAccountModal({
         // Password is optional — only needed if changing credentials.
         if (!username.trim()) {
           setError('Username is required for XtreamCodes accounts');
+          return;
+        }
+        if (xcPasswordRequired) {
+          setError('Password is required when changing the server URL or switching to XtreamCodes');
           return;
         }
       } else {
@@ -428,8 +443,13 @@ export const M3UAccountModal = memo(function M3UAccountModal({
                     authenticate. A standard (redacted) backup does not carry provider
                     credentials, so a restore leaves this field empty on purpose.
                   </span>
+                ) : xcPasswordRequired ? (
+                  <span className="form-hint form-hint-warning" role="alert" data-testid="m3u-password-required-hint">
+                    {account?.account_type === 'XC' ? 'The server URL changed' : 'The account is now XtreamCodes'},
+                    so enter the password again. ECM only lets the saved password go to the saved server.
+                  </span>
                 ) : isEdit ? (
-                  <span className="form-hint">Only fill in if changing password</span>
+                  <span className="form-hint">Only fill in if changing password, or the server URL</span>
                 ) : null}
               </div>
             </>

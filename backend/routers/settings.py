@@ -1113,6 +1113,11 @@ _RESTORE_SECRET_DESTINATIONS: tuple[tuple[str, tuple[tuple[str, tuple[str, ...]]
 # the settings URLs it is stored as typed, and its path is part of the
 # destination (see :func:`sync_target_base_url_key`).
 SYNC_TARGET_BASE_URL = "sync_target_base_url"
+# Bead ekmum: an M3U account's server URL, for ``routers.m3u``. Dispatcharr
+# sends an Xtream Codes password to ``server_url`` plus a path, so it is
+# compared as a sync target base URL is.
+M3U_ACCOUNT_SERVER_URL = "m3u_account_server_url"
+_PATH_KEYED_DESTINATIONS = frozenset({SYNC_TARGET_BASE_URL, M3U_ACCOUNT_SERVER_URL})
 
 # Destinations the save normalizes before it compares them
 # (_validate_outbound_base_url_on_save in update_settings).
@@ -1157,8 +1162,9 @@ def destination_changed(destination: str, new: Any, stored: Any) -> bool:
     """Whether ``new`` moves the secret-bearing ``destination`` away from ``stored``.
 
     The one comparison the save (:func:`_require_secret_for_new_destination`,
-    bead ivxuv), every settings restore (bead vbbhy) and a sync target update
-    (bead ev1y8) make. An empty new value is no move: the secret then goes
+    bead ivxuv), every settings restore (bead vbbhy), a sync target update
+    (bead ev1y8) and an M3U account update (bead ekmum, compared as a sync
+    target base URL) make. An empty new value is no move: the secret then goes
     nowhere. A settings base URL is compared as the save stores it: the text
     as sent, then its normalized form (:func:`_base_url_syntax`, scheme and
     authority only), so a path or an upper-case scheme is not a move but
@@ -1170,7 +1176,7 @@ def destination_changed(destination: str, new: Any, stored: Any) -> bool:
     """
     if not new or new == stored:
         return False
-    if destination == SYNC_TARGET_BASE_URL:
+    if destination in _PATH_KEYED_DESTINATIONS:
         key = sync_target_base_url_key(new)
         return key is None or key != sync_target_base_url_key(stored)
     if destination in _BASE_URL_DESTINATIONS and isinstance(new, str):
