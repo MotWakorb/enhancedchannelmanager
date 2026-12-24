@@ -1234,9 +1234,9 @@ def _smtp_security_of(model: BaseModel) -> dict[str, Any]:
     return {flag: getattr(model, flag) for flag, _ in _SMTP_SECURITY_FLAGS}
 
 
-# Bead sx6mj, PO decision 2026-12-24: the SMTP port is part of where the
-# password goes, as a port is part of a URL's destination; another port on the
-# same host can be another service. The model default when the key is missing.
+# Policy: the SMTP port is part of where the password goes, as a port is part
+# of a URL's destination; another port on the same host can be another service.
+# Default: the model's port when the key is missing.
 SMTP_PORT_LABEL = "SMTP port"
 _SMTP_DEFAULT_PORT = 587
 

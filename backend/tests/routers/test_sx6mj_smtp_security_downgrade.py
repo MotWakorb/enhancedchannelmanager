@@ -515,7 +515,7 @@ async def test_dbas_real_save_downgrade_leaves_no_stored_password(isolated_setti
     ({"smtp_use_tls": "yes"}, _MODES["tls"], False),
     # A value the model would refuse is not read as encryption.
     ({"smtp_use_tls": "maybe", "smtp_use_ssl": None}, _MODES["tls"], True),
-], ids=lambda v: str(v))
+], ids=str)
 def test_smtp_security_downgraded(new, stored, expected):
     from routers.settings import smtp_security_downgraded
 

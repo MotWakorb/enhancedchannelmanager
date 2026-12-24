@@ -1721,8 +1721,8 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
   const smtpPasswordRequiredForSecurity = smtpPasswordConfigured && !!smtpHost
     && !smtpPasswordRequired && savedSecretDestinations.smtpEncrypted
     && !smtpUseTls && !smtpUseSsl && !smtpPassword;
-  // Bead sx6mj (PO decision): a new port can be another service on the same
-  // host, so it asks too. One hint at a time: host, then security, then port.
+  // Policy: a new port can be another service on the same host, so it asks
+  // too. One hint at a time: host, then security, then port.
   const smtpPasswordRequiredForPort = smtpPasswordConfigured && !!smtpHost
     && !smtpPasswordRequired && !smtpPasswordRequiredForSecurity
     && smtpPort !== savedSecretDestinations.smtpPort && !smtpPassword;

@@ -366,7 +366,7 @@ async def test_dbas_same_port_keeps_the_password(monkeypatch):
     ({"smtp_port": "smtp"}, {"smtp_port": 587}, True),
     ({"smtp_port": None}, {"smtp_port": 587}, True),
     ({"smtp_port": 587.5}, {"smtp_port": 587}, True),
-], ids=lambda v: str(v))
+], ids=str)
 def test_smtp_port_changed(new, stored, expected):
     from routers.settings import smtp_port_changed
 

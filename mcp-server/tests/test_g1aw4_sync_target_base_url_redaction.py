@@ -7,7 +7,9 @@ shape now redacts the userinfo too, but these tools redact on their own as
 well: a backend from before that change, or any other path that hands them a
 raw URL, must not reach the transcript.
 """
+import re
 from unittest.mock import AsyncMock, patch
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -30,6 +32,13 @@ def _text(result) -> str:
     return result[0][0].text
 
 
+def _printed_url(text: str):
+    """The one URL the tool printed, parsed."""
+    urls = re.findall(r"https://[^\s,)]+", text)
+    assert len(urls) == 1, urls
+    return urlsplit(urls[0])
+
+
 @pytest.mark.asyncio
 async def test_list_redacts_userinfo_and_keeps_the_host():
     mcp = _sync_mcp()
@@ -43,7 +52,9 @@ async def test_list_redacts_userinfo_and_keeps_the_host():
 
     assert _PASS not in text
     assert _USER not in text
-    assert "b.example.com:8443/dispatcharr" in text
+    url = _printed_url(text)
+    assert (url.hostname, url.port, url.path) == ("b.example.com", 8443, "/dispatcharr")
+    assert url.password is None
     assert "DR Site" in text
 
 
@@ -58,7 +69,9 @@ async def test_delete_preview_redacts_userinfo():
 
     assert _PASS not in text
     assert _USER not in text
-    assert "b.example.com" in text
+    url = _printed_url(text)
+    assert (url.hostname, url.port) == ("b.example.com", 8443)
+    assert url.password is None
     assert "will be deleted" in text
 
 
@@ -73,4 +86,5 @@ async def test_a_url_without_userinfo_is_printed_as_is():
     with patch("tools.sync_targets.get_ecm_client", return_value=client):
         text = _text(await mcp.call_tool("list_sync_targets", {}))
 
-    assert "https://dr.example.com/x" in text.split(", ")[1]
+    url = _printed_url(text)
+    assert url.geturl() == "https://dr.example.com/x"
