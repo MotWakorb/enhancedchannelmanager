@@ -5806,7 +5806,13 @@ rules:
       - type: create_channel
         name_template: "{stream_name}"
 """
-        with patch("channel_pipeline_schema.validate_rule", return_value={"valid": True, "errors": []}), \
+        # The import resolves group and provider names through Dispatcharr;
+        # mock it as TestImportYAML does so the test never looks a name up.
+        mock_client = AsyncMock()
+        mock_client.get_channel_groups.return_value = []
+        mock_client.get_m3u_accounts.return_value = []
+        with patch("routers.channel_pipeline.get_client", return_value=mock_client), \
+             patch("channel_pipeline_schema.validate_rule", return_value={"valid": True, "errors": []}), \
              patch("routers.channel_pipeline.journal"):
             response = await async_client.post("/api/auto-creation/import/yaml", json={
                 "yaml_content": yaml_content,

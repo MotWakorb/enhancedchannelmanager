@@ -294,6 +294,69 @@ def patch_ssrf_dns(*ips: str):
     )
 
 
+_LOOPBACK_NAMES = frozenset({"localhost", "localhost.localdomain", "ip6-localhost"})
+
+
+@pytest.fixture(autouse=True)
+def _real_dns_guard(request):
+    """No test looks a name up on the real resolver (bead 2of26).
+
+    Many tests use made-up host names (``dispatcharr``, ``emby.other``,
+    ``rebind.evil.test``) that reach ``socket.getaddrinfo`` through the SSRF
+    chokepoint, httpx or websockets. On a machine with working DNS the lookup
+    fails fast as an unknown name; in CI's network-less sandbox getaddrinfo is
+    slow to fail, and a Dispatcharr call then ran past the 30 s gateway timeout
+    (``test_import_round_trips_flag`` on both Alpine arches). So by default a
+    lookup of a name fails at once as an unknown name (``EAI_NONAME``), the
+    answer those tests already expect. A numeric address and ``localhost``
+    are passed to the real getaddrinfo, which looks nothing up for them.
+
+    ``ECM_TEST_DNS`` changes the default: ``slow`` waits 2 s and then fails as
+    a dead resolver does (``EAI_AGAIN``), to find tests that depend on a lookup
+    (``ECM_TEST_DNS_LOG`` names a file each one is appended to); ``real``
+    leaves getaddrinfo alone. Tests that patch ``security.ssrf._resolve``
+    (``no_real_dns``, ``patch_ssrf_dns``) or ``socket.getaddrinfo`` themselves
+    win, as they patch after this.
+    """
+    import socket
+    import time
+
+    mode = os.environ.get("ECM_TEST_DNS", "unknown")
+    if mode == "real":
+        yield
+        return
+    real = socket.getaddrinfo
+    log_path = os.environ.get("ECM_TEST_DNS_LOG")
+
+    def guarded(host, port, *args, **kwargs):
+        name = host.decode() if isinstance(host, bytes) else host
+        if name is None or name.lower().rstrip(".") in _LOOPBACK_NAMES:
+            return real(host, port, *args, **kwargs)
+        try:
+            real(host, port, flags=socket.AI_NUMERICHOST)
+        except (socket.gaierror, UnicodeError, TypeError):
+            pass
+        else:
+            return real(host, port, *args, **kwargs)
+        if log_path:
+            with open(log_path, "a", encoding="utf-8") as log:
+                log.write("%s\t%s\n" % (request.node.nodeid, name))
+        if mode == "slow":
+            time.sleep(2)
+            raise socket.gaierror(socket.EAI_AGAIN, "Temporary failure in name resolution")
+        raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+
+    # Not monkeypatch: requesting it here would create the test's monkeypatch
+    # before the other autouse fixtures and so undo the test's own patches
+    # only after their teardown (a test that patches Path.open then broke the
+    # settings cleanup).
+    socket.getaddrinfo = guarded
+    try:
+        yield
+    finally:
+        socket.getaddrinfo = real
+
+
 @pytest.fixture
 def no_real_dns(monkeypatch):
     """Every SSRF chokepoint lookup fails as an unknown name does, with no network.
