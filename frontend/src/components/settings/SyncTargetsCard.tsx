@@ -92,9 +92,15 @@ interface TargetForm {
    * Dispatcharr marks the Schedules Direct password write-only and never
    * returns it. Typed once, stored encrypted on the target, re-sent every
    * cycle. The field is only RENDERED when this instance actually has a
-   * Schedules Direct EPG source (`needsSdPassword`).
+   * Schedules Direct EPG source (`needsSdPassword`), or when the target being
+   * edited already stores one.
    */
   schedulesDirectPassword: string;
+  /**
+   * Remove the stored Schedules Direct password: the update sends `""` (bead
+   * ojpre). The only way to withdraw it, since a blank box keeps it.
+   */
+  removeSdPassword: boolean;
 }
 
 const EMPTY_FORM: TargetForm = {
@@ -106,17 +112,18 @@ const EMPTY_FORM: TargetForm = {
   apiKey: '',
   insecure: false,
   schedulesDirectPassword: '',
+  removeSdPassword: false,
 };
-
-const QUERY_OR_FRAGMENT_MESSAGE =
-  'The base URL cannot contain a query (?) or fragment (#): ECM adds the API path ' +
-  'after it. Remove everything from the ? or #.';
 
 /**
  * Whether a newly typed base URL carries a query or fragment, which the
  * backend refuses (bead ev1y8): the sync client appends the API path to the
  * base URL. A stored value that already has one is left alone until changed.
  */
+const QUERY_OR_FRAGMENT_MESSAGE =
+  'The base URL cannot contain a query (?) or fragment (#): ECM adds the API path ' +
+  'after it. Remove everything from the ? or #.';
+
 function hasQueryOrFragment(typed: string, saved: string | null): boolean {
   return typed !== saved && /[?#]/.test(typed);
 }
@@ -161,7 +168,10 @@ function secretsForMovedBaseUrl(editing: api.SyncTarget | null, form: TargetForm
     moved,
     credentials: moved && Object.keys(editing.credentials).length > 0 && !credentialsComplete,
     sdPassword:
-      moved && editing.has_schedules_direct_password && form.schedulesDirectPassword === '',
+      moved &&
+      editing.has_schedules_direct_password &&
+      form.schedulesDirectPassword === '' &&
+      !form.removeSdPassword,
     sdPasswordStored: moved && editing.has_schedules_direct_password,
   };
 }
@@ -342,7 +352,8 @@ export function SyncTargetsCard() {
       const missing = [
         required.credentials &&
           `Enter the ${credentialWords(form.authMode)} again`,
-        required.sdPassword && 'Enter the Schedules Direct password again',
+        required.sdPassword &&
+          'Enter the Schedules Direct password again, or remove the stored one',
       ].filter((message): message is string => Boolean(message));
       if (missing.length > 0) {
         notifications.error(
@@ -365,7 +376,10 @@ export function SyncTargetsCard() {
         if (credentialsComplete) payload.credentials = credentials;
         // Omitted when blank, exactly like `credentials`: an empty box means
         // "leave the stored Schedules Direct password alone", never "clear it".
-        if (form.schedulesDirectPassword !== '') {
+        // Removing it is its own control, which sends "" (bead ojpre).
+        if (form.removeSdPassword) {
+          payload.schedules_direct_password = '';
+        } else if (form.schedulesDirectPassword !== '') {
           payload.schedules_direct_password = form.schedulesDirectPassword;
         }
         // Revoke before the request: even a failed response may follow a saved
@@ -590,6 +604,7 @@ export function SyncTargetsCard() {
   const updateForm = <K extends keyof TargetForm>(key: K, value: TargetForm[K]) =>
     setForm((prev) => ({ ...prev, [key]: value }));
   const required = secretsForMovedBaseUrl(editing, form);
+  const sdPasswordStored = editing?.has_schedules_direct_password === true;
   const queryOrFragment = hasQueryOrFragment(form.baseUrl.trim(), editing?.base_url ?? null);
   const credentialsRequiredHint = required.credentials && (
     <p className="field-error" role="alert" data-testid="stc-credentials-required-hint">
@@ -876,7 +891,7 @@ export function SyncTargetsCard() {
             </div>
           )}
 
-          {(needsSdPassword || required.sdPasswordStored) && (
+          {(needsSdPassword || sdPasswordStored) && (
             <div className="stc-field" data-testid="stc-sd-password-field">
               <label htmlFor="stc-sd-password">Schedules Direct password</label>
               <input
@@ -884,7 +899,7 @@ export function SyncTargetsCard() {
                 type="password"
                 autoComplete="new-password"
                 value={form.schedulesDirectPassword}
-                disabled={saving}
+                disabled={saving || form.removeSdPassword}
                 onChange={(e) => updateForm('schedulesDirectPassword', e.target.value)}
               />
               <p className="form-hint" data-testid="stc-sd-password-hint">
@@ -892,12 +907,32 @@ export function SyncTargetsCard() {
                 Direct password, so there is nothing on this instance to read — every other
                 provider credential is copied to B automatically. Enter it once and it is
                 re-sent on every sync.
-                {editing && ' Leave blank to keep the stored one.'}
+                {sdPasswordStored && !required.sdPasswordStored && !form.removeSdPassword &&
+                  ' Leave blank to keep the stored one.'}
               </p>
+              {sdPasswordStored && (
+                <label className="stc-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={form.removeSdPassword}
+                    disabled={saving}
+                    data-testid="stc-sd-password-remove"
+                    onChange={(e) => {
+                      const remove = e.target.checked;
+                      setForm((prev) => ({
+                        ...prev,
+                        removeSdPassword: remove,
+                        schedulesDirectPassword: remove ? '' : prev.schedulesDirectPassword,
+                      }));
+                    }}
+                  />
+                  <span>Remove the stored Schedules Direct password</span>
+                </label>
+              )}
               {required.sdPassword && (
                 <p className="field-error" role="alert" data-testid="stc-sd-password-required-hint">
-                  The base URL changed, so enter the Schedules Direct password again. ECM only
-                  sends the stored password to the stored address.
+                  The base URL changed, so enter the Schedules Direct password again, or remove
+                  the stored one. ECM only sends the stored password to the stored address.
                 </p>
               )}
             </div>

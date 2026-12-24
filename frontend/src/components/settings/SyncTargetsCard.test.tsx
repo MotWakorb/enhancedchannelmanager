@@ -126,7 +126,7 @@ describe('SyncTargetsCard', () => {
     fireEvent.change(screen.getByLabelText(/base url/i), {
       target: { value: 'https://b2.example.com' },
     });
-    fireEvent.change(screen.getByLabelText(/schedules direct password/i), {
+    fireEvent.change(screen.getByLabelText(/^schedules direct password$/i), {
       target: { value: 'sd-secret' },
     });
     fireEvent.click(screen.getByRole('button', { name: /create target/i }));
@@ -401,7 +401,7 @@ describe('SyncTargetsCard', () => {
           fireEvent.click(screen.getByRole('checkbox'));
           break;
         case 'Schedules Direct password':
-          fireEvent.change(screen.getByLabelText(/schedules direct password/i), {
+          fireEvent.change(screen.getByLabelText(/^schedules direct password$/i), {
             target: { value: 'new-sd-secret' },
           });
           break;
@@ -924,7 +924,7 @@ describe('SyncTargetsCard', () => {
     fireEvent.change(screen.getByLabelText(/username/i), { target: { value: 'admin' } });
     fireEvent.change(screen.getByLabelText(/^password/i), { target: { value: 'secret-2' } });
 
-    // The field is shown for the move although no source needs it on create.
+    // The field is shown because a password is stored, though no source needs it on create.
     expect(screen.getByTestId('stc-sd-password-required-hint')).toHaveTextContent(
       /base URL changed.*Schedules Direct password again/i,
     );
@@ -934,7 +934,7 @@ describe('SyncTargetsCard', () => {
     expect(notify.error.mock.calls[0][0]).not.toMatch(/username and password/i);
     expect(api.updateSyncTarget).not.toHaveBeenCalled();
 
-    fireEvent.change(screen.getByLabelText(/schedules direct password/i), {
+    fireEvent.change(screen.getByLabelText(/^schedules direct password$/i), {
       target: { value: 'sd-2' },
     });
     fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
@@ -943,6 +943,57 @@ describe('SyncTargetsCard', () => {
       7,
       expect.objectContaining({ schedules_direct_password: 'sd-2' }),
     );
+  });
+
+  // Bead ojpre: an explicit control removes a stored Schedules Direct password.
+  it('removing the stored Schedules Direct password satisfies a move and sends ""', async () => {
+    (api.updateSyncTarget as Mock).mockResolvedValue({ ...TARGET });
+    await editBaseUrl({ ...TARGET, has_schedules_direct_password: true }, 'https://other-b.example.com');
+    fireEvent.change(screen.getByLabelText(/username/i), { target: { value: 'admin' } });
+    fireEvent.change(screen.getByLabelText(/^password/i), { target: { value: 'secret-2' } });
+    expect(screen.getByTestId('stc-sd-password-hint')).not.toHaveTextContent(/leave blank/i);
+
+    fireEvent.click(screen.getByTestId('stc-sd-password-remove'));
+
+    expect(screen.queryByTestId('stc-sd-password-required-hint')).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/^schedules direct password$/i)).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await waitFor(() => expect(api.updateSyncTarget).toHaveBeenCalledTimes(1));
+    expect(api.updateSyncTarget).toHaveBeenCalledWith(
+      7,
+      expect.objectContaining({ schedules_direct_password: '' }),
+    );
+    expect(notify.error).not.toHaveBeenCalled();
+  });
+
+  it('offers removal without a move, and keeps the blank-box help then', async () => {
+    (api.updateSyncTarget as Mock).mockResolvedValue({ ...TARGET });
+    await renderCard([{ ...TARGET, has_schedules_direct_password: true }]);
+    await waitFor(() => expect(screen.getByText('Living Room B')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('sync-target-edit-7'));
+
+    expect(await screen.findByTestId('stc-sd-password-hint')).toHaveTextContent(
+      /leave blank to keep the stored one/i,
+    );
+    fireEvent.click(screen.getByTestId('stc-sd-password-remove'));
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+
+    await waitFor(() => expect(api.updateSyncTarget).toHaveBeenCalledTimes(1));
+    expect((api.updateSyncTarget as Mock).mock.calls[0][1]).toEqual({
+      name: 'Living Room B',
+      base_url: 'https://b.example.com',
+      insecure: false,
+      schedules_direct_password: '',
+    });
+  });
+
+  it('offers no removal control when no Schedules Direct password is stored', async () => {
+    await renderCard([TARGET], true);
+    await waitFor(() => expect(screen.getByText('Living Room B')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('sync-target-edit-7'));
+
+    expect(await screen.findByTestId('stc-sd-password-field')).toBeInTheDocument();
+    expect(screen.queryByTestId('stc-sd-password-remove')).not.toBeInTheDocument();
   });
 
   // Bead ev1y8 (N4): the backend refuses a query or fragment in a new base URL.

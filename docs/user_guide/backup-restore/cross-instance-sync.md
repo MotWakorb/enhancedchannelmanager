@@ -137,13 +137,24 @@ fix that registration error before scheduling sync.
 **Changing a target's Base URL needs its credentials again.** Click the target's
 **Edit** button to correct it. Leaving the credential boxes blank keeps the stored
 ones, but only for the stored address: ECM never sends them to a new one. If you
-change the Base URL to another host, port, user name or path, the form asks for
-the username and password (or API key) again, and for the Schedules Direct
-password if one is stored, and **Save changes** refuses until you enter them. The
-path counts because ECM sends every request to the Base URL plus the API path,
-so behind a reverse proxy a different path can be a different Dispatcharr. A
-trailing slash, or the letter case of `http`/`https` or of the host name, is not
-a new address and needs nothing.
+change the Base URL to another scheme (`http` to `https`), host, port, user name
+or path, the form asks for the username and password (or API key) again, and for
+the Schedules Direct password if one is stored, and **Save changes** refuses until
+you enter them. Instead of entering the Schedules Direct password, you can tick
+**Remove the stored Schedules Direct password**. The path counts because ECM
+sends every request to the Base URL plus the API path, so behind a reverse proxy
+a different path can be a different Dispatcharr. A trailing slash, or the letter
+case of `http`/`https` or of the host name, is not a new address and needs
+nothing.
+
+**Removing the Schedules Direct password.** Edit the target and tick **Remove the
+stored Schedules Direct password**, then **Save changes**. A blank password box
+keeps the stored one; this checkbox is the only way to remove it without deleting
+the target.
+
+**The Base URL cannot contain `?` or `#`.** ECM adds the API path after the Base
+URL, so a query or fragment would break every request. The form and the server
+refuse a new Base URL that contains either.
 
 ### Step 2: Run a preview
 
