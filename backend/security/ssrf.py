@@ -111,7 +111,7 @@ import logging
 import socket
 from dataclasses import dataclass
 from enum import Enum
-from typing import Optional, Union
+from typing import Callable, Optional, Union
 from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
@@ -353,6 +353,72 @@ class DNSResolutionError(SSRFError):
     def __init__(self, *, transient: bool = False):
         super().__init__("Stream DNS resolution failed (no connection made)")
         self.transient = transient
+
+
+def outbound_refusal_message(server: str, exc: SSRFError) -> str:
+    """The operator-facing text for a connect-time outbound-policy refusal.
+
+    Bead cl8z5. The Emby, Plex and Jellyfin clients check their destination on
+    every request and refuse before any socket opens. The text is fixed: it
+    names the server and the kind of refusal, never the URL, the address or
+    the key, so it is safe in an API response, a notification and a log.
+
+    Args:
+        server: the media server's display name (``Emby``, ``Plex``, ``Jellyfin``).
+        exc: the refusal raised by the ``security.ssrf`` chokepoint.
+
+    Returns:
+        A one-sentence message for the operator.
+    """
+    if getattr(exc, "lookup_failed", isinstance(exc, DNSResolutionError)):
+        return (
+            f"{server} server address could not be resolved, so no connection "
+            "was made. Check the address and DNS."
+        )
+    return (
+        f"{server} server address is refused by the outbound address policy, "
+        "so no connection was made."
+    )
+
+
+class OutboundRefusedError(SSRFError):
+    """A request refused before any connection, with fixed operator text (bead 8mpbh).
+
+    The Dispatcharr client (REST, login provider and ``channel_stats``
+    WebSocket) checks its destination on every connection, through
+    ``security.stream_outbound.SSRFPinnedTransport`` or
+    ``validate_outbound_target``. When that check refuses the address, or the
+    lookup fails, it raises this instead of the chokepoint's own error, whose
+    text names the host and address. The message is
+    :func:`outbound_refusal_message`, so it is safe in an API response, a
+    notification and a log; the chokepoint's reason is the ``__cause__``.
+
+    It is an :class:`~security.ssrf.SSRFError`, which the DBAS sync and the
+    stream prober already treat as ECM's own policy, and not an httpx error,
+    so the retry rules for transient network faults do not repeat it. A
+    transient lookup failure has already had the transport's own bounded
+    retries (``stream_outbound.DNS_RETRY_DELAYS``).
+
+    Defined here, not in ``dispatcharr_client``, because the Dispatcharr
+    contract sweep refuses any class in that module with a base from
+    another module; and here rather than in ``media_connection_errors``
+    (which re-exports it) because this module imports nothing from ECM, so
+    the client can import it without an import cycle.
+
+    Args:
+        server: the display name the message names (``Dispatcharr``).
+        cause: the refusal raised by the ``security.ssrf`` chokepoint.
+
+    Attributes:
+        lookup_failed: True when the name did not resolve, False when the
+            outbound policy refused the address.
+    """
+
+    def __init__(self, server: str, cause: SSRFError):
+        self.lookup_failed = bool(
+            getattr(cause, "lookup_failed", isinstance(cause, DNSResolutionError))
+        )
+        super().__init__(outbound_refusal_message(server, cause))
 
 
 # getaddrinfo answers that are facts about the HOST: it does not exist
@@ -602,6 +668,23 @@ def connect_kwargs(target: ResolvedTarget, *, verify: bool = True) -> dict:
     }
 
 
+# The settings store, as ``config`` registers it when it is imported. This
+# module imports nothing from ECM, so every client can import the chokepoint
+# without an import cycle (bead 8mpbh); ``config`` imports this module and
+# hands over its reader, never the reverse.
+_settings_reader: Optional[Callable[[], object]] = None
+
+
+def register_settings_reader(reader: Callable[[], object]) -> None:
+    """Set the callable :func:`get_ssrf_mode` reads the settings from.
+
+    ``config`` calls this at import with a reader that looks up
+    ``config.get_settings`` on every call, so a patched one is seen.
+    """
+    global _settings_reader
+    _settings_reader = reader
+
+
 def get_ssrf_mode() -> SSRFMode:
     """Read the persisted global outbound mode from the settings store.
 
@@ -609,11 +692,16 @@ def get_ssrf_mode() -> SSRFMode:
     NOT the per-target insecure flag. Defaults to LAN-friendly (ADR-012 D4) on
     a missing or unrecognised value — fail SAFE for availability, never opening
     the always-on denylist (which is unconditional regardless of mode).
-    """
-    # Imported lazily to keep this module free of an import cycle with config.
-    from config import get_settings
 
-    raw = getattr(get_settings(), "ssrf_outbound_mode", SSRFMode.LAN_FRIENDLY.value)
+    Raises:
+        SSRFError: no settings store is registered (``config`` was never
+            imported), so the mode in effect is unknown. Fails closed rather
+            than guessing a mode.
+    """
+    if _settings_reader is None:
+        logger.error("[SSRF] Outbound mode read before the settings were loaded; refusing")
+        raise SSRFError("Outbound address policy is not loaded")
+    raw = getattr(_settings_reader(), "ssrf_outbound_mode", SSRFMode.LAN_FRIENDLY.value)
     try:
         return SSRFMode(raw)
     except ValueError:

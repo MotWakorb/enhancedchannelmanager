@@ -10,7 +10,15 @@ import xml.etree.ElementTree as ET
 import httpx
 
 from obfuscate import REDACTED, obfuscate_text
-from security.ssrf import DNSResolutionError, SSRFError
+# outbound_refusal_message and OutboundRefusedError live in security.ssrf (no
+# project imports, so the Dispatcharr client imports them without an import
+# cycle) and are re-exported here for the media clients.
+from security.ssrf import (  # noqa: F401 - re-exported
+    DNSResolutionError,
+    OutboundRefusedError,
+    SSRFError,
+    outbound_refusal_message,
+)
 from tls.redaction import redact_secret_values
 
 logger = logging.getLogger(__name__)
@@ -70,70 +78,6 @@ def _sweep_registered_values(text: str) -> str:
         return text
     except Exception:  # noqa: BLE001 - a diagnostic must fail closed, not leak
         return REDACTED
-
-
-def outbound_refusal_message(server: str, exc: SSRFError) -> str:
-    """The operator-facing text for a connect-time outbound-policy refusal.
-
-    Bead cl8z5. The Emby, Plex and Jellyfin clients check their destination on
-    every request and refuse before any socket opens. The text is fixed: it
-    names the server and the kind of refusal, never the URL, the address or
-    the key, so it is safe in an API response, a notification and a log.
-
-    Args:
-        server: the media server's display name (``Emby``, ``Plex``, ``Jellyfin``).
-        exc: the refusal raised by the ``security.ssrf`` chokepoint.
-
-    Returns:
-        A one-sentence message for the operator.
-    """
-    if getattr(exc, "lookup_failed", isinstance(exc, DNSResolutionError)):
-        return (
-            f"{server} server address could not be resolved, so no connection "
-            "was made. Check the address and DNS."
-        )
-    return (
-        f"{server} server address is refused by the outbound address policy, "
-        "so no connection was made."
-    )
-
-
-class OutboundRefusedError(SSRFError):
-    """A request refused before any connection, with fixed operator text (bead 8mpbh).
-
-    The Dispatcharr client (REST, login provider and ``channel_stats``
-    WebSocket) checks its destination on every connection, through
-    ``security.stream_outbound.SSRFPinnedTransport`` or
-    ``validate_outbound_target``. When that check refuses the address, or the
-    lookup fails, it raises this instead of the chokepoint's own error, whose
-    text names the host and address. The message is
-    :func:`outbound_refusal_message`, so it is safe in an API response, a
-    notification and a log; the chokepoint's reason is the ``__cause__``.
-
-    It is an :class:`~security.ssrf.SSRFError`, which the DBAS sync and the
-    stream prober already treat as ECM's own policy, and not an httpx error,
-    so the retry rules for transient network faults do not repeat it. A
-    transient lookup failure has already had the transport's own bounded
-    retries (``stream_outbound.DNS_RETRY_DELAYS``).
-
-    Defined here, not in ``dispatcharr_client``, because the Dispatcharr
-    contract sweep refuses any class in that module with a base from
-    another module.
-
-    Args:
-        server: the display name the message names (``Dispatcharr``).
-        cause: the refusal raised by the ``security.ssrf`` chokepoint.
-
-    Attributes:
-        lookup_failed: True when the name did not resolve, False when the
-            outbound policy refused the address.
-    """
-
-    def __init__(self, server: str, cause: SSRFError):
-        self.lookup_failed = bool(
-            getattr(cause, "lookup_failed", isinstance(cause, DNSResolutionError))
-        )
-        super().__init__(outbound_refusal_message(server, cause))
 
 
 def media_connection_error(exc: Exception, api_key: str, server: str = "Media") -> str:

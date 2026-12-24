@@ -246,7 +246,7 @@ def _failure_precludes_mutation(exc: BaseException) -> bool:
     connections, 5xx, and every unknown exception are treated as "may have
     landed" so a caller is never told a retry is safe when it is not.
     """
-    from media_connection_errors import OutboundRefusedError
+    from security.ssrf import OutboundRefusedError
 
     if isinstance(exc, httpx.HTTPStatusError):
         return 400 <= exc.response.status_code < 500

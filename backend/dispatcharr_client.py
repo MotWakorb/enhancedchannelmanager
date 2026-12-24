@@ -17,8 +17,7 @@ from typing import Awaitable, Callable, Optional, TypeVar
 from config import get_settings, DispatcharrSettings
 from concurrency import run_cpu_bound
 from log_utils import redact_exception, redact_exception_text
-from media_connection_errors import OutboundRefusedError
-from security.ssrf import SSRFError
+from security.ssrf import OutboundRefusedError, SSRFError
 from security.stream_outbound import SSRFPinnedTransport
 
 logger = logging.getLogger(__name__)

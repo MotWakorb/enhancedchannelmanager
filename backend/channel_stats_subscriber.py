@@ -39,8 +39,7 @@ from websockets.asyncio.client import connect as _ws_connect  # ssrf-ok: connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus  # ssrf-ok: exception types only
 
 from log_utils import redact_exception_text
-from media_connection_errors import OutboundRefusedError
-from security.ssrf import SSRFError
+from security.ssrf import OutboundRefusedError, SSRFError
 from security.stream_outbound import validate_outbound_target
 
 logger = logging.getLogger(__name__)

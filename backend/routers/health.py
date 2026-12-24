@@ -34,7 +34,7 @@ from container_diagnostics import container_metadata
 from database import get_session
 from dispatcharr_client import get_client
 from log_utils import redact_exception, redact_exception_text
-from media_connection_errors import OutboundRefusedError
+from security.ssrf import OutboundRefusedError
 from observability import get_metric
 
 logger = logging.getLogger(__name__)

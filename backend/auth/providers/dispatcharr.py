@@ -11,8 +11,7 @@ import httpx  # ssrf-ok: every request goes through security.stream_outbound.SSR
 
 from config import get_settings
 from log_utils import redact_exception_text
-from media_connection_errors import outbound_refusal_message
-from security.ssrf import SSRFError
+from security.ssrf import SSRFError, outbound_refusal_message
 from security.stream_outbound import SSRFPinnedTransport
 
 
