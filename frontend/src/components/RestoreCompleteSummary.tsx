@@ -196,6 +196,23 @@ function logoAmbiguityNote(report: RestoreReport, mode: RestoreSummaryMode): str
     : `${count} logo(s) were not matched to an existing logo: several share their name or filename, so they were treated as new.`;
 }
 
+/**
+ * The report notes the summary lists, without the ones a banner above already
+ * shows: the pre-flight refusal reasons and the unreadable-destination reason.
+ */
+function summaryNotes(report: RestoreReport): string[] {
+  // The unreadable-destination banner only renders when pre-flight did not refuse.
+  const unreadable =
+    !report.preflight_refused &&
+    report.destination_unreadable &&
+    `destination not read: ${report.destination_unreadable}`;
+  return report.notes.filter(
+    (note) =>
+      !(report.preflight_refused && note.startsWith('pre-flight refused: ')) &&
+      !(unreadable && note === unreadable),
+  );
+}
+
 /** How many channel names a skip row lists before summarising the rest. */
 const SKIP_CHANNEL_NAME_LIMIT = 5;
 
@@ -335,6 +352,7 @@ export function RestoreCompleteSummary({ report, mode, bannerSlot }: RestoreComp
   const isResidueIncomplete = report.outcome === 'failed_rollback_incomplete';
   const refusalReasons = preflightRefusalReasons(report);
   const logoNote = logoAmbiguityNote(report, effectiveMode);
+  const notes = summaryNotes(report);
 
   return (
     <div
@@ -447,11 +465,26 @@ export function RestoreCompleteSummary({ report, mode, bannerSlot }: RestoreComp
         </div>
       )}
 
-      {isResidueIncomplete && report.notes.length > 0 && (
+      {isResidueIncomplete && notes.length > 0 && (
         <div className="rcs-residue-note" data-testid="rcs-residue-note" role="alert">
           <span className="rcs-residue-title">Manual cleanup required</span>
           <ul className="rcs-residue-list">
-            {report.notes.map((note, i) => (
+            {notes.map((note, i) => (
+              <li key={i}>{note}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {/*
+        Every other restore's notes (bead kuul9): the timezone, pre-#1026 and
+        cleared-secret notes said what the restore did and were never shown.
+      */}
+      {!isResidueIncomplete && notes.length > 0 && (
+        <div className="rcs-notes" data-testid="rcs-notes">
+          <span className="rcs-notes-title">Notes</span>
+          <ul className="rcs-residue-list">
+            {notes.map((note, i) => (
               <li key={i}>{note}</li>
             ))}
           </ul>

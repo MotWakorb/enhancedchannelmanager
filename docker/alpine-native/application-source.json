@@ -954,7 +954,7 @@
     {
       "executable": false,
       "path": "backend/dbas/importers/m3u_accounts.py",
-      "sha256": "d8467ddce73204e053f124ad82f7eb8c4c162dffd4f070ee4bccc944513db63b",
+      "sha256": "990d06bb9ca8ad5c237a78b73bca619d120be38fbad8b58b5b060b1e2764fe1e",
       "type": "file"
     },
     {
@@ -996,7 +996,7 @@
     {
       "executable": false,
       "path": "backend/dbas/restore_orchestrator.py",
-      "sha256": "56881f2fd4cc3de23bf91ca41adf13215e1d4a5d2eb5ade155922eefb6e4f108",
+      "sha256": "b7d7ebf286fc9648c4d50bb9cf500dbc8257c89995c1dbe97862828796e10723",
       "type": "file"
     },
     {
@@ -1122,7 +1122,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "0f9a2633a17d26c7f10f7a8c56d68840e5097e7c1cc8b5d49357ab731553b3a3",
+      "sha256": "e465ad46586c75bbf1cc9c39db9a90746f052e2f1649668437cbedc3679fd612",
       "type": "file"
     },
     {
@@ -1296,7 +1296,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "3f93562b616f96163b185bc4692369258e8e88c04ee4fbeb3a4466efbf74dd9d",
+      "sha256": "456b9fe639f80955febd736026c958d8bef6973f6f007e4c2e150870612a21cc",
       "type": "file"
     },
     {
@@ -1428,7 +1428,7 @@
     {
       "executable": false,
       "path": "backend/routers/settings.py",
-      "sha256": "113c69cbc3bce4801ac8773d78cbfa34b8d8180e59023ea511b8d6b04e28d975",
+      "sha256": "eb1c42bca4b7ba0c1743980e913d105f8a72c0889d4cd90e2f6009c4a0be7a23",
       "type": "file"
     },
     {
@@ -2028,7 +2028,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "c6d3053bcf5d7cc7839a99030896aa8c368cdadc99a5fb93c78a1250de1397ec",
+      "sha256": "12ec16a54ac38679c31b3838a9eba963c9eac028c366349bcc912e6596964a9e",
       "type": "file"
     },
     {
@@ -2508,13 +2508,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/CredentialReentryNotice.css",
-      "sha256": "f0f3695e68265cc958b0f695b996d4f951fb9e04ef2df0fb14f67465a69974a5",
+      "sha256": "b20e134da37dcf0d785e3d0aa91c02b02e86889071aba2b406cb9e3e286d556d",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/CredentialReentryNotice.tsx",
-      "sha256": "e62d732ad7f2ef44ab0539931cb6966a980361ad7fca08c986c6c0b70cefaf9e",
+      "sha256": "1d7d5379022c91bd9d230137202bc643d86e9829dcbe545eb53f734f5628f838",
       "type": "file"
     },
     {
@@ -3324,7 +3324,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/RestoreCompleteSummary.css",
-      "sha256": "4a77bc92b419fbaa885f6e0ed64f1623080d81b32bcac0428e71b8731b11514b",
+      "sha256": "2446eeea0b08627327524353b24dbf8c64d37a2f3a94e6f4ee74e7fa9ee4fef8",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/components/RestoreCompleteSummary.kuul9.test.tsx",
+      "sha256": "2fedf239588454f4c33a919615b1496043596c1877615c9a67255255d453bde2",
       "type": "file"
     },
     {
@@ -3336,7 +3342,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/RestoreCompleteSummary.tsx",
-      "sha256": "8ef89c050046178e41ceece40d3bcfd13241ead61e0b0e69c06606eeeb525634",
+      "sha256": "9e3ef6379fff0ba087e72ff4442710876d833be71d68cf3683318afcb4f35072",
       "type": "file"
     },
     {
@@ -3485,6 +3491,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/SettingsModal.blankKey.test.tsx",
+      "sha256": "d3d49e5f55337de437a5f2ca1b97f5163526ccd9bfd9d9cde7088d37429edbfd",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/SettingsModal.css",
       "sha256": "cf4a2b65b2d4675f9f7dc1e4a45e20ac7b69fc66b5361c0c570b407e499e45ee",
       "type": "file"
@@ -3498,7 +3510,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/SettingsModal.tsx",
-      "sha256": "8132bf9692527c73bc10a85288ecc0036f284fff9b566a14757c471e466533e7",
+      "sha256": "f8125f07155054aa6b881459ac1c2a47fac16766d8a1c26ab11b657e9cd3df18",
       "type": "file"
     },
     {
@@ -3768,7 +3780,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/TaskEditorModal.css",
-      "sha256": "6fc39e4c69a6fc2b7a7a50c4dfb5a00acd3197fa2a1ad10e316070bfa7663f6a",
+      "sha256": "bb7f722f52ca7a5350d1692e48384ad213ac056983b25c54f0ce349dfb9fb68d",
       "type": "file"
     },
     {
@@ -3953,6 +3965,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/VideoPlayer.refusalDetail.test.tsx",
+      "sha256": "8daf9d3a6bd9262977ab90ad9a24928c51747e7c55674f487c950e94a729d4db",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/VideoPlayer.test.tsx",
       "sha256": "e14dfb9021c0ab4cb4bfcf1c9492c4930c247b471991f99507ce47e3b74eea18",
       "type": "file"
@@ -3960,7 +3978,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/VideoPlayer.tsx",
-      "sha256": "7d8171cafcdca710889182f1d047f93ab5e30ad0635f6a4d2283aa3f2c520af2",
+      "sha256": "6f273ae64c00f8cc77124f1ec706ac01b6dbbaf7a1aad6af9182957a40450f3a",
       "type": "file"
     },
     {
@@ -5561,6 +5579,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/cssAudits/formHintBlock.audit.test.ts",
+      "sha256": "decd90ceaa9621f5affa0cfbe1b3d26f53af1d3c64d53d03714615344d8c1201",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/cssAudits/materialIconsBase.audit.test.ts",
       "sha256": "f70e1bad8d2949f2143a1aa0315a23b4256ce9b2b17ed35e053f8fb91b304fda",
       "type": "file"
@@ -6107,6 +6131,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/services/httpClient.refusalDetail.test.ts",
+      "sha256": "7290309ed64dfc4c28009d3aaf6add514e390905c260c3028f0bead12c64eac6",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/services/httpClient.retry503.test.ts",
       "sha256": "40ecbdd38208e2750c70711fa3857b72e39ba266554f90afa292f6c07faa04db",
       "type": "file"
@@ -6120,7 +6150,7 @@
     {
       "executable": false,
       "path": "frontend/src/services/httpClient.ts",
-      "sha256": "09631de0b85c51d9cbd9a776b6c3037b2a024f1a859d4b70bbc6f8a0ed1b9e73",
+      "sha256": "a480a1fb4480bb4d1438e24f456dba3cc2d318b02faf6499296d9bf5db5ae789",
       "type": "file"
     },
     {
@@ -6162,7 +6192,7 @@
     {
       "executable": false,
       "path": "frontend/src/shared/common.css",
-      "sha256": "192695b0f7f5cc0031cc581cbe32fee69ccd11741211db66df85fe87ce0b7f7f",
+      "sha256": "00f5b2b7e7ea04c063b5774daaa389113869c1aa0d21fcbe1223b3f27c42ccf9",
       "type": "file"
     },
     {
@@ -12285,5 +12315,41 @@
     "previous_manifest_sha256": "26a6d177db447c2fca0ea5d320bc1b16499914de98a43509a62e1663f49aefac",
     "scope": "The images require Alpine v3.24's vendor-fixed BusyBox, GLib and SQLite releases (beads yoq8i, 4izbc.3, 4izbc). mcp-server/Dockerfile: the apk add raises 'sqlite-libs>=3.54.1-r0' to 'sqlite-libs>=3.54.1-r1' (the release whose secfixes list CVE-2026-119586; its patch changes only the CLI's shell.c, which no image ships) and adds 'busybox>=1.37.0-r35' (the first release whose secfixes list CVE-2025-60876); the comment above it says so. The ECM Dockerfile's runtime-base raises 'busybox>=1.37.0-r32' to 'busybox>=1.37.0-r35', and the ECM scan gate requires glib 2.88.4-r1 (CVE-2026-58016) and sqlite-libs 3.54.1-r1; those files are not inventoried. Inventoried source changes are backend/main.py, backend/routers/backup.py, frontend/package.json and mcp-server/Dockerfile (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0268"
+  },
+  "operator_text_fixes": {
+    "added_files": [
+      "frontend/src/components/RestoreCompleteSummary.kuul9.test.tsx",
+      "frontend/src/components/SettingsModal.blankKey.test.tsx",
+      "frontend/src/components/VideoPlayer.refusalDetail.test.tsx",
+      "frontend/src/cssAudits/formHintBlock.audit.test.ts",
+      "frontend/src/services/httpClient.refusalDetail.test.ts"
+    ],
+    "base_commit": "00117474860cd9127158bcbac101c202e809a628",
+    "beads": [
+      "enhancedchannelmanager-3if4m",
+      "enhancedchannelmanager-6z7ws",
+      "enhancedchannelmanager-i9kqa",
+      "enhancedchannelmanager-kuul9"
+    ],
+    "changed_files": {
+      "backend/dbas/importers/m3u_accounts.py": "d8467ddce73204e053f124ad82f7eb8c4c162dffd4f070ee4bccc944513db63b",
+      "backend/dbas/restore_orchestrator.py": "56881f2fd4cc3de23bf91ca41adf13215e1d4a5d2eb5ade155922eefb6e4f108",
+      "backend/main.py": "0f9a2633a17d26c7f10f7a8c56d68840e5097e7c1cc8b5d49357ab731553b3a3",
+      "backend/routers/backup.py": "3f93562b616f96163b185bc4692369258e8e88c04ee4fbeb3a4466efbf74dd9d",
+      "backend/routers/settings.py": "113c69cbc3bce4801ac8773d78cbfa34b8d8180e59023ea511b8d6b04e28d975",
+      "frontend/package.json": "c6d3053bcf5d7cc7839a99030896aa8c368cdadc99a5fb93c78a1250de1397ec",
+      "frontend/src/components/CredentialReentryNotice.css": "f0f3695e68265cc958b0f695b996d4f951fb9e04ef2df0fb14f67465a69974a5",
+      "frontend/src/components/CredentialReentryNotice.tsx": "e62d732ad7f2ef44ab0539931cb6966a980361ad7fca08c986c6c0b70cefaf9e",
+      "frontend/src/components/RestoreCompleteSummary.css": "4a77bc92b419fbaa885f6e0ed64f1623080d81b32bcac0428e71b8731b11514b",
+      "frontend/src/components/RestoreCompleteSummary.tsx": "8ef89c050046178e41ceece40d3bcfd13241ead61e0b0e69c06606eeeb525634",
+      "frontend/src/components/SettingsModal.tsx": "8132bf9692527c73bc10a85288ecc0036f284fff9b566a14757c471e466533e7",
+      "frontend/src/components/TaskEditorModal.css": "6fc39e4c69a6fc2b7a7a50c4dfb5a00acd3197fa2a1ad10e316070bfa7663f6a",
+      "frontend/src/components/VideoPlayer.tsx": "7d8171cafcdca710889182f1d047f93ab5e30ad0635f6a4d2283aa3f2c520af2",
+      "frontend/src/services/httpClient.ts": "09631de0b85c51d9cbd9a776b6c3037b2a024f1a859d4b70bbc6f8a0ed1b9e73",
+      "frontend/src/shared/common.css": "192695b0f7f5cc0031cc581cbe32fee69ccd11741211db66df85fe87ce0b7f7f"
+    },
+    "previous_manifest_sha256": "2687e0d7b9be22460bcebbeca2686f3080fd446c18b80b955ca9db76cd5fde83",
+    "scope": "Four operator-facing fixes (beads 3if4m, i9kqa, 6z7ws, kuul9). backend/routers/settings.py: POST /api/settings/test with a blank API key uses the stored key server-side when the stored install is in API key mode and destination_changed('url', ...) finds no move (_stored_key_for_connection_test); a moved URL is refused; no response carries the key. frontend/src/components/SettingsModal.tsx: tests a blank key on the stored URL of an API key install (baseUrlChanged) and shows a hint naming both rules. frontend/src/shared/common.css: .form-hint is display: block; frontend/src/components/TaskEditorModal.css drops the now-inherited display. frontend/src/services/httpClient.ts: fetchRefusalDetail re-requests a failed URL with credentials, aborts a success unread, and returns only a string detail from a JSON body of at most 8 KiB, control characters flattened, at most 300 characters; frontend/src/components/VideoPlayer.tsx shows it as text on an mpegts HTTP status failure. frontend/src/components/RestoreCompleteSummary.tsx and .css: report.notes render on every restore (minus the banner-shown pre-flight and unreadable-destination reasons); frontend/src/components/CredentialReentryNotice.tsx and .css: each row names where its credential is entered by entity_type and no row shows the destination id. backend/dbas/importers/m3u_accounts.py and backend/dbas/restore_orchestrator.py: the M3U group-selection and EPG download-wait notes name the account or source (operator_names.name_phrase) instead of its id; deferred auto-sync entries carry the account name as label. Inventoried source changes are backend/dbas/importers/m3u_accounts.py, backend/dbas/restore_orchestrator.py, backend/main.py, backend/routers/backup.py, backend/routers/settings.py, frontend/package.json and the nine frontend files above (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). Five frontend test files are added. Changed and added files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0269"
   }
 }

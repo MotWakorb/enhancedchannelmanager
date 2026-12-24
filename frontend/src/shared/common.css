@@ -522,8 +522,11 @@
 /* --text-secondary, not --text-muted: in the light theme --text-muted
    measures 2.61:1 on --bg-secondary, below the AA floor. The ::placeholder
    rules above keep --text-muted on purpose — placeholder contrast is a
-   separate question and is not bundled into this sweep. */
+   separate question and is not bundled into this sweep.
+   Block-level: a hint is usually a <small> or <span>, which flowed beside a
+   narrow control such as a number input instead of below it (bead i9kqa). */
 .form-hint {
+  display: block;
   font-size: var(--type-meta-size);
   font-weight: var(--type-meta-weight);
   line-height: var(--type-meta-line-height);

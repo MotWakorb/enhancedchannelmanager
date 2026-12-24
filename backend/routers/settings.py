@@ -1427,6 +1427,30 @@ def _require_secret_for_new_destination(
         raise HTTPException(status_code=400, detail="; ".join(missing))
 
 
+def _stored_key_for_connection_test(url: str) -> tuple[str, Optional[str]]:
+    """The stored Dispatcharr API key a blank-key connection test may use (bead 3if4m).
+
+    The connection dialog keeps the stored key when its field is left blank,
+    and Save needs a passed test, so the test uses the stored key where the
+    save would keep it: on an install already in API key mode, for a ``url``
+    that is no move from the stored one. That is :func:`destination_changed`,
+    the comparison behind the save's own rule (bead xb9i7, in
+    ``update_settings``), so the stored key is only ever sent to the host it
+    was saved for. The key stays server-side: no response carries it.
+
+    Returns ``(key, None)``, or ``("", refusal)`` with operator text.
+    """
+    stored = get_settings()
+    # The loader promotes the legacy ``api_key`` field (bd-jmi1c); read both
+    # in case it has not run on this copy.
+    stored_key = stored.dispatcharr_api_key or stored.api_key
+    if stored.auth_method != "api_key" or not stored_key:
+        return "", "API key is required"
+    if destination_changed("url", url, stored.url):
+        return "", "API key is required when changing the Dispatcharr URL"
+    return stored_key, None
+
+
 @router.post("")
 async def update_settings(
     request: SettingsRequest,
@@ -2139,6 +2163,12 @@ async def test_connection(
         logger.info("[SETTINGS-TEST] Dispatcharr test rejected by SSRF guard: %s", err)
         return {"success": False, "message": err}
     parsed = urlparse(base_url)
+    # bd-jmi1c (GH #273): accept either field name; canonical wins.
+    api_key = request.dispatcharr_api_key or request.api_key
+    if request.auth_method == "api_key" and not api_key:
+        api_key, refusal = _stored_key_for_connection_test(request.url)
+        if refusal is not None:
+            return {"success": False, "message": refusal}
 
     async def _version_advisory(access_token: Optional[str] = None) -> Optional[str]:
         """Best-effort untested-Dispatcharr-version notice (ADR-014, bead ax0kf).
@@ -2186,9 +2216,7 @@ async def test_connection(
                     auth_method=request.auth_method,
                     username=request.username or "",
                     password=request.password or "",
-                    dispatcharr_api_key=(
-                        request.dispatcharr_api_key or request.api_key or ""
-                    ),
+                    dispatcharr_api_key=api_key or "",
                 )
             )
             if access_token:
@@ -2243,9 +2271,7 @@ async def test_connection(
                     auth_method=request.auth_method,
                     username=request.username or "",
                     password=request.password or "",
-                    dispatcharr_api_key=(
-                        request.dispatcharr_api_key or request.api_key or ""
-                    ),
+                    dispatcharr_api_key=api_key or "",
                 )
             )
             if access_token:
@@ -2297,14 +2323,11 @@ async def test_connection(
             if request.auth_method == "api_key":
                 # API key auth: probe /api/accounts/users/me/ with X-API-Key.
                 # A 2xx means the key authenticates to an active user.
-                # bd-jmi1c (GH #273): accept either field name; canonical wins.
-                test_key = request.dispatcharr_api_key or request.api_key
-                if not test_key:
-                    return {"success": False, "message": "API key is required"}
+                # ``api_key`` is the typed key, or the stored one (bead 3if4m).
                 target_url = f"{base_url}/api/accounts/users/me/"
                 response = await client.get(
                     target_url,
-                    headers={"X-API-Key": test_key},
+                    headers={"X-API-Key": api_key},
                 )
                 if 200 <= response.status_code < 300:
                     logger.info("[SETTINGS-TEST] API key connection test successful - %s", parsed.hostname)

@@ -6,6 +6,7 @@ import { invalidateServerData } from '../hooks/useServerDataInvalidation';
 import { ModalOverlay } from './ModalOverlay';
 import { useOwnedDialog } from '../hooks/useOwnedDialog';
 import type { DispatcharrAuthMethod, Theme } from '../services/api';
+import { baseUrlChanged } from '../utils/outboundBaseUrl';
 import './ModalBase.css';
 import './SettingsModal.css';
 
@@ -43,9 +44,10 @@ export const SettingsModal = memo(function SettingsModal({ isOpen, onClose, onSa
   const [restoring, setRestoring] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Track original URL/username to detect if auth settings changed
-  const [, setOriginalUrl] = useState('');
-  const [, setOriginalUsername] = useState('');
+  // The stored URL and auth method, to tell when a blank API key can test
+  // the stored key (bead 3if4m).
+  const [originalUrl, setOriginalUrl] = useState('');
+  const [originalAuthMethod, setOriginalAuthMethod] = useState<DispatcharrAuthMethod>('password');
 
   // Store full settings so we can pass through fields this modal doesn't edit
   const [fullSettings, setFullSettings] = useState<Record<string, unknown> | null>(null);
@@ -65,7 +67,7 @@ export const SettingsModal = memo(function SettingsModal({ isOpen, onClose, onSa
       setAuthMethod(settings.auth_method || 'password');
       setUsername(settings.username);
       setOriginalUrl(settings.url);
-      setOriginalUsername(settings.username);
+      setOriginalAuthMethod(settings.auth_method || 'password');
       setPassword(''); // Never load password from server
       setApiKey(''); // Never load api_key from server
       // bd-jmi1c (GH #273): prefer the canonical field; fall back to the
@@ -100,7 +102,12 @@ export const SettingsModal = memo(function SettingsModal({ isOpen, onClose, onSa
       setConnectionVerified(false);
       return;
     }
-    if (authMethod === 'api_key' && !apiKey) {
+    // Bead 3if4m: a blank key tests the stored key, server-side, where the
+    // save would keep it: an API key install whose URL is unchanged. A new
+    // URL needs the key typed, which the backend also requires (xb9i7).
+    const canTestStoredKey =
+      apiKeyStored && originalAuthMethod === 'api_key' && !baseUrlChanged(url, originalUrl);
+    if (authMethod === 'api_key' && !apiKey && !canTestStoredKey) {
       setConnectionVerified(false);
       return;
     }
@@ -325,14 +332,20 @@ export const SettingsModal = memo(function SettingsModal({ isOpen, onClose, onSa
                   <input
                     id="api-key"
                     type="password"
-                    placeholder={apiKeyStored ? 'Leave blank to keep stored key' : 'Paste API key'}
+                    placeholder={apiKeyStored ? 'Leave blank to keep the stored key' : 'Paste API key'}
                     value={apiKey}
                     onChange={(e) => {
                       setApiKey(e.target.value);
                       setConnectionVerified(null);
                     }}
                     autoComplete="off"
+                    aria-describedby={apiKeyStored ? 'api-key-hint' : undefined}
                   />
+                  {apiKeyStored && (
+                    <span id="api-key-hint" className="setup-hint">
+                      Leave blank to keep the stored key. Changing the Dispatcharr URL requires entering the key again.
+                    </span>
+                  )}
                 </div>
               )}
             </>
