@@ -1,8 +1,9 @@
 """Cloud host-service addresses outside 169.254/16 are always denied (bead v4ed6).
 
 ``169.254.0.0/16`` (AWS, GCP, Azure IMDS, DigitalOcean, Hetzner, OpenStack,
-Oracle OCI) and IPv6 ULA ``fc00::/7`` (AWS ``fd00:ec2::254``, GCP
-``fd20:ce::254``) were already denied in both modes. Three cloud host-service
+Oracle OCI) and the IPv6 metadata addresses (AWS ``fd00:ec2::254``, GCP
+``fd20:ce::254``; inside ULA, denied as exact /128s since bead m1s9w moved
+``fc00::/7`` into the LAN band) were already denied in both modes. Three cloud host-service
 addresses fall outside those ranges:
 
 * ``100.100.100.200``: Alibaba Cloud ECS metadata, which serves RAM-role STS

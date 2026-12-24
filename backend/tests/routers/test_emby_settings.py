@@ -381,7 +381,7 @@ class TestEmbyTestConnectionLoopbackDenylist:
             "http://169.254.169.254/latest/meta-data/",  # cloud metadata IMDS
             "http://169.254.1.1",                        # 169.254.0.0/16
             "http://[fe80::1]",                          # IPv6 link-local
-            "http://[fd12:3456:789a::1]",                # IPv6 ULA
+            "http://[fd00:ec2::254]",                    # AWS IMDS inside IPv6 ULA
         ],
     )
     @pytest.mark.parametrize("mode", ["lan_friendly", "public_only"])

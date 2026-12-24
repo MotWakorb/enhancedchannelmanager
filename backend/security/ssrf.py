@@ -24,7 +24,9 @@ Design (per §9.4)
 * **Scheme allowlist** — only ``http`` / ``https``.
 * **Always-on denylist** (BOTH modes, no opt-out, no settings key, no
   allowlist): ``0.0.0.0/8``, ``169.254.0.0/16`` (incl. IMDS ``169.254.169.254``),
-  ``::``, ``fc00::/7`` (ULA),
+  ``::``, the cloud metadata addresses inside ULA (AWS ``fd00:ec2::254`` and
+  ``fd00:ec2::23``, GCP ``fd20:ce::254``, Scaleway ``fd00:42::42``, Oracle
+  Cloud ``fd00:c1::a9fe:a9fe``, exact /128s; bead m1s9w),
   ``fe80::/10`` (link-local), ``fec0::/10`` (site-local), IPv4-mapped IPv6
   ``::ffff:0:0/96`` (unwrapped + re-checked against the v4 rules), multicast
   (``224.0.0.0/4`` / ``ff00::/8``), and three cloud host-service addresses
@@ -39,10 +41,17 @@ Design (per §9.4)
   range we did not enumerate is still denied.
 * **Wizard-toggled band** — RFC1918 (``10/8``, ``172.16/12``, ``192.168/16``),
   RFC 6598 Shared Address Space (``100.64/10``, less the always-on
-  ``100.100.100.200``), and loopback
-  (``127.0.0.0/8`` and ``::1``) are ALLOWED in LAN-friendly
-  (default) and REJECTED in public-only. IPv6 unique-local ``fc00::/7`` is
-  *always* denied — there is no LAN IPv6 ULA carve-out in §9.4.
+  ``100.100.100.200``), loopback (``127.0.0.0/8`` and ``::1``) and IPv6
+  unique-local ``fc00::/7`` (less the metadata /128s above) are ALLOWED in
+  LAN-friendly (default) and REJECTED in public-only.
+
+  Policy: ULA follows the toggle (bead m1s9w), a deliberate change from
+  §9.4, which listed ``fc00::/7`` as always-on. ULA is the IPv6
+  counterpart of RFC1918: a Docker network with ``enable_ipv6`` on an
+  ``fd00::/8`` subnet answers a service name with an RFC1918 A record and a
+  ULA AAAA record, and with reject-if-any-record-denied an always-on ULA
+  refused the whole answer, cutting ECM off from Dispatcharr and the media
+  servers there.
 
   ``::1`` sits in the toggled band, not the always-on list (GH #754, bead
   ``0yh70``). §9.4 item 2 is self-contradictory on this point — its always-on
@@ -55,8 +64,7 @@ Design (per §9.4)
   to BOTH ``::1`` and ``127.0.0.1``, so with reject-if-any-record-denied
   (below) an always-on ``::1`` makes ``http://localhost:<port>`` unusable in
   LAN-friendly mode on every container that is not ``network_mode: host``.
-  ULA / link-local / site-local are NOT part of that carve-out: those address
-  a *different* host on the network, not this one.
+  Link-local and site-local are NOT part of the toggled band.
 * **Resolve-then-connect-by-IP** — resolve the hostname ONCE, validate EVERY A
   and AAAA record (any denied → reject the whole request), and return the
   validated IP so the caller connects by IP with the hostname preserved for
@@ -229,7 +237,14 @@ _ALWAYS_ON_V4 = tuple(ipaddress.ip_network(c) for c in (
 ))
 _ALWAYS_ON_V6 = tuple(ipaddress.ip_network(c) for c in (
     "::/128",              # unspecified
-    "fc00::/7",            # unique-local (ULA) — a DIFFERENT host, not this one
+    # Cloud metadata services inside fc00::/7. ULA itself is the LAN band
+    # (bead m1s9w); these exact /128s keep the metadata services denied in
+    # both modes, as they were while the whole of fc00::/7 was.
+    "fd00:ec2::254/128",   # AWS IMDS over IPv6
+    "fd00:ec2::23/128",    # AWS EKS Pod Identity over IPv6
+    "fd20:ce::254/128",    # GCP metadata over IPv6
+    "fd00:42::42/128",     # Scaleway metadata over IPv6
+    "fd00:c1::a9fe:a9fe/128",  # Oracle Cloud (OCI) IMDS over IPv6 (cloud-init DataSourceOracle)
     "fe80::/10",           # link-local
     "fec0::/10",           # site-local (deprecated, still denied)
     "ff00::/8",            # multicast
@@ -249,8 +264,11 @@ _TOGGLED_V4 = tuple(ipaddress.ip_network(c) for c in (
 _TOGGLED_V6 = tuple(ipaddress.ip_network(c) for c in (
     # The v6 equivalent of 127.0.0.0/8 — same trust domain, so it follows the
     # same toggle (GH #754 / bead 0yh70; rationale in the module docstring).
-    # NOTE: this is the ONLY v6 carve-out. fc00::/7 stays always-on denied.
     "::1/128",
+    # Unique-local (ULA), the v6 counterpart of RFC1918 (bead m1s9w): a Docker
+    # network with IPv6 on answers a service name with an RFC1918 A and a ULA
+    # AAAA. Link-local fe80::/10 and site-local fec0::/10 stay always-on.
+    "fc00::/7",
 ))
 
 
@@ -284,11 +302,12 @@ def _is_always_on_denied(ip: _IPAddress) -> bool:
     if _in_any(ip, _ALWAYS_ON_V6):
         return True
     if _in_any(ip, _TOGGLED_V6):
-        # ``::1`` — the mode decides in _ip_allowed, not here. This early
-        # return is load-bearing: ``::1`` IS IETF-reserved, so the is_reserved
-        # backstop below would otherwise deny it unconditionally and silently
-        # re-create GH #754 (the v4 branch needs no equivalent — 127.0.0.0/8
-        # is not is_reserved).
+        # ``::1`` and ULA — the mode decides in _ip_allowed, not here. This
+        # early return is load-bearing: ``::1`` IS IETF-reserved, so the
+        # is_reserved backstop below would otherwise deny it unconditionally
+        # and silently re-create GH #754 (the v4 branch needs no equivalent —
+        # 127.0.0.0/8 is not is_reserved). The metadata /128s inside ULA are
+        # checked above, before this.
         return False
     # Backstop — NOT is_loopback: ``::1`` is the toggled band (see docstring).
     if ip.is_link_local or ip.is_multicast or ip.is_unspecified:
@@ -301,17 +320,18 @@ def _is_always_on_denied(ip: _IPAddress) -> bool:
 
 
 def _is_toggled_band(ip: _IPAddress) -> bool:
-    """RFC1918, RFC 6598, and loopback — the LAN-friendly policy band."""
+    """RFC1918, RFC 6598, loopback and IPv6 ULA — the LAN-friendly policy band."""
     if ip.version == 4:
         return _in_any(ip, _TOGGLED_V4)
-    # The only v6 member is ``::1`` (GH #754 / bead 0yh70). There is still no
-    # LAN IPv6 *network* carve-out — ULA / link-local stay always-on denied.
-    # (IPv4-mapped IPv6 is unwrapped before we ever reach here.)
+    # ``::1`` (GH #754 / bead 0yh70) and ULA ``fc00::/7`` (bead m1s9w).
+    # Link-local / site-local stay always-on denied. (IPv4-mapped IPv6 is
+    # unwrapped before we ever reach here.)
     return _in_any(ip, _TOGGLED_V6)
 
 
 def is_lan_band(ip: _IPAddress) -> bool:
-    """True for the band ``public_only`` toggles off: RFC1918, ``100.64/10``, loopback.
+    """True for the band ``public_only`` toggles off: RFC1918, ``100.64/10``,
+    loopback and IPv6 unique-local ``fc00::/7``.
 
     An IPv4-mapped IPv6 address is judged by the IPv4 address it carries.
     """

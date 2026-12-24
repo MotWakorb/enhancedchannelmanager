@@ -12,8 +12,9 @@ Security posture (the URL is operator-supplied, so it is an SSRF primitive):
 
 * **Save time.** :meth:`WebhookMethod.validate_config` runs the shared SSRF
   chokepoint, :func:`security.ssrf.validate_outbound_url`: http/https only,
-  the always-on denylist (IMDS, link-local, multicast, ULA), the
-  LAN-friendly / public-only band, and every DNS record of a hostname.
+  the always-on denylist (IMDS, link-local, multicast), the
+  LAN-friendly / public-only band (IPv6 ULA included, bead m1s9w), and every
+  DNS record of a hostname.
 * **Send time.** Every POST goes through
   :class:`security.stream_outbound.SSRFPinnedTransport`, which resolves and
   validates again and connects to the validated IP (DNS rebinding), with the

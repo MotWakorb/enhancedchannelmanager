@@ -16,9 +16,9 @@ You can configure multiple cloud destinations. Each destination applies the rete
 
 Every cloud destination URL passes through ECM's SSRF (Server-Side Request Forgery) chokepoint before any connection is made. This is a non-bypassable security control:
 
-- **Always-blocked addresses** (in both LAN-friendly and public-only mode): link-local (`169.254.x.x`, which includes the AWS/cloud metadata endpoint), the Alibaba Cloud, Azure and Oracle Cloud host-service addresses (`100.100.100.200`, `168.63.129.16`, `192.0.0.192`), multicast, IPv6 ULA/link-local, unspecified addresses, and non-http(s) URL schemes.
-- **LAN-friendly mode (default):** loopback, RFC 1918 private addresses (`192.168.x.x`, `10.x.x.x`, `172.16-31.x.x`), and RFC 6598 shared addresses (`100.64.0.0/10`, which includes Tailscale peers) are allowed. Use this when your WebDAV server, S3-compatible endpoint, VPN peer, or second ECM instance is reachable through one of those ranges.
-- **Public-only mode:** loopback, RFC 1918, and RFC 6598 addresses are blocked. Switch to this mode if your threat model requires it: Settings → Backup & Restore → "Where backups can be sent".
+- **Always-blocked addresses** (in both LAN-friendly and public-only mode): link-local (`169.254.x.x`, which includes the AWS/cloud metadata endpoint), the Alibaba Cloud, Azure and Oracle Cloud host-service addresses (`100.100.100.200`, `168.63.129.16`, `192.0.0.192`), the IPv6 cloud metadata addresses (such as AWS `fd00:ec2::254`), multicast, IPv6 link-local, unspecified addresses, and non-http(s) URL schemes.
+- **LAN-friendly mode (default):** loopback, RFC 1918 private addresses (`192.168.x.x`, `10.x.x.x`, `172.16-31.x.x`), RFC 6598 shared addresses (`100.64.0.0/10`, which includes Tailscale peers), and IPv6 unique-local addresses (`fc00::/7`, such as `fd00::` addresses on a Docker network with IPv6 turned on) are allowed. Use this when your WebDAV server, S3-compatible endpoint, VPN peer, or second ECM instance is reachable through one of those ranges.
+- **Public-only mode:** loopback, RFC 1918, RFC 6598, and IPv6 unique-local addresses are blocked. Switch to this mode if your threat model requires it: Settings → Backup & Restore → "Where backups can be sent".
 
 DNS-rebinding is mitigated by resolving the endpoint hostname before connecting and then connecting by the resolved IP address, not by re-resolving at connection time.
 

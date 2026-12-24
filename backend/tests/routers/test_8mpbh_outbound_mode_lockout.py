@@ -162,6 +162,26 @@ async def test_a_server_already_refused_under_the_current_mode_does_not_block(as
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("address", ["fd12:3456:789a::5", "http://[fd00::9]:9191"])
+async def test_a_dispatcharr_on_an_ipv6_unique_local_address_blocks_tightening(
+    async_client, dns, address,
+):
+    # Bead m1s9w: ULA is the home network, allowed under lan_friendly and
+    # refused under public_only, so switching would cut ECM off.
+    if address.startswith("http://"):
+        settings = _settings(url=address)
+    else:
+        dns.table.update({"dispatcharr": address})
+        settings = _settings()
+
+    response, saved = await _patch_mode(async_client, settings, "public_only")
+
+    assert response.status_code == 400
+    assert "Dispatcharr" in response.json()["detail"]
+    assert saved == []
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("current,wanted", [
     ("public_only", "lan_friendly"),
     ("public_only", "public_only"),

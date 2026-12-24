@@ -708,7 +708,7 @@ _WHOLESALE_CONFIG_WRITE = {
 # too. Gating the eleven sinks in ``_OUTBOUND_CREDENTIAL_TEST`` while leaving
 # this writable by the same principal was a partial control: it could not
 # drive the probe but it could move the fence the probe was measured against.
-# The always-on denylist (link-local / IMDS / ULA / CGNAT / multicast) is not
+# The always-on denylist (link-local / IMDS / multicast) is not
 # operator-togglable and is unaffected either way.
 #
 # COARSE ON PURPOSE: TIGHTENING the mode from lan_friendly to public_only is

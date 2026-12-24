@@ -42,14 +42,16 @@ const OPTIONS: {
     title: 'Allow your home network (recommended)',
     detail:
       'ECM can send backups to a device on your own network, like a NAS, as well as to ' +
-      'cloud storage. Choose this if you back up to a local server.',
+      'cloud storage. Choose this if you back up to a local server. IPv6 unique-local ' +
+      'addresses (fd00::), like those a Docker network with IPv6 gives its containers, ' +
+      'count as your home network.',
   },
   {
     value: 'public_only',
     title: 'Public internet only',
     detail:
       'ECM can only send backups to public cloud storage, never to addresses on your local ' +
-      'network. Choose this if you only back up to a cloud provider and want to keep local ' +
+      'network, IPv6 unique-local ones included. Choose this if you only back up to a cloud provider and want to keep local ' +
       'addresses off-limits.',
   },
 ];

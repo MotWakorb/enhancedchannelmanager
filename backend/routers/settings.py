@@ -2879,9 +2879,10 @@ def _host_denied_by_outbound_policy(
     Policy now comes from ONE place, ``security.ssrf.validate_outbound_url``
     under the persisted mode:
 
-    * always-on denylist (link-local / IMDS / ULA / multicast /
+    * always-on denylist (link-local / IMDS, IPv6 metadata included / multicast /
       ``0.0.0.0/8``) — rejected in BOTH modes, no opt-out;
-    * wizard-toggled band (RFC1918 + RFC 6598 shared space + loopback) — allowed under
+    * wizard-toggled band (RFC1918 + RFC 6598 shared space + loopback + IPv6
+      ULA, bead m1s9w) — allowed under
       ``lan_friendly``, rejected under ``public_only``;
     * every A/AAAA record is checked and ANY denied record rejects the whole
       URL (the DNS-rebinding mitigation, threat model §9.4 item 3).
@@ -2995,8 +2996,9 @@ def _sanitize_base_url(
        let a crafted ``http://attacker.com/legit/path?bypass`` survive
        to the HTTP probe.
     4. Apply the mode-aware host policy via
-       :func:`_host_denied_by_outbound_policy`. Loopback, RFC1918, and RFC 6598
-       shared space follow ``ssrf_outbound_mode``; link-local / IMDS / ULA are denied in
+       :func:`_host_denied_by_outbound_policy`. Loopback, RFC1918, RFC 6598
+       shared space and IPv6 ULA follow ``ssrf_outbound_mode``; link-local /
+       IMDS (the IPv6 metadata addresses inside ULA included) are denied in
        both modes.
 
     Returns:
@@ -3695,7 +3697,7 @@ async def update_security_settings(
     it writable by the principal that beads i4qrp / 9kwzp.6 / 9kwzp.7 refused
     on the outbound sinks made that control partial: the principal could not
     drive the probe but could move the fence it was measured against. The
-    always-on half (link-local / IMDS / ULA / CGNAT / multicast) is
+    always-on half (link-local / IMDS / multicast) is
     unaffected either way. The gate no-ops while ``require_auth`` is false or
     setup is incomplete, so the first-run wizard still persists the choice.
     """

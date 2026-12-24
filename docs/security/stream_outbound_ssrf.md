@@ -9,14 +9,24 @@ Every A/AAAA answer is checked, the socket connects to the validated address,
 the original hostname remains the HTTP `Host` and TLS SNI name, and every
 redirect is independently validated. Redirect chains are capped at five.
 Cloud metadata, link-local, multicast, reserved, and malformed destinations
-remain denied in both modes. RFC1918, shared-address-space, and loopback targets
-remain available only in `lan_friendly` mode so configured local IPTV and
-Dispatcharr installations continue to work.
+remain denied in both modes. RFC1918, shared-address-space, loopback and IPv6
+unique-local (`fc00::/7`) targets remain available only in `lan_friendly` mode
+so configured local IPTV and Dispatcharr installations continue to work.
+
+IPv6 unique-local addresses joined the LAN band in bead
+`enhancedchannelmanager-m1s9w` (PO decision B). Until then `fc00::/7` was
+always denied, and a Docker network with IPv6 on an `fd00::/8` subnet, which
+answers a service name with an RFC1918 A record and a ULA AAAA record, had its
+whole answer refused, cutting ECM off from Dispatcharr and the media servers
+on it. `is_lan_band` counts ULA as LAN, so the public-to-LAN refusals below
+and the `public_only` lockout check cover it. Tests:
+`backend/tests/security/test_m1s9w_ula_home_network.py`.
 
 ## Cloud metadata and host-service addresses
 
-Most cloud metadata services answer on a link-local or IPv6 unique-local
-address, and both ranges are always denied. Three answer outside them, and
+Most cloud metadata services answer on a link-local address, which is always
+denied, or on an IPv6 unique-local one, which is denied as an exact /128
+(ULA itself is the LAN band since bead m1s9w). Three answer outside them, and
 each is on the always-on deny list as an exact /32, in both modes (bead
 `enhancedchannelmanager-v4ed6`, `security/ssrf.py` `_ALWAYS_ON_V4`):
 
@@ -34,9 +44,10 @@ The other well-known addresses were already denied, and stay so:
 | `169.254.170.2`, `169.254.170.23` | AWS ECS task metadata, EKS Pod Identity | `169.254.0.0/16` |
 | `169.254.0.23` | Tencent Cloud metadata | `169.254.0.0/16` |
 | `169.254.42.42` | Scaleway metadata | `169.254.0.0/16` |
-| `fd00:ec2::254`, `fd00:ec2::23` | AWS IMDS and EKS Pod Identity over IPv6 | `fc00::/7` (ULA) |
-| `fd20:ce::254` | GCP metadata over IPv6 | `fc00::/7` |
-| `fd00:42::42` | Scaleway metadata over IPv6 | `fc00::/7` |
+| `fd00:ec2::254`, `fd00:ec2::23` | AWS IMDS and EKS Pod Identity over IPv6 | Exact /128s (`fc00::/7` until bead m1s9w) |
+| `fd20:ce::254` | GCP metadata over IPv6 | Exact /128 (`fc00::/7` until m1s9w) |
+| `fd00:42::42` | Scaleway metadata over IPv6 | Exact /128 (`fc00::/7` until m1s9w) |
+| `fd00:c1::a9fe:a9fe` | Oracle Cloud (OCI) IMDS over IPv6, as cloud-init's Oracle datasource uses it | Exact /128 (`fc00::/7` until m1s9w) |
 | `fe80::a9fe:a9fe` | OpenStack metadata over IPv6 | `fe80::/10` |
 
 An IPv4-mapped (`::ffff:100.100.100.200`) or 6to4 (`2002:6464:64c8::`) form

@@ -821,7 +821,7 @@ RequireHumanAdminForTLSMaterial = Depends(
 # their policy writable by the same principal is a partial control: the
 # principal cannot drive the probe, but it can move the fence the probe would
 # have been measured against. Note the always-on half (link-local / IMDS /
-# ULA / CGNAT / multicast, ``security/ssrf.py``) is NOT operator-togglable and
+# multicast, ``security/ssrf.py``) is NOT operator-togglable and
 # is unaffected either way.
 RequireHumanAdminForOutboundPolicy = Depends(
     require_admin_if_enabled(
