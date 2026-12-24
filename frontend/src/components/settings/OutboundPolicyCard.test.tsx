@@ -186,6 +186,26 @@ describe('OutboundPolicyCard', () => {
     expect(screen.getByText(/Those addresses are not checked before the switch/)).toBeInTheDocument();
   });
 
+  it('says IPv6 unique-local addresses count as the home network (bead m1s9w)', async () => {
+    mockMode('lan_friendly');
+    render(<OutboundPolicyCard />);
+    await waitFor(() => expect(api.getSettings).toHaveBeenCalled());
+    expect(
+      screen.getByText(/IPv6 unique-local addresses \(fd00::\), like those a Docker network with IPv6 gives its containers, count as your home network/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/never to addresses on your local network, IPv6 unique-local ones included/)).toBeInTheDocument();
+  });
+
+  it('says a stream from a provider on the internet never reaches the local network (bead cwa39)', async () => {
+    mockMode('lan_friendly');
+    render(<OutboundPolicyCard />);
+    await waitFor(() => expect(api.getSettings).toHaveBeenCalled());
+    expect(
+      screen.getByText(/Whichever you choose, a stream preview or probe refuses a stream on your local network when its M3U account's server is on the internet/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/a local cache of an internet provider is refused too/)).toBeInTheDocument();
+  });
+
   it('uses plain language — no SSRF / RFC1918 jargon', async () => {
     mockMode('lan_friendly');
     const { container } = render(<OutboundPolicyCard />);

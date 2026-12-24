@@ -413,6 +413,18 @@ class PublicToLanRedirectError(SSRFError):
     """
 
 
+class PublicAccountLanStreamError(PublicToLanRedirectError):
+    """A stream in the LAN band whose M3U account's server is public (bead cwa39).
+
+    The public-to-LAN rule applied to a stream's first hop: a provider on the
+    internet writes its own M3U, so it can list a LAN address directly instead
+    of redirecting there. Raised by ``security.stream_outbound`` for stream
+    previews and probes, before any socket, with one fixed message. A local
+    cache that answers a public provider's name with a LAN address (split DNS)
+    is refused too. Trade-off: that split-DNS setup breaks, by design.
+    """
+
+
 class InvalidRedirectError(SSRFError):
     """A redirect ``Location`` that is not an http or https URL (bead nhwb1)."""
 
@@ -478,6 +490,14 @@ def outbound_source_refusal_message(subject: str, exc: SSRFError) -> str:
         return (
             f"{subject} redirected more than {MAX_REDIRECTS} times, so ECM "
             "stopped following it."
+        )
+    if isinstance(exc, PublicAccountLanStreamError):
+        # Bead cwa39. Checked before its base class, whose text is about a redirect.
+        return (
+            f"{subject} is on a local network address, but its M3U account's "
+            "server is on the internet, which ECM refuses, so no connection was "
+            "made. A local cache of an internet provider (split DNS) is refused "
+            "by design."
         )
     if isinstance(exc, PublicToLanRedirectError):
         return (

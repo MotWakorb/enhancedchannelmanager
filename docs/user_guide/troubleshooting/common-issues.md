@@ -250,6 +250,14 @@ These reads connect to the address ECM checked, so the `HTTP_PROXY` and
 Codes username or password with `&`, `#` or other special characters now
 works for stream metadata.
 
+Stream previews and probes add one more rule, whichever choice is set: a
+stream on an address on your local network is refused when its M3U account's
+server is on the internet. A local cache of an internet provider (split DNS)
+is refused by design. An account whose server is on your network, an uploaded
+M3U file and a custom stream are not affected. See
+[Preview Streams and Channels](../channels-streams/stream-preview.md#preview-a-single-stream-before-you-assign-it)
+for the messages and what to do.
+
 Unlike Dispatcharr and the media servers, an M3U account or EPG source on your
 local network does not stop the switch to **Public internet only**. After the
 switch ECM can no longer read it for these features. Dispatcharr's own M3U and

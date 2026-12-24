@@ -302,18 +302,62 @@ in `security/stream_outbound.py`). Passthrough preview does not parse
 playlists: it relays the playlist's bytes, and ECM fetches nothing the
 playlist lists on that path.
 
+### A LAN stream of a public M3U account
+
+A provider writes its own M3U, so a stream URL can itself be a LAN address,
+or a name that resolves into the LAN, with no redirect involved. Under
+`lan_friendly` ECM connected to it as to any LAN source, and a passthrough
+preview relayed the body raw to the browser. Bead
+`enhancedchannelmanager-cwa39` (PO decision A) applies the public-to-LAN rule
+to that first hop: a stream preview and every probe refuse a stream whose
+address is in the LAN band when its M3U account's server is public.
+
+- **Which account is public.** Decided as for a redirect: ECM looks up the
+  account's `server_url` the way a pinned request would (under the live mode,
+  the first checked record) and the account is public when that address is
+  outside the LAN band. The lookup runs only when a stream hop is in the LAN
+  band, once per preview or probe, so public streams cost nothing extra.
+- **Accounts ECM cannot classify.** An account with no `server_url` (an
+  uploaded M3U file) is not public: the operator supplied the list. A stream
+  with no M3U account (a custom stream) is not checked. An account whose
+  `server_url` does not resolve, is refused by the policy, or cannot be read
+  from Dispatcharr counts as public: only its LAN streams are refused, and a
+  provider controls its own DNS, so a name that stops resolving must not open
+  the LAN.
+- **Where.** `security/stream_outbound.py`: the preview
+  (`routers/stream_preview.py`, every mode) and the prober
+  (`StreamProber.probe_stream`, which covers ffprobe, resdet, the bitrate
+  sample, black-screen detection and the playback probe) run their fetches
+  inside `stream_media_source(M3UAccountSource)`. Every `stream_request` hop in
+  that scope, and every direct UDP/RTP/RTMP input, is checked in the pinned
+  transport before any socket. The Dispatcharr channel preview has no M3U
+  account and is not affected; nor are ECM's other connections made while a
+  probe runs (the Dispatcharr stats push uses its own client).
+- **What the operator sees.** The refusal is `PublicAccountLanStreamError`, a
+  `PublicToLanRedirectError`, listed in `OPERATOR_SAFE_EXCEPTION_TYPES`. A
+  preview answers 403 with `The stream is on a local network address, but its
+  M3U account's server is on the internet, which ECM refuses, so no connection
+  was made. A local cache of an internet provider (split DNS) is refused by
+  design.` A probe is saved with status `error` (no strike, nothing sent to
+  Dispatcharr) and the reason `Refusing a local network address for a stream
+  whose M3U account's server is public; local caches of an internet provider
+  (split DNS) are refused by design`, which the run's failure breakdown groups.
+
+By design, a split-DNS cache that answers a public provider's edge name with
+a LAN address is refused, whether the stream URL, a redirect or a playlist
+entry names it. A provider whose own server name the operator's DNS also
+answers locally is a LAN account, and its LAN streams work.
+
 ### What the rule does not stop
 
-The rule stops someone who controls a provider's responses (its redirects and
-the playlists it serves) but not its M3U entries. A provider writes the M3U,
-so a stream URL can itself be a LAN address, or a name that resolves into the
-LAN. No redirect is involved: under `lan_friendly` ECM connects to it as it
-would to any LAN source, and a passthrough preview relays the body raw to the
-browser. Refusing that would also refuse every legitimate LAN source (xTeVe,
-tvheadend, an HDHomeRun), so `public_only` is the setting that closes it. For
-the same reason a split-DNS cache that answers a public provider's name with a
-LAN address works for the stream URL itself, while a redirect or playlist
-entry from the public provider to that cache is refused.
+The account's standing comes from a lookup of its `server_url`, and the
+provider controls that name's DNS. A provider that answers ECM's lookup of its
+server name with a LAN address makes its account a LAN account, and its LAN
+streams are then allowed. Under `public_only` every LAN address is refused
+regardless, so that is still the setting that closes the class. Direct
+UDP/RTP/RTMP inputs are judged on ECM's lookup, while FFmpeg resolves the name
+again (the race documented under `validate_stream_subprocess_url`). Tests:
+`backend/tests/security/test_cwa39_public_account_lan_stream.py`.
 
 ## Redirect scheme downgrades
 

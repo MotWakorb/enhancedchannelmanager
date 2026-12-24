@@ -44,10 +44,38 @@ and a probe reports `Refusing a local network address listed by a playlist
 served from a public address`. A playlist served from your own network may
 list addresses on it.
 
-If you run a split-DNS cache that answers an internet provider's edge name
-with a local address, a redirect or playlist entry from the provider to that
-name is refused for the same reason. Point the stream URL at the cache
-directly.
+A stream URL itself may not be an address on your local network either when
+its M3U account's server is on the internet, whichever **Where backups can be
+sent** choice is set. A provider writes its own playlist, so without this it
+could list an address on your network as a "stream" and have ECM fetch it.
+ECM looks up the account's server address when a stream is on your local
+network; if that server is on the internet, a preview fails with `The stream
+is on a local network address, but its M3U account's server is on the
+internet, which ECM refuses, so no connection was made. A local cache of an
+internet provider (split DNS) is refused by design.`, and a probe reports
+`Refusing a local network address for a stream whose M3U account's server is
+public; local caches of an internet provider (split DNS) are refused by
+design`. The probe does not count it against the stream.
+
+What is not affected:
+
+- An M3U account whose server is on your own network (xTeVe, tvheadend, an
+  HDHomeRun): its streams on your network work.
+- An M3U account made from an uploaded file (no server address), and a custom
+  stream with no M3U account: you supplied those, so their local streams work.
+- Streams on the internet, whatever the account.
+
+If ECM cannot look up the account's server address, or cannot read the
+account from Dispatcharr, the account counts as being on the internet: its
+streams on your local network are refused and its internet streams still work.
+
+**Split DNS is refused by design.** If you run a local cache that answers an
+internet provider's names with a local address, a stream, redirect or playlist
+entry that reaches the cache through the provider's name is refused, because
+ECM cannot tell it from a provider pointing at your network. To use the cache
+with an internet provider, preview and probe through Dispatcharr instead, or
+make the account's server address one your network answers locally too, so
+the account counts as local.
 
 ### Preview a channel's actual output
 

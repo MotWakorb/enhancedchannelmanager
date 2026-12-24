@@ -150,6 +150,7 @@ class TestExceptionOriginClassification:
             ResolutionDetectionError,
             DNSResolutionError,
             PublicToLanRedirectError,
+            ssrf.PublicAccountLanStreamError,  # bead cwa39, fixed text
             RedirectLimitError,
             SchemeDowngradeError,
             InvalidRedirectError,

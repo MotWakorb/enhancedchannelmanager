@@ -121,6 +121,11 @@ export function OutboundPolicyCard() {
         the switch: with Public internet only, a provider or guide on your local network can
         no longer be read by ECM. Dispatcharr's own refreshes are not affected.
       </p>
+      <p className="backup-card-description">
+        Whichever you choose, a stream preview or probe refuses a stream on your local network
+        when its M3U account's server is on the internet, so a provider cannot point ECM at
+        your network; a local cache of an internet provider is refused too.
+      </p>
 
       <div className="outbound-policy-options" role="radiogroup" aria-label="Backup destinations">
         {OPTIONS.map((opt) => {
