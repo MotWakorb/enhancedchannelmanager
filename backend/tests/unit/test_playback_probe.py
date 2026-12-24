@@ -1577,6 +1577,24 @@ class TestUnsupportedFormat:
         assert [e["id"] for e in result.details["error_streams"]] == [101]
         assert result.details["skipped_streams"] == []
 
+    async def test_a_denied_address_refusal_reports_fixed_text_and_logs_the_reason(
+        self, env, monkeypatch, caplog,
+    ):
+        """Bead sfmql: the report shows fixed text; the host and address stay in the log."""
+        from stream_prober import SSRF_REFUSAL_OPERATOR_TEXT
+
+        _probed(env, 101)
+        reason = "Host 'sfmql-relay.example' resolves to denied address 169.254.169.254"
+        env["relay"]["failure"] = SSRFError(reason)
+        monkeypatch.setenv("FAKE_FFMPEG_EXIT", "1")
+
+        with caplog.at_level("WARNING", logger="tasks.playback_probe"):
+            result = await _make_task(_make_prober(streams=[LEAD])).execute()
+
+        [error] = result.details["error_streams"]
+        assert error["error"] == SSRF_REFUSAL_OPERATOR_TEXT
+        assert reason in caplog.text
+
 
 @pytest.mark.skipif(
     shutil.which("ffmpeg") is None, reason="ffmpeg not installed (present in the ECM image)"

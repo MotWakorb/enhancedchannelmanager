@@ -440,3 +440,25 @@ async def test_several_saturated_accounts_at_default_concurrency_do_not_stall_he
     assert elapsed < wait * 3.5
     assert state["admissions"]["peak_total"] <= 10
     _assert_released(prober)
+
+
+async def test_a_denied_address_refusal_reports_fixed_text_and_logs_the_reason(scan_env, caplog):
+    """Bead sfmql: the scan report shows fixed text; the host and address stay in the log."""
+    from security.ssrf import SSRFError
+
+    prober, _state, load = scan_env
+    load(1, (11,))
+    reason = "Host 'sfmql-scan.example' resolves to denied address 169.254.169.254"
+
+    async def refused(url, *, stream_id, **kwargs):
+        raise SSRFError(reason)
+
+    prober._detect_black_screen = refused
+
+    with caplog.at_level("WARNING", logger="tasks.black_screen_scan"):
+        result = await asyncio.wait_for(_scan(prober).execute(), 30)
+
+    [error] = result.details["error_streams"]
+    assert error["error"] == stream_prober.SSRF_REFUSAL_OPERATOR_TEXT
+    assert reason in caplog.text
+    _assert_released(prober)

@@ -291,11 +291,13 @@ class BlackScreenScanTask(TaskScheduler):
                         else:
                             clear_count += 1
                 except Exception as e:
-                    from stream_prober import operator_safe_detail
+                    from stream_prober import log_safe_detail, operator_safe_detail
+                    # The log may name a refused host and address; the report may not (bead sfmql).
                     detail = operator_safe_detail(e) or "Black screen detection failed"
                     error_count += 1
                     error_streams.append({"id": stream_id, "name": name, "error": detail})
-                    logger.warning("[%s] Black screen check failed for stream %s: %s", self.task_id, stream_id, detail)
+                    logger.warning("[%s] Black screen check failed for stream %s: %s", self.task_id, stream_id,
+                                   log_safe_detail(e) or detail)
                 finally:
                     completed += 1
                     self._set_progress(
