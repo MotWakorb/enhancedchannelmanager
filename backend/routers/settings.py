@@ -1105,28 +1105,43 @@ _RESTORE_SECRET_DESTINATIONS: tuple[tuple[str, tuple[tuple[str, tuple[str, ...]]
     ),
 )
 
-# Destinations the save normalizes before it compares them
-# (_validate_outbound_base_url_on_save in update_settings).
-_BASE_URL_DESTINATIONS = frozenset({"url", "emby_base_url", "plex_base_url", "jellyfin_base_url"})
+# Bead ev1y8: a sync target's base URL, for ``routers.sync_targets``. Unlike
+# the settings URLs it is stored as typed, path included.
+SYNC_TARGET_BASE_URL = "sync_target_base_url"
+
+# Destinations compared by scheme and authority (_base_url_syntax). The
+# settings ones are normalized on save (_validate_outbound_base_url_on_save in
+# update_settings).
+_BASE_URL_DESTINATIONS = frozenset(
+    {"url", "emby_base_url", "plex_base_url", "jellyfin_base_url", SYNC_TARGET_BASE_URL}
+)
 
 
 def destination_changed(destination: str, new: Any, stored: Any) -> bool:
     """Whether ``new`` moves the secret-bearing ``destination`` away from ``stored``.
 
     The one comparison the save (:func:`_require_secret_for_new_destination`,
-    bead ivxuv) and every settings restore (bead vbbhy) make. An empty new
-    value is no move: the secret then goes nowhere. A base URL is compared as
-    the save stores it: the text as sent, then its normalized form
-    (:func:`_base_url_syntax`, scheme and authority only), so a path or an
-    upper-case scheme is not a move but different userinfo is. The SMTP host
-    is compared as typed. A value that does not parse is a move.
+    bead ivxuv), every settings restore (bead vbbhy) and a sync target update
+    (bead ev1y8) make. An empty new value is no move: the secret then goes
+    nowhere. A base URL is compared as the save stores it: the text as sent,
+    then its normalized form (:func:`_base_url_syntax`, scheme and authority
+    only) against the stored value and the stored value's normalized form, so
+    a path or an upper-case scheme is not a move but different userinfo is.
+    The stored side is normalized too because a sync target keeps its path;
+    a settings URL is already stored normalized. The SMTP host is compared as
+    typed. A value that does not parse is a move.
     """
     if not new or new == stored:
         return False
     if destination in _BASE_URL_DESTINATIONS and isinstance(new, str):
         normalized, _ = _base_url_syntax(new)
-        if normalized is not None and normalized == stored:
-            return False
+        if normalized is not None:
+            if normalized == stored:
+                return False
+            if isinstance(stored, str) and stored:
+                stored_normalized, _ = _base_url_syntax(stored)
+                if normalized == stored_normalized:
+                    return False
     return True
 
 

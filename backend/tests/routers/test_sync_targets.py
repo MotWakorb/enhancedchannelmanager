@@ -197,7 +197,14 @@ class TestUpdateSyncTarget:
     @pytest.mark.parametrize(
         ("update", "expected_value"),
         [
-            ({"base_url": "https://redirected.example.com"}, "https://redirected.example.com"),
+            # Bead ev1y8: a new host needs the credentials in the same request.
+            (
+                {
+                    "base_url": "https://redirected.example.com",
+                    "credentials": {"token": "stabletoken12345"},
+                },
+                "https://redirected.example.com",
+            ),
             ({"insecure": True}, True),
         ],
     )
@@ -330,18 +337,20 @@ class TestUpdateSyncTarget:
     async def test_credentials_omitted_leaves_the_stored_secret_untouched(
         self, async_client, test_session
     ):
-        """Correcting only the base_url must not touch the stored credentials.
+        """Correcting only the base_url's path must not touch the stored credentials.
 
         Bead ``…-a3lby``: the UI leaves its credential boxes blank to mean "keep
         what is stored", which only works because an omitted ``credentials`` is
         not written. A partial write here would be worse than a no-op — the
-        backend REPLACES the dict rather than merging into it.
+        backend REPLACES the dict rather than merging into it. Since bead ev1y8
+        that holds only on the same host: a new host needs the credentials
+        (``test_ev1y8_sync_target_secret_destination.py``).
         """
         created = await async_client.post(
             "/api/sync-targets",
             json={
                 "name": "keep-creds",
-                "base_url": "https://k.exmaple.com",
+                "base_url": "https://k.example.com/dispatcharr",
                 "credentials": {"username": "admin", "password": "originalpass12"},
             },
         )

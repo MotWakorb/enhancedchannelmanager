@@ -45,6 +45,7 @@ from export_models import SyncTarget
 import journal
 import journal_residue
 from log_utils import exception_type_text, redact_exception, redact_exception_text
+from routers.settings import SYNC_TARGET_BASE_URL, destination_changed
 
 logger = logging.getLogger(__name__)
 
@@ -217,6 +218,55 @@ def _encrypt_sd_password(value: Optional[str]) -> Optional[str]:
     if not value:
         return None
     return encrypt_credentials({SCHEDULES_DIRECT_PASSWORD_FIELD: value})
+
+
+def _require_secrets_for_new_base_url(target: SyncTarget, req: "SyncTargetUpdate") -> None:
+    """400 when ``req`` moves the base URL without the secrets stored for it.
+
+    Bead ev1y8, the rule bead ivxuv set for the Settings page. An omitted
+    ``credentials`` or ``schedules_direct_password`` keeps the stored one, so
+    without this check a request changing only ``base_url`` had the next sync
+    send the stored replica credentials and Schedules Direct password to the
+    new host. The comparison is the settings one
+    (:func:`routers.settings.destination_changed`): a path or the scheme's
+    case is not a move, different userinfo, host or port is.
+
+    Sending a secret satisfies it: new ``credentials`` replace the stored dict
+    wholesale, and ``schedules_direct_password`` replaces the stored one or,
+    as an empty string, removes it. Either way the stored value goes nowhere.
+    Credentials this key cannot decrypt count as stored (fail closed). Raises
+    before anything is written, naming every missing secret, never a value.
+    """
+    if req.base_url is None or not destination_changed(
+        SYNC_TARGET_BASE_URL, req.base_url, target.base_url
+    ):
+        return
+    missing = []
+    if req.credentials is None:
+        stored = decrypt_credentials(target.credentials) if target.credentials else {}
+        if not isinstance(stored, dict):
+            missing.append(
+                "The sync target's credentials are required when changing its base URL: "
+                "send credentials with the new base_url"
+            )
+        elif any(stored.values()):
+            label = "API key is" if "api_key" in stored else "username and password are"
+            missing.append(
+                f"The sync target's {label} required when changing its base URL: "
+                "send credentials with the new base_url"
+            )
+    if req.schedules_direct_password is None and target.schedules_direct_password:
+        missing.append(
+            "The Schedules Direct password is required when changing the sync target's "
+            "base URL: send schedules_direct_password with the new base_url, or an empty "
+            "string to remove it"
+        )
+    if missing:
+        logger.warning(
+            "[SYNC] Sync target %s update refused: %d secret(s) required for a changed base URL",
+            target.id, len(missing),
+        )
+        raise HTTPException(status_code=400, detail="; ".join(missing))
 
 
 def _decode_excluded_core_settings(raw) -> list[str]:
@@ -556,6 +606,9 @@ async def update_sync_target(
         target = db.query(SyncTarget).filter(SyncTarget.id == target_id).first()
         if not target:
             raise HTTPException(status_code=404, detail="Sync target not found")
+
+        # Bead ev1y8: before any field is assigned, so a refusal writes nothing.
+        _require_secrets_for_new_base_url(target, req)
 
         if req.name is not None and req.name != target.name:
             clash = db.query(SyncTarget).filter(
