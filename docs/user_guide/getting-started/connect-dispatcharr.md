@@ -35,6 +35,13 @@ if the Settings section list looks unfamiliar.
 4. Once the test succeeds, click **Save**. It's disabled until a test has
    passed.
 
+When you reopen the dialog on an install that already uses an API key, the
+**API Key** field is empty: ECM never sends the saved key back to the
+browser. Leave it blank to keep the saved key; **Test Connection** then tests
+the saved key, on ECM's side. If you change the **Dispatcharr URL**, enter
+the key again: ECM does not send a saved key to an address it was not saved
+for, so both the test and the save need it typed.
+
 ![The Dispatcharr Connection Settings modal with the URL field, the Username & Password / API Key toggle, and Test Connection / Save buttons](../../images/user_guide/getting-started/2-dispatcharr-connection-modal.png)
 
 **Result:** the dialog closes, `settings.configured` becomes `true`, and
