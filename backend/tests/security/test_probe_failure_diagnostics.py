@@ -46,10 +46,13 @@ from tests.conftest import (
 
 pytestmark = pytest.mark.usefixtures("vlc_stream_user_agent")
 
-from security import ssrf
+from security import ssrf, stream_outbound
 from security.ssrf import (
     MAX_REDIRECTS,
+    InvalidRedirectError,
     PublicToLanRedirectError,
+    RedirectLimitError,
+    SchemeDowngradeError,
     SSRFError,
     DNSResolutionError,
     SSRFMode,
@@ -147,8 +150,30 @@ class TestExceptionOriginClassification:
             ResolutionDetectionError,
             DNSResolutionError,
             PublicToLanRedirectError,
+            RedirectLimitError,
+            SchemeDowngradeError,
+            InvalidRedirectError,
             StreamUserAgentError,
         }
+
+    # Bead 6u5la: nhwb1's redirect refusals, raised from their real sites.
+    @pytest.mark.parametrize("raise_it,expected", [
+        (lambda: check_redirect_depth(MAX_REDIRECTS + 1),
+         f"Redirect chain exceeded cap ({MAX_REDIRECTS})"),
+        (lambda: validate_redirect(
+            CRED_URL, CRED_URL.replace("https://", "http://"), SSRFMode.LAN_FRIENDLY),
+         "Refusing redirect that downgrades https → http"),
+        (lambda: stream_outbound._redirect_target(CRED_URL, "file:///etc/passwd"),
+         "Refusing redirect to a URL that is not http or https"),
+        (lambda: stream_outbound._redirect_target(CRED_URL, "http://[::1"),
+         "Refusing redirect to an unparsable Location"),
+    ], ids=["depth", "downgrade", "not-http", "unparsable"])
+    def test_redirect_refusals_are_named_without_a_url(self, raise_it, expected):
+        with pytest.raises(SSRFError) as refused:
+            raise_it()
+        detail = operator_safe_detail(refused.value)
+        assert detail == expected
+        assert USER not in detail and PASSWORD not in detail and "provider.example" not in detail
 
     def test_empty_message_reports_no_detail(self):
         assert operator_safe_detail(SSRFError("   ")) is None

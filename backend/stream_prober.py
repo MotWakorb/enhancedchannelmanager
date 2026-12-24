@@ -30,7 +30,15 @@ from operator_names import (
 import safe_regex
 
 import httpx
-from security.ssrf import DNSResolutionError, PublicToLanRedirectError, SchemeDowngrade, SSRFError
+from security.ssrf import (
+    DNSResolutionError,
+    InvalidRedirectError,
+    PublicToLanRedirectError,
+    RedirectLimitError,
+    SchemeDowngrade,
+    SchemeDowngradeError,
+    SSRFError,
+)
 from security.stream_outbound import (
     DIRECT_FORMAT_WHITELIST,
     RELAY_FORMAT_WHITELIST,
@@ -292,7 +300,10 @@ PROBE_SCHEME_DOWNGRADE = SchemeDowngrade.ALLOW_STREAM_PROBE
 # decision at the raise site -- tests/security/test_probe_failure_diagnostics.py
 # fails if one starts interpolating a URL.
 OPERATOR_SAFE_EXCEPTION_TYPES: tuple = (
-    SSRFError,               # ECM's own SSRF chokepoint -- fixed guard messages
+    # ECM's own SSRF chokepoint. Not all fixed text: the address refusals in
+    # security/ssrf.py (_validate_parsed) name the hostname and the resolved
+    # address, so the probe report and log carry them.
+    SSRFError,
     ProbeNetworkRouteError,  # raised here, with a fixed message
     ProbeRelayPolicyError,   # raised here, only with _FFPROBE_DIAGNOSTIC_CATEGORIES text
     ProbeStreamContentError,  # likewise
@@ -302,6 +313,12 @@ OPERATOR_SAFE_EXCEPTION_TYPES: tuple = (
     # messages (beads 7zp2t and 5bjhu): a probe the provider sent into the
     # LAN says so by name.
     PublicToLanRedirectError,
+    # Bead 6u5la: nhwb1's redirect refusals, each raised with fixed text that
+    # names no URL or address (security/ssrf.py validate_redirect and
+    # check_redirect_depth, security/stream_outbound.py _redirect_target).
+    RedirectLimitError,
+    SchemeDowngradeError,
+    InvalidRedirectError,
     StreamUserAgentError,
 )
 
