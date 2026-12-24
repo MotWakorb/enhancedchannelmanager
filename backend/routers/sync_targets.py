@@ -47,6 +47,7 @@ from export_models import SyncTarget
 import journal
 import journal_residue
 from log_utils import exception_type_text, redact_exception, redact_exception_text
+from obfuscate import redact_url_credentials
 from routers.settings import SYNC_TARGET_BASE_URL, destination_changed
 
 logger = logging.getLogger(__name__)
@@ -105,6 +106,54 @@ def _refuse_query_or_fragment(base_url: str) -> None:
             detail=(
                 "base_url cannot contain a query (?) or fragment (#): ECM adds the "
                 "API path after the base URL. Remove everything from the ? or #."
+            ),
+        )
+
+
+def redacted_base_url(base_url: str) -> str:
+    """``base_url`` as every read shape returns it (bead g1aw4).
+
+    The userinfo (``user:pass@``) is replaced with ``***REDACTED***``, as the
+    log redaction does (:func:`obfuscate.redact_url_credentials`); the scheme,
+    host, port and path stay, so the row still says where it points. A URL
+    with nothing to redact comes back as typed.
+    """
+    if not isinstance(base_url, str):
+        return base_url
+    return redact_url_credentials(base_url)
+
+
+def _base_url_as_sent(target: SyncTarget, base_url: Optional[str]) -> Optional[str]:
+    """The stored ``base_url`` when the body sent back its redacted read shape.
+
+    An edit form shows :func:`redacted_base_url` and sends that text back on
+    Save; for a row stored with userinfo before bead g1aw4 that means "keep
+    the URL", not "point it at the placeholder".
+    """
+    stored = target.base_url
+    if base_url is not None and base_url != stored and base_url == redacted_base_url(stored):
+        return stored
+    return base_url
+
+
+def _refuse_userinfo(base_url: str) -> None:
+    """400 when a newly saved ``base_url`` carries userinfo (bead g1aw4).
+
+    A user name or password in the URL is a credential outside the masked
+    ``credentials`` field. Checked only on a new value: a row that already has
+    one keeps working, and every read redacts it.
+    """
+    try:
+        netloc = urlsplit(base_url).netloc
+    except ValueError:
+        return  # _validate_base_url has already refused it
+    if "@" in netloc:
+        logger.warning("[SYNC] Sync target save refused: base_url has userinfo")
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "base_url cannot contain a user name or password (user:pass@ before the "
+                "host): send them in credentials instead."
             ),
         )
 
@@ -451,6 +500,7 @@ def _serialize(target: SyncTarget, plaintext_creds: Optional[dict] = None) -> di
     fail-soft (FERNET_KEY rotation) — falls back to the empty masked placeholder.
     """
     data = target.to_dict(mask_credentials=True)
+    data["base_url"] = redacted_base_url(target.base_url)
     # The column stores a JSON list; the read shape is a real list, always
     # present (bead …-10wnq). An operator surface should not have to tell
     # "excludes nothing" from "column never set".
@@ -574,6 +624,7 @@ async def create_sync_target(
     """
     _refuse_masked_credentials(req.credentials)
     _refuse_query_or_fragment(req.base_url)
+    _refuse_userinfo(req.base_url)
     db = get_session()
     try:
         existing = db.query(SyncTarget).filter(SyncTarget.name == req.name).first()
@@ -725,12 +776,16 @@ async def update_sync_target(
         if not target:
             raise HTTPException(status_code=404, detail="Sync target not found")
 
+        # Bead g1aw4: the redacted read shape sent back means the stored URL.
+        req.base_url = _base_url_as_sent(target, req.base_url)
         # Bead ev1y8: before any field is assigned, so a refusal writes nothing.
         if req.credentials is not None:
             _refuse_masked_credentials(req.credentials)
         if req.base_url is not None and req.base_url != target.base_url:
             _refuse_query_or_fragment(req.base_url)
         _require_secrets_for_new_base_url(target, req)
+        if req.base_url is not None and req.base_url != target.base_url:
+            _refuse_userinfo(req.base_url)
         if _base_url_moves(target, req):
             _lock_secrets_as_read(
                 db, target_id, target.credentials, target.schedules_direct_password
