@@ -13,6 +13,44 @@ remain denied in both modes. RFC1918, shared-address-space, and loopback targets
 remain available only in `lan_friendly` mode so configured local IPTV and
 Dispatcharr installations continue to work.
 
+## Cloud metadata and host-service addresses
+
+Most cloud metadata services answer on a link-local or IPv6 unique-local
+address, and both ranges are always denied. Three answer outside them, and
+each is on the always-on deny list as an exact /32, in both modes (bead
+`enhancedchannelmanager-v4ed6`, `security/ssrf.py` `_ALWAYS_ON_V4`):
+
+| Address | Service | Before v4ed6 |
+|-|-|-|
+| `100.100.100.200` | Alibaba Cloud ECS metadata (RAM-role STS credentials) | Allowed under `lan_friendly`: it is in RFC 6598 `100.64.0.0/10`, the LAN band |
+| `168.63.129.16` | Azure WireServer (guest agent, VM extension settings, health probes) | Allowed in both modes: it is a public address |
+| `192.0.0.192` | Oracle Cloud Classic metadata | Denied already, by the not-global backstop (`192.0.0.0/24`); listed so the denial does not depend on the stdlib's `is_global` table |
+
+The other well-known addresses were already denied, and stay so:
+
+| Address | Service | Denied by |
+|-|-|-|
+| `169.254.169.254` | IMDS on AWS, GCP (`metadata.google.internal`), Azure, Oracle OCI, DigitalOcean, Hetzner, OpenStack, Linode, Vultr, IBM Cloud | `169.254.0.0/16` |
+| `169.254.170.2`, `169.254.170.23` | AWS ECS task metadata, EKS Pod Identity | `169.254.0.0/16` |
+| `169.254.0.23` | Tencent Cloud metadata | `169.254.0.0/16` |
+| `169.254.42.42` | Scaleway metadata | `169.254.0.0/16` |
+| `fd00:ec2::254`, `fd00:ec2::23` | AWS IMDS and EKS Pod Identity over IPv6 | `fc00::/7` (ULA) |
+| `fd20:ce::254` | GCP metadata over IPv6 | `fc00::/7` |
+| `fd00:42::42` | Scaleway metadata over IPv6 | `fc00::/7` |
+| `fe80::a9fe:a9fe` | OpenStack metadata over IPv6 | `fe80::/10` |
+
+An IPv4-mapped (`::ffff:100.100.100.200`) or 6to4 (`2002:6464:64c8::`) form
+is unwrapped and checked as the IPv4 address it carries.
+
+The rest of `100.64.0.0/10` still follows the toggle. Tailscale gives peers
+addresses there and runs its MagicDNS resolver on `100.100.100.100`, so a
+Tailscale peer stays reachable under `lan_friendly`. A Tailscale peer whose
+address is exactly `100.100.100.200` would be refused; Alibaba's resolvers
+(`100.100.2.136`, `100.100.2.138`) are DNS servers with no credential
+service and are not listed. Tests:
+`backend/tests/security/test_v4ed6_cloud_metadata_always_denied.py` and the
+corpus in `backend/tests/test_ssrf_guard.py`.
+
 ## Media-server clients
 
 The Emby, Plex, and Jellyfin clients (`emby_client.py`, `plex_client.py`,

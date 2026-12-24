@@ -165,7 +165,10 @@ settings:
 - **Some addresses are refused in every mode, and no setting will change that.**
   Link-local (`169.254.x.x`, which includes cloud metadata endpoints),
   IPv6 unique-local, multicast, and `0.0.0.0/8` are denied
-  unconditionally. So are schemes other than `http` and `https`.
+  unconditionally, as are three cloud host-service addresses outside that
+  range: `100.100.100.200` (Alibaba Cloud), `168.63.129.16` (Azure) and
+  `192.0.0.192` (Oracle Cloud). The rest of `100.64.0.0/10`, Tailscale's
+  `100.100.100.100` included, follows the setting. So are schemes other than `http` and `https`.
 
 The one operator-facing knob is on **Settings → Backup & Restore**, in the
 **Where backups can be sent** card. It has exactly two choices:
