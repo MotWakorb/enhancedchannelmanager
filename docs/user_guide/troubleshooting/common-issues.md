@@ -130,15 +130,24 @@ The messages that button can return, verbatim:
 
 ECM validates every outbound base URL it stores: the Dispatcharr URL and the
 Emby, Plex, and Jellyfin base URLs. If the host is refused, the save fails with
-a 400 and a message shaped like this:
+a 400 and this message:
 
 ```
-Invalid Dispatcharr URL: Invalid host — Destination IP 169.254.169.254 is denied by SSRF policy (lan_friendly)
+Invalid Dispatcharr URL: Invalid host — destination is not permitted by the outbound policy
 ```
 
 The field name at the front changes with the setting (`Invalid Emby base URL:`,
 `Invalid Plex base URL:`, `Invalid Jellyfin base URL:`). The **Test Connection**
-button returns the same explanation without the field prefix.
+button returns the same text without the field prefix:
+
+```
+Invalid host — destination is not permitted by the outbound policy
+```
+
+The message is the same for every refused host. It does not name the address
+or the mode. The reason and the mode in effect are in the server log, on a line
+starting `[SETTINGS] Outbound host denied:` (addresses in that line are masked
+as `[REDACTED_IP]`).
 
 Two things about this policy are worth knowing before you start changing
 settings:
