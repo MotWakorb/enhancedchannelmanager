@@ -555,7 +555,7 @@
     {
       "executable": false,
       "path": "backend/alert_methods_ntfy.py",
-      "sha256": "288f87ec337e8cb8bc7c86d964a4bbac2f1b491f3afcfa9a9161e6fd021e6992",
+      "sha256": "b4808202fa6f0491925a824d7a2c8a4ffc6e0ca86e0247ad4a31527e77d0cdaf",
       "type": "file"
     },
     {
@@ -831,7 +831,7 @@
     {
       "executable": false,
       "path": "backend/config.py",
-      "sha256": "2269790e9603878b3b74f9a7858c2f0aec8f199bc926ea2d70cf7ee9bbd469df",
+      "sha256": "c6bddde117dc993f2395510bedefe57b298217335f6bd198361b2b396dc937cd",
       "type": "file"
     },
     {
@@ -942,7 +942,7 @@
     {
       "executable": false,
       "path": "backend/dbas/importers/epg_sources.py",
-      "sha256": "89cf1d655737bbeb1489ffcadea165fda4af17de63d9b3715de6e2957afa081e",
+      "sha256": "61cdcfb8b1ad38823bcf2fd68b6f3ce844afcc8d02a16f755bd4240cb1b5e3ef",
       "type": "file"
     },
     {
@@ -996,7 +996,7 @@
     {
       "executable": false,
       "path": "backend/dbas/restore_contracts.py",
-      "sha256": "581b31106062450519a1ab5dbd7d0d927cc734683343226e3bd8947a92342684",
+      "sha256": "a8d09649ec9fec1a583143b2baf40f57e43f37f10f20b219cc52aa414f2bff74",
       "type": "file"
     },
     {
@@ -1128,7 +1128,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "d245b1c9f9c61ea23743b8041957406ad9920e42a2bb2218fa4b930ec9c5864a",
+      "sha256": "1f2dbf12ed2b956b72df03480fadb6cd9e3037e91b40d436247f68cb25be258d",
       "type": "file"
     },
     {
@@ -1302,7 +1302,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "0bf0d930e35746417d2972f215e80e6b3000c41306ce5492afe833a44e89bcde",
+      "sha256": "01e0bde095cd5f9aa3e81142856e35317385e246ee8230acecccc6049fc365a9",
       "type": "file"
     },
     {
@@ -1464,7 +1464,7 @@
     {
       "executable": false,
       "path": "backend/routers/sync_targets.py",
-      "sha256": "79b3e5fc15e9857b6e5b4af9085b43f61a4c9855dc628133549fb2b735131151",
+      "sha256": "ac7e79eb2519d20daa6f732c5c69111290562b330e73fa603c755117d2f71b52",
       "type": "file"
     },
     {
@@ -2040,7 +2040,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "0e4a5ea03917bf3dc63acdc17342452a56d3fead9cbb39eaa8f0681593a54f2c",
+      "sha256": "dc26ce1db57c29f697cf55caaa99ba7e721e6b4f6aca72895c33a626978a8975",
       "type": "file"
     },
     {
@@ -3354,7 +3354,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/RestoreCompleteSummary.tsx",
-      "sha256": "9e3ef6379fff0ba087e72ff4442710876d833be71d68cf3683318afcb4f35072",
+      "sha256": "f8024e2762fa10981453a856e7a460e34d36ad5d6e35e123817d144ad6a46176",
       "type": "file"
     },
     {
@@ -4914,13 +4914,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/SyncTargetsCard.test.tsx",
-      "sha256": "3d81dfee6eec02aaeb4f793f834a9dde9cc52bfdfda73236d278b29e4353e1f3",
+      "sha256": "3e4055c352132b38cc2aafafc443dbccedd569f3c77837e48917f45fead7ba8d",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/SyncTargetsCard.tsx",
-      "sha256": "058c1c9f5955e78ac7b6a315282be5471cb257afb74036aa11c1886e4904090d",
+      "sha256": "19c092e07e17e70547eb7eceb3d6d52034633893e336fe638999c85dd2c1444c",
       "type": "file"
     },
     {
@@ -6060,7 +6060,7 @@
     {
       "executable": false,
       "path": "frontend/src/services/api.ts",
-      "sha256": "3b53b057c49766cab54fb71125d6f17005e77796c88719f6c859142089e41e60",
+      "sha256": "fd344887ffcf35f23c3caba98ea47db7f724801ffad25c5d5a9e25cee160507d",
       "type": "file"
     },
     {
@@ -7129,6 +7129,12 @@
     },
     {
       "executable": false,
+      "path": "mcp-server/tests/test_er5p5_sync_target_base_url_backslash.py",
+      "sha256": "c159a721c51838ca5fbfbfee393c47f0232d1c6c70f66bbb187a184cc40ca977",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "mcp-server/tests/test_f88y3_32_log_redaction.py",
       "sha256": "e93f917f3f34fa5ba1f1131ae68fc3bc9c36166e18f3cc7c3bc9d498984a05e1",
       "type": "file"
@@ -7622,7 +7628,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/sync_targets.py",
-      "sha256": "2daee604a0068f24ebd6a8cfac658134909ae1aaa0ee96f22ca39dbddb119b84",
+      "sha256": "efafae0a3c552a1c0f3e01d94192c94ebe9cb6ac8d7b91847cd224e651fc58ca",
       "type": "file"
     },
     {
@@ -12484,5 +12490,35 @@
     "previous_manifest_sha256": "6220ed71aa8ef4c4e875f8dd9a06b20ac8d7ffcf35343da49a28639934f8cde1",
     "scope": "M3U change baselines and the snapshots of accounts deleted in Dispatcharr (beads eq3sx, e75e9). backend/alembic/versions/20261224_1200_0068_m3u_account_baselines.py (added): revision 0068 creates m3u_account_baselines (m3u_account_id primary key, check > 0; first_captured_at; account_name) and backfills it with INSERT OR IGNORE from m3u_snapshots, m3u_change_logs and journal m3u/refresh rows, dated by the earliest row and named from the newest refresh row; destructive replay marker; downgrade drops only the table. backend/models.py declares M3UAccountBaseline. backend/m3u_change_detector.py: create_snapshot adds or updates the account's baseline row in the snapshot transaction; detect_changes treats no snapshot plus a baseline row or any change-log row as a lost baseline, stores the listing, records nothing as added and sets baseline_reestablished. backend/tasks/m3u_refresh.py passes Dispatcharr's account name and writes one journal row when a baseline is re-established. backend/routers/m3u.py (account delete) and backend/routers/settings.py (Dispatcharr URL-change purge) also delete baseline rows; backend/routers/backup.py permits the table in the standard artifact's journal.db, which still drops m3u_snapshots, so a restored install re-establishes each baseline quietly. backend/tasks/cleanup.py: step 8 fetches the Dispatcharr account list and deletes the snapshots, not the baseline rows, of accounts with snapshots that are missing from it, only for a non-empty list of entries with positive integer ids that shares an account with ECM's records, naming the accounts in the task result. backend/operator_names.py adds REMOVED_M3U_ACCOUNT. Inventoried source changes are backend/m3u_change_detector.py, backend/main.py, backend/models.py, backend/operator_names.py, backend/routers/backup.py, backend/routers/m3u.py, backend/routers/settings.py, backend/tasks/cleanup.py, backend/tasks/m3u_refresh.py and frontend/package.json (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). One inventoried file is added. Changed and added files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0273"
+  },
+  "outbound_destination_validation": {
+    "added_files": [
+      "mcp-server/tests/test_er5p5_sync_target_base_url_backslash.py"
+    ],
+    "base_commit": "e83c31601dd707c2a48153e5c31d238b0d42b984",
+    "beads": [
+      "enhancedchannelmanager-tr6mh",
+      "enhancedchannelmanager-nnvl1",
+      "enhancedchannelmanager-er5p5",
+      "enhancedchannelmanager-5zt83"
+    ],
+    "changed_files": {
+      "backend/alert_methods_ntfy.py": "288f87ec337e8cb8bc7c86d964a4bbac2f1b491f3afcfa9a9161e6fd021e6992",
+      "backend/config.py": "2269790e9603878b3b74f9a7858c2f0aec8f199bc926ea2d70cf7ee9bbd469df",
+      "backend/dbas/importers/epg_sources.py": "89cf1d655737bbeb1489ffcadea165fda4af17de63d9b3715de6e2957afa081e",
+      "backend/dbas/restore_contracts.py": "581b31106062450519a1ab5dbd7d0d927cc734683343226e3bd8947a92342684",
+      "backend/main.py": "d245b1c9f9c61ea23743b8041957406ad9920e42a2bb2218fa4b930ec9c5864a",
+      "backend/routers/backup.py": "0bf0d930e35746417d2972f215e80e6b3000c41306ce5492afe833a44e89bcde",
+      "backend/routers/sync_targets.py": "79b3e5fc15e9857b6e5b4af9085b43f61a4c9855dc628133549fb2b735131151",
+      "frontend/package.json": "0e4a5ea03917bf3dc63acdc17342452a56d3fead9cbb39eaa8f0681593a54f2c",
+      "frontend/src/components/RestoreCompleteSummary.tsx": "9e3ef6379fff0ba087e72ff4442710876d833be71d68cf3683318afcb4f35072",
+      "frontend/src/components/settings/SyncTargetsCard.test.tsx": "3d81dfee6eec02aaeb4f793f834a9dde9cc52bfdfda73236d278b29e4353e1f3",
+      "frontend/src/components/settings/SyncTargetsCard.tsx": "058c1c9f5955e78ac7b6a315282be5471cb257afb74036aa11c1886e4904090d",
+      "frontend/src/services/api.ts": "3b53b057c49766cab54fb71125d6f17005e77796c88719f6c859142089e41e60",
+      "mcp-server/tools/sync_targets.py": "2daee604a0068f24ebd6a8cfac658134909ae1aaa0ee96f22ca39dbddb119b84"
+    },
+    "previous_manifest_sha256": "65a90d0ea1ebbf6eb52fb971ef9c8a98f1c2c5a31b63ea029fcf4f38e240297f",
+    "scope": "Outbound destination validation (beads tr6mh, nnvl1, er5p5, 5zt83). backend/alert_methods_ntfy.py: check_shape holds the URL, topic and access-token rules with no network; validate_config adds security.ssrf.validate_outbound_url under get_ssrf_mode, an unresolvable host refused, as the generic webhook does; send runs check_shape and publishes through httpx on security.stream_outbound.SSRFPinnedTransport (_transport), redirects not followed, one deadline. backend/config.py: url_scheme_refusal is the predicate behind validate_url_scheme (http and https only; a value that is not text is refused). backend/routers/backup.py: _restore_epg_sources skips a row whose non-empty url url_scheme_refusal refuses, with a warning naming the source. backend/dbas/importers/epg_sources.py: such a row is skipped with SkipReason.URL_REFUSED and a note naming the source, and a refused url is never written onto a matched source by the blank-address repair. backend/dbas/restore_contracts.py adds SkipReason.URL_REFUSED; frontend/src/services/api.ts and frontend/src/components/RestoreCompleteSummary.tsx mirror and label it. backend/routers/sync_targets.py: _refuse_new_base_url_shape is the one check for a new base_url (query or fragment, a backslash, userinfo), run on create and on an update that changes the URL after the secret-destination check; _refuse_masked_credentials also refuses a credentials object whose error key holds Could not decrypt (the read shape for undecryptable credentials, one constant) and any ***REDACTED*** value. frontend/src/components/settings/SyncTargetsCard.tsx mirrors the base URL rule (baseUrlRefusal), with its test. mcp-server/tools/sync_targets.py documents the refusals; one MCP test file is added. Inventoried source changes are backend/alert_methods_ntfy.py, backend/config.py, backend/dbas/importers/epg_sources.py, backend/dbas/restore_contracts.py, backend/main.py, backend/routers/backup.py, backend/routers/sync_targets.py, frontend/package.json, frontend/src/components/RestoreCompleteSummary.tsx, frontend/src/components/settings/SyncTargetsCard.test.tsx, frontend/src/components/settings/SyncTargetsCard.tsx, frontend/src/services/api.ts and mcp-server/tools/sync_targets.py (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). One inventoried file is added. Changed and added files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0274"
   }
 }
