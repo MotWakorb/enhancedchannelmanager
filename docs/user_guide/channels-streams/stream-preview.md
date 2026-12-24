@@ -38,6 +38,12 @@ affected, nor is one that redirects within your network or out to the
 internet. If a provider really does send you to a server on your own network,
 use that server's address as the stream URL.
 
+The same goes for an HLS playlist served from the internet that lists
+segments, variants or keys on your local network: ECM does not fetch them,
+and a probe reports `Refusing a local network address listed by a playlist
+served from a public address`. A playlist served from your own network may
+list addresses on it.
+
 ### Preview a channel's actual output
 
 1. Open the channel's **Channel actions** menu and select **Preview**.

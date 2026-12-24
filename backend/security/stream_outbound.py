@@ -23,7 +23,10 @@ Public-to-LAN redirects (beads nhwb1 and 7zp2t)
 -----------------------------------------------
 ``stream_request`` refuses a redirect from a public address into the LAN band
 by default, so every preview, relay fetch and probe refuses it as ECM's own
-M3U and XMLTV reads do. Tests:
+M3U and XMLTV reads do. A resource an HLS playlist served from a public
+address lists (segment, child playlist, key) inherits that standing: its first
+hop may not be in the LAN band either (bead 5bjhu; the relay and the bitrate
+sample's HLS walk, through ``listed_by_public_playlist``). Tests:
 tests/security/test_7zp2t_stream_public_to_lan_redirect.py.
 """
 
@@ -83,6 +86,15 @@ _LOOKUP_EXECUTOR = ThreadPoolExecutor(
     max_workers=LOOKUP_WORKERS, thread_name_prefix="ecm-outbound-lookup",
 )
 RETRYABLE_STREAM_HTTP_STATUSES = frozenset({500, 502, 503, 504, 520})
+
+# The two texts of PublicToLanRedirectError (beads nhwb1, 7zp2t and 5bjhu).
+# Fixed, with no URL or address, so the probe report can show them.
+PUBLIC_TO_LAN_REDIRECT_REFUSED = (
+    "Refusing redirect from a public address to a local network address"
+)
+PUBLIC_PLAYLIST_LAN_RESOURCE_REFUSED = (
+    "Refusing a local network address listed by a playlist served from a public address"
+)
 
 
 def is_retryable_stream_failure(exc: Exception) -> bool:
@@ -239,12 +251,13 @@ class SSRFPinnedTransport(httpx.AsyncBaseTransport):
             target = await _validate_with_dns_retry(
                 validate_outbound_url, original_url, mode, lookup_timeout=connect_timeout,
             )
-        if request.extensions.get("ssrf_refuse_lan_target") and is_lan_band(target.ip):
-            # A redirect hop from a public address into the LAN band, on a
-            # path that refuses it (bead nhwb1). Checked before any socket.
-            raise PublicToLanRedirectError(
-                "Refusing redirect from a public address to a local network address"
-            )
+        refusal = request.extensions.get("ssrf_refuse_lan_target")
+        if refusal and is_lan_band(target.ip):
+            # A hop into the LAN band that came from a public address: a
+            # redirect (bead nhwb1) or a resource a public playlist listed
+            # (bead 5bjhu). ``refusal`` is the fixed text. Checked before any
+            # socket.
+            raise PublicToLanRedirectError(refusal)
         extensions = {**request.extensions, "sni_hostname": target.hostname}
         if connect_timeout is not None:
             remaining = max(connect_timeout - (time.monotonic() - started), 0.001)
@@ -327,6 +340,17 @@ async def _hold_redirect_location(response: httpx.Response) -> None:
         del response.headers["location"]
 
 
+def served_from_public_address(response: httpx.Response) -> bool:
+    """Whether ``response`` came from an address outside the LAN band.
+
+    Read from the address :class:`SSRFPinnedTransport` connected to. A
+    response that does not report one (a transport that is not the pinned
+    one) counts as public: the rules that use this fail closed.
+    """
+    connected = (getattr(response, "extensions", None) or {}).get("ssrf_connected_ip")
+    return connected is None or not is_lan_band(connected)
+
+
 @asynccontextmanager
 async def stream_request(
     url: str,
@@ -337,6 +361,7 @@ async def stream_request(
     initial_target: ResolvedTarget | None = None,
     scheme_downgrade: SchemeDowngrade = SchemeDowngrade.REFUSE,
     refuse_public_to_lan_redirect: bool = True,
+    listed_by_public_playlist: bool = False,
 ) -> AsyncIterator[httpx.Response]:
     """Open a pinned streaming GET, revalidating and capping redirects.
 
@@ -363,6 +388,13 @@ async def stream_request(
     LAN), the loopback relay's every fetch, and the probes. No caller turns
     it off; ``False`` exists for a future caller with a documented need, and
     naming it is the only way to get it.
+
+    ``listed_by_public_playlist`` (bead 5bjhu): ``url`` is a resource (a
+    segment, child playlist or key) that a playlist served from a public
+    address listed. Its first hop is then refused with
+    ``PublicToLanRedirectError`` when it is in the LAN band, as a redirect
+    there would be; see :func:`served_from_public_address`. Later hops follow
+    ``refuse_public_to_lan_redirect`` as usual.
     """
 
     if transport is not None and scheme_downgrade is not SchemeDowngrade.REFUSE:
@@ -386,7 +418,9 @@ async def stream_request(
         current_url = url
         current_headers = dict(headers or {})
         from_url: str | None = None
-        refuse_lan_target = False
+        refuse_lan_target = (
+            PUBLIC_PLAYLIST_LAN_RESOURCE_REFUSED if listed_by_public_playlist else None
+        )
         depth = 0
         while True:
             try:
@@ -400,7 +434,7 @@ async def stream_request(
             elif from_url is not None:
                 request.extensions["ssrf_from_url"] = from_url
             if refuse_lan_target:
-                request.extensions["ssrf_refuse_lan_target"] = True
+                request.extensions["ssrf_refuse_lan_target"] = refuse_lan_target
             response = await client.send(request, stream=True)
 
             location = response.extensions.pop("ssrf_location", None)
@@ -414,8 +448,12 @@ async def stream_request(
                 if refuse_public_to_lan_redirect:
                     # Unknown (a transport that does not report it) counts
                     # as public: the rule fails closed.
-                    connected = response.extensions.get("ssrf_connected_ip")
-                    refuse_lan_target = connected is None or not is_lan_band(connected)
+                    refuse_lan_target = (
+                        PUBLIC_TO_LAN_REDIRECT_REFUSED
+                        if served_from_public_address(response) else None
+                    )
+                else:
+                    refuse_lan_target = None
                 from_url, current_url = current_url, next_url
                 continue
 
@@ -721,6 +759,10 @@ class _LocalStreamRelay:
         self._tokens_by_target: dict[str, str] = {}
         # Child playlist URL -> segment hint its parent's rendition implies.
         self._segment_suffix_by_playlist: dict[str, str] = {}
+        # Resources a playlist served from a public address listed (bead
+        # 5bjhu): their first hop may not be in the LAN band. A URL listed by
+        # both a LAN and a public playlist stays in the set (fail closed).
+        self._listed_by_public: set[str] = set()
         self._runner: web.AppRunner | None = None
         self._initial_context = None
         self._initial_response = None
@@ -814,31 +856,41 @@ class _LocalStreamRelay:
             if name.lower() != "authorization"
         }
 
-    def _local_url(self, request: web.Request, upstream: str, role_suffix: str = "") -> str:
+    def _local_url(
+        self, request: web.Request, upstream: str, role_suffix: str = "",
+        listed_by_public: bool = False,
+    ) -> str:
         token = self._register(upstream, role_suffix)
+        if listed_by_public:
+            self._listed_by_public.add(upstream)
         return f"{request.scheme}://{request.host}/resource/{token}"
 
     def _rewrite_hls(
-        self, request: web.Request, body: bytes, base_url: str, url: str | None = None
+        self, request: web.Request, body: bytes, base_url: str, url: str | None = None,
+        served_from_public: bool = True,
     ) -> bytes:
         """Rewrite a playlist so FFmpeg can reach only relay tokens, or refuse it.
 
         ``url`` is the playlist's registered upstream URL, which carries any
         segment hint its parent rendition implied; it defaults to ``base_url``.
+        ``served_from_public`` marks every resource the playlist lists (bead
+        5bjhu); it defaults to True, so a caller that does not know fails
+        closed.
         """
         rewritten = None
         if not _HLS_CONTROL_BYTES_RE.search(body):
             text = body.removeprefix(b"\xef\xbb\xbf").decode("latin-1")
             segment_suffix = self._segment_suffix_by_playlist.get(url or base_url)
             rewritten = self._rewrite_hls_text(
-                request, text, base_url, segment_suffix
+                request, text, base_url, segment_suffix, served_from_public
             ).encode("latin-1")
         if rewritten is None or not self._references_only_relay(request, rewritten):
             raise SSRFError(_HLS_PLAYLIST_REFUSED)
         return rewritten
 
     def _rewrite_hls_text(
-        self, request: web.Request, text: str, base_url: str, segment_suffix: str | None = None
+        self, request: web.Request, text: str, base_url: str, segment_suffix: str | None = None,
+        served_from_public: bool = True,
     ) -> str:
         source_lines = [
             line.rstrip(_FFMPEG_SPACE) for line in _FFMPEG_LINE_BREAK_RE.split(text)
@@ -858,7 +910,10 @@ class _LocalStreamRelay:
         lines = []
         for line in source_lines:
             if line and not line.startswith("#"):
-                line = self._local_url(request, _playlist_url(base_url, line.strip()), line_suffix)
+                line = self._local_url(
+                    request, _playlist_url(base_url, line.strip()), line_suffix,
+                    served_from_public,
+                )
             elif ":" in line:
                 tag, attributes = line.split(":", 1)
                 tag_suffix = _HLS_URI_TAG_SUFFIXES.get(tag.upper(), "")
@@ -871,7 +926,7 @@ class _LocalStreamRelay:
                     if key != "URI" or not value:
                         continue
                     upstream = _playlist_url(base_url, value)
-                    local = self._local_url(request, upstream, tag_suffix)
+                    local = self._local_url(request, upstream, tag_suffix, served_from_public)
                     if subtitles:
                         self._segment_suffix_by_playlist[upstream] = _HLS_SUBTITLE_SEGMENT_SUFFIX
                     rewritten += [attributes[cursor:start], f'"{local}"']
@@ -922,7 +977,9 @@ class _LocalStreamRelay:
         if is_hls:
             body = await self._read_hls_manifest(response, head, chunks)
             base_url = str(response.extensions.get("ssrf_logical_url", url))
-            rewritten = self._rewrite_hls(request, body, base_url, url)
+            rewritten = self._rewrite_hls(
+                request, body, base_url, url, served_from_public_address(response)
+            )
             return web.Response(body=rewritten, content_type="application/vnd.apple.mpegurl")
         if _UNPROBED_MANIFEST_RE.search(head.split(b"\0", 1)[0]):
             raise SSRFError(RELAY_MANIFEST_REFUSED)
@@ -972,6 +1029,7 @@ class _LocalStreamRelay:
                 headers=self._headers_for(url),
                 timeout=self._timeout,
                 scheme_downgrade=self._scheme_downgrade,
+                listed_by_public_playlist=url in self._listed_by_public,
             ) as response:
                 response.raise_for_status()
                 return await self._serve(request, response, url)

@@ -17,10 +17,16 @@ The refusal is now the default for every ``stream_request``, and so for every
 fetch the loopback relay makes (its first fetch and each HLS resource). A LAN
 source redirecting within the LAN, or out to the internet, is unaffected.
 
-No test here does real DNS or opens a socket off the host: names resolve
-through a scripted ``ssrf._resolve``, the socket layer under
-``SSRFPinnedTransport`` is an ``httpx.MockTransport``, and ``socket_guard``
-fails the test on any real connection to a non-loopback address.
+Bead 5bjhu extends the rule to resources a playlist lists: a segment, child
+playlist or key listed by a playlist served from a public address is refused
+before connecting when its own first hop is in the LAN band, in the relay and
+in the bitrate sample's HLS walk.
+
+Names resolve through a scripted ``ssrf._resolve`` and the socket layer under
+``SSRFPinnedTransport`` is an ``httpx.MockTransport`` that records the address
+each request connected to; a test proves "refused before connecting" with its
+``connected_to`` assertion. ``socket_guard`` is only a backstop: it fails a
+test that slips past the mock and opens a real connection off the host.
 """
 from __future__ import annotations
 
@@ -359,3 +365,202 @@ async def test_stream_request_follows_public_to_lan_only_when_a_caller_opts_out(
     ) as response:
         assert await response.aread() == b"media"
     assert upstream.connected_to == [PUBLIC_IP, "192.168.1.30"]
+
+
+# -- bead 5bjhu: resources a public playlist lists ------------------------------
+
+HLS = "application/vnd.apple.mpegurl"
+
+
+async def _relay_fetch_all(url):
+    """Fetch a relay playlist and every resource it lists, as FFmpeg would.
+
+    Returns (statuses of every resource, the relay's recorded failure).
+    """
+    statuses = []
+    async with stream_outbound.validated_subprocess_input(
+        url, scheme_downgrade=SchemeDowngrade.ALLOW_STREAM_PROBE,
+    ) as source:
+        async with httpx.AsyncClient() as ffmpeg:
+            pending = [source.argument]
+            while pending:
+                response = await ffmpeg.get(pending.pop(0))
+                statuses.append(response.status_code)
+                if response.headers.get("content-type", "").startswith(HLS):
+                    for line in response.text.splitlines():
+                        if line.startswith("http://127.0.0.1"):
+                            pending.append(line)
+                        elif 'URI="' in line:
+                            pending.append(line.split('URI="', 1)[1].split('"', 1)[0])
+        failure = None
+        try:
+            await source.raise_for_relay_failure()
+        except Exception as exc:  # noqa: BLE001 -- the test inspects it
+            failure = exc
+    return statuses, failure
+
+
+@pytest.mark.parametrize("lan_url", [
+    "http://192.168.1.1/seg.ts",
+    "http://router.lan/seg.ts",
+    "http://[::ffff:192.168.1.1]/seg.ts",
+    "http://[2002:c0a8:101::]/seg.ts",
+])
+async def test_public_playlist_listing_a_lan_segment_is_refused_before_connecting(
+    upstream, lan_url,
+):
+    upstream.serve(PROVIDER, "/live.m3u8", f"#EXTM3U\n#EXTINF:6,\n{lan_url}\n".encode(), HLS)
+    upstream.serve("router.lan", "/seg.ts", b"lan bytes")
+
+    statuses, failure = await _relay_fetch_all(f"http://{PROVIDER}/live.m3u8")
+
+    assert statuses == [200, 502]
+    assert isinstance(failure, PublicToLanRedirectError)
+    assert str(failure) == (
+        "Refusing a local network address listed by a playlist served from a public address"
+    )
+    assert upstream.connected_to == [PUBLIC_IP]
+
+
+async def test_public_playlist_listing_a_lan_key_is_refused_before_connecting(upstream):
+    upstream.serve(PROVIDER, "/live.m3u8", (
+        '#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="http://router.lan/key"\n'
+        f"#EXTINF:6,\nhttp://{CDN}/seg.ts\n"
+    ).encode(), HLS)
+    upstream.serve("router.lan", "/key", b"k" * 16)
+    upstream.serve(CDN, "/seg.ts", b"segment")
+
+    statuses, failure = await _relay_fetch_all(f"http://{PROVIDER}/live.m3u8")
+
+    assert 502 in statuses
+    assert isinstance(failure, PublicToLanRedirectError)
+    assert "192.168.1.1" not in upstream.connected_to
+
+
+async def test_public_master_listing_a_lan_variant_is_refused_before_connecting(upstream):
+    upstream.serve(PROVIDER, "/master.m3u8",
+                   b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nhttp://nas.lan/v.m3u8\n", HLS)
+    upstream.serve("nas.lan", "/v.m3u8", b"#EXTM3U\n#EXTINF:6,\nhttp://nas.lan/seg.ts\n", HLS)
+
+    statuses, failure = await _relay_fetch_all(f"http://{PROVIDER}/master.m3u8")
+
+    assert statuses == [200, 502]
+    assert isinstance(failure, PublicToLanRedirectError)
+    assert upstream.connected_to == [PUBLIC_IP]
+
+
+async def test_public_master_to_public_variant_listing_lan_segments_is_refused(upstream):
+    upstream.serve(PROVIDER, "/master.m3u8",
+                   f"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nhttp://{CDN}/v.m3u8\n".encode(), HLS)
+    upstream.serve(CDN, "/v.m3u8", b"#EXTM3U\n#EXTINF:6,\nhttp://nas.lan/seg.ts\n", HLS)
+    upstream.serve("nas.lan", "/seg.ts", b"lan bytes")
+
+    statuses, failure = await _relay_fetch_all(f"http://{PROVIDER}/master.m3u8")
+
+    assert statuses == [200, 200, 502]
+    assert isinstance(failure, PublicToLanRedirectError)
+    assert upstream.connected_to == [PUBLIC_IP, OTHER_PUBLIC_IP]
+
+
+async def test_lan_playlist_listing_lan_segments_still_works(upstream):
+    upstream.serve("xteve.lan", "/master.m3u8",
+                   b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nhttp://tvh.lan/v.m3u8\n", HLS)
+    upstream.serve("tvh.lan", "/v.m3u8", b"#EXTM3U\n#EXTINF:6,\nhttp://nas.lan/seg.ts\n", HLS)
+    upstream.serve("nas.lan", "/seg.ts", b"segment")
+
+    statuses, failure = await _relay_fetch_all("http://xteve.lan/master.m3u8")
+
+    assert statuses == [200, 200, 200]
+    assert failure is None
+    assert upstream.connected_to == ["192.168.1.20", "10.0.0.8", "192.168.1.30"]
+
+
+async def test_public_playlist_listing_public_segments_still_works(upstream):
+    upstream.serve(PROVIDER, "/master.m3u8",
+                   f"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nhttp://{CDN}/v.m3u8\n".encode(), HLS)
+    upstream.serve(CDN, "/v.m3u8", f"#EXTM3U\n#EXTINF:6,\nhttp://{PROVIDER}/seg.ts\n".encode(), HLS)
+    upstream.serve(PROVIDER, "/seg.ts", b"segment")
+
+    statuses, failure = await _relay_fetch_all(f"http://{PROVIDER}/master.m3u8")
+
+    assert statuses == [200, 200, 200]
+    assert failure is None
+    assert upstream.connected_to == [PUBLIC_IP, OTHER_PUBLIC_IP, PUBLIC_IP]
+
+
+async def test_lan_playlist_listing_a_public_segment_still_works(upstream):
+    upstream.serve("xteve.lan", "/live.m3u8", f"#EXTM3U\n#EXTINF:6,\nhttp://{CDN}/seg.ts\n".encode(), HLS)
+    upstream.serve(CDN, "/seg.ts", b"segment")
+
+    statuses, failure = await _relay_fetch_all("http://xteve.lan/live.m3u8")
+
+    assert statuses == [200, 200]
+    assert failure is None
+
+
+# The bitrate sample walks HLS itself, not through the relay.
+
+
+def _prober():
+    prober = StreamProber.__new__(StreamProber)
+    prober.bitrate_sample_duration = 8
+    clock = SimpleNamespace(now=0.0)
+    prober._bitrate_clock = lambda: clock.now
+    return prober
+
+
+def _media_playlist(segment_url):
+    return f"#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\n{segment_url}\n#EXT-X-ENDLIST\n".encode()
+
+
+async def _bitrate_hls(playlist_url):
+    """Run the bitrate sample's HLS walk on the playlist at ``playlist_url``."""
+    prober = _prober()
+    timeout = httpx.Timeout(5.0)
+    async with StreamProber._bitrate_request(playlist_url, headers={}, timeout=timeout) as response:
+        body = await response.aread()
+        served_public = stream_outbound.served_from_public_address(response)
+    return await prober._measure_hls_bitrate(
+        body, playlist_url, headers={}, timeout=timeout, deadline=100.0,
+        fallback="fallback", served_from_public=served_public,
+    )
+
+
+async def test_bitrate_walk_refuses_a_lan_segment_a_public_playlist_lists(upstream):
+    upstream.serve(PROVIDER, "/live.m3u8", _media_playlist("http://nas.lan/seg.ts"), HLS)
+    upstream.serve("nas.lan", "/seg.ts", b"lan bytes")
+
+    result = await _bitrate_hls(f"http://{PROVIDER}/live.m3u8")
+
+    assert result is None  # a refused segment request keeps the previous measurement
+    assert upstream.connected_to == [PUBLIC_IP]
+
+
+async def test_bitrate_walk_refuses_lan_segments_of_a_public_variant(upstream):
+    upstream.serve(PROVIDER, "/master.m3u8",
+                   f"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nhttp://{CDN}/v.m3u8\n".encode(), HLS)
+    upstream.serve(CDN, "/v.m3u8", _media_playlist("http://nas.lan/seg.ts"), HLS)
+
+    result = await _bitrate_hls(f"http://{PROVIDER}/master.m3u8")
+
+    assert result is None
+    assert upstream.connected_to == [PUBLIC_IP, OTHER_PUBLIC_IP]
+
+
+async def test_bitrate_walk_refuses_a_lan_variant_a_public_master_lists(upstream):
+    upstream.serve(PROVIDER, "/master.m3u8",
+                   b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nhttp://nas.lan/v.m3u8\n", HLS)
+
+    result = await _bitrate_hls(f"http://{PROVIDER}/master.m3u8")
+
+    assert result is None
+    assert upstream.connected_to == [PUBLIC_IP]
+
+
+async def test_bitrate_walk_reads_lan_segments_of_a_lan_playlist(upstream):
+    upstream.serve("xteve.lan", "/live.m3u8", _media_playlist("http://nas.lan/seg.ts"), HLS)
+    upstream.serve("nas.lan", "/seg.ts", b"\x47" * 188)
+
+    await _bitrate_hls("http://xteve.lan/live.m3u8")
+
+    assert upstream.connected_to == ["192.168.1.20", "192.168.1.30"]

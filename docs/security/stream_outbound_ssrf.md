@@ -268,9 +268,26 @@ outbound-policy refusal), and the run report names it: `Refusing redirect from
 a public address to a local network address`. Tests:
 `backend/tests/security/test_7zp2t_stream_public_to_lan_redirect.py`.
 
-The rule covers redirects only. An HLS playlist served from a public address
-that names a segment on the LAN directly is fetched as its own request, which
-the address policy checks but this rule does not.
+### Resources a public playlist lists
+
+A playlist can name a LAN address without any redirect. Each resource an HLS
+playlist lists (a segment, a child or variant playlist, a key) inherits the
+playlist's standing (bead `enhancedchannelmanager-5bjhu`): when the playlist
+was served from an address outside the LAN band, the resource's first hop is
+refused before connecting if it is in the LAN band, with the same
+`PublicToLanRedirectError` and the fixed text `Refusing a local network
+address listed by a playlist served from a public address`. A resource's
+standing comes from the playlist that listed it, so a public master playlist
+pointing at a public variant that lists LAN segments is refused at the
+segments, and a public master listing a LAN variant is refused at the
+variant. A playlist served from the LAN listing LAN resources, or any
+playlist listing public resources, is unaffected. A URL listed by both a LAN
+and a public playlist is treated as listed by the public one. This holds in
+the relay (previews in transcode and video-only mode, and the relay-based
+probes) and in the bitrate sample's own HLS walk (`served_from_public_address`
+in `security/stream_outbound.py`). Passthrough preview does not parse
+playlists: it relays the playlist's bytes, and ECM fetches nothing the
+playlist lists on that path.
 
 ## Redirect scheme downgrades
 

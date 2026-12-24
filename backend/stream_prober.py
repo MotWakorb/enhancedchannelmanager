@@ -37,6 +37,7 @@ from security.stream_outbound import (
     RETRYABLE_STREAM_HTTP_STATUSES,
     input_io_timeout,
     is_retryable_stream_failure,
+    served_from_public_address,
     stream_request,
     validated_subprocess_input,
 )
@@ -297,8 +298,9 @@ OPERATOR_SAFE_EXCEPTION_TYPES: tuple = (
     ProbeStreamContentError,  # likewise
     ResolutionDetectionError,
     DNSResolutionError,
-    # Raised only in security.stream_outbound, with one fixed message (bead
-    # 7zp2t): a probe the provider redirected into the LAN says so by name.
+    # Raised only in security.stream_outbound, with one of two fixed
+    # messages (beads 7zp2t and 5bjhu): a probe the provider sent into the
+    # LAN says so by name.
     PublicToLanRedirectError,
     StreamUserAgentError,
 )
@@ -3124,6 +3126,7 @@ class StreamProber:
             async with self._bitrate_request(url, headers=headers, timeout=timeout) as response:
                 response.raise_for_status()
                 playlist_url = _served_url(response, url)
+                playlist_from_public = served_from_public_address(response)
 
                 chunks = response.aiter_bytes(chunk_size=BITRATE_READ_SIZE).__aiter__()
                 while True:
@@ -3209,6 +3212,7 @@ class StreamProber:
                 return await self._measure_hls_bitrate(
                     bytes(playlist), playlist_url, headers=headers, timeout=timeout,
                     deadline=started + self.bitrate_sample_duration, fallback=sample,
+                    served_from_public=playlist_from_public,
                 )
             if media:
                 logger.info(
@@ -3255,31 +3259,48 @@ class StreamProber:
                 watch.close()
 
     @staticmethod
-    def _bitrate_request(url: str, *, headers: dict, timeout: httpx.Timeout):
+    def _bitrate_request(
+        url: str, *, headers: dict, timeout: httpx.Timeout,
+        listed_by_public_playlist: bool = False,
+    ):
         """The bitrate sample's one outbound GET: the stream URL, an HLS
         variant playlist, and each HLS segment all use it, so every request
         gets the same SSRF validation, DNS pinning, redirect cap and probe
-        scheme-downgrade policy as the stream URL itself."""
+        scheme-downgrade policy as the stream URL itself.
+
+        ``listed_by_public_playlist`` (bead 5bjhu): ``url`` is a variant or
+        segment a playlist served from a public address listed, so a first
+        hop in the LAN band is refused."""
         return stream_request(
             url,
             timeout=timeout,
             headers=headers,
             scheme_downgrade=PROBE_SCHEME_DOWNGRADE,
+            listed_by_public_playlist=listed_by_public_playlist,
         )
 
     async def _read_hls_playlist(
-        self, url: str, *, headers: dict, timeout: httpx.Timeout
-    ) -> tuple[bytes, str]:
-        """Read one playlist, refusing it past ``hls_playlist.MAX_PLAYLIST_BYTES``."""
-        async with self._bitrate_request(url, headers=headers, timeout=timeout) as response:
+        self, url: str, *, headers: dict, timeout: httpx.Timeout,
+        listed_by_public_playlist: bool = False,
+    ) -> tuple[bytes, str, bool]:
+        """Read one playlist, refusing it past ``hls_playlist.MAX_PLAYLIST_BYTES``.
+
+        Returns the body, the URL it was served from, and whether it was
+        served from a public address (``served_from_public_address``).
+        """
+        async with self._bitrate_request(
+            url, headers=headers, timeout=timeout,
+            listed_by_public_playlist=listed_by_public_playlist,
+        ) as response:
             response.raise_for_status()
             served = _served_url(response, url)
+            from_public = served_from_public_address(response)
             body = bytearray()
             async for chunk in response.aiter_bytes(chunk_size=65536):
                 body += chunk
                 if len(body) > hls_playlist.MAX_PLAYLIST_BYTES:
                     raise hls_playlist.HlsUnmeasurable("HLS playlist exceeds the size limit")
-        return bytes(body), served
+        return bytes(body), served, from_public
 
     async def _measure_hls_bitrate(
         self,
@@ -3290,11 +3311,16 @@ class StreamProber:
         timeout: httpx.Timeout,
         deadline: float,
         fallback: BitrateSample,
+        served_from_public: bool = True,
     ) -> Optional[BitrateSample]:
         """Measure an HLS stream's media-time bitrate from a bounded run of segments.
 
         Bead 0m06f.6.8. ``playlist`` is the body already read from the stream
         URL and ``playlist_url`` the URL it was served from after redirects.
+        ``served_from_public`` says whether that body came from a public
+        address (default True, failing closed): then a variant or segment it
+        lists may not be in the LAN band (bead 5bjhu), and the same holds for
+        the segments of a variant served from a public address.
         A master playlist is followed once, to its first listed variant. The
         segments ``hls_playlist.choose_segments`` picks are fetched one at a
         time (never two connections at once, so the probe's one-connection
@@ -3339,8 +3365,9 @@ class StreamProber:
             async with asyncio.timeout(remaining + HLS_DEADLINE_GRACE_SECONDS):
                 parsed = hls_playlist.parse_playlist(playlist, playlist_url)
                 if isinstance(parsed, hls_playlist.MasterPlaylist):
-                    body, served = await self._read_hls_playlist(
+                    body, served, served_from_public = await self._read_hls_playlist(
                         hls_playlist.choose_variant(parsed), headers=headers, timeout=timeout,
+                        listed_by_public_playlist=served_from_public,
                     )
                     parsed = hls_playlist.parse_playlist(body, served)
                     if not isinstance(parsed, hls_playlist.MediaPlaylist):
@@ -3355,6 +3382,7 @@ class StreamProber:
                     try:
                         async with self._bitrate_request(
                             segment.uri, headers=headers, timeout=timeout,
+                            listed_by_public_playlist=served_from_public,
                         ) as response:
                             response.raise_for_status()
                             async for chunk in response.aiter_bytes(chunk_size=65536):
