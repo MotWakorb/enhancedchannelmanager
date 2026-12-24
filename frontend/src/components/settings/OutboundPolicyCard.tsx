@@ -113,6 +113,12 @@ export function OutboundPolicyCard() {
         Jellyfin. ECM will not switch to Public internet only while one of them is saved with
         an address on your local network.
       </p>
+      <p className="backup-card-description">
+        It applies as well when ECM reads an M3U playlist or an EPG file itself (stream
+        metadata, the LCN lookup and guide migration). Those addresses are not checked before
+        the switch: with Public internet only, a provider or guide on your local network can
+        no longer be read by ECM. Dispatcharr's own refreshes are not affected.
+      </p>
 
       <div className="outbound-policy-options" role="radiogroup" aria-label="Backup destinations">
         {OPTIONS.map((opt) => {

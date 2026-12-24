@@ -296,6 +296,14 @@ def _is_toggled_band(ip: _IPAddress) -> bool:
     return _in_any(ip, _TOGGLED_V6)
 
 
+def is_lan_band(ip: _IPAddress) -> bool:
+    """True for the band ``public_only`` toggles off: RFC1918, ``100.64/10``, loopback.
+
+    An IPv4-mapped IPv6 address is judged by the IPv4 address it carries.
+    """
+    return _is_toggled_band(_unwrap_mapped(ip))
+
+
 def _unwrap_mapped(ip: _IPAddress) -> _IPAddress:
     """Unwrap an IPv4-mapped IPv6 address (``::ffff:a.b.c.d``) to the v4 form.
 
@@ -347,6 +355,32 @@ def _ip_allowed(ip: _IPAddress, mode: SSRFMode) -> bool:
     return True
 
 
+class RedirectLimitError(SSRFError):
+    """A redirect chain longer than :data:`MAX_REDIRECTS` (bead nhwb1).
+
+    A subclass so a caller can tell the operator the source redirected too
+    many times rather than that its address was refused.
+    """
+
+
+class SchemeDowngradeError(SSRFError):
+    """A redirect from ``https`` to ``http`` the caller does not allow (bead nhwb1)."""
+
+
+class PublicToLanRedirectError(SSRFError):
+    """A redirect from a public address into the LAN band (bead nhwb1).
+
+    Refused for ECM's own M3U and XMLTV reads even under ``lan_friendly``: a
+    provider on the internet has no business sending ECM to an address on
+    the operator's network. A LAN source redirecting within the LAN, or out
+    to the internet, is not affected.
+    """
+
+
+class InvalidRedirectError(SSRFError):
+    """A redirect ``Location`` that is not an http or https URL (bead nhwb1)."""
+
+
 class DNSResolutionError(SSRFError):
     """A failed lookup, distinct from a destination-policy refusal."""
 
@@ -378,6 +412,55 @@ def outbound_refusal_message(server: str, exc: SSRFError) -> str:
     return (
         f"{server} server address is refused by the outbound address policy, "
         "so no connection was made."
+    )
+
+
+def outbound_source_refusal_message(subject: str, exc: SSRFError) -> str:
+    """The operator-facing text for a refused M3U or EPG source fetch (bead nhwb1).
+
+    ECM reads an M3U playlist or an XMLTV file itself in a few places (stream
+    metadata, the LCN lookup, the guide migration preview). Each request, and
+    each redirect hop, is checked against the live outbound mode before any
+    socket opens. The text is fixed: it names the source and the kind of
+    refusal, never the URL, the address or the credentials an Xtream Codes
+    URL carries, so it is safe in an API response and a log.
+
+    Args:
+        subject: the source as an operator reads it, such as
+            ``M3U account 'Provider'`` (``operator_names.name_phrase``).
+        exc: the refusal raised by the ``security.ssrf`` chokepoint.
+
+    Returns:
+        A one-sentence message for the operator.
+    """
+    if getattr(exc, "lookup_failed", isinstance(exc, DNSResolutionError)):
+        return (
+            f"The address of {subject}, or of an address it redirected to, could "
+            "not be resolved, so no connection was made. Check the address and DNS."
+        )
+    if isinstance(exc, RedirectLimitError):
+        return (
+            f"{subject} redirected more than {MAX_REDIRECTS} times, so ECM "
+            "stopped following it."
+        )
+    if isinstance(exc, PublicToLanRedirectError):
+        return (
+            f"{subject} redirected to a local network address from a public "
+            "one, which ECM refuses, so no connection was made."
+        )
+    if isinstance(exc, InvalidRedirectError):
+        return (
+            f"{subject} redirected to an address that is not an http or https "
+            "URL, so ECM did not follow it."
+        )
+    if isinstance(exc, SchemeDowngradeError):
+        return (
+            f"{subject} redirected from https to http, which the outbound "
+            "address policy refuses, so no connection was made."
+        )
+    return (
+        f"The address of {subject}, or an address it redirected to, is refused "
+        "by the outbound address policy, so no connection was made."
     )
 
 
@@ -622,7 +705,7 @@ def validate_redirect(
         if scheme_downgrade not in (
             SchemeDowngrade.ALLOW_STREAM_PROBE, SchemeDowngrade.ALLOW_STREAM_PREVIEW
         ):
-            raise SSRFError("Refusing redirect that downgrades https → http")
+            raise SchemeDowngradeError("Refusing redirect that downgrades https → http")
         # Deliberate, scoped waiver — record it so the downgrade is never
         # silent. No URL or credential in the message (bead
         # ``enhancedchannelmanager-3dn59``): the probe path surfaces guard
@@ -636,13 +719,13 @@ def validate_redirect(
 
 
 def check_redirect_depth(depth: int) -> None:
-    """Raise :class:`SSRFError` if the redirect chain exceeds :data:`MAX_REDIRECTS`.
+    """Raise :class:`RedirectLimitError` if the chain exceeds :data:`MAX_REDIRECTS`.
 
     Args:
         depth: number of redirects followed so far (1-based).
     """
     if depth > MAX_REDIRECTS:
-        raise SSRFError(f"Redirect chain exceeded cap ({MAX_REDIRECTS})")
+        raise RedirectLimitError(f"Redirect chain exceeded cap ({MAX_REDIRECTS})")
 
 
 def connect_kwargs(target: ResolvedTarget, *, verify: bool = True) -> dict:

@@ -93,6 +93,107 @@ explicit, the `HTTP_PROXY` and `HTTPS_PROXY` environment variables no longer
 apply to Dispatcharr requests; the WebSocket passes `proxy=None` for the same
 reason. Tests: `backend/tests/security/test_8mpbh_dispatcharr_client_outbound_pin.py`.
 
+## M3U and EPG source fetches
+
+Dispatcharr refreshes M3U accounts and EPG sources itself. ECM reads a
+provider URL on its own in three places, and each read goes through
+`security.stream_outbound.stream_request` under the live `ssrf_outbound_mode`
+(bead `enhancedchannelmanager-nhwb1`):
+
+| Read | Module | URL comes from |
+|-|-|-|
+| Stream metadata (`GET /api/m3u/accounts/{id}/stream-metadata`) | `routers/m3u.py` | The M3U account in Dispatcharr. For an Xtream Codes account ECM builds `<server_url>/get.php?username=...&password=...`, so the URL carries the account's credentials; otherwise it is `server_url` itself. |
+| LCN lookup (`GET /api/epg/lcn`, `POST /api/epg/lcn/batch`) | `routers/epg.py` | The `url` of each XMLTV EPG source in Dispatcharr. |
+| Guide migration preview and apply | `routers/epg.py` (`_load_xmltv_migration_index`) | The `url` of the XMLTV sources involved. |
+
+An admin sets these URLs (in ECM or Dispatcharr). The provider controls what
+its name resolves to and where it redirects. Before this bead the stream
+metadata read used a plain `httpx.AsyncClient` with `follow_redirects=True`,
+and the LCN lookups used plain clients too, so a name that rebinds, or a
+redirect, could send the request (Xtream Codes credentials included) to
+`169.254.169.254`, or to loopback or the LAN under `public_only`. The guide
+migration read already used the DBAS `_PinnedSSRFTransport`, which checks each
+request on the event loop with no lookup bound; it now uses the same path as
+the other two.
+
+Each request and each redirect hop is checked and pinned by
+`SSRFPinnedTransport`: one lookup bounded by the connect timeout (10 s), every
+answer checked, and the connection made to the checked address with the name
+kept for `Host`, SNI and the certificate check. `stream_request` follows
+redirects itself, one hop at a time, so every hop gets its own lookup and
+check, and it stops after five (`MAX_REDIRECTS`). On these reads a redirect is
+also refused when:
+
+- it goes from `https` to `http`, as on every outbound path except stream
+  media (see below);
+- it goes from a hop that connected to a public address to one in the LAN
+  band (RFC1918, `100.64.0.0/10`, loopback), whatever the mode. These reads
+  pass `refuse_public_to_lan_redirect=True`; a LAN source redirecting within
+  the LAN, or out to the internet, is unaffected;
+- its `Location` is not an http or https URL (`file:`, `data:`, `gopher:`) or
+  cannot be parsed. This holds for every `stream_request` caller.
+
+A hop to another origin keeps only `Range`, `Accept`, `Accept-Encoding`,
+`User-Agent` and `If-*`; every other request header (`Authorization`,
+`Cookie`, a caller's own) stays with its origin. This also holds for every
+`stream_request` caller.
+
+Stream probes and previews do not pass `refuse_public_to_lan_redirect`, so a
+public provider may still redirect them into the LAN under `lan_friendly`.
+A direct preview relays the body to the browser, so that redirect is a
+readable request into the LAN, not a blind one; whether to refuse it there
+too is open.
+
+Bodies are read raw and bounded (`services/bounded_body.py`, bead
+`enhancedchannelmanager-eyjxn`). ECM asks for `Accept-Encoding: gzip` and
+inflates at most two gzip layers (`Content-Encoding`, then a `.gz` file),
+each held to the cap, so a gzip bomb stops at the cap:
+
+| Read | Raw download cap | Inflated cap | Reads |
+|-|-|-|-|
+| XMLTV channel header (LCN lookups, guide migration) | 25 MB (`_XMLTV_HEADER_MAX_DOWNLOAD`) | 30 MB (`_XMLTV_HEADER_MAX_DECOMPRESSED`) | One GET, streamed, stopped at the first `<programme>`. No HEAD or `Range`, so `Content-Length` and a server that ignores `Range` change nothing. |
+| M3U playlist (stream metadata) | 200 MB (`M3U_FETCH_MAX_BYTES`) | 200 MB | The whole playlist, which is parsed line by line for `tvg-id`. |
+
+Past a cap the read stops and the source is named: `The channel header of EPG
+source 'Guide' inflates to more than 30 MB, so ECM stopped reading it.` or
+`M3U account 'Provider' sent more than 200 MB, so ECM stopped reading it.`
+The Xtream Codes playlist URL is built with `urlencode` (bead
+`enhancedchannelmanager-40t4k`), so a username or password with `&`, `#` or a
+line break reaches the provider as one value and is scrubbed from logs whole.
+
+Because the transport is explicit, `HTTP_PROXY` and `HTTPS_PROXY` do not apply
+to these reads.
+
+A refusal never quotes the URL, the address or a credential. The operator text
+names the account or source (`security.ssrf.outbound_source_refusal_message`):
+
+```
+The address of M3U account 'Provider', or an address it redirected to, is refused by the outbound address policy, so no connection was made.
+The address of EPG source 'Guide', or of an address it redirected to, could not be resolved, so no connection was made. Check the address and DNS.
+M3U account 'Provider' redirected more than 5 times, so ECM stopped following it.
+M3U account 'Provider' redirected from https to http, which the outbound address policy refuses, so no connection was made.
+M3U account 'Provider' redirected to a local network address from a public one, which ECM refuses, so no connection was made.
+M3U account 'Provider' redirected to an address that is not an http or https URL, so ECM did not follow it.
+```
+
+Stream metadata answers 502 with `Failed to fetch M3U file: ` and that text.
+The LCN lookup skips a refused or oversized source and goes on to the next;
+when nothing is found its 404 detail names the skipped sources, and the batch
+answer lists them under `warnings`. The migration read answers 400. The log line
+(`[M3U] ... refused before connecting:`, `[EPG-LCN]`, `[EPG-MIGRATION]`)
+carries the chokepoint's reason, scrubbed, and the source ID.
+
+Switching to `public_only` is not refused for an M3U account or EPG source on
+the LAN (an xteve or tvheadend guide, say), unlike Dispatcharr and the media
+servers. Those reads are on-demand helpers, not ECM's connection to the
+services it depends on, and a refused read names the source when it happens.
+Checking every account and source first would also put a Dispatcharr call and
+one lookup per source into the settings save. The **Where backups can be
+sent** card says so. Tests:
+`backend/tests/security/test_nhwb1_m3u_epg_fetch_outbound_pin.py`; the
+chokepoint guard (`backend/tests/test_ssrf_chokepoint_guard.py`) scans both
+routers.
+
 ## Redirect scheme downgrades
 
 Redirect re-validation refuses an `https` → `http` downgrade by default.

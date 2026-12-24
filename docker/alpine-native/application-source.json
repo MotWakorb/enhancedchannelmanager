@@ -1122,7 +1122,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "e47062abc900ab4302b88132bc8641c65365515576ca8b42854926159c10bdce",
+      "sha256": "871204828da6bc98c3cbc5f0ed99f1bbb4e13a421567dcec83863db44a5f3ec1",
       "type": "file"
     },
     {
@@ -1296,7 +1296,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "2b56ab6f430edee7a3221934c51435c82bab5daea40a68671d76f14ee505bca2",
+      "sha256": "5fe5a1e3e6ac9894e55cc7ca1f76aee4e889a4e410d6b649a175e0f00a493e44",
       "type": "file"
     },
     {
@@ -1350,7 +1350,7 @@
     {
       "executable": false,
       "path": "backend/routers/epg.py",
-      "sha256": "df35f4e6f2ed6e1242d39b8831a74476a086906e338ef03af03d841715ed3304",
+      "sha256": "b47bab382c2017ac7ddca44e071ca3b292db78c7c8fb68d8ebb6932cb3855529",
       "type": "file"
     },
     {
@@ -1386,7 +1386,7 @@
     {
       "executable": false,
       "path": "backend/routers/m3u.py",
-      "sha256": "c2a3fedd239c662aabe44df779e47eefe3e54b9548d323ae1f1edfeac81ab1b8",
+      "sha256": "90a3b8a986594d56a52eac0d387ad1ea684644408d33b16619c5347f5e6f4f83",
       "type": "file"
     },
     {
@@ -1512,13 +1512,13 @@
     {
       "executable": false,
       "path": "backend/security/ssrf.py",
-      "sha256": "d7229155aefafc4454ac6f0dbaf770434485365f190a46bc77b7392fd8a25498",
+      "sha256": "53eb6d524d0c4303f378dc2f1dda060dac668892bceda36c131ebbb5b53caddc",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/security/stream_outbound.py",
-      "sha256": "80b750855396c27cc832a3ac31c180a4642ce9fb45c62fa2207b379ce53ec93d",
+      "sha256": "6b49ee14d3326cf0481b3494e2bca15700be84ccd7e6cb6e2ac1fae136b6ac13",
       "type": "file"
     },
     {
@@ -1537,6 +1537,12 @@
       "executable": false,
       "path": "backend/services/attribution_reconciler.py",
       "sha256": "1af34a334be7c81725bc60a44dd7a973a8d1109a35862c3f25accb1537bbeeaf",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "backend/services/bounded_body.py",
+      "sha256": "11794fe0f433eb10455fca959e864caec95e31d7464404307001d2150052bdb5",
       "type": "file"
     },
     {
@@ -2022,7 +2028,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "fcb2ca03a5234c9d5529acbb4f48acabb6a30cb036d611eb934734f5033ed91f",
+      "sha256": "6cb96a8d820fead4255dcb3e1cf82d51bbc9a976e9bad393c9d0d3c701487ba3",
       "type": "file"
     },
     {
@@ -4824,13 +4830,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/OutboundPolicyCard.test.tsx",
-      "sha256": "0ef8650a4d2f3d5e43d146589a8df1722620ee47ae26f90005b45fc7379bc293",
+      "sha256": "a4dcd6fe518c48a36769cf59edc742b88744c74e8a830dd1606868e790ae7282",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/OutboundPolicyCard.tsx",
-      "sha256": "252a29b64eee1d994e17312a9998769f88e3480bbc23a34bc6ca16b406a42643",
+      "sha256": "793761adb6f07d465d0c97a69be48f2fadc75173f0bfc6eda697b35f33602e58",
       "type": "file"
     },
     {
@@ -12214,5 +12220,30 @@
     "previous_manifest_sha256": "e4768d5bb38453a57c732fa919ac7599ddc6ec6cfbc0d78b50b7a31c35cf59a3",
     "scope": "Every Dispatcharr connection re-checks the outbound policy (bead 8mpbh), and that check's lookup is bounded (bead 2of26). backend/dispatcharr_client.py: _build_http_client builds the httpx.AsyncClient on security.stream_outbound.SSRFPinnedTransport(inner_factory=_socket_transport) with no fixed mode, so every request (API, login, token refresh, readiness ping, bounded EPG read) reads the live ssrf_outbound_mode, resolves the host once, checks every record, fails closed on a lookup error (after the transport's EAI_AGAIN retries) and connects to the checked IP with the hostname kept for SNI, certificate verification and Host; the pool limits (20/5/5s) move onto the socket-layer transport; _pool_of reads the httpcore pool through the pinning transport for _pool_occupancy and _prune_orphaned_connections; _http_call turns an SSRFError into OutboundRefusedError (fixed text, reason logged through redact_exception_text) and upstream_http_exception maps it to 502; it no longer imports media_connection_errors. backend/security/ssrf.py: OutboundRefusedError(server, cause), an SSRFError with outbound_refusal_message text and lookup_failed, and outbound_refusal_message, both moved here from backend/media_connection_errors.py, which re-exports outbound_refusal_message for the media clients and declares __all__; get_ssrf_mode reads the settings through a reader backend/config.py registers at import (register_settings_reader) instead of importing config (config registers the named function _current_settings, looked up on every call), and refuses with an SSRFError when none is registered, so security.ssrf and security.stream_outbound import nothing from ECM and the client forms no import cycle (CodeQL py/cyclic-import). backend/routers/settings.py: the Dispatcharr Test Connection probe client is pinned and reports the refusal text; PATCH /api/settings/security refuses (400 naming the servers, nothing saved) a change to public_only that the saved Dispatcharr URL or an enabled Emby, Plex or Jellyfin base URL is allowed under now and refused under then (a lookup failure does not block; the lookups run concurrently through validate_outbound_target); the _host_denied_by_outbound_policy docstring and DNS log line. backend/auth/providers/dispatcharr.py: the login provider is pinned and raises DispatcharrConnectionError with the refusal text. backend/channel_stats_subscriber.py: the channel_stats WebSocket checks the address with validate_outbound_target and connects with host=<checked IP>, port, proxy=None; its reconnect log is redacted. backend/security/stream_outbound.py: validate_outbound_target; every check (all attempts and the backoff) runs under asyncio.timeout, the request's connect timeout in SSRFPinnedTransport, which passes what is left of it to the socket connect, or DEFAULT_LOOKUP_TIMEOUT (10 s) without one and for validate_outbound_target, failing closed as a transient DNSResolutionError at the deadline; lookups run on a dedicated 16-thread pool (LOOKUP_WORKERS), so an abandoned getaddrinfo holds one of at most 16 threads and a queued lookup is cancelled with its caller. backend/routers/health.py: the readiness ping reports \"refused before connecting\" for a refusal. backend/services/pipeline_write_plan.py: _failure_precludes_mutation counts a refusal as never reaching Dispatcharr. frontend/src/components/settings/OutboundPolicyCard.tsx shows a refused change inline and says the setting also governs Dispatcharr, Emby, Plex and Jellyfin; with its test. Inventoried source changes are backend/auth/providers/dispatcharr.py, backend/channel_stats_subscriber.py, backend/config.py, backend/dispatcharr_client.py, backend/main.py, backend/media_connection_errors.py, backend/routers/backup.py, backend/routers/health.py, backend/routers/settings.py, backend/security/ssrf.py, backend/security/stream_outbound.py, backend/services/pipeline_write_plan.py, frontend/package.json, frontend/src/components/settings/OutboundPolicyCard.test.tsx, frontend/src/components/settings/OutboundPolicyCard.tsx (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0265"
+  },
+  "m3u_epg_fetch_outbound_pin": {
+    "added_files": [
+      "backend/services/bounded_body.py"
+    ],
+    "base_commit": "352f65f75bdbd3680d6fff73cdfe0756681272a3",
+    "beads": [
+      "enhancedchannelmanager-40t4k",
+      "enhancedchannelmanager-eyjxn",
+      "enhancedchannelmanager-nhwb1"
+    ],
+    "changed_files": {
+      "backend/main.py": "e47062abc900ab4302b88132bc8641c65365515576ca8b42854926159c10bdce",
+      "backend/routers/backup.py": "2b56ab6f430edee7a3221934c51435c82bab5daea40a68671d76f14ee505bca2",
+      "backend/routers/epg.py": "df35f4e6f2ed6e1242d39b8831a74476a086906e338ef03af03d841715ed3304",
+      "backend/routers/m3u.py": "c2a3fedd239c662aabe44df779e47eefe3e54b9548d323ae1f1edfeac81ab1b8",
+      "backend/security/ssrf.py": "d7229155aefafc4454ac6f0dbaf770434485365f190a46bc77b7392fd8a25498",
+      "backend/security/stream_outbound.py": "80b750855396c27cc832a3ac31c180a4642ce9fb45c62fa2207b379ce53ec93d",
+      "frontend/package.json": "fcb2ca03a5234c9d5529acbb4f48acabb6a30cb036d611eb934734f5033ed91f",
+      "frontend/src/components/settings/OutboundPolicyCard.test.tsx": "0ef8650a4d2f3d5e43d146589a8df1722620ee47ae26f90005b45fc7379bc293",
+      "frontend/src/components/settings/OutboundPolicyCard.tsx": "252a29b64eee1d994e17312a9998769f88e3480bbc23a34bc6ca16b406a42643"
+    },
+    "previous_manifest_sha256": "bc3517e9582fa16c64bc6b1fedcb2b682f2d2531a43f5922ef18a543cbd472e6",
+    "scope": "ECM's own M3U and XMLTV source reads are pinned and bounded (beads nhwb1, eyjxn, 40t4k). backend/routers/m3u.py: GET /api/m3u/accounts/{id}/stream-metadata reads the playlist through security.stream_outbound.stream_request (timeout M3U_FETCH_TIMEOUT, Accept-Encoding gzip, refuse_public_to_lan_redirect=True) and services.bounded_body.read_bounded under M3U_FETCH_MAX_BYTES (200 MiB raw and inflated); the Xtream Codes get.php query is built with urlencode; an SSRFError, a cap or an undecodable body answers 502 naming the account (operator_names.name_phrase), never the URL. backend/routers/epg.py: the LCN lookups and the guide migration share _read_xmltv_header (one pinned GET, stopped at the first <programme>, _XMLTV_HEADER_MAX_DOWNLOAD 25 MiB raw and _XMLTV_HEADER_MAX_DECOMPRESSED 30 MiB inflated, 413/422 naming the source); the LCN lookups skip a refused or oversized source and name it (404 detail, batch warnings); _PinnedSSRFTransport use, _read_epg_url and _append_gzip_bounded are removed. backend/services/bounded_body.py (added): read_bounded streams aiter_raw under a raw cap and inflates at most two gzip layers (Content-Encoding, then a .gz body) through a budgeted zlib loop. backend/security/ssrf.py: RedirectLimitError, SchemeDowngradeError, PublicToLanRedirectError, InvalidRedirectError, is_lan_band and outbound_source_refusal_message. backend/security/stream_outbound.py: stream_request is GET-only, parses Location itself (a response hook holds it from httpx) and refuses a non-http(s) or unparsable target, keeps only Range, Accept, Accept-Encoding, User-Agent and If-* on a cross-origin hop, and with refuse_public_to_lan_redirect refuses a hop from a public connected address into the LAN band; SSRFPinnedTransport reports the connected address (ssrf_connected_ip). frontend/src/components/settings/OutboundPolicyCard.tsx says the setting also governs these reads and that they are not checked at the switch; with its test. Inventoried source changes are backend/main.py, backend/routers/backup.py, backend/routers/epg.py, backend/routers/m3u.py, backend/security/ssrf.py, backend/security/stream_outbound.py, frontend/package.json, frontend/src/components/settings/OutboundPolicyCard.test.tsx, frontend/src/components/settings/OutboundPolicyCard.tsx (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). Added: backend/services/bounded_body.py. No files are removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0266"
   }
 }

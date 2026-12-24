@@ -5,6 +5,7 @@ carrying a registered credential, then checks the HTTP body (or notification,
 or summary entry) and the real console, ring and persistent log handlers.
 """
 
+import ipaddress
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -156,18 +157,24 @@ async def test_m3u_profile_failure_answers_fixed_detail(
 # ---------------------------------------------------------------------------
 
 
-class _FailingHttpClient:
-    def __init__(self, error):
-        self._error = error
+class _FailingSocket(httpx.AsyncBaseTransport):
+    """The socket layer under the pinned transport, failing every request (bead nhwb1).
 
-    async def __aenter__(self):
-        return self
+    The stream-metadata fetch goes through ``security.stream_outbound``, so
+    the failure is injected beneath it, with the provider's name resolving to
+    a public address.
+    """
 
-    async def __aexit__(self, *exc):
-        return False
+    error = None
 
-    async def get(self, url, **kwargs):
-        raise self._error(url)
+    def __init__(self, *args, **kwargs):
+        pass
+
+    async def handle_async_request(self, request):
+        return self.error(request)
+
+    async def aclose(self):
+        return None
 
 
 # Deliberately unregistered: only the URL rules can remove them from a log line.
@@ -175,18 +182,13 @@ XC_USERNAME = "unregistered-xc-user-3f81c2"
 XC_PASSWORD = "unregistered-xc-pass-a94d07"
 
 
-def _status_error(url):
-    request = httpx.Request("GET", url)
-    response = httpx.Response(404, request=request)
-    return httpx.HTTPStatusError(
-        f"Client error '404 Not Found' for url '{url}'", request=request, response=response
-    )
+def _status_error(request):
+    # The 404 itself: raise_for_status builds the error, quoting the URL.
+    return httpx.Response(404, request=request)
 
 
-def _connect_error(url):
-    return httpx.ConnectError(
-        f"connection to {url} refused", request=httpx.Request("GET", url)
-    )
+def _connect_error(request):
+    raise httpx.ConnectError(f"connection to {request.url} refused", request=request)
 
 
 @pytest.mark.asyncio
@@ -198,8 +200,14 @@ def _connect_error(url):
     ],
 )
 async def test_stream_metadata_fetch_failure_keeps_provider_credentials_private(
-    async_client, log_outputs, make_error, detail
+    async_client, log_outputs, monkeypatch, make_error, detail
 ):
+    # httpx's INFO request line quotes the URL unscrubbed; main pins the httpx
+    # logger at WARNING and config.set_log_level keeps it there. Hold it at
+    # that production level whatever an earlier test left it at.
+    import logging
+
+    monkeypatch.setattr(logging.getLogger("httpx"), "level", logging.WARNING)
     client = AsyncMock()
     client.get_m3u_account.return_value = {
         "id": 11,
@@ -208,12 +216,11 @@ async def test_stream_metadata_fetch_failure_keeps_provider_credentials_private(
         "username": XC_USERNAME,
         "password": XC_PASSWORD,
     }
+    socket_layer = type("Socket", (_FailingSocket,), {"error": staticmethod(make_error)})
     with (
         patch("routers.m3u.get_client", return_value=client),
-        patch(
-            "routers.m3u.httpx.AsyncClient",
-            lambda **kwargs: _FailingHttpClient(make_error),
-        ),
+        patch("security.ssrf._resolve", lambda host, port: [ipaddress.ip_address("93.184.216.34")]),
+        patch("httpx.AsyncHTTPTransport", socket_layer),
     ):
         response = await async_client.get("/api/m3u/accounts/11/stream-metadata")
     assert response.status_code == 502

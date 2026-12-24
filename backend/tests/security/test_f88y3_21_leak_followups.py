@@ -81,28 +81,17 @@ class _EpgClient:
         return [{"id": 1, "name": "Guide", "source_type": "xmltv", "url": EPG_URL}]
 
 
-def _http_client_factory(head_error=None, get_error=None):
-    """An ``httpx.AsyncClient`` stand-in: HEAD answers, then GET fails."""
+def _epg_reader(get_error):
+    """A ``routers.epg._read_xmltv_header`` stand-in whose read fails.
 
-    class _Client:
-        def __init__(self, *args, **kwargs):
-            pass
+    The LCN lookups read through the pinned, bounded header reader (beads
+    nhwb1, eyjxn); what is under test here is the log line.
+    """
 
-        async def __aenter__(self):
-            return self
+    async def read(url, source_text):
+        raise get_error
 
-        async def __aexit__(self, *exc):
-            return False
-
-        async def head(self, url, **kwargs):
-            if head_error is not None:
-                raise head_error
-            return SimpleNamespace(headers={"content-length": "10"})
-
-        async def get(self, url, **kwargs):
-            raise get_error
-
-    return _Client
+    return read
 
 
 def _assert_epg_url_redacted(caplog, fragments):
@@ -130,7 +119,7 @@ async def test_single_lcn_lookup_logs_no_source_credentials(caplog, get_error, f
     from routers import epg
 
     with patch("routers.epg.get_client", return_value=_EpgClient()), \
-            patch.object(epg.httpx, "AsyncClient", _http_client_factory(get_error=get_error)), \
+            patch.object(epg, "_read_xmltv_header", _epg_reader(get_error)), \
             caplog.at_level("DEBUG", logger="routers.epg"):
         with pytest.raises(HTTPException) as raised:
             await epg.get_epg_lcn_by_tvg_id("chan.f21")
@@ -155,7 +144,7 @@ async def test_batch_lcn_lookup_logs_no_source_credentials(caplog, get_error, fr
 
     request = epg.BatchLCNRequest(items=[{"tvg_id": "chan.f21", "epg_source_id": None}])
     with patch("routers.epg.get_client", return_value=_EpgClient()), \
-            patch.object(epg.httpx, "AsyncClient", _http_client_factory(get_error=get_error)), \
+            patch.object(epg, "_read_xmltv_header", _epg_reader(get_error)), \
             caplog.at_level("DEBUG", logger="routers.epg"):
         result = await epg.get_epg_lcn_batch(request)
 

@@ -213,6 +213,39 @@ can be sent** applies to the next request; no restart is needed. This covers
 Dispatcharr logins (when ECM users sign in with Dispatcharr accounts) and the
 live-stats WebSocket too.
 
+The same check applies when ECM reads an M3U playlist or an EPG file itself:
+stream metadata for an M3U account, the LCN lookup, and the guide migration
+preview. Each redirect the provider answers with is checked too, up to five.
+ECM refuses a redirect from `https` to `http`, a redirect from a provider on
+the internet to an address on your local network (whichever choice is set),
+and a redirect to anything that is not an http or https address. ECM also
+stops reading a source past a size cap: 200 MB for an M3U playlist, and for
+an EPG file 25 MB of channel list (30 MB once unpacked; ECM reads only the
+channel list, not the programmes). The error names the account or source:
+
+```
+Failed to fetch M3U file: The address of M3U account 'Provider', or an address it redirected to, is refused by the outbound address policy, so no connection was made.
+The address of EPG source 'Guide', or of an address it redirected to, could not be resolved, so no connection was made. Check the address and DNS.
+M3U account 'Provider' redirected more than 5 times, so ECM stopped following it.
+M3U account 'Provider' redirected from https to http, which the outbound address policy refuses, so no connection was made.
+M3U account 'Provider' redirected to a local network address from a public one, which ECM refuses, so no connection was made.
+M3U account 'Provider' sent more than 200 MB, so ECM stopped reading it.
+The channel header of EPG source 'Guide' inflates to more than 30 MB, so ECM stopped reading it.
+```
+
+These reads connect to the address ECM checked, so the `HTTP_PROXY` and
+`HTTPS_PROXY` environment variables do not apply to them either. An Xtream
+Codes username or password with `&`, `#` or other special characters now
+works for stream metadata.
+
+Unlike Dispatcharr and the media servers, an M3U account or EPG source on your
+local network does not stop the switch to **Public internet only**. After the
+switch ECM can no longer read it for these features. Dispatcharr's own M3U and
+EPG refreshes are not affected, because Dispatcharr makes those connections.
+If the https to http message appears, the provider's https address sends ECM
+to a plain-http one; use the address it redirects to, or ask the provider for
+an https one.
+
 Because ECM connects to the address it checked, the HTTP proxy environment
 variables (`HTTP_PROXY`, `HTTPS_PROXY`) do not apply to Dispatcharr, Emby,
 Plex, or Jellyfin requests. The URL has to be reachable from the container

@@ -1,5 +1,8 @@
 """SSRF-safe outbound helpers for stream preview and probing.
 
+``stream_request`` also carries ECM's own reads of M3U playlists and XMLTV
+sources (``routers/m3u.py``, ``routers/epg.py``; bead nhwb1).
+
 HTTP callers connect to the address returned by the shared SSRF validator and
 manually follow redirects so every hop is validated and pinned independently.
 HTTP subprocess inputs use ECM's tokenized loopback relay; direct UDP/RTP/RTMP
@@ -39,13 +42,17 @@ import httpx
 from aiohttp import web
 
 from security.ssrf import (
+    ALLOWED_SCHEMES,
     DNSResolutionError,
+    InvalidRedirectError,
+    PublicToLanRedirectError,
     SchemeDowngrade,
     SSRFError,
     SSRFMode,
     ResolvedTarget,
     check_redirect_depth,
     get_ssrf_mode,
+    is_lan_band,
     validate_outbound_url,
     validate_redirect,
 )
@@ -225,6 +232,12 @@ class SSRFPinnedTransport(httpx.AsyncBaseTransport):
             target = await _validate_with_dns_retry(
                 validate_outbound_url, original_url, mode, lookup_timeout=connect_timeout,
             )
+        if request.extensions.get("ssrf_refuse_lan_target") and is_lan_band(target.ip):
+            # A redirect hop from a public address into the LAN band, on a
+            # path that refuses it (bead nhwb1). Checked before any socket.
+            raise PublicToLanRedirectError(
+                "Refusing redirect from a public address to a local network address"
+            )
         extensions = {**request.extensions, "sni_hostname": target.hostname}
         if connect_timeout is not None:
             remaining = max(connect_timeout - (time.monotonic() - started), 0.001)
@@ -250,10 +263,61 @@ class SSRFPinnedTransport(httpx.AsyncBaseTransport):
             extensions=extensions,
         )
         pinned_request.headers["Host"] = target.host_header
-        return await self._inner.handle_async_request(pinned_request)
+        response = await self._inner.handle_async_request(pinned_request)
+        # The address this hop connected to, for stream_request's redirect
+        # rules (bead nhwb1).
+        response.extensions["ssrf_connected_ip"] = target.ip
+        return response
 
     async def aclose(self) -> None:
         await self._inner.aclose()
+
+
+# Request headers a redirect to another origin keeps (bead nhwb1, review N2).
+# Everything else (Authorization, Cookie, a caller's own header) stays with the
+# origin it was meant for.
+_CROSS_ORIGIN_HEADERS = frozenset({"range", "accept", "accept-encoding", "user-agent"})
+
+
+def _cross_origin_headers(headers: Mapping[str, str]) -> dict[str, str]:
+    return {
+        name: value for name, value in headers.items()
+        if name.lower() in _CROSS_ORIGIN_HEADERS or name.lower().startswith("if-")
+    }
+
+
+def _redirect_target(current_url: str, location: str) -> str:
+    """The absolute URL a ``Location`` names, if ECM may follow it.
+
+    Raises:
+        InvalidRedirectError: the Location cannot be parsed, or names a
+            scheme other than http or https (``file:``, ``data:``,
+            ``gopher:``...). The text quotes neither URL.
+    """
+    try:
+        next_url = urljoin(current_url, location)
+        parts = urlsplit(next_url)
+        scheme = parts.scheme.lower()
+        _ = parts.port  # raises ValueError on a port that is not a number
+    except ValueError:
+        raise InvalidRedirectError("Refusing redirect to an unparsable Location") from None
+    if scheme not in ALLOWED_SCHEMES:
+        raise InvalidRedirectError("Refusing redirect to a URL that is not http or https")
+    return next_url
+
+
+async def _hold_redirect_location(response: httpx.Response) -> None:
+    """Take the ``Location`` off a redirect before httpx parses it.
+
+    httpx builds the next request for a redirect even when it does not follow
+    it, and a ``Location`` it cannot parse fails ``send`` with a protocol
+    error. ``stream_request`` follows redirects itself, so the header is kept
+    in an extension and parsed there (``_redirect_target``), where a bad one
+    is refused by name (bead nhwb1).
+    """
+    if response.has_redirect_location:
+        response.extensions["ssrf_location"] = response.headers["location"]
+        del response.headers["location"]
 
 
 @asynccontextmanager
@@ -265,12 +329,28 @@ async def stream_request(
     transport: httpx.AsyncBaseTransport | None = None,
     initial_target: ResolvedTarget | None = None,
     scheme_downgrade: SchemeDowngrade = SchemeDowngrade.REFUSE,
+    refuse_public_to_lan_redirect: bool = False,
 ) -> AsyncIterator[httpx.Response]:
     """Open a pinned streaming GET, revalidating and capping redirects.
+
+    Every request, each redirect hop included, goes through
+    :class:`SSRFPinnedTransport` under the live outbound mode: one bounded
+    lookup, every record checked, then a connection to the checked address.
+    The chain stops at :data:`~security.ssrf.MAX_REDIRECTS` hops, a
+    ``Location`` that is not an http or https URL is refused
+    (``InvalidRedirectError``), and a hop to another origin keeps only the
+    headers in ``_CROSS_ORIGIN_HEADERS`` and ``If-*``. The body is not read
+    here: the caller streams it from the yielded response.
 
     ``scheme_downgrade`` is forwarded to the transport and from there to
     :func:`~security.ssrf.validate_redirect`. It defaults to REFUSE; provider
     probes and direct stream previews opt in at their call sites.
+
+    ``refuse_public_to_lan_redirect`` (bead nhwb1): a redirect from a hop that
+    connected to a public address to one in the LAN band (RFC1918,
+    ``100.64/10``, loopback) is refused with ``PublicToLanRedirectError``,
+    whatever the mode. LAN to LAN and LAN to public are not affected. ECM's
+    own M3U and XMLTV reads set it; stream probes and previews do not.
     """
 
     if transport is not None and scheme_downgrade is not SchemeDowngrade.REFUSE:
@@ -288,32 +368,42 @@ async def stream_request(
         timeout=timeout,
         follow_redirects=False,
         transport=pinned_transport,
+        event_hooks={"response": [_hold_redirect_location]},
     )
     async with _stream_cleanup(client.aclose):
         current_url = url
         current_headers = dict(headers or {})
         from_url: str | None = None
+        refuse_lan_target = False
         depth = 0
         while True:
-            request = client.build_request("GET", current_url, headers=current_headers)
+            try:
+                request = client.build_request("GET", current_url, headers=current_headers)
+            except (httpx.InvalidURL, ValueError):
+                if from_url is None:
+                    raise SSRFError("Outbound URL could not be parsed") from None
+                raise InvalidRedirectError("Refusing redirect to an unparsable Location") from None
             if from_url is None and initial_target is not None:
                 request.extensions["ssrf_prepared_target"] = initial_target
             elif from_url is not None:
                 request.extensions["ssrf_from_url"] = from_url
+            if refuse_lan_target:
+                request.extensions["ssrf_refuse_lan_target"] = True
             response = await client.send(request, stream=True)
 
-            location = response.headers.get("location")
-            if response.is_redirect and location:
+            location = response.extensions.pop("ssrf_location", None)
+            if location:
                 await response.aclose()
                 depth += 1
                 check_redirect_depth(depth)
-                next_url = urljoin(current_url, location)
+                next_url = _redirect_target(current_url, location)
                 if _origin(current_url) != _origin(next_url):
-                    current_headers = {
-                        name: value
-                        for name, value in current_headers.items()
-                        if name.lower() != "authorization"
-                    }
+                    current_headers = _cross_origin_headers(current_headers)
+                if refuse_public_to_lan_redirect:
+                    # Unknown (a transport that does not report it) counts
+                    # as public: the rule fails closed.
+                    connected = response.extensions.get("ssrf_connected_ip")
+                    refuse_lan_target = connected is None or not is_lan_band(connected)
                 from_url, current_url = current_url, next_url
                 continue
 
