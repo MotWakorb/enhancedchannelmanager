@@ -112,9 +112,12 @@ ALWAYS_ON_DENIED = [
     # NOTE: IPv6 loopback ``::1`` is NOT here — it is the v6 equivalent of
     # ``127.0.0.0/8`` and follows the wizard toggle (GH #754 / bead 0yh70).
     # See TestWizardToggledBand.test_ipv6_loopback_follows_the_wizard_toggle.
-    # IPv6 ULA fc00::/7
-    "http://[fc00::1]/",
-    "http://[fd12:3456:789a::1]/",
+    # NOTE: IPv6 ULA ``fc00::/7`` is NOT here since bead m1s9w: it is the v6
+    # counterpart of RFC1918 and follows the wizard toggle. The cloud
+    # metadata addresses inside it stay always-on:
+    "http://[fd00:ec2::254]/",                     # AWS IMDS over IPv6
+    "http://[fd20:ce::254]/",                      # GCP metadata over IPv6
+    "http://[fd00:c1::a9fe:a9fe]/",                # OCI IMDS over IPv6
     # IPv6 link-local fe80::/10
     "http://[fe80::1]/",
     # IPv6 site-local fec0::/10 (deprecated but still denied)
@@ -296,8 +299,8 @@ class TestWizardToggledBand:
           Docker deployment that is not ``network_mode: host`` — the reported
           GH #754 failure.
 
-        IPv6 ULA ``fc00::/7`` deliberately stays ALWAYS-on denied: it addresses
-        a *different* host on the network, not this one (see ALWAYS_ON_DENIED).
+        IPv6 ULA ``fc00::/7`` follows the same toggle since bead m1s9w, as the
+        v6 counterpart of RFC1918 (see test_ipv6_ula_follows_the_wizard_toggle).
         """
         result = validate_outbound_url("http://[::1]/", SSRFMode.LAN_FRIENDLY)
         assert result is not None
@@ -322,11 +325,11 @@ class TestWizardToggledBand:
             with pytest.raises(SSRFError):
                 validate_outbound_url("http://localhost:9191", SSRFMode.PUBLIC_ONLY)
 
-    @pytest.mark.parametrize("mode", [SSRFMode.LAN_FRIENDLY, SSRFMode.PUBLIC_ONLY])
-    def test_ipv6_ula_stays_always_denied(self, mode):
-        """The loopback carve-out does NOT extend to ULA (a different host)."""
+    def test_ipv6_ula_follows_the_wizard_toggle(self):
+        """ULA is the home network (bead m1s9w), like RFC1918."""
+        assert validate_outbound_url("http://[fd12:3456:789a::1]/", SSRFMode.LAN_FRIENDLY)
         with pytest.raises(SSRFError):
-            validate_outbound_url("http://[fd12:3456:789a::1]/", mode)
+            validate_outbound_url("http://[fd12:3456:789a::1]/", SSRFMode.PUBLIC_ONLY)
 
     def test_public_address_allowed_in_both_modes(self):
         for mode in (SSRFMode.LAN_FRIENDLY, SSRFMode.PUBLIC_ONLY):

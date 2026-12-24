@@ -21,7 +21,9 @@ from security.ssrf import (
 from security.stream_outbound import (
     DIRECT_FORMAT_WHITELIST,
     RELAY_FORMAT_WHITELIST,
+    M3UAccountSource,
     input_io_timeout,
+    stream_media_source,
     stream_request,
     validated_subprocess_input,
 )
@@ -59,6 +61,7 @@ def _startup_error(exc: Exception) -> HTTPException:
     elif isinstance(exc, PublicToLanRedirectError):
         # Bead 7zp2t: named, so the operator can tell the provider sent ECM
         # into the LAN from a plain policy refusal. Fixed text, no address.
+        # Covers PublicAccountLanStreamError (bead cwa39) with its own text.
         status, detail = 403, outbound_source_refusal_message("The stream", exc)
     elif isinstance(exc, SSRFError):
         status, detail = 403, "Stream destination is not permitted"
@@ -228,6 +231,27 @@ async def _preview_response(url, mode, headers, *, provider_media=False):
         raise
 
 
+async def _stream_source(client, stream: dict) -> M3UAccountSource | None:
+    """The M3U account a stream came from, for the public-to-LAN rule (bead cwa39).
+
+    None for a stream with no account (a custom stream). An account that
+    cannot be read is a source that counts as public (see M3UAccountSource).
+    """
+    account_ref = stream.get("m3u_account")
+    if isinstance(account_ref, dict):
+        account_ref = account_ref.get("id")
+    if account_ref is None:
+        return None
+    if type(account_ref) is not int:
+        return M3UAccountSource.unreadable()
+    try:
+        account = await asyncio.wait_for(client.get_m3u_account(account_ref), timeout=10)
+    except Exception as exc:  # noqa: BLE001 - an unread account counts as public
+        logger.warning("[PREVIEW] Could not load M3U account %s (%s)", account_ref, type(exc).__name__)
+        return M3UAccountSource.unreadable(account_ref)
+    return M3UAccountSource.for_account(account)
+
+
 @router.get("/api/stream-preview/{stream_id}")
 async def stream_preview(stream_id: int):
     """Preview provider media directly using ECM's shared User-Agent selection."""
@@ -249,7 +273,12 @@ async def stream_preview(stream_id: int):
         user_agent = await StreamUserAgentResolver(client, settings.stream_user_agent).resolve(stream)
     except StreamUserAgentError as exc:
         raise _startup_error(exc) from None
-    return await _preview_response(stream["url"], mode, {"User-Agent": user_agent}, provider_media=True)
+    # Bead cwa39: a stream in the LAN band of a public account is refused
+    # before connecting. The scope covers startup, where every first fetch is.
+    with stream_media_source(await _stream_source(client, stream)):
+        return await _preview_response(
+            stream["url"], mode, {"User-Agent": user_agent}, provider_media=True,
+        )
 
 
 @router.get("/api/channel-preview/{channel_id}")

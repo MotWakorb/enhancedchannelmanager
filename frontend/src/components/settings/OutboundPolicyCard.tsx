@@ -42,14 +42,16 @@ const OPTIONS: {
     title: 'Allow your home network (recommended)',
     detail:
       'ECM can send backups to a device on your own network, like a NAS, as well as to ' +
-      'cloud storage. Choose this if you back up to a local server.',
+      'cloud storage. Choose this if you back up to a local server. IPv6 unique-local ' +
+      'addresses (fd00::), like those a Docker network with IPv6 gives its containers, ' +
+      'count as your home network.',
   },
   {
     value: 'public_only',
     title: 'Public internet only',
     detail:
       'ECM can only send backups to public cloud storage, never to addresses on your local ' +
-      'network. Choose this if you only back up to a cloud provider and want to keep local ' +
+      'network, IPv6 unique-local ones included. Choose this if you only back up to a cloud provider and want to keep local ' +
       'addresses off-limits.',
   },
 ];
@@ -118,6 +120,11 @@ export function OutboundPolicyCard() {
         metadata, the LCN lookup and guide migration). Those addresses are not checked before
         the switch: with Public internet only, a provider or guide on your local network can
         no longer be read by ECM. Dispatcharr's own refreshes are not affected.
+      </p>
+      <p className="backup-card-description">
+        Whichever you choose, a stream preview or probe refuses a stream on your local network
+        when its M3U account's server is on the internet, so a provider cannot point ECM at
+        your network; a local cache of an internet provider is refused too.
       </p>
 
       <div className="outbound-policy-options" role="radiogroup" aria-label="Backup destinations">

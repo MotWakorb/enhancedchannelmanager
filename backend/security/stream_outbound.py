@@ -28,15 +28,26 @@ address lists (segment, child playlist, key) inherits that standing: its first
 hop may not be in the LAN band either (bead 5bjhu; the relay and the bitrate
 sample's HLS walk, through ``listed_by_public_playlist``). Tests:
 tests/security/test_7zp2t_stream_public_to_lan_redirect.py.
+
+A stream of a public M3U account (bead cwa39)
+---------------------------------------------
+A provider writes its own M3U, so it can list a LAN address as a stream URL
+without any redirect. A stream preview or probe runs inside
+:func:`stream_media_source` with the stream's :class:`M3UAccountSource`; every
+``stream_request`` hop and every direct UDP/RTP/RTMP input in that scope that
+is in the LAN band is then refused with ``PublicAccountLanStreamError`` when
+the account's server is public. Tests:
+tests/security/test_cwa39_public_account_lan_stream.py.
 """
 
 from __future__ import annotations
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 import contextvars
 import functools
+import logging
 import time
 from dataclasses import dataclass, field
 import ipaddress
@@ -55,6 +66,7 @@ from security.ssrf import (
     ALLOWED_SCHEMES,
     DNSResolutionError,
     InvalidRedirectError,
+    PublicAccountLanStreamError,
     PublicToLanRedirectError,
     SchemeDowngrade,
     SSRFError,
@@ -95,6 +107,136 @@ PUBLIC_TO_LAN_REDIRECT_REFUSED = (
 PUBLIC_PLAYLIST_LAN_RESOURCE_REFUSED = (
     "Refusing a local network address listed by a playlist served from a public address"
 )
+# The text of PublicAccountLanStreamError (bead cwa39). Fixed, no URL or address.
+PUBLIC_ACCOUNT_LAN_STREAM_REFUSED = (
+    "Refusing a local network address for a stream whose M3U account's server is "
+    "public; local caches of an internet provider (split DNS) are refused by design"
+)
+PUBLIC_ACCOUNT_SERVER_UNCHECKED_REFUSED = (
+    "Refusing a local network address for a stream whose M3U account's server ECM "
+    "could not check; it counts as public until ECM can look it up"
+)
+
+logger = logging.getLogger(__name__)
+
+
+class M3UAccountSource:
+    """The M3U account a stream URL came from, for the public-to-LAN rule (bead cwa39).
+
+    :meth:`is_public` says whether the account's server is on the internet:
+    ECM looks ``server_url`` up as a pinned request would, under the live mode
+    (:func:`validate_outbound_target`), and the server is public when ANY
+    checked record is outside :func:`~security.ssrf.is_lan_band`. Judging by
+    the first record alone would let a provider add one LAN record, listed
+    first, and have its account taken for a LAN one while every other client
+    still reaches the public record. The lookup runs only when a stream hop is
+    in the LAN band, once per source, shared by concurrent hops.
+
+    An account ECM cannot classify:
+
+    * no ``server_url`` (an uploaded M3U file): not public. The operator
+      supplied the list; there is no provider server to be public.
+    * a ``server_url`` whose lookup fails, whose address the policy refuses,
+      or that does not parse; or an account read that failed
+      (:meth:`unreadable`): public. Only a LAN stream is refused by it, and a
+      provider controls its own DNS, so a name that stops resolving must not
+      open the LAN.
+
+    A stream with no M3U account at all (a custom stream) has no source;
+    callers pass None to :func:`stream_media_source`.
+    """
+
+    def __init__(self, server_url: str | None, *, readable: bool = True,
+                 account_id: object = None) -> None:
+        self._server_url = server_url if isinstance(server_url, str) else None
+        self._readable = readable
+        self._account_id = account_id
+        self._classification: asyncio.Future | None = None
+
+    @classmethod
+    def for_account(cls, account: Mapping) -> "M3UAccountSource":
+        """The source for a Dispatcharr M3U account row; a malformed row is unreadable."""
+        if not isinstance(account, Mapping):
+            return cls.unreadable()
+        server_url = account.get("server_url")
+        if server_url is not None and not isinstance(server_url, str):
+            return cls(None, readable=False, account_id=account.get("id"))
+        return cls(server_url, account_id=account.get("id"))
+
+    @classmethod
+    def unreadable(cls, account_id: object = None) -> "M3UAccountSource":
+        """An account ECM could not read: treated as public."""
+        return cls(None, readable=False, account_id=account_id)
+
+    async def is_public(self) -> bool:
+        """Whether the account's server counts as public (see the class docstring)."""
+        return (await self.classify())[0]
+
+    async def classify(self) -> tuple[bool, bool]:
+        """``(public, checked)``; ``checked`` is False when ECM could not check
+        the server and counts it as public for that reason.
+
+        One lookup per source: concurrent callers await the same one, and a
+        caller that is cancelled does not cancel it for the others.
+        """
+        if self._classification is None:
+            self._classification = asyncio.ensure_future(self._classify())
+        return await asyncio.shield(self._classification)
+
+    async def _classify(self) -> tuple[bool, bool]:
+        if not self._readable:
+            logger.warning(
+                "[STREAM-OUTBOUND] M3U account %s could not be read; its server counts as public",
+                self._account_id,
+            )
+            return True, False
+        if not self._server_url or not self._server_url.strip():
+            return False, True
+        try:
+            target = await validate_outbound_target(self._server_url)
+        except SSRFError as exc:
+            # The type only: the chokepoint's text names the host and address.
+            logger.warning(
+                "[STREAM-OUTBOUND] M3U account %s server could not be classified (%s); "
+                "it counts as public",
+                self._account_id, type(exc).__name__,
+            )
+            return True, False
+        records = target.records or (target.ip,)
+        return not all(is_lan_band(record) for record in records), True
+
+
+_STREAM_SOURCE: contextvars.ContextVar[M3UAccountSource | None] = contextvars.ContextVar(
+    "ecm_stream_media_source", default=None,
+)
+
+
+@contextmanager
+def stream_media_source(source: M3UAccountSource | None):
+    """Fetch stream media for ``source`` in this scope (bead cwa39).
+
+    Inside it, every :func:`stream_request` hop and every direct input
+    :func:`validated_subprocess_input` opens that is in the LAN band is
+    refused with ``PublicAccountLanStreamError`` when ``source`` is public.
+    A task created inside the scope keeps it (asyncio copies the context).
+    None (a stream with no M3U account) applies no check.
+    """
+    token = _STREAM_SOURCE.set(source)
+    try:
+        yield
+    finally:
+        _STREAM_SOURCE.reset(token)
+
+
+async def _refuse_lan_stream_of_public_source(source, ip) -> None:
+    if source is None or not is_lan_band(ip):
+        return
+    public, checked = await source.classify()
+    if public:
+        raise PublicAccountLanStreamError(
+            PUBLIC_ACCOUNT_LAN_STREAM_REFUSED if checked else PUBLIC_ACCOUNT_SERVER_UNCHECKED_REFUSED,
+            server_checked=checked,
+        )
 
 
 def is_retryable_stream_failure(exc: Exception) -> bool:
@@ -258,6 +400,15 @@ class SSRFPinnedTransport(httpx.AsyncBaseTransport):
             # (bead 5bjhu). ``refusal`` is the fixed text. Checked before any
             # socket.
             raise PublicToLanRedirectError(refusal)
+        # A stream hop of a public M3U account (bead cwa39), set only by
+        # stream_request inside stream_media_source. Also before any socket.
+        # The account's own lookup has its own bound (DEFAULT_LOOKUP_TIMEOUT),
+        # so it does not count against this hop's connect timeout.
+        account_check_started = time.monotonic()
+        await _refuse_lan_stream_of_public_source(
+            request.extensions.get("ssrf_stream_source"), target.ip,
+        )
+        started += time.monotonic() - account_check_started
         extensions = {**request.extensions, "sni_hostname": target.hostname}
         if connect_timeout is not None:
             remaining = max(connect_timeout - (time.monotonic() - started), 0.001)
@@ -395,6 +546,10 @@ async def stream_request(
     ``PublicToLanRedirectError`` when it is in the LAN band, as a redirect
     there would be; see :func:`served_from_public_address`. Later hops follow
     ``refuse_public_to_lan_redirect`` as usual.
+
+    Inside :func:`stream_media_source` (bead cwa39), every hop in the LAN band
+    is also refused with ``PublicAccountLanStreamError`` when the stream's M3U
+    account's server is public. The scope is read once, here.
     """
 
     if transport is not None and scheme_downgrade is not SchemeDowngrade.REFUSE:
@@ -421,6 +576,7 @@ async def stream_request(
         refuse_lan_target = (
             PUBLIC_PLAYLIST_LAN_RESOURCE_REFUSED if listed_by_public_playlist else None
         )
+        stream_source = _STREAM_SOURCE.get()
         depth = 0
         while True:
             try:
@@ -435,6 +591,8 @@ async def stream_request(
                 request.extensions["ssrf_from_url"] = from_url
             if refuse_lan_target:
                 request.extensions["ssrf_refuse_lan_target"] = refuse_lan_target
+            if stream_source is not None:
+                request.extensions["ssrf_stream_source"] = stream_source
             response = await client.send(request, stream=True)
 
             location = response.extensions.pop("ssrf_location", None)
@@ -1073,10 +1231,17 @@ async def validated_subprocess_input(
 
     scheme = urlsplit(url).scheme.lower()
     if scheme not in {"http", "https"}:
-        await asyncio.wait_for(
-            _validate_with_dns_retry(validate_stream_subprocess_url, url),
-            timeout=startup_timeout,
-        )
+        source = _STREAM_SOURCE.get()
+
+        async def validate():
+            target = await _validate_with_dns_retry(validate_stream_subprocess_url, url)
+            # Bead cwa39. FFmpeg resolves a direct input's name itself, so this
+            # shares the validation-to-connect race documented on
+            # validate_stream_subprocess_url.
+            if source is not None:
+                await _refuse_lan_stream_of_public_source(source, target.ip)
+
+        await asyncio.wait_for(validate(), timeout=startup_timeout)
         yield ValidatedSubprocessInput(argument=url)
         return
 
@@ -1092,7 +1257,7 @@ async def validated_subprocess_input(
 
 
 
-def validate_stream_subprocess_url(url: str) -> None:
+def validate_stream_subprocess_url(url: str) -> ResolvedTarget:
     """Validate a direct non-HTTP FFmpeg/ffprobe input before process start.
 
     HTTP(S) inputs use :func:`validated_subprocess_input` and the pinned relay.
@@ -1107,6 +1272,9 @@ def validate_stream_subprocess_url(url: str) -> None:
     (:func:`_refuse_local_socket_options`), as is a UDP URL whose
     ``fifo_size`` is not a plain number up to
     :data:`MAX_UDP_FIFO_SIZE_PACKETS` (:func:`_refuse_unbounded_fifo_size`).
+
+    Returns the checked target (for a direct input, its host and port behind
+    a synthetic ``http`` scheme), so a caller can judge the address it checked.
     """
 
     # FFmpeg's argv is os.fsencode(url) (surrogateescape): a lone surrogate
@@ -1127,8 +1295,7 @@ def validate_stream_subprocess_url(url: str) -> None:
     scheme = parsed.scheme.lower()
     mode = get_ssrf_mode()
     if scheme in {"http", "https"}:
-        validate_outbound_url(url, mode)
-        return
+        return validate_outbound_url(url, mode)
 
     # FFmpeg also supports direct IPTV transports. Reuse the shared address
     # policy through a synthetic HTTP authority; only the scheme is synthetic,
@@ -1143,11 +1310,12 @@ def validate_stream_subprocess_url(url: str) -> None:
     except ValueError as exc:
         raise SSRFError(f"Invalid port in stream URL: {exc}") from exc
     authority = f"{host}:{port}" if port is not None else host
-    validate_outbound_url(f"http://{authority}/", mode)
+    target = validate_outbound_url(f"http://{authority}/", mode)
     if scheme in _LOCAL_SOCKET_QUERY_SCHEMES:
         _refuse_local_socket_options(url)
     if scheme == "udp":
         _refuse_unbounded_fifo_size(url)
+    return target
 
 
 # Bead enhancedchannelmanager-dragr. FFmpeg 8.1.3's udp and rtp protocols

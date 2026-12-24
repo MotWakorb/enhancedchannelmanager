@@ -9,14 +9,24 @@ Every A/AAAA answer is checked, the socket connects to the validated address,
 the original hostname remains the HTTP `Host` and TLS SNI name, and every
 redirect is independently validated. Redirect chains are capped at five.
 Cloud metadata, link-local, multicast, reserved, and malformed destinations
-remain denied in both modes. RFC1918, shared-address-space, and loopback targets
-remain available only in `lan_friendly` mode so configured local IPTV and
-Dispatcharr installations continue to work.
+remain denied in both modes. RFC1918, shared-address-space, loopback and IPv6
+unique-local (`fc00::/7`) targets remain available only in `lan_friendly` mode
+so configured local IPTV and Dispatcharr installations continue to work.
+
+IPv6 unique-local addresses joined the LAN band in bead
+`enhancedchannelmanager-m1s9w` (Policy: ULA is the home network). Until then `fc00::/7` was
+always denied, and a Docker network with IPv6 on an `fd00::/8` subnet, which
+answers a service name with an RFC1918 A record and a ULA AAAA record, had its
+whole answer refused, cutting ECM off from Dispatcharr and the media servers
+on it. `is_lan_band` counts ULA as LAN, so the public-to-LAN refusals below
+and the `public_only` lockout check cover it. Tests:
+`backend/tests/security/test_m1s9w_ula_home_network.py`.
 
 ## Cloud metadata and host-service addresses
 
-Most cloud metadata services answer on a link-local or IPv6 unique-local
-address, and both ranges are always denied. Three answer outside them, and
+Most cloud metadata services answer on a link-local address, which is always
+denied, or on an IPv6 unique-local one, which is denied as an exact /128
+(ULA itself is the LAN band since bead m1s9w). Three answer outside them, and
 each is on the always-on deny list as an exact /32, in both modes (bead
 `enhancedchannelmanager-v4ed6`, `security/ssrf.py` `_ALWAYS_ON_V4`):
 
@@ -34,9 +44,10 @@ The other well-known addresses were already denied, and stay so:
 | `169.254.170.2`, `169.254.170.23` | AWS ECS task metadata, EKS Pod Identity | `169.254.0.0/16` |
 | `169.254.0.23` | Tencent Cloud metadata | `169.254.0.0/16` |
 | `169.254.42.42` | Scaleway metadata | `169.254.0.0/16` |
-| `fd00:ec2::254`, `fd00:ec2::23` | AWS IMDS and EKS Pod Identity over IPv6 | `fc00::/7` (ULA) |
-| `fd20:ce::254` | GCP metadata over IPv6 | `fc00::/7` |
-| `fd00:42::42` | Scaleway metadata over IPv6 | `fc00::/7` |
+| `fd00:ec2::254`, `fd00:ec2::23` | AWS IMDS and EKS Pod Identity over IPv6 | Exact /128s (`fc00::/7` until bead m1s9w) |
+| `fd20:ce::254` | GCP metadata over IPv6 | Exact /128 (`fc00::/7` until m1s9w) |
+| `fd00:42::42` | Scaleway metadata over IPv6 | Exact /128 (`fc00::/7` until m1s9w) |
+| `fd00:c1::a9fe:a9fe` | Oracle Cloud (OCI) IMDS over IPv6, as cloud-init's Oracle datasource uses it | Exact /128 (`fc00::/7` until m1s9w) |
 | `fe80::a9fe:a9fe` | OpenStack metadata over IPv6 | `fe80::/10` |
 
 An IPv4-mapped (`::ffff:100.100.100.200`) or 6to4 (`2002:6464:64c8::`) form
@@ -291,18 +302,75 @@ in `security/stream_outbound.py`). Passthrough preview does not parse
 playlists: it relays the playlist's bytes, and ECM fetches nothing the
 playlist lists on that path.
 
+### A LAN stream of a public M3U account
+
+A provider writes its own M3U, so a stream URL can itself be a LAN address,
+or a name that resolves into the LAN, with no redirect involved. Under
+`lan_friendly` ECM connected to it as to any LAN source, and a passthrough
+preview relayed the body raw to the browser. Bead
+`enhancedchannelmanager-cwa39` (Trade-off: split-DNS caches of a public
+provider break) applies the public-to-LAN rule
+to that first hop: a stream preview and every probe refuse a stream whose
+address is in the LAN band when its M3U account's server is public.
+
+- **Which account is public.** ECM looks up the account's `server_url` the
+  way a pinned request would, under the live mode, and the account is public
+  when any checked record is outside the LAN band. Judging by the first
+  record alone (as a pinned connection picks its address) would let a
+  provider add one LAN record, sorted first, and have its account taken for a
+  LAN one while Dispatcharr still reaches the public record. The lookup runs
+  only when a stream hop is in the LAN band, once per preview or probe
+  (concurrent hops share it), and it does not count against the hop's connect
+  timeout, so public streams cost nothing extra.
+- **Accounts ECM cannot classify.** An account with no `server_url` (an
+  uploaded M3U file) is not public: the operator supplied the list. A stream
+  with no M3U account (a custom stream) is not checked. An account whose
+  `server_url` does not resolve, is refused by the policy, or cannot be read
+  from Dispatcharr counts as public: only its LAN streams are refused, and a
+  provider controls its own DNS, so a name that stops resolving must not open
+  the LAN.
+- **Where.** `security/stream_outbound.py`: the preview
+  (`routers/stream_preview.py`, every mode) and the prober
+  (`StreamProber.probe_stream`, which covers ffprobe, resdet, the bitrate
+  sample, black-screen detection and the playback probe) run their fetches
+  inside `stream_media_source(M3UAccountSource)`. Every `stream_request` hop in
+  that scope, and every direct UDP/RTP/RTMP input, is checked in the pinned
+  transport before any socket. The Dispatcharr channel preview has no M3U
+  account and is not affected; nor are ECM's other connections made while a
+  probe runs (the Dispatcharr stats push uses its own client).
+- **What the operator sees.** The refusal is `PublicAccountLanStreamError`, a
+  `PublicToLanRedirectError`, listed in `OPERATOR_SAFE_EXCEPTION_TYPES`. A
+  preview answers 403 with `The stream is on a local network address, but its
+  M3U account's server is on the internet, which ECM refuses, so no connection
+  was made. A local cache of an internet provider (split DNS) is refused by
+  design.` A probe is saved with status `error` (no strike, nothing sent to
+  Dispatcharr) and the reason `Refusing a local network address for a stream
+  whose M3U account's server is public; local caches of an internet provider
+  (split DNS) are refused by design`, which the run's failure breakdown groups.
+  When ECM could not check the server and counted it as public, the texts say
+  that instead (`server_checked=False`): the preview's `... ECM could not
+  check where its M3U account's server is, so it counts as on the internet
+  ...` and the probe's `Refusing a local network address for a stream whose
+  M3U account's server ECM could not check; it counts as public until ECM can
+  look it up`. A Docker service name that only Dispatcharr's network resolves
+  is the common cause.
+
+By design, a split-DNS cache that answers a public provider's edge name with
+a LAN address is refused, whether the stream URL, a redirect or a playlist
+entry names it. A provider whose own server name the operator's DNS also
+answers locally is a LAN account, and its LAN streams work.
+
 ### What the rule does not stop
 
-The rule stops someone who controls a provider's responses (its redirects and
-the playlists it serves) but not its M3U entries. A provider writes the M3U,
-so a stream URL can itself be a LAN address, or a name that resolves into the
-LAN. No redirect is involved: under `lan_friendly` ECM connects to it as it
-would to any LAN source, and a passthrough preview relays the body raw to the
-browser. Refusing that would also refuse every legitimate LAN source (xTeVe,
-tvheadend, an HDHomeRun), so `public_only` is the setting that closes it. For
-the same reason a split-DNS cache that answers a public provider's name with a
-LAN address works for the stream URL itself, while a redirect or playlist
-entry from the public provider to that cache is refused.
+The account's standing comes from a lookup of its `server_url`, and the
+provider controls that name's DNS. A provider that answers ECM's lookup of its
+server name with LAN addresses only (and none public, for example by timing
+the answer to miss Dispatcharr's refresh) makes its account a LAN account,
+and its LAN streams are then allowed. Under `public_only` every LAN address is refused
+regardless, so that is still the setting that closes the class. Direct
+UDP/RTP/RTMP inputs are judged on ECM's lookup, while FFmpeg resolves the name
+again (the race documented under `validate_stream_subprocess_url`). Tests:
+`backend/tests/security/test_cwa39_public_account_lan_stream.py`.
 
 ## Redirect scheme downgrades
 

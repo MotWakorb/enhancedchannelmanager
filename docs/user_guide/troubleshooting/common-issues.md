@@ -154,22 +154,29 @@ as `[REDACTED_IP]`).
 Two things about this policy are worth knowing before you start changing
 settings:
 
-- **Loopback, private LAN, and RFC 6598 shared addresses are allowed by default.**
+- **Loopback, private LAN, RFC 6598 shared, and IPv6 unique-local addresses
+  are allowed by default.**
   `http://localhost:9191`, `http://127.0.0.1:9191`, and RFC1918 addresses such
-  as `192.168.1.50`, plus shared carrier/VPN addresses from `100.64.0.0/10`,
+  as `192.168.1.50`, plus shared carrier/VPN addresses from `100.64.0.0/10`
+  and IPv6 unique-local addresses from `fc00::/7` (the `fd00::` addresses a
+  Docker network with IPv6 turned on gives its containers),
   are accepted under the shipped mode, which is called
-  `lan_friendly`. If you have read older documentation claiming loopback is
+  `lan_friendly`. IPv6 unique-local counts as your home network, so a
+  container name that answers with both a `172.x` and an `fd00::` address
+  works. If you have read older documentation claiming loopback is
   always rejected, that documentation is stale: it described a bug that was
   fixed under
   [GitHub issue #754](https://github.com/MotWakorb/enhancedchannelmanager/issues/754).
 - **Some addresses are refused in every mode, and no setting will change that.**
-  Link-local (`169.254.x.x`, which includes cloud metadata endpoints),
-  IPv6 unique-local, multicast, and `0.0.0.0/8` are denied
-  unconditionally, as are schemes other than `http` and `https` and three
+  Link-local (`169.254.x.x` and `fe80::`, which include cloud metadata
+  endpoints), multicast, and `0.0.0.0/8` are denied
+  unconditionally, as are schemes other than `http` and `https`, three
   cloud host-service addresses outside those ranges: `100.100.100.200`
   (Alibaba Cloud), `168.63.129.16` (Azure) and `192.0.0.192` (Oracle
-  Cloud). The rest of `100.64.0.0/10`, Tailscale's `100.100.100.100`
-  included, follows the setting.
+  Cloud), and the IPv6 cloud metadata addresses inside the unique-local
+  range (`fd00:ec2::254`, `fd00:ec2::23`, `fd20:ce::254`, `fd00:42::42`,
+  `fd00:c1::a9fe:a9fe`). The rest of `100.64.0.0/10`, Tailscale's
+  `100.100.100.100` included, and the rest of `fc00::/7` follow the setting.
 
 The one operator-facing knob is on **Settings → Backup & Restore**, in the
 **Where backups can be sent** card. It has exactly two choices:
@@ -178,7 +185,8 @@ The one operator-facing knob is on **Settings → Backup & Restore**, in the
 
 Leave it on **Allow your home network (recommended)** unless you deliberately
 want ECM to refuse every address on your own network. Switching to **Public
-internet only** is what makes a loopback, LAN, or `100.64.0.0/10` peer URL start failing.
+internet only** is what makes a loopback, LAN, `100.64.0.0/10` peer, or IPv6
+unique-local URL start failing.
 
 The same setting decides which addresses ECM may connect to for Dispatcharr,
 Emby, Plex, and Jellyfin, not just backups. So ECM refuses to switch to
@@ -241,6 +249,14 @@ These reads connect to the address ECM checked, so the `HTTP_PROXY` and
 `HTTPS_PROXY` environment variables do not apply to them either. An Xtream
 Codes username or password with `&`, `#` or other special characters now
 works for stream metadata.
+
+Stream previews and probes add one more rule, whichever choice is set: a
+stream on an address on your local network is refused when its M3U account's
+server is on the internet. A local cache of an internet provider (split DNS)
+is refused by design. An account whose server is on your network, an uploaded
+M3U file and a custom stream are not affected. See
+[Preview Streams and Channels](../channels-streams/stream-preview.md#preview-a-single-stream-before-you-assign-it)
+for the messages and what to do.
 
 Unlike Dispatcharr and the media servers, an M3U account or EPG source on your
 local network does not stop the switch to **Public internet only**. After the

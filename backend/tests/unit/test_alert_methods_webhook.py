@@ -94,7 +94,7 @@ class TestValidation:
         "169.254.10.1",             # link-local
         "0.0.0.0",
         "224.0.0.1",                # multicast
-        "fd00::1",                  # IPv6 ULA
+        "fd00:ec2::254",            # AWS IMDS inside IPv6 ULA (ULA itself is LAN, m1s9w)
         "::ffff:169.254.169.254",   # IPv4-mapped IMDS
     ])
     def test_rejects_always_denied_literal_ips_in_lan_mode(self, ip):

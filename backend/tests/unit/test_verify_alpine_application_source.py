@@ -505,6 +505,61 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+OUTBOUND_LAN_BAND_RULES_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/alert_methods_webhook.py",
+        "backend/auth/dependencies.py",
+        "backend/routers/settings.py",
+        "backend/routers/stream_preview.py",
+        "backend/security/ssrf.py",
+        "backend/security/stream_outbound.py",
+        "backend/stream_prober.py",
+        "frontend/src/components/settings/OutboundPolicyCard.test.tsx",
+        "frontend/src/components/settings/OutboundPolicyCard.tsx",
+    }
+)
+
+
+def _before_outbound_lan_band_rules(manifest):
+    key = "outbound_lan_band_rules"
+    update = manifest[key]
+    assert update["base_commit"] == "74f25c06ee691801347dd033ee731507b600a03f"
+    assert update["beads"] == [
+        "enhancedchannelmanager-cwa39",
+        "enhancedchannelmanager-m1s9w",
+    ]
+    assert update["version"] == "0.18.2-0271"
+    assert update["previous_manifest_sha256"] == (
+        "668eff525c27ddcd3e17c7d0453e16cffd708a82a20582ae27aa208d68b93c8d"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == OUTBOUND_LAN_BAND_RULES_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1254
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_outbound_lan_band_rules_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_outbound_lan_band_rules(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["outbound_lan_band_rules"] == manifest["outbound_lan_band_rules"]
+
+
 DESTINATION_AND_LOGIN_FIXES_ADDED_FILES = frozenset(
     {
         "mcp-server/tests/test_g1aw4_sync_target_base_url_redaction.py",
@@ -527,6 +582,7 @@ DESTINATION_AND_LOGIN_FIXES_CHANGED_FILES = frozenset(
 
 
 def _before_destination_and_login_fixes(manifest):
+    manifest = _before_outbound_lan_band_rules(manifest)
     key = "destination_and_login_fixes"
     update = manifest[key]
     assert update["base_commit"] == "37f214d2ab48306287c5dfb872277bdb0ed23c6a"

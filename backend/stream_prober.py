@@ -33,6 +33,7 @@ import httpx
 from security.ssrf import (
     DNSResolutionError,
     InvalidRedirectError,
+    PublicAccountLanStreamError,
     PublicToLanRedirectError,
     RedirectLimitError,
     SchemeDowngrade,
@@ -43,9 +44,11 @@ from security.stream_outbound import (
     DIRECT_FORMAT_WHITELIST,
     RELAY_FORMAT_WHITELIST,
     RETRYABLE_STREAM_HTTP_STATUSES,
+    M3UAccountSource,
     input_io_timeout,
     is_retryable_stream_failure,
     served_from_public_address,
+    stream_media_source,
     stream_request,
     validated_subprocess_input,
 )
@@ -313,6 +316,9 @@ OPERATOR_SAFE_EXCEPTION_TYPES: tuple = (
     # messages (beads 7zp2t and 5bjhu): a probe the provider sent into the
     # LAN says so by name.
     PublicToLanRedirectError,
+    # Bead cwa39: a LAN stream of a public M3U account. Raised only in
+    # security.stream_outbound, with PUBLIC_ACCOUNT_LAN_STREAM_REFUSED.
+    PublicAccountLanStreamError,
     # Bead 6u5la: nhwb1's redirect refusals, each raised with fixed text that
     # names no URL or address (security/ssrf.py validate_redirect and
     # check_redirect_depth, security/stream_outbound.py _redirect_target).
@@ -2190,7 +2196,14 @@ class StreamProber:
                 operation = _media_operation(stream_id, url, stream)
             else:
                 operation = self._probe_stream_admitted(stream_id, url, name, stream=stream, black_screen_only=black_screen_only)
-            media = asyncio.create_task(operation)
+            # Bead cwa39: every fetch of this probe (ffprobe, resdet, bitrate,
+            # black screen, playback sample) refuses a LAN address when the
+            # stream's M3U account's server is public. The task copies the
+            # scope at creation. Admission set the source; a stream that was
+            # not admitted (no URL) fetches nothing.
+            source = stream.get("_m3u_source") if isinstance(stream, dict) else None
+            with stream_media_source(source):
+                media = asyncio.create_task(operation)
             try:
                 return await asyncio.shield(media)
             except asyncio.CancelledError:
@@ -2570,6 +2583,9 @@ class StreamProber:
                 await media_semaphore.acquire()
             stream["_selected_profile"] = profile
             stream["_probe_media_url"] = media_url
+            # Bead cwa39: the account the media comes from, read with the rest
+            # of this admission, for the public-to-LAN rule in probe_stream.
+            stream["_m3u_source"] = M3UAccountSource.for_account(account)
             self._probe_account_connections[account_id] = local_account + 1
             profile_ids = tuple(p["id"] for p in route_profiles)
             for pid in profile_ids:
