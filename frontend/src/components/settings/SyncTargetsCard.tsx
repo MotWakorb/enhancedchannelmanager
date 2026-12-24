@@ -108,6 +108,19 @@ const EMPTY_FORM: TargetForm = {
   schedulesDirectPassword: '',
 };
 
+const QUERY_OR_FRAGMENT_MESSAGE =
+  'The base URL cannot contain a query (?) or fragment (#): ECM adds the API path ' +
+  'after it. Remove everything from the ? or #.';
+
+/**
+ * Whether a newly typed base URL carries a query or fragment, which the
+ * backend refuses (bead ev1y8): the sync client appends the API path to the
+ * base URL. A stored value that already has one is left alone until changed.
+ */
+function hasQueryOrFragment(typed: string, saved: string | null): boolean {
+  return typed !== saved && /[?#]/.test(typed);
+}
+
 /**
  * Which auth mode a stored target uses, read off its credential KEYS.
  *
@@ -306,6 +319,11 @@ export function SyncTargetsCard() {
     const credentials = formCredentials(form);
     const credentialsComplete = Object.values(credentials).every((v) => v !== '');
     const credentialsTouched = Object.values(credentials).some((v) => v !== '');
+
+    if (hasQueryOrFragment(form.baseUrl.trim(), editing?.base_url ?? null)) {
+      notifications.error(QUERY_OR_FRAGMENT_MESSAGE, 'Cross-Instance Sync');
+      return;
+    }
 
     if (editing) {
       const modeChanged = authModeOf(editing) !== form.authMode;
@@ -572,6 +590,7 @@ export function SyncTargetsCard() {
   const updateForm = <K extends keyof TargetForm>(key: K, value: TargetForm[K]) =>
     setForm((prev) => ({ ...prev, [key]: value }));
   const required = secretsForMovedBaseUrl(editing, form);
+  const queryOrFragment = hasQueryOrFragment(form.baseUrl.trim(), editing?.base_url ?? null);
   const credentialsRequiredHint = required.credentials && (
     <p className="field-error" role="alert" data-testid="stc-credentials-required-hint">
       The base URL changed, so enter the {credentialWords(form.authMode)} again. ECM only sends
@@ -787,6 +806,11 @@ export function SyncTargetsCard() {
               onChange={(e) => updateForm('baseUrl', e.target.value)}
               placeholder="https://dispatcharr-b.example.com"
             />
+            {queryOrFragment && (
+              <p className="field-error" role="alert" data-testid="stc-base-url-query-hint">
+                {QUERY_OR_FRAGMENT_MESSAGE}
+              </p>
+            )}
           </div>
 
           {editing && (

@@ -945,6 +945,49 @@ describe('SyncTargetsCard', () => {
     );
   });
 
+  // Bead ev1y8 (N4): the backend refuses a query or fragment in a new base URL.
+  it.each(['https://b.example.com/?x=1', 'https://b.example.com#top', 'https://b.example.com?'])(
+    'refuses a new base URL with a query or fragment (%s) before saving',
+    async (baseUrl) => {
+      await editBaseUrl({ ...TARGET, credentials: {} }, baseUrl);
+
+      expect(screen.getByTestId('stc-base-url-query-hint')).toHaveTextContent(
+        /cannot contain a query \(\?\) or fragment \(#\)/,
+      );
+      fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+
+      await waitFor(() => expect(notify.error).toHaveBeenCalledTimes(1));
+      expect(notify.error.mock.calls[0][0]).toMatch(/query \(\?\) or fragment/);
+      expect(api.updateSyncTarget).not.toHaveBeenCalled();
+    },
+  );
+
+  it('refuses a query on create too', async () => {
+    await renderCard([TARGET]);
+    await waitFor(() => expect(screen.getByText('Living Room B')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /add sync target/i }));
+    fireEvent.change(await screen.findByLabelText(/^name/i), { target: { value: 'New B' } });
+    fireEvent.change(screen.getByLabelText(/base url/i), {
+      target: { value: 'https://new-b.example.com/?a=1' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /create target/i }));
+
+    await waitFor(() => expect(notify.error).toHaveBeenCalledTimes(1));
+    expect(api.createSyncTarget).not.toHaveBeenCalled();
+  });
+
+  it('leaves a stored base URL that already has a query alone', async () => {
+    (api.updateSyncTarget as Mock).mockResolvedValue({ ...TARGET });
+    await renderCard([{ ...TARGET, base_url: 'https://b.example.com/?legacy=1' }]);
+    await waitFor(() => expect(screen.getByText('Living Room B')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('sync-target-edit-7'));
+    fireEvent.change(await screen.findByLabelText(/^name/i), { target: { value: 'Renamed' } });
+
+    expect(screen.queryByTestId('stc-base-url-query-hint')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await waitFor(() => expect(api.updateSyncTarget).toHaveBeenCalledTimes(1));
+  });
+
   it("shows the backend's refusal and keeps the form open", async () => {
     // The form's check is advisory; the backend decides. Its 400 names each
     // missing secret, and that message is what the operator sees.

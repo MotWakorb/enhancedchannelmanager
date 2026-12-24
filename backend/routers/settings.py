@@ -1120,9 +1120,12 @@ def sync_target_base_url_key(raw: str) -> Optional[str]:
 
     A sync target sends every request to ``base_url + path``, so behind a
     path-routed proxy the path selects the instance and is part of the
-    destination (bead ev1y8). The key is the scheme and host in lower case,
-    the userinfo and port as typed, the path without trailing slashes, and any
-    query or fragment. ``None`` when :func:`_base_url_syntax` refuses the URL.
+    destination (bead ev1y8). The key is the scheme and host in lower case
+    (an IPv6 zone after ``%`` kept as typed), the userinfo and port as typed,
+    the path without trailing slashes, and any query or fragment. ``None``
+    when :func:`_base_url_syntax` refuses the URL, and for a non-ASCII
+    authority, which the frontend port cannot compare the way Python does: a
+    ``None`` key is always a move, so that only ever asks for the secrets.
     ``frontend/src/utils/outboundBaseUrl.ts`` ports this
     (``syncTargetBaseUrlKey``); both are held to
     ``frontend/src/utils/syncTargetBaseUrlVectors.json``.
@@ -1133,8 +1136,12 @@ def sync_target_base_url_key(raw: str) -> Optional[str]:
     if normalized is None:
         return None
     parts = urlsplit(raw)
+    if not parts.netloc.isascii():
+        return None
     userinfo, at, hostinfo = parts.netloc.rpartition("@")
-    key = f"{parts.scheme}://{userinfo}{at}{hostinfo.lower()}{parts.path.rstrip('/')}"
+    zone = hostinfo.find("%") if hostinfo.startswith("[") else -1
+    host = hostinfo.lower() if zone == -1 else hostinfo[:zone].lower() + hostinfo[zone:]
+    key = f"{parts.scheme}://{userinfo}{at}{host}{parts.path.rstrip('/')}"
     if parts.query:
         key += f"?{parts.query}"
     if parts.fragment:

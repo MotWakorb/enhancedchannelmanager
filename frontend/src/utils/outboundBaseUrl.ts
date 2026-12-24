@@ -50,9 +50,14 @@ export function normalizeOutboundBaseUrl(raw: string): string | null {
 /**
  * The scheme, authority and everything after the authority, as Python's
  * `urlsplit` reads them, or `null` when the save refuses the URL.
+ *
+ * `ipv6Zone` admits an IPv6 zone (`[fe80::1%25eth0]`), which Python accepts
+ * and the browser's URL parser does not. Only the sync target key uses it, so
+ * the Settings page's comparison is unchanged.
  */
 function parseOutboundBaseUrl(
   raw: string,
+  { ipv6Zone = false }: { ipv6Zone?: boolean } = {},
 ): { scheme: string; netloc: string; remainder: string } | null {
   if (!raw) return null;
   let url = stripLeadingC0OrSpace(raw).replace(UNSAFE_URL_CHARACTERS, '');
@@ -83,8 +88,15 @@ function parseOutboundBaseUrl(
     const after = close === -1 ? '' : inner.slice(close + 1);
     const portColon = after.indexOf(':');
     port = portColon === -1 ? '' : after.slice(portColon + 1);
+    let address = hostname;
+    const zone = ipv6Zone ? hostname.indexOf('%') : -1;
+    if (zone !== -1) {
+      const scope = hostname.slice(zone + 1);
+      if (scope === '' || scope.includes('%')) return null;
+      address = hostname.slice(0, zone);
+    }
     try {
-      new URL(`http://[${hostname}]`);
+      new URL(`http://[${address}]`);
     } catch {
       return null;
     }
@@ -125,14 +137,23 @@ export function savedBaseUrl(typed: string, saved: string): string {
  * A sync target sends every request to `base_url + path`, so behind a
  * path-routed proxy the path selects the instance: unlike the Settings URLs,
  * the path is part of the destination. The key is the scheme and host in
- * lower case, the userinfo and port as typed, the path without trailing
- * slashes, and any query or fragment.
+ * lower case (an IPv6 zone after `%` kept as typed), the userinfo and port as
+ * typed, the path without trailing slashes, and any query or fragment. A
+ * non-ASCII authority gives `null`, as in the backend.
  */
 export function syncTargetBaseUrlKey(raw: string): string | null {
-  const parsed = parseOutboundBaseUrl(raw);
+  const parsed = parseOutboundBaseUrl(raw, { ipv6Zone: true });
   if (!parsed) return null;
   const at = parsed.netloc.lastIndexOf('@');
-  const netloc = parsed.netloc.slice(0, at + 1) + parsed.netloc.slice(at + 1).toLowerCase();
+  const hostinfo = parsed.netloc.slice(at + 1);
+  // An IPv6 zone keeps its case, as in the backend; the rest of the host is
+  // lower-cased.
+  const zone = hostinfo.startsWith('[') ? hostinfo.indexOf('%') : -1;
+  const host =
+    zone === -1
+      ? hostinfo.toLowerCase()
+      : hostinfo.slice(0, zone).toLowerCase() + hostinfo.slice(zone);
+  const netloc = parsed.netloc.slice(0, at + 1) + host;
   let path = parsed.remainder;
   let fragment = '';
   let query = '';

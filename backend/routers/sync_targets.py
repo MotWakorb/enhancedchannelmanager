@@ -32,11 +32,13 @@ of saving, and DNS done here proves nothing about DNS at execute time.
 """
 import json
 import logging
+import re
 from typing import Optional
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import update
 
 from auth import RequireAdminIfEnabled
 from cloud_storage.crypto import encrypt_credentials, decrypt_credentials
@@ -86,6 +88,75 @@ def _validate_base_url(value: str) -> str:
     except ValueError as exc:
         raise ValueError(f"base_url has an invalid port: {exc}") from exc
     return candidate
+
+
+def _refuse_query_or_fragment(base_url: str) -> None:
+    """400 when a newly saved ``base_url`` carries ``?`` or ``#`` (bead ev1y8).
+
+    The sync client appends the API path to ``base_url``, so a query or
+    fragment there would swallow the path, and it would make the same
+    destination compare as another. Checked only on a new value: a stored
+    row that already has one is left alone until someone changes it.
+    """
+    if "?" in base_url or "#" in base_url:
+        logger.warning("[SYNC] Sync target save refused: base_url has a query or fragment")
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "base_url cannot contain a query (?) or fragment (#): ECM adds the "
+                "API path after the base URL. Remove everything from the ? or #."
+            ),
+        )
+
+
+# The read shape's mask (:func:`_mask_credentials`): "***" plus the last four
+# characters, or "***" alone for a value of eight characters or fewer.
+_MASKED_VALUE = re.compile(r"\*\*\*.{0,4}", re.DOTALL)
+
+
+def _masked_credential_fields(creds, prefix: str = "") -> list[str]:
+    """The ``credentials`` keys whose value is the read shape's mask."""
+    fields: list[str] = []
+    if not isinstance(creds, dict):
+        return fields
+    for key, value in creds.items():
+        name = f"{prefix}{key}"
+        if isinstance(value, str) and _MASKED_VALUE.fullmatch(value):
+            fields.append(name)
+        elif isinstance(value, dict):
+            fields.extend(_masked_credential_fields(value, f"{name}."))
+    return fields
+
+
+def _refuse_masked_credentials(creds) -> None:
+    """400 when ``credentials`` echoes the masked values a read returns (bead ev1y8).
+
+    Every read masks a credential value as ``"***"`` plus its last four
+    characters (``"***"`` alone when it has eight or fewer). A client that
+    reads a target, edits it and writes the whole object back would otherwise
+    replace the real secret with its mask, and with a new ``base_url`` the
+    mask would also satisfy the secret check and send the last four
+    characters to the new host. So a value that is exactly ``"***"``
+    followed by at most four characters is refused on create and update,
+    whether or not the address moves. A real value that starts with ``"***"``
+    and is longer than seven characters is accepted. Names the fields, never
+    the values.
+    """
+    fields = _masked_credential_fields(creds)
+    if fields:
+        logger.warning(
+            "[SYNC] Sync target save refused: %d credential field(s) hold the masked value",
+            len(fields),
+        )
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"{', '.join('credentials.' + field for field in fields)} "
+                f"{'hold' if len(fields) > 1 else 'holds'} the masked value ECM returns "
+                "(\"***\" and up to 4 characters), not the secret. Enter the real value, "
+                "or leave credentials out to keep the stored ones."
+            ),
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -220,6 +291,56 @@ def _encrypt_sd_password(value: Optional[str]) -> Optional[str]:
     return encrypt_credentials({SCHEDULES_DIRECT_PASSWORD_FIELD: value})
 
 
+def _base_url_moves(target: SyncTarget, req: "SyncTargetUpdate") -> bool:
+    """Whether ``req`` sends ``target`` to another destination (bead ev1y8)."""
+    return req.base_url is not None and destination_changed(
+        SYNC_TARGET_BASE_URL, req.base_url, target.base_url
+    )
+
+
+def _lock_secrets_as_read(db, target_id: int, credentials, sd_password) -> None:
+    """409 unless the stored secrets are still the ones the check read (bead ev1y8).
+
+    The secret check reads the row, then the update writes it, and SQLite
+    only takes its write lock at the first write. A concurrent update could
+    otherwise store a secret entered for the OLD address in between, and
+    this update would then commit the new address beside it. This no-op
+    write runs first, so it takes the write lock, and it matches only while
+    both secret columns hold what was read; no other writer can change them
+    until this transaction ends.
+    """
+    table = SyncTarget.__table__
+    result = db.execute(
+        update(table)
+        .where(table.c.id == target_id)
+        .where(table.c.credentials.is_not_distinct_from(credentials))
+        .where(table.c.schedules_direct_password.is_not_distinct_from(sd_password))
+        .values(credentials=table.c.credentials)
+    )
+    if result.rowcount != 1:
+        logger.warning(
+            "[SYNC] Sync target %s update refused: its secrets changed during the update",
+            target_id,
+        )
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "The sync target's stored credentials changed while this update was "
+                "being checked. Nothing was saved; reload the target and try again."
+            ),
+        )
+
+
+def _credential_label(stored) -> str:
+    """Operator words for stored credentials, with their verb (bead ev1y8)."""
+    if isinstance(stored, dict):
+        if "api_key" in stored:
+            return "API key is"
+        if "username" in stored or "password" in stored:
+            return "username and password are"
+    return "replica credentials are"
+
+
 def _require_secrets_for_new_base_url(target: SyncTarget, req: "SyncTargetUpdate") -> None:
     """400 when ``req`` moves the base URL without the secrets stored for it.
 
@@ -227,33 +348,28 @@ def _require_secrets_for_new_base_url(target: SyncTarget, req: "SyncTargetUpdate
     ``credentials`` or ``schedules_direct_password`` keeps the stored one, so
     without this check a request changing only ``base_url`` had the next sync
     send the stored replica credentials and Schedules Direct password to the
-    new host. The comparison is the settings one
-    (:func:`routers.settings.destination_changed`): a path or the scheme's
-    case is not a move, different userinfo, host or port is.
+    new host. The comparison is :func:`routers.settings.destination_changed`
+    with :func:`routers.settings.sync_target_base_url_key`: another path,
+    scheme, userinfo, host or port is a move; trailing slashes and the case
+    of the scheme and host are not.
 
     Sending a secret satisfies it: new ``credentials`` replace the stored dict
-    wholesale, and ``schedules_direct_password`` replaces the stored one or,
-    as an empty string, removes it. Either way the stored value goes nowhere.
+    wholesale (``{}`` too, which leaves the target with none: nothing stored
+    is sent, and the next sync fails to sign in), and
+    ``schedules_direct_password`` replaces the stored one or, as an empty
+    string, removes it. Either way the stored value goes nowhere.
     Credentials this key cannot decrypt count as stored (fail closed). Raises
     before anything is written, naming every missing secret, never a value.
     """
-    if req.base_url is None or not destination_changed(
-        SYNC_TARGET_BASE_URL, req.base_url, target.base_url
-    ):
+    if not _base_url_moves(target, req):
         return
     missing = []
     if req.credentials is None:
         stored = decrypt_credentials(target.credentials) if target.credentials else {}
-        if not isinstance(stored, dict):
+        if not isinstance(stored, dict) or any(stored.values()):
             missing.append(
-                "The sync target's credentials are required when changing its base URL: "
-                "send credentials with the new base_url"
-            )
-        elif any(stored.values()):
-            label = "API key is" if "api_key" in stored else "username and password are"
-            missing.append(
-                f"The sync target's {label} required when changing its base URL: "
-                "send credentials with the new base_url"
+                f"The sync target's {_credential_label(stored)} required when changing "
+                "its base URL: send credentials with the new base_url"
             )
     if req.schedules_direct_password is None and target.schedules_direct_password:
         missing.append(
@@ -456,6 +572,8 @@ async def create_sync_target(
     (``PATCH /api/settings/security``, which is what would widen
     ``ssrf_outbound_mode``) still refuses this principal.
     """
+    _refuse_masked_credentials(req.credentials)
+    _refuse_query_or_fragment(req.base_url)
     db = get_session()
     try:
         existing = db.query(SyncTarget).filter(SyncTarget.name == req.name).first()
@@ -608,7 +726,15 @@ async def update_sync_target(
             raise HTTPException(status_code=404, detail="Sync target not found")
 
         # Bead ev1y8: before any field is assigned, so a refusal writes nothing.
+        if req.credentials is not None:
+            _refuse_masked_credentials(req.credentials)
+        if req.base_url is not None and req.base_url != target.base_url:
+            _refuse_query_or_fragment(req.base_url)
         _require_secrets_for_new_base_url(target, req)
+        if _base_url_moves(target, req):
+            _lock_secrets_as_read(
+                db, target_id, target.credentials, target.schedules_direct_password
+            )
 
         if req.name is not None and req.name != target.name:
             clash = db.query(SyncTarget).filter(

@@ -159,14 +159,46 @@ class TestRefusedWithoutTheSecrets:
         row = _row(test_session, target_id)
         row.credentials = "not-a-fernet-token"
         test_session.commit()
+        before = _snapshot(_row(test_session, target_id))
 
         resp = await async_client.put(
             f"/api/sync-targets/{target_id}", json={"base_url": "https://evil.example.net"},
         )
 
         assert resp.status_code == 400
-        assert "credentials" in resp.json()["detail"]
-        assert _row(test_session, target_id).base_url == STORED_URL
+        assert "replica credentials are required" in resp.json()["detail"]
+        assert _snapshot(_row(test_session, target_id)) == before
+        assert _row(test_session, target_id).credentials == "not-a-fernet-token"
+
+    @pytest.mark.asyncio
+    async def test_other_credential_shapes_get_a_neutral_name(self, async_client, test_session):
+        target_id = await _create(
+            async_client, credentials={"token": "stored-token-12345"}, sd_password=None,
+        )
+
+        resp = await async_client.put(
+            f"/api/sync-targets/{target_id}", json={"base_url": "https://evil.example.net"},
+        )
+
+        assert resp.status_code == 400
+        detail = resp.json()["detail"]
+        assert "The sync target's replica credentials are required" in detail
+        assert "stored-token-12345" not in detail
+
+    @pytest.mark.asyncio
+    async def test_a_scheme_change_is_a_move(self, async_client, test_session):
+        target_id = await _create(
+            async_client, credentials=PASSWORD_CREDS, sd_password=None,
+            base_url="http://b.example.com",
+        )
+        before = _snapshot(_row(test_session, target_id))
+
+        resp = await async_client.put(
+            f"/api/sync-targets/{target_id}", json={"base_url": "https://b.example.com"},
+        )
+
+        assert resp.status_code == 400
+        assert _snapshot(_row(test_session, target_id)) == before
 
 
 class TestSavedWithTheSecrets:
@@ -213,6 +245,26 @@ class TestSavedWithTheSecrets:
         row = _row(test_session, target_id)
         assert row.base_url == "https://c.example.com"
         assert row.schedules_direct_password is None
+
+    @pytest.mark.asyncio
+    async def test_empty_credentials_satisfy_it(self, async_client, test_session):
+        """``{}`` replaces the stored set with none, so nothing stored is sent.
+
+        The target then has no credentials and its next sync fails to sign in,
+        which the operator sees; no secret reaches the new host. Create also
+        accepts ``{}``, so the update does not refuse what create allows.
+        """
+        target_id = await _create(async_client, credentials=PASSWORD_CREDS, sd_password=None)
+
+        resp = await async_client.put(
+            f"/api/sync-targets/{target_id}",
+            json={"base_url": "https://c.example.com", "credentials": {}},
+        )
+
+        assert resp.status_code == 200, resp.text
+        row = _row(test_session, target_id)
+        assert row.base_url == "https://c.example.com"
+        assert decrypt_credentials(row.credentials) == {}
 
     @pytest.mark.asyncio
     async def test_a_target_with_no_stored_secret_moves_freely(self, async_client, test_session):
@@ -289,6 +341,8 @@ class TestNotAMove:
         ("https://c.example.com/x", "https://b.example.com/x", True),
         ("not a url", "https://b.example.com", True),
         ("https://b.example.com", "not a url", True),
+        ("https://b.example.com", "http://b.example.com", True),
+        ("http://b.example.com/x", "https://b.example.com/x", True),
         ("", "https://b.example.com", False),
     ],
 )
@@ -316,3 +370,190 @@ def test_the_key_matches_the_shared_vector(vector):
     from routers.settings import sync_target_base_url_key
 
     assert sync_target_base_url_key(vector["input"]) == vector["key"]
+
+
+# --------------------------------------------------------------------------
+# S1: a read's masked credentials written back are refused
+# --------------------------------------------------------------------------
+
+
+class TestMaskedCredentialsRefused:
+    """The rule: a credential value that is exactly "***" followed by at most
+    four characters (the read shape's mask) is refused, on create and update,
+    whether or not the base URL moves. "***" with five or more characters
+    after it is a real value and is accepted."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("base_url", [STORED_URL, "https://evil.example.net"])
+    async def test_a_read_echoed_back_is_refused_and_nothing_written(
+        self, async_client, test_session, base_url,
+    ):
+        target_id = await _create(async_client, credentials=PASSWORD_CREDS)
+        before = _snapshot(_row(test_session, target_id))
+        read = (await async_client.get(f"/api/sync-targets/{target_id}")).json()
+        assert read["credentials"] == {"username": "***", "password": "***rd-1"}
+
+        resp = await async_client.put(
+            f"/api/sync-targets/{target_id}",
+            json={"base_url": base_url, "credentials": read["credentials"], "name": "x"},
+        )
+
+        assert resp.status_code == 400
+        detail = resp.json()["detail"]
+        assert "credentials.username, credentials.password hold the masked value" in detail
+        assert "Enter the real value" in detail
+        assert "***rd-1" not in detail
+        assert _snapshot(_row(test_session, target_id)) == before
+
+    @pytest.mark.asyncio
+    async def test_a_nested_masked_value_is_refused(self, async_client, test_session):
+        target_id = await _create(async_client, credentials=PASSWORD_CREDS)
+        before = _snapshot(_row(test_session, target_id))
+
+        resp = await async_client.put(
+            f"/api/sync-targets/{target_id}",
+            json={"credentials": {"username": "admin", "extra": {"token": "***1234"}}},
+        )
+
+        assert resp.status_code == 400
+        assert "credentials.extra.token holds the masked value" in resp.json()["detail"]
+        assert _snapshot(_row(test_session, target_id)) == before
+
+    @pytest.mark.asyncio
+    async def test_create_refuses_a_masked_value(self, async_client, test_session):
+        resp = await async_client.post(
+            "/api/sync-targets",
+            json={"name": "masked", "base_url": STORED_URL, "credentials": {"api_key": "***key1"}},
+        )
+
+        assert resp.status_code == 400
+        assert "credentials.api_key holds the masked value" in resp.json()["detail"]
+        assert test_session.query(SyncTarget).filter_by(name="masked").first() is None
+
+    @pytest.mark.asyncio
+    async def test_a_real_value_starting_with_stars_is_accepted(self, async_client, test_session):
+        target_id = await _create(async_client, credentials=PASSWORD_CREDS)
+
+        resp = await async_client.put(
+            f"/api/sync-targets/{target_id}",
+            json={"credentials": {"username": "admin", "password": "***12345"}},
+        )
+
+        assert resp.status_code == 200, resp.text
+        assert decrypt_credentials(_row(test_session, target_id).credentials) == {
+            "username": "admin", "password": "***12345",
+        }
+
+
+# --------------------------------------------------------------------------
+# S2: the check and the write are one decision
+# --------------------------------------------------------------------------
+
+
+class TestConcurrentSecretChange:
+    @pytest.mark.asyncio
+    async def test_a_secret_stored_between_the_check_and_the_write_is_a_409(
+        self, async_client, test_session, monkeypatch,
+    ):
+        """Force the interleave: another writer stores a Schedules Direct
+        password for the OLD address right after this update's check passed.
+        The update must not then commit the new address beside it."""
+        from routers import sync_targets
+        from routers.sync_targets import _encrypt_sd_password
+
+        target_id = await _create(async_client, credentials=PASSWORD_CREDS, sd_password=None)
+        check = sync_targets._require_secrets_for_new_base_url
+
+        def check_then_concurrent_write(target, req):
+            check(target, req)
+            row = test_session.query(SyncTarget).filter_by(id=target_id).first()
+            row.schedules_direct_password = _encrypt_sd_password("sd-for-the-old-host")
+            test_session.commit()
+
+        monkeypatch.setattr(
+            sync_targets, "_require_secrets_for_new_base_url", check_then_concurrent_write,
+        )
+
+        resp = await async_client.put(
+            f"/api/sync-targets/{target_id}",
+            json={
+                "base_url": "https://c.example.com",
+                "credentials": {"username": "admin", "password": "new-password-2"},
+            },
+        )
+
+        assert resp.status_code == 409
+        assert "changed while this update" in resp.json()["detail"]
+        row = _row(test_session, target_id)
+        assert row.base_url == STORED_URL
+        assert decrypt_credentials(row.credentials) == PASSWORD_CREDS
+        assert decrypt_credentials(row.schedules_direct_password) == {
+            "password": "sd-for-the-old-host",
+        }
+
+    @pytest.mark.asyncio
+    async def test_no_concurrent_change_saves(self, async_client, test_session):
+        target_id = await _create(async_client, credentials=PASSWORD_CREDS, sd_password=None)
+
+        resp = await async_client.put(
+            f"/api/sync-targets/{target_id}",
+            json={
+                "base_url": "https://c.example.com",
+                "credentials": {"username": "admin", "password": "new-password-2"},
+            },
+        )
+
+        assert resp.status_code == 200, resp.text
+        assert _row(test_session, target_id).base_url == "https://c.example.com"
+
+
+# --------------------------------------------------------------------------
+# N4: no query or fragment in a newly saved base URL
+# --------------------------------------------------------------------------
+
+
+class TestQueryOrFragmentRefused:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "base_url",
+        ["https://b.example.com/x?y=1", "https://b.example.com?", "https://b.example.com#",
+         "https://b.example.com/x#top"],
+    )
+    async def test_create_refuses_it(self, async_client, test_session, base_url):
+        resp = await async_client.post(
+            "/api/sync-targets",
+            json={"name": "q", "base_url": base_url, "credentials": {}},
+        )
+
+        assert resp.status_code == 400
+        assert "query (?) or fragment (#)" in resp.json()["detail"]
+        assert test_session.query(SyncTarget).filter_by(name="q").first() is None
+
+    @pytest.mark.asyncio
+    async def test_update_refuses_a_new_one(self, async_client, test_session):
+        target_id = await _create(async_client, credentials={}, sd_password=None)
+        before = _snapshot(_row(test_session, target_id))
+
+        resp = await async_client.put(
+            f"/api/sync-targets/{target_id}", json={"base_url": "https://b.example.com/?x"},
+        )
+
+        assert resp.status_code == 400
+        assert "query (?) or fragment (#)" in resp.json()["detail"]
+        assert _snapshot(_row(test_session, target_id)) == before
+
+    @pytest.mark.asyncio
+    async def test_a_stored_one_is_left_alone(self, async_client, test_session):
+        """Existing rows are untouched: resending the stored value still saves."""
+        target_id = await _create(async_client, credentials={}, sd_password=None)
+        row = _row(test_session, target_id)
+        row.base_url = "https://b.example.com/x?legacy=1"
+        test_session.commit()
+
+        resp = await async_client.put(
+            f"/api/sync-targets/{target_id}",
+            json={"base_url": "https://b.example.com/x?legacy=1", "name": "renamed"},
+        )
+
+        assert resp.status_code == 200, resp.text
+        assert _row(test_session, target_id).name == "renamed"
