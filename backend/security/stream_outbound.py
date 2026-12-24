@@ -65,6 +65,7 @@ from aiohttp import web
 from security.ssrf import (
     ALLOWED_SCHEMES,
     DNSResolutionError,
+    FixedTextRefusalError,
     InvalidRedirectError,
     PublicAccountLanStreamError,
     PublicToLanRedirectError,
@@ -420,7 +421,7 @@ class SSRFPinnedTransport(httpx.AsyncBaseTransport):
                 # An injected transport is generally a test double. It has no
                 # safe recreation contract, so fail closed instead of risking
                 # a TLS pool keyed only by the pinned IP address.
-                raise SSRFError("Cross-origin request requires an isolated transport")
+                raise IsolatedTransportRequiredError()
             await self._inner.aclose()
             self._inner = self._inner_factory()
         self._origin = target_origin
@@ -583,7 +584,7 @@ async def stream_request(
                 request = client.build_request("GET", current_url, headers=current_headers)
             except (httpx.InvalidURL, ValueError):
                 if from_url is None:
-                    raise SSRFError("Outbound URL could not be parsed") from None
+                    raise UnparsableStreamURLError() from None
                 raise InvalidRedirectError("Refusing redirect to an unparsable Location") from None
             if from_url is None and initial_target is not None:
                 request.extensions["ssrf_prepared_target"] = initial_target
@@ -696,7 +697,7 @@ def _url_with_query_timeout(url: str, value: str, *, local_address: str | None =
     ``timeout`` (see :func:`_rtp_local_address`).
     """
     if "#" in url:
-        raise SSRFError("RTP or UDP stream URL must not contain a fragment")
+        raise StreamURLFragmentError()
     head, _sep, query = url.partition("?")
     suffix = (f"localaddr={local_address}&" if local_address else "") + f"timeout={value}"
     bounded = f"{head}?" + (f"{query}&" if query else "") + suffix
@@ -710,7 +711,7 @@ def _url_with_query_timeout(url: str, value: str, *, local_address: str | None =
     ) or not (
         after.query == suffix or after.query.endswith(f"&{suffix}")
     ):
-        raise SSRFError("RTP or UDP stream URL changed while adding its I/O timeout")
+        raise StreamURLTimeoutRewriteError()
     return bounded
 
 
@@ -737,7 +738,7 @@ def _rtp_local_address(url: str) -> str | None:
     """
     host = urlsplit(url).hostname
     if not host or not _PLAIN_HOST.fullmatch(host):
-        raise SSRFError("RTP stream URL host cannot be used as its local address")
+        raise RtpLocalAddressError()
     try:
         infos = socket.getaddrinfo(
             host, None, type=socket.SOCK_DGRAM, flags=socket.AI_NUMERICHOST
@@ -846,6 +847,64 @@ _UNPROBED_MANIFEST_RE = re.compile(rb"<(?:[\w.-]+:)?(?:mpd|compositionplaylist)"
 RELAY_MANIFEST_REFUSED = "Stream manifest refused: DASH and IMF manifests are not probed"
 
 
+# The stream refusals with fixed text (bead sfmql): see
+# security.ssrf.FixedTextRefusalError. A probe report shows each one's MESSAGE.
+class IsolatedTransportRequiredError(FixedTextRefusalError):
+    MESSAGE = "Cross-origin request requires an isolated transport"
+
+
+class UnparsableStreamURLError(FixedTextRefusalError):
+    MESSAGE = "Outbound URL could not be parsed"
+
+
+class StreamURLFragmentError(FixedTextRefusalError):
+    MESSAGE = "RTP or UDP stream URL must not contain a fragment"
+
+
+class StreamURLTimeoutRewriteError(FixedTextRefusalError):
+    MESSAGE = "RTP or UDP stream URL changed while adding its I/O timeout"
+
+
+class RtpLocalAddressError(FixedTextRefusalError):
+    MESSAGE = "RTP stream URL host cannot be used as its local address"
+
+
+class RelayResourceLimitError(FixedTextRefusalError):
+    MESSAGE = "Stream manifest exceeds the relay resource limit"
+
+
+class RelayPlaylistRefusedError(FixedTextRefusalError):
+    MESSAGE = _HLS_PLAYLIST_REFUSED
+
+
+class RelayManifestRefusedError(FixedTextRefusalError):
+    MESSAGE = RELAY_MANIFEST_REFUSED
+
+
+class StreamURLEncodingError(FixedTextRefusalError):
+    MESSAGE = "Stream URL is not valid UTF-8"
+
+
+class StreamURLControlCharacterError(FixedTextRefusalError):
+    MESSAGE = "Stream URL contains a control character or leading whitespace"
+
+
+class StreamURLMissingHostnameError(FixedTextRefusalError):
+    MESSAGE = "Stream URL has no hostname"
+
+
+class LocalSocketOptionError(FixedTextRefusalError):
+    MESSAGE = "Direct UDP or RTP stream URL sets a local socket option"
+
+
+class SourceFilterError(FixedTextRefusalError):
+    MESSAGE = "Direct UDP or RTP stream URL has an invalid source filter"
+
+
+class UdpFifoSizeError(FixedTextRefusalError):
+    MESSAGE = "Direct UDP stream URL sets fifo_size above ECM's limit or not as a plain number"
+
+
 def _playlist_url(base_url: str, value: str) -> str:
     """Resolve a playlist URI; non-ASCII bytes are percent-encoded as sent."""
     value = _NON_ASCII_RE.sub(lambda match: "%{:02X}".format(ord(match.group())), value)
@@ -937,7 +996,7 @@ class _LocalStreamRelay:
         if existing is not None:
             return existing
         if len(self._targets) >= _MAX_RELAY_RESOURCES:
-            raise SSRFError("Stream manifest exceeds the relay resource limit")
+            raise RelayResourceLimitError()
         suffix = "." + urlsplit(url).path.rsplit(".", 1)[-1].lower()
         if suffix not in _RELAY_MEDIA_SUFFIXES:
             suffix = role_suffix
@@ -1043,7 +1102,7 @@ class _LocalStreamRelay:
                 request, text, base_url, segment_suffix, served_from_public
             ).encode("latin-1")
         if rewritten is None or not self._references_only_relay(request, rewritten):
-            raise SSRFError(_HLS_PLAYLIST_REFUSED)
+            raise RelayPlaylistRefusedError()
         return rewritten
 
     def _rewrite_hls_text(
@@ -1140,7 +1199,7 @@ class _LocalStreamRelay:
             )
             return web.Response(body=rewritten, content_type="application/vnd.apple.mpegurl")
         if _UNPROBED_MANIFEST_RE.search(head.split(b"\0", 1)[0]):
-            raise SSRFError(RELAY_MANIFEST_REFUSED)
+            raise RelayManifestRefusedError()
 
         downstream = web.StreamResponse(
             status=response.status_code,
@@ -1283,13 +1342,13 @@ def validate_stream_subprocess_url(url: str) -> ResolvedTarget:
     try:
         url.encode("utf-8")
     except UnicodeEncodeError:
-        raise SSRFError("Stream URL is not valid UTF-8") from None
+        raise StreamURLEncodingError() from None
 
     # Before urlsplit, which drops tab, CR and LF anywhere and strips leading
     # C0 characters and spaces: FFmpeg receives the URL exactly as given, so
     # the two would read different hosts, schemes or queries.
     if _CONTROL_CHARACTERS.search(url) or url[:1] == " ":
-        raise SSRFError("Stream URL contains a control character or leading whitespace")
+        raise StreamURLControlCharacterError()
 
     parsed = urlsplit(url)
     scheme = parsed.scheme.lower()
@@ -1303,7 +1362,7 @@ def validate_stream_subprocess_url(url: str) -> ResolvedTarget:
     if scheme not in {"udp", "rtp", "rtmp"}:
         raise SSRFError(f"Disallowed stream URL scheme '{scheme or '(none)'}'")
     if not parsed.hostname:
-        raise SSRFError("Stream URL has no hostname")
+        raise StreamURLMissingHostnameError()
     host = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
     try:
         port = parsed.port
@@ -1410,9 +1469,9 @@ def _refuse_local_socket_options(url: str) -> None:
             continue
         name = name.lower()
         if name in _REFUSED_LOCAL_SOCKET_OPTIONS:
-            raise SSRFError("Direct UDP or RTP stream URL sets a local socket option")
+            raise LocalSocketOptionError()
         if name in _SOURCE_FILTER_OPTIONS and not _SOURCE_FILTER_VALUE.fullmatch(value):
-            raise SSRFError("Direct UDP or RTP stream URL has an invalid source filter")
+            raise SourceFilterError()
 
 
 # Bead enhancedchannelmanager-vkckc. FFmpeg 8.1.3's udp protocol reads
@@ -1443,9 +1502,7 @@ def _refuse_unbounded_fifo_size(url: str) -> None:
             or len(digits) > len(str(MAX_UDP_FIFO_SIZE_PACKETS))
             or int(digits or b"0") > MAX_UDP_FIFO_SIZE_PACKETS
         ):
-            raise SSRFError(
-                "Direct UDP stream URL sets fifo_size above ECM's limit or not as a plain number"
-            )
+            raise UdpFifoSizeError()
 
 
 def prepare_stream_http_url(url: str) -> ResolvedTarget:

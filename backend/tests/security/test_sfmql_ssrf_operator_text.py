@@ -10,9 +10,11 @@ The operator now sees one fixed sentence for the base class, while the ECM log
 keeps the full reason. The named subclasses keep their own text: each is raised
 only with fixed wording that names no host or address.
 """
+import ast
 import ipaddress
 import logging
 import re
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -35,6 +37,7 @@ from security.ssrf import (
 )
 from security import stream_outbound
 from stream_prober import (
+    OPERATOR_SAFE_EXCEPTION_TYPES,
     SSRF_REFUSAL_OPERATOR_TEXT,
     StreamProber,
     log_safe_detail,
@@ -48,6 +51,8 @@ DENIED_IP = "169.254.169.254"
 STREAM_URL = f"http://{HOST}/live/13365.ts"
 HOST_RE = re.compile(re.escape(HOST))
 IP_RE = re.compile(re.escape(DENIED_IP))
+URL_SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://")
+IP_LITERAL_RE = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
 
 
 def _denied_address_error() -> SSRFError:
@@ -173,7 +178,94 @@ class TestPreviewRefusal:
         assert refused.detail == ssrf.outbound_source_refusal_message("The stream", make())
 
 
+def _fixed_text_refusal_types():
+    return sorted(
+        (
+            value
+            for module in (ssrf, stream_outbound)
+            for value in vars(module).values()
+            if isinstance(value, type)
+            and issubclass(value, ssrf.FixedTextRefusalError)
+            and value is not ssrf.FixedTextRefusalError
+        ),
+        key=lambda cls: cls.__name__,
+    )
+
+
+FIXED_TEXT_REFUSALS = _fixed_text_refusal_types()
+GUARD_MODULES = (Path(ssrf.__file__), Path(stream_outbound.__file__))
+
+
+class TestFixedTextRefusals:
+    """Each base-SSRFError refusal with fixed text now has its own class."""
+
+    def test_the_discovery_finds_the_named_refusals(self):
+        names = {cls.__name__ for cls in FIXED_TEXT_REFUSALS}
+        assert {"RelayManifestRefusedError", "UdpFifoSizeError", "MissingHostnameError"} <= names
+        assert len(FIXED_TEXT_REFUSALS) == 16
+
+    @pytest.mark.parametrize("cls", FIXED_TEXT_REFUSALS, ids=lambda cls: cls.__name__)
+    def test_each_is_operator_safe_by_exact_type(self, cls):
+        assert cls in OPERATOR_SAFE_EXCEPTION_TYPES
+
+    @pytest.mark.parametrize("cls", FIXED_TEXT_REFUSALS, ids=lambda cls: cls.__name__)
+    def test_each_message_is_fixed_and_names_no_url(self, cls):
+        exc = cls()
+        assert str(exc) == cls.MESSAGE
+        assert cls.MESSAGE.strip() == cls.MESSAGE and cls.MESSAGE
+        assert not URL_SCHEME_RE.search(cls.MESSAGE)
+        assert not IP_LITERAL_RE.search(cls.MESSAGE)
+
+    def test_each_is_raised_with_no_argument(self):
+        names = {cls.__name__ for cls in FIXED_TEXT_REFUSALS}
+        offending = []
+        for path in GUARD_MODULES:
+            for node in ast.walk(ast.parse(path.read_text())):
+                if (
+                    isinstance(node, ast.Raise)
+                    and isinstance(node.exc, ast.Call)
+                    and isinstance(node.exc.func, ast.Name)
+                    and node.exc.func.id in names
+                    and (node.exc.args or node.exc.keywords)
+                ):
+                    offending.append(f"{path.name}:{node.lineno}")
+        assert offending == []
+
+    def test_the_named_texts_are_the_ones_reports_showed_before(self):
+        assert stream_outbound.RelayManifestRefusedError.MESSAGE == stream_outbound.RELAY_MANIFEST_REFUSED
+        assert stream_outbound.UdpFifoSizeError.MESSAGE == (
+            "Direct UDP stream URL sets fifo_size above ECM's limit or not as a plain number"
+        )
+
+
 class TestProbeReport:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("cls", FIXED_TEXT_REFUSALS, ids=lambda cls: cls.__name__)
+    async def test_a_fixed_text_refusal_in_a_probe_report_is_its_own_text(self, cls):
+        prober = _prober()
+        with patch.object(prober, "_run_ffprobe", side_effect=cls()):
+            result = await prober.probe_stream(
+                4242, STREAM_URL, "Sfmql One",
+                stream=unlimited_probe_stream(prober, 4242, STREAM_URL),
+            )
+
+        assert result["error_message"] == cls.MESSAGE
+
+    @pytest.mark.asyncio
+    async def test_the_fifo_size_refusal_from_its_real_site_is_named_in_the_report(self):
+        with patch.object(stream_outbound, "get_ssrf_mode", return_value=SSRFMode.LAN_FRIENDLY):
+            with pytest.raises(SSRFError) as refused:
+                stream_outbound.validate_stream_subprocess_url("udp://192.168.50.20:1234?fifo_size=5000000")
+        assert type(refused.value) is stream_outbound.UdpFifoSizeError
+        prober = _prober()
+        with patch.object(prober, "_run_ffprobe", side_effect=refused.value):
+            result = await prober.probe_stream(
+                4242, STREAM_URL, "Sfmql One",
+                stream=unlimited_probe_stream(prober, 4242, STREAM_URL),
+            )
+
+        assert result["error_message"] == stream_outbound.UdpFifoSizeError.MESSAGE
+
     @pytest.mark.asyncio
     async def test_a_denied_address_in_a_probe_report_is_the_fixed_text(self, caplog):
         prober = _prober()
@@ -186,7 +278,7 @@ class TestProbeReport:
                 )
 
         assert result["error_message"] == SSRF_REFUSAL_OPERATOR_TEXT
-        assert not HOST_RE.search(result["error_message"])
+        assert not HOST_RE.search(result["error_message"])  # base SSRFError: generic text only
         assert not IP_RE.search(result["error_message"])
         # The reason is kept for whoever reads the ECM log.
         assert HOST_RE.search(caplog.text)

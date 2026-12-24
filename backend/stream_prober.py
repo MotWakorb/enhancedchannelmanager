@@ -30,6 +30,7 @@ from operator_names import (
 import safe_regex
 
 import httpx
+from security import ssrf as _ssrf, stream_outbound as _stream_outbound
 from security.ssrf import (
     DNSResolutionError,
     InvalidRedirectError,
@@ -327,13 +328,32 @@ OPERATOR_SAFE_EXCEPTION_TYPES: tuple = (
     SchemeDowngradeError,
     InvalidRedirectError,
     StreamUserAgentError,
+    # Bead sfmql: the refusals whose only text is a fixed MESSAGE
+    # (security.ssrf.FixedTextRefusalError), so a report shows each by name.
+    _ssrf.MissingHostnameError,
+    _ssrf.PolicyNotLoadedError,
+    _stream_outbound.IsolatedTransportRequiredError,
+    _stream_outbound.UnparsableStreamURLError,
+    _stream_outbound.StreamURLFragmentError,
+    _stream_outbound.StreamURLTimeoutRewriteError,
+    _stream_outbound.RtpLocalAddressError,
+    _stream_outbound.RelayResourceLimitError,
+    _stream_outbound.RelayPlaylistRefusedError,
+    _stream_outbound.RelayManifestRefusedError,
+    _stream_outbound.StreamURLEncodingError,
+    _stream_outbound.StreamURLControlCharacterError,
+    _stream_outbound.StreamURLMissingHostnameError,
+    _stream_outbound.LocalSocketOptionError,
+    _stream_outbound.SourceFilterError,
+    _stream_outbound.UdpFifoSizeError,
 )
 
 
 # What a probe report, a task report or any other operator surface shows for a
-# base SSRFError (bead sfmql). Its message can name the hostname and the address
-# it resolved to, so it goes to the log only (log_safe_detail). The named
-# subclasses on the list above keep their own fixed text.
+# base SSRFError (bead sfmql). Every base raise left names a value (the denied
+# address, the host, the scheme, a parse error), so its message goes to the log
+# only (log_safe_detail). The named subclasses on the list above keep their own
+# fixed text.
 SSRF_REFUSAL_OPERATOR_TEXT = "Refused by ECM's outbound stream policy; the ECM log has the reason"
 
 
