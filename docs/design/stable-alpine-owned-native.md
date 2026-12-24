@@ -45,8 +45,9 @@ authorized by these implementation notes.
 > `docker/alpine-busybox/` recipe, patches, static-source graph and
 > source-replay plan, its signing key and its owned-evidence entries are
 > removed, so the owned-evidence namespace and the owned-source verifier cover
-> `ecm-owned-native` alone. CVE-2025-60876 is vendor-unfixed and tracked in
-> bead `enhancedchannelmanager-yoq8i`; the numeric-timezone `date` fix is moot
+> `ecm-owned-native` alone. CVE-2025-60876 was vendor-unfixed and tracked in
+> bead `enhancedchannelmanager-yoq8i` (Alpine fixed it in `1.37.0-r35`, and
+> the floor was raised to it on 2026-12-24); the numeric-timezone `date` fix is moot
 > because GNU coreutils provides `date`. Sections below that describe the owned BusyBox provider are the historical
 > record.
 
