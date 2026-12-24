@@ -321,8 +321,11 @@ export interface M3UAccount {
   refresh_interval: number;
   custom_properties: Record<string, unknown> | null;
   account_type: M3UAccountType;
+  // Null for a caller that is not a human admin (bead nqob0).
   username: string | null;
-  password: string | null;
+  // Whether a password is stored. The read never returns the password itself
+  // (bead nqob0); a write that leaves it out keeps the stored one.
+  password_configured: boolean;
   stale_stream_days: number;
   priority: number;
   status: M3UAccountStatus;

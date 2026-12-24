@@ -97,6 +97,8 @@ try:
         RequireHumanAdminForOperatorDecision,
         resolve_is_admin_if_enabled,
         ResolveIsAdminIfEnabled,
+        resolve_is_human_admin_if_enabled,
+        ResolveIsHumanAdminIfEnabled,
         resolve_is_mcp_service_principal_if_enabled,
         ResolveIsMcpServicePrincipalIfEnabled,
     )
@@ -123,6 +125,8 @@ try:
         "RequireHumanAdminForOperatorDecision",
         "resolve_is_admin_if_enabled",
         "ResolveIsAdminIfEnabled",
+        "resolve_is_human_admin_if_enabled",
+        "ResolveIsHumanAdminIfEnabled",
         "resolve_is_mcp_service_principal_if_enabled",
         "ResolveIsMcpServicePrincipalIfEnabled",
     ])

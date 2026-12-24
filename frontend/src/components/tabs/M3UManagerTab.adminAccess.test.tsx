@@ -43,7 +43,7 @@ function makeAccount(overrides: Partial<M3UAccount> = {}): M3UAccount {
     custom_properties: null,
     account_type: 'XC',
     username: null,
-    password: null,
+    password_configured: false,
     stale_stream_days: 0,
     priority: 0,
     status: 'success',

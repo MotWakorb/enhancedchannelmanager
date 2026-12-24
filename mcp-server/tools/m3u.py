@@ -9,9 +9,26 @@ from mcp.server.fastmcp import FastMCP
 
 from _endpoint_contracts import ENDPOINTS
 from ecm_client import get_ecm_client
+from log_redaction import redact_url_credentials
 from tools import _guardrails
 
 logger = logging.getLogger(__name__)
+
+_SHOWN_URL_MAX = 60
+
+
+def _shown_account_url(account: dict) -> str:
+    """An account's server URL as these tools print it (bead nqob0).
+
+    Userinfo and credential-named query values are masked before the URL is
+    cut to 60 characters. The backend read gives the MCP principal only
+    ``scheme://host[:port]``; this holds for a response that gives more.
+    """
+    raw = account.get("server_url") or account.get("url") or ""
+    if not isinstance(raw, str) or not raw:
+        return ""
+    shown = redact_url_credentials(raw)
+    return shown[:_SHOWN_URL_MAX] + ("..." if len(shown) > _SHOWN_URL_MAX else "")
 
 
 class M3UChangeGroup(BaseModel):
@@ -169,8 +186,7 @@ def register(mcp: FastMCP):
 
             # Dispatcharr payload: server_url holds the URL; stream_count is
             # not present in the account object — derive via streams_list.
-            url_raw = a.get("server_url") or a.get("url") or ""
-            url_display = url_raw[:60] + ("..." if len(url_raw) > 60 else "") if url_raw else "N/A"
+            url_display = _shown_account_url(a) or "N/A"
             stream_count = 0
             aid = a.get("id")
             if aid is not None:
@@ -336,7 +352,7 @@ def register(mcp: FastMCP):
             )
             if isinstance(result, dict):
                 rname = result.get("name", "?")
-                rurl = (result.get("server_url") or result.get("url") or "")[:60]
+                rurl = _shown_account_url(result)
                 return f"M3U account {account_id} updated: name='{rname}', url='{rurl}'"
             return f"M3U account {account_id} updated."
         except Exception as e:

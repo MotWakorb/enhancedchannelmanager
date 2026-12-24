@@ -43,13 +43,13 @@ export const M3UAccountModal = memo(function M3UAccountModal({
   const isEdit = account !== null;
 
   // The account holds no provider password (bead
-  // enhancedchannelmanager-tsbdq). "Leave blank to keep current" is the right
-  // hint only when there IS a current value; after restoring a standard
-  // (redacted) artifact there is not, and following that hint guarantees the
-  // account keeps failing to authenticate. The account's own `password` field
-  // is the signal and it is truthful — the API reports a real value when one
-  // exists and null/empty when it does not, never a redaction sentinel.
-  const storedPasswordMissing = isEdit && !account.password;
+  // enhancedchannelmanager-tsbdq). "Leave blank to keep" is the right hint
+  // only when there IS a stored value; after restoring a standard (redacted)
+  // artifact there is not, and following that hint guarantees the account
+  // keeps failing to authenticate. The read never returns the password (bead
+  // nqob0); `password_configured` says whether one is stored, and the backend
+  // counts the redaction placeholder as not stored.
+  const storedPasswordMissing = isEdit && !account.password_configured;
 
   // Form state
   const [name, setName] = useState('');
@@ -433,7 +433,7 @@ export const M3UAccountModal = memo(function M3UAccountModal({
                   type="password"
                   placeholder={storedPasswordMissing
                     ? 'No stored password — enter it'
-                    : isEdit ? 'Leave blank to keep current' : 'password'}
+                    : isEdit ? 'Password stored; leave blank to keep' : 'password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                 />

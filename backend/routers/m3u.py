@@ -15,7 +15,7 @@ import httpx  # ssrf-ok: provider fetches go through security.stream_outbound.st
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict
 
-from auth import RequireAdminIfEnabled
+from auth import RequireAdminIfEnabled, ResolveIsHumanAdminIfEnabled
 import upload_intake
 from cache import get_cache
 from config import (
@@ -37,6 +37,12 @@ from operator_names import name_phrase
 from security.ssrf import SSRFError, outbound_source_refusal_message
 from security.stream_outbound import stream_request
 from services.bounded_body import BodyDecodeError, BodyTooLargeError, read_bounded
+from services.m3u_account_read import (
+    is_password_placeholder,
+    m3u_account_read_shape,
+    m3u_profile_read_shape,
+    m3u_profiles_read_shape,
+)
 from alert_methods import send_alert
 from tasks.m3u_digest import send_immediate_digest
 from tasks.m3u_refresh import (
@@ -149,6 +155,32 @@ def _require_password_for_new_xc_destination(data: dict, current: dict) -> None:
             "send password with account_type XC"
         )
     raise HTTPException(status_code=400, detail=detail)
+
+
+def _account_write_data(body: "M3UAccountBody") -> dict:
+    """The account write body to forward, with the password rules applied.
+
+    Bead nqob0: no read returns the password, so a client that edits an
+    account and saves it has none to send. An empty or null ``password``
+    is therefore not forwarded, and Dispatcharr keeps the stored one, as it
+    does when the key is left out. A placeholder (see
+    :func:`services.m3u_account_read.is_password_placeholder`) is a 400 before
+    Dispatcharr is called. Names the field, never the value.
+    """
+    data = body.forwarded()
+    if "password" in data and not data["password"]:
+        del data["password"]
+    if is_password_placeholder(data.get("password")):
+        logger.warning("[M3U] Account save refused: password holds a placeholder")
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "password holds a placeholder ECM shows (\"***REDACTED***\", or \"***\" "
+                "and up to 4 characters), not the password. Enter the real password, "
+                "or leave password out to keep the stored one."
+            ),
+        )
+    return data
 
 
 class M3UFilterBody(_DispatcharrPassThroughBody):
@@ -654,8 +686,8 @@ async def _poll_m3u_refresh_completion(
 # -------------------------------------------------------------------------
 
 @router.get("/accounts/{account_id}")
-async def get_m3u_account(account_id: int):
-    """Get a single M3U account by ID."""
+async def get_m3u_account(account_id: int, sees_locators: bool = ResolveIsHumanAdminIfEnabled):
+    """Get a single M3U account by ID, without its password (bead nqob0)."""
     logger.debug("[M3U] GET /api/m3u/accounts/%s", account_id)
     client = get_client()
     start = time.time()
@@ -663,7 +695,7 @@ async def get_m3u_account(account_id: int):
         result = await client.get_m3u_account(account_id)
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[M3U] Fetched M3U account id=%s in %.1fms", account_id, elapsed_ms)
-        return result
+        return m3u_account_read_shape(result, sees_locators=sees_locators)
     except HTTPException:
         # Deliberate validation rejections (e.g. 422 non-integer
         # channel_profile_ids) must reach the client, not be masked as 500.
@@ -831,13 +863,17 @@ async def get_m3u_stream_metadata(account_id: int):
 
 
 @router.post("/accounts")
-async def create_m3u_account(body: M3UAccountBody, _admin=RequireAdminIfEnabled):
+async def create_m3u_account(
+    body: M3UAccountBody,
+    _admin=RequireAdminIfEnabled,
+    sees_locators: bool = ResolveIsHumanAdminIfEnabled,
+):
     """Create a new M3U account."""
     logger.debug("[M3U] POST /api/m3u/accounts")
     client = get_client()
     start = time.time()
     try:
-        data = body.forwarded()
+        data = _account_write_data(body)
         # Normalize: callers (including MCP) may send `url`; Dispatcharr
         # expects `server_url`.  Promote `url` → `server_url` when only
         # `url` is supplied so the round-trip works for standard accounts
@@ -868,7 +904,8 @@ async def create_m3u_account(body: M3UAccountBody, _admin=RequireAdminIfEnabled)
 
         logger.info("[M3U] Created M3U account id=%s name='%s' in %.1fms", result.get("id"), result.get("name"), elapsed_ms)
         return journal_residue.respond(
-            result, [journaled], context=f"create m3u account {result.get('id')}", log_tag="M3U",
+            m3u_account_read_shape(result, sees_locators=sees_locators), [journaled],
+            context=f"create m3u account {result.get('id')}", log_tag="M3U",
         )
     except HTTPException:
         raise
@@ -959,14 +996,19 @@ async def _save_m3u_upload(file):
 
 
 @router.put("/accounts/{account_id}")
-async def update_m3u_account(account_id: int, body: M3UAccountBody, _admin=RequireAdminIfEnabled):
+async def update_m3u_account(
+    account_id: int,
+    body: M3UAccountBody,
+    _admin=RequireAdminIfEnabled,
+    sees_locators: bool = ResolveIsHumanAdminIfEnabled,
+):
     """Update an M3U account (full update)."""
     logger.debug("[M3U] PUT /api/m3u/accounts/%s", account_id)
     client = get_client()
     start = time.time()
     try:
         before_account = await client.get_m3u_account(account_id)
-        data = body.forwarded()
+        data = _account_write_data(body)
         if data.get("server_url"):
             validate_url_scheme(data["server_url"], "server URL")
         _require_password_for_new_xc_destination(data, before_account)
@@ -986,7 +1028,8 @@ async def update_m3u_account(account_id: int, body: M3UAccountBody, _admin=Requi
         elapsed_ms = (time.time() - start) * 1000
         logger.info("[M3U] Updated M3U account id=%s name='%s' in %.1fms", account_id, result.get("name"), elapsed_ms)
         return journal_residue.respond(
-            result, [journaled], context=f"update m3u account {account_id}", log_tag="M3U",
+            m3u_account_read_shape(result, sees_locators=sees_locators), [journaled],
+            context=f"update m3u account {account_id}", log_tag="M3U",
         )
     except HTTPException:
         raise
@@ -1002,14 +1045,19 @@ async def update_m3u_account(account_id: int, body: M3UAccountBody, _admin=Requi
 
 
 @router.patch("/accounts/{account_id}")
-async def patch_m3u_account(account_id: int, body: M3UAccountBody, _admin=RequireAdminIfEnabled):
+async def patch_m3u_account(
+    account_id: int,
+    body: M3UAccountBody,
+    _admin=RequireAdminIfEnabled,
+    sees_locators: bool = ResolveIsHumanAdminIfEnabled,
+):
     """Partially update an M3U account (e.g., toggle is_active)."""
     logger.debug("[M3U] PATCH /api/m3u/accounts/%s", account_id)
     client = get_client()
     try:
         start = time.time()
         before_account = await client.get_m3u_account(account_id)
-        data = body.forwarded()
+        data = _account_write_data(body)
         if data.get("server_url"):
             validate_url_scheme(data["server_url"], "server URL")
         _require_password_for_new_xc_destination(data, before_account)
@@ -1040,7 +1088,8 @@ async def patch_m3u_account(account_id: int, body: M3UAccountBody, _admin=Requir
             ))
 
         return journal_residue.respond(
-            result, journaled, context=f"patch m3u account {account_id}", log_tag="M3U",
+            m3u_account_read_shape(result, sees_locators=sees_locators), journaled,
+            context=f"patch m3u account {account_id}", log_tag="M3U",
         )
     except HTTPException:
         raise
@@ -1493,8 +1542,8 @@ async def delete_m3u_filter(account_id: int, filter_id: int, _admin=RequireAdmin
 # -------------------------------------------------------------------------
 
 @router.get("/accounts/{account_id}/profiles/")
-async def get_m3u_profiles(account_id: int):
-    """Get all profiles for an M3U account."""
+async def get_m3u_profiles(account_id: int, sees_locators: bool = ResolveIsHumanAdminIfEnabled):
+    """Get all profiles for an M3U account, without cached credentials (bead nqob0)."""
     logger.debug("[M3U] GET /api/m3u/accounts/%s/profiles", account_id)
     client = get_client()
     try:
@@ -1502,7 +1551,7 @@ async def get_m3u_profiles(account_id: int):
         result = await client.get_m3u_profiles(account_id)
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[M3U] Fetched profiles for account %s in %.1fms", account_id, elapsed_ms)
-        return result
+        return m3u_profiles_read_shape(result, sees_locators=sees_locators)
     except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
         mapped = upstream_http_exception(e)
         if mapped is not None:
@@ -1513,7 +1562,12 @@ async def get_m3u_profiles(account_id: int):
 
 
 @router.post("/accounts/{account_id}/profiles/")
-async def create_m3u_profile(account_id: int, body: M3UProfileBody, _admin=RequireAdminIfEnabled):
+async def create_m3u_profile(
+    account_id: int,
+    body: M3UProfileBody,
+    _admin=RequireAdminIfEnabled,
+    sees_locators: bool = ResolveIsHumanAdminIfEnabled,
+):
     """Create a new profile for an M3U account."""
     logger.debug("[M3U] POST /api/m3u/accounts/%s/profiles", account_id)
     client = get_client()
@@ -1523,7 +1577,7 @@ async def create_m3u_profile(account_id: int, body: M3UProfileBody, _admin=Requi
         result = await client.create_m3u_profile(account_id, data)
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[M3U] Created profile for account %s in %.1fms", account_id, elapsed_ms)
-        return result
+        return m3u_profile_read_shape(result, sees_locators=sees_locators)
     except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
         # A rejected field (search/replace pattern, max_streams) is an upstream
         # 400 the operator must see, not an opaque 500 (ooli5).
@@ -1536,8 +1590,10 @@ async def create_m3u_profile(account_id: int, body: M3UProfileBody, _admin=Requi
 
 
 @router.get("/accounts/{account_id}/profiles/{profile_id}/")
-async def get_m3u_profile(account_id: int, profile_id: int):
-    """Get a specific profile for an M3U account."""
+async def get_m3u_profile(
+    account_id: int, profile_id: int, sees_locators: bool = ResolveIsHumanAdminIfEnabled,
+):
+    """Get a specific profile for an M3U account, without cached credentials (bead nqob0)."""
     logger.debug("[M3U] GET /api/m3u/accounts/%s/profiles/%s", account_id, profile_id)
     client = get_client()
     try:
@@ -1545,7 +1601,7 @@ async def get_m3u_profile(account_id: int, profile_id: int):
         result = await client.get_m3u_profile(account_id, profile_id)
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[M3U] Fetched profile %s for account %s in %.1fms", profile_id, account_id, elapsed_ms)
-        return result
+        return m3u_profile_read_shape(result, sees_locators=sees_locators)
     except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
         mapped = upstream_http_exception(e)
         if mapped is not None:
@@ -1564,6 +1620,7 @@ async def get_m3u_profile(account_id: int, profile_id: int):
 @router.patch("/accounts/{account_id}/profiles/{profile_id}/")
 async def update_m3u_profile(
     account_id: int, profile_id: int, body: M3UProfileBody, _admin=RequireAdminIfEnabled,
+    sees_locators: bool = ResolveIsHumanAdminIfEnabled,
 ):
     """Update a profile for an M3U account."""
     logger.debug("[M3U] PATCH /api/m3u/accounts/%s/profiles/%s", account_id, profile_id)
@@ -1574,7 +1631,7 @@ async def update_m3u_profile(
         result = await client.update_m3u_profile(account_id, profile_id, data)
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[M3U] Updated profile %s for account %s in %.1fms", profile_id, account_id, elapsed_ms)
-        return result
+        return m3u_profile_read_shape(result, sees_locators=sees_locators)
     except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
         mapped = upstream_http_exception(e)
         if mapped is not None:
