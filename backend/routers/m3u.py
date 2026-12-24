@@ -1106,8 +1106,13 @@ async def patch_m3u_account(
 
 def _delete_account_snapshots(account_id: int) -> None:
     """Delete every ``m3u_snapshots`` row of a deleted M3U account (qbd8j),
-    and its ``m3u_account_baselines`` row (eq3sx), so a later account with
-    the same id counts as new.
+    and its ``m3u_account_baselines`` row (eq3sx).
+
+    The account's ``m3u_change_logs`` rows are kept, and they also count as
+    evidence of a stored baseline, so an account that reused this id would
+    have its first listing stored quietly until change-log retention prunes
+    them. Ids are not reused in practice: Dispatcharr assigns them from a
+    Postgres sequence.
 
     Logs and returns on failure: the caller has already deleted the account
     upstream, so the response must still report the delete.

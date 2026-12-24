@@ -440,6 +440,18 @@ _STANDARD_ARTIFACT_TABLES: dict[str, str] = {
         "Account/group display preferences for Insights / M3U Changes; no "
         "credentials. Uses the standard free-text credential scrub."
     ),
+    # Trade-off: restored against a different Dispatcharr whose account ids
+    # collide with these, a colliding provider's first listing is stored
+    # quietly instead of being logged as added. Accepted: without the rows,
+    # every provider's next capture after any restore floods M3U Changes.
+    "m3u_account_baselines": (
+        "Which M3U accounts ECM has captured a change baseline for (account "
+        "id, first capture time, last known name). The artifact drops "
+        "m3u_snapshots, so a restored install has no previous listing; these "
+        "rows tell the change detector the baseline was lost rather than never "
+        "taken, and the next capture is stored quietly instead of logging every "
+        "group and stream as added."
+    ),
 }
 
 # Every other table a model declares, with the reason a STANDARD artifact drops
@@ -551,11 +563,6 @@ _STANDARD_ARTIFACT_EXCLUDED: dict[str, str] = {
     "m3u_change_logs": (
         "Provider add/remove change history, including stream name lists. Observed "
         "history, not configuration."
-    ),
-    "m3u_account_baselines": (
-        "Which providers ECM has captured a change baseline for, with their last "
-        "known names. Meaningless without the snapshots it vouches for, which the "
-        "artifact also does not carry."
     ),
     # (g) Transient workflow state that regenerates.
     "pending_merges": "The merge review queue — transient, regenerates on the next run.",

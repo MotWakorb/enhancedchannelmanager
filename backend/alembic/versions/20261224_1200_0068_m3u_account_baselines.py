@@ -17,6 +17,15 @@ ignoring the ``Unknown`` placeholder. An account whose snapshots, change rows
 and refresh rows were all pruned leaves no evidence, so its next listing is
 still logged as added, once.
 
+Trade-off: refresh rows are kept as evidence because, on an install from
+before 0.18.2-0253 whose snapshots and change logs were pruned together, they
+are the only record that ECM captured the account. Two cases come out quiet
+when they could have been logged as added. A provider ECM refreshed but never
+captured before the upgrade has its first listing stored quietly. A rollback
+then roll-forward replays this backfill, which re-creates markers deleted in
+the meantime, so those accounts' next listings are stored quietly too. Both
+are narrow, and the flood they prevent is not.
+
 The table can exist before this revision runs (``create_all()``), and the
 smart-bootstrap would then stamp past the backfill, so the ``destructive``
 marker makes it replay. Upgrade is idempotent (``INSERT OR IGNORE`` keeps rows
