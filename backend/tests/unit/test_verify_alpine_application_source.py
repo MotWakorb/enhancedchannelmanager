@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1254
+    assert len(manifest["files"]) == 1256
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -505,6 +505,69 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+M3U_ACCOUNT_READ_SHAPE_ADDED_FILES = frozenset(
+    {
+        "backend/services/m3u_account_read.py",
+        "mcp-server/tests/test_nqob0_m3u_account_output.py",
+    }
+)
+M3U_ACCOUNT_READ_SHAPE_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/auth/__init__.py",
+        "backend/auth/dependencies.py",
+        "backend/routers/m3u.py",
+        "backend/routers/streams.py",
+        "frontend/src/components/M3UAccountModal.passwordHint.test.tsx",
+        "frontend/src/components/M3UAccountModal.tsx",
+        "frontend/src/components/tabs/M3UManagerTab.adminAccess.test.tsx",
+        "frontend/src/components/tabs/M3UManagerTab.refreshAllToast.test.tsx",
+        "frontend/src/components/tabs/M3UManagerTab.test.tsx",
+        "frontend/src/devHarness/stubData.ts",
+        "frontend/src/types/index.ts",
+        "mcp-server/tools/m3u.py",
+    }
+)
+
+
+def _before_m3u_account_read_shape(manifest):
+    key = "m3u_account_read_shape"
+    update = manifest[key]
+    assert update["base_commit"] == "aa484e765b3e9972bc2e0f9fbb2e4d7cf7081d19"
+    assert update["beads"] == ["enhancedchannelmanager-nqob0"]
+    assert update["version"] == "0.18.2-0272"
+    assert update["previous_manifest_sha256"] == (
+        "354df26460feadd8285b027a225262b56ba86c913c028fdd199e5e139f21708c"
+    )
+    assert set(update["added_files"]) == M3U_ACCOUNT_READ_SHAPE_ADDED_FILES
+    assert set(update["changed_files"]) == M3U_ACCOUNT_READ_SHAPE_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1254
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_m3u_account_read_shape_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_m3u_account_read_shape(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["m3u_account_read_shape"] == manifest["m3u_account_read_shape"]
+
+
 OUTBOUND_LAN_BAND_RULES_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -522,6 +585,7 @@ OUTBOUND_LAN_BAND_RULES_CHANGED_FILES = frozenset(
 
 
 def _before_outbound_lan_band_rules(manifest):
+    manifest = _before_m3u_account_read_shape(manifest)
     key = "outbound_lan_band_rules"
     update = manifest[key]
     assert update["base_commit"] == "74f25c06ee691801347dd033ee731507b600a03f"
