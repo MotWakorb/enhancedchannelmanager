@@ -179,8 +179,10 @@ async def test_ecm_side_error_leaves_strikes_untouched_and_is_not_struck(db, err
     assert result["probe_status"] == "error"
     assert row.probe_status == "error"
     assert row.consecutive_failures == THRESHOLD - 1
-    # The operator-safe reason is visible; nothing about the stream changed.
-    assert row.error_message == str(error)
+    # The operator-safe reason is visible (a base SSRFError as fixed text,
+    # bead sfmql); nothing about the stream changed.
+    assert row.error_message == stream_prober_module.operator_safe_detail(error)
+    assert row.error_message is not None
     assert row.resolution == "1280x720"
     assert (row.is_black_screen, row.is_low_fps, row.is_low_bitrate) == (True, True, True)
     assert await _struck_everywhere(db) == {
