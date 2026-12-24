@@ -2351,6 +2351,12 @@ A row in `alert_methods` whose `config` does not parse as a JSON object loses it
 
 See the [user guide](user_guide/backup-restore/configure-cloud-destinations.md) for per-provider credential fields.
 
+### Sync target update (`PUT /api/sync-targets/{id}`)
+
+A partial update: an omitted field keeps its stored value, so `credentials` and `schedules_direct_password` can be left out to keep the stored secrets. `credentials`, when sent, replaces the stored set whole; `schedules_direct_password` replaces the stored one, and `""` removes it.
+
+**A new `base_url` needs the secrets in the same request** (bead ev1y8, the rule `POST /api/settings` applies since bead ivxuv). Otherwise the next sync would send the stored secrets to the new host. When `base_url` moves and the target stores replica credentials, the request must send `credentials`. When it also stores a Schedules Direct password, the request must send `schedules_direct_password` (`""` removes it, which also satisfies the rule). Otherwise the answer is `400` naming each missing secret, joined with `; `, for example `"The sync target's username and password are required when changing its base URL: send credentials with the new base_url"`, and nothing is written, including the request's other fields. Stored credentials that cannot be decrypted count as stored. `base_url` is compared as `POST /api/settings` compares a base URL (`routers.settings.destination_changed`): the scheme and authority after normalization, so a path, a trailing slash or the scheme's letter case is not a move, and another host, port or userinfo is. Resending the stored `base_url`, or editing other fields, needs no secret, and neither does a target with none stored. The MCP `update_sync_target` tool cannot send `schedules_direct_password`, so it cannot move a target that stores one; use the Settings page.
+
 ## Authentication
 
 | Endpoint | Description |

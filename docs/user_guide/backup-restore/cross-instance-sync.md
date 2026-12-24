@@ -134,6 +134,15 @@ fix that registration error before scheduling sync.
 
 ![Newly created enabled Disposable B target before its first run](../../images/user_guide/backup-restore/1-sync-target-row.png)
 
+**Changing a target's Base URL needs its credentials again.** Click the target's
+**Edit** button to correct it. Leaving the credential boxes blank keeps the stored
+ones, but only for the stored address: ECM never sends them to a new one. If you
+change the Base URL to another host, port or user name, the form asks for the
+username and password (or API key) again, and for the Schedules Direct password
+if one is stored, and **Save changes** refuses until you enter them. A path, a
+trailing slash or the letter case of `http`/`https` is not a new address and
+needs nothing.
+
 ### Step 2: Run a preview
 
 Before configuring a schedule, run a manual dry-run to confirm A can reach B and the configuration looks correct.
