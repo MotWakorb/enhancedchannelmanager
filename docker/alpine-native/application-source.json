@@ -567,7 +567,7 @@
     {
       "executable": false,
       "path": "backend/alert_methods_webhook.py",
-      "sha256": "c5f783c005c2fbeeab38948c4dc66609ee30fef5ed9e012b0fb15ae7a5aa357f",
+      "sha256": "89a41b2151317a41355224964f759e5411bf24b6eddf7db7e39dd3ee89e7ea29",
       "type": "file"
     },
     {
@@ -597,7 +597,7 @@
     {
       "executable": false,
       "path": "backend/auth/dependencies.py",
-      "sha256": "6d53fe3de929e6b1fcd1f79a6981bd6e3678f7a80a82ec69ca63f99f9683ab57",
+      "sha256": "19065c095f12c5384d2682b52b47150725a603826b2fbb50f883b9d7dc2ba25a",
       "type": "file"
     },
     {
@@ -1122,7 +1122,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "fa9f2bce3dcf7672b139d08c9f854ad2feb15c3b3819f8f72d7387d67f946c53",
+      "sha256": "a76fd225834e64441b576fce2013e48469e9bbae181307695350a0b64885cb79",
       "type": "file"
     },
     {
@@ -1296,7 +1296,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "cf9ac1283f12057c977342485d2f7cd4ef383e63ee747e607ed8f66ca15a29da",
+      "sha256": "59cab18a0478b31379aa26a7dabcd235b6e642cccff2bfd50be04d82794741f3",
       "type": "file"
     },
     {
@@ -1428,7 +1428,7 @@
     {
       "executable": false,
       "path": "backend/routers/settings.py",
-      "sha256": "210f8668d3cbc64671af69b75fc2c4f87bb8e8b5eb8ec1290231499d5fe59b72",
+      "sha256": "e58029dc5545bddbc4a498c65ec450a96d8b90311a3d96c4de524847ab5a7a07",
       "type": "file"
     },
     {
@@ -1440,7 +1440,7 @@
     {
       "executable": false,
       "path": "backend/routers/stream_preview.py",
-      "sha256": "858c40e4b88267cf2a71812cb5e96f6363488790060b69f040770bd53806b07f",
+      "sha256": "0ad3ced699835b224c6884c19b7c83cfa2c1a56736bd034773e1912fb6e27585",
       "type": "file"
     },
     {
@@ -1512,13 +1512,13 @@
     {
       "executable": false,
       "path": "backend/security/ssrf.py",
-      "sha256": "4dca581a44fd1ce2e8f059b015713601ccb0caebcfbc7770765280b6722761f9",
+      "sha256": "eafa5fbd33105c62d0bbbbdd50649aa91b221287f6ffe695f113544987e9fe76",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/security/stream_outbound.py",
-      "sha256": "cdfa79a7d71e0ca1d48134b92fdb2c19a50740b197471c0c10c51cf7024ad34f",
+      "sha256": "413ae01be929f3584b69391eec04a7ad8b1086a5252091d8d5879eaf43f4fcbe",
       "type": "file"
     },
     {
@@ -1716,7 +1716,7 @@
     {
       "executable": false,
       "path": "backend/stream_prober.py",
-      "sha256": "454a6ccdcbee3b14ef203a43aa19029c54ca0057b8c20dc8a1c00a8f5b5f1e43",
+      "sha256": "982c85a622e626250a234101d83cfa18ffb3c0b42ab5d4ab937c1b4ffc709886",
       "type": "file"
     },
     {
@@ -2028,7 +2028,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "751db9d677e6a140ace99e91c21abd5cbc45b51b23e577debe4c470b41f9830c",
+      "sha256": "db4bda2972d2070548ae0590436715890d13dfdd8aa9152485d34771bcebb76a",
       "type": "file"
     },
     {
@@ -4848,13 +4848,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/OutboundPolicyCard.test.tsx",
-      "sha256": "a4dcd6fe518c48a36769cf59edc742b88744c74e8a830dd1606868e790ae7282",
+      "sha256": "63e99b97cab7251ebe28d8aa21ad57fe8f935a4e63ed4aa6b8de5836a1da064e",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/OutboundPolicyCard.tsx",
-      "sha256": "793761adb6f07d465d0c97a69be48f2fadc75173f0bfc6eda697b35f33602e58",
+      "sha256": "fad1a0fcf0beca1cf8812362578dbbb5958175030f912f7daa37dd7807d084ad",
       "type": "file"
     },
     {
@@ -12386,5 +12386,30 @@
     "previous_manifest_sha256": "bfbc5448620a76486d540214f42501939eb5522dde5b6eae82de4670815a9a97",
     "scope": "Four secret-destination and login fixes (beads sx6mj, ekmum, g1aw4, mzsi9). backend/routers/settings.py: a save that turns SMTP encryption off (smtp_use_tls and smtp_use_ssl both false) or changes smtp_port, with smtp_host unchanged and a stored smtp_password, needs smtp_password in the same request (_smtp_connection_move); a change only between encrypted modes on the same port keeps it; POST /api/settings/test-smtp with a blank password and either change does not use the stored one; secrets_a_restore_moves clears the stored SMTP password with a note on a restore that makes either change. frontend/src/components/tabs/SettingsTab.tsx: blocks the save and shows a hint for either change. backend/routers/m3u.py: PUT and PATCH of an account whose effective type is XC and that has a stored password refuse a moved server_url or url (destination_changed with the path-keyed m3u_account_server_url) or a switch to XC unless password is sent; frontend/src/components/M3UAccountModal.tsx shows the rule. backend/routers/sync_targets.py: every read returns base_url with userinfo redacted; create, and update with a new base_url, refuse userinfo; an update that sends back the redacted read shape keeps the stored URL; mcp-server/tools/sync_targets.py redacts it in list_sync_targets and the delete preview. backend/auth/providers/dispatcharr.py: the user lookup only uses /api/accounts/users/me/ and fails the login (DispatcharrUserLookupError, or DispatcharrAuthenticationError on 401/403) unless the body carries a non-empty id and username; the legacy /api/accounts/me/ retry and the username-only external_id fallback are removed. Inventoried source changes are backend/auth/providers/dispatcharr.py, backend/main.py, backend/routers/backup.py, backend/routers/m3u.py, backend/routers/settings.py, backend/routers/sync_targets.py, frontend/package.json, the two frontend components above with their test files frontend/src/components/M3UAccountModal.passwordHint.test.tsx and frontend/src/components/tabs/SettingsTab.secretDestination.test.tsx, and mcp-server/tools/sync_targets.py (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). One MCP test file is added. Changed and added files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0270"
+  },
+  "outbound_lan_band_rules": {
+    "added_files": [],
+    "base_commit": "74f25c06ee691801347dd033ee731507b600a03f",
+    "beads": [
+      "enhancedchannelmanager-cwa39",
+      "enhancedchannelmanager-m1s9w"
+    ],
+    "changed_files": {
+      "backend/alert_methods_webhook.py": "c5f783c005c2fbeeab38948c4dc66609ee30fef5ed9e012b0fb15ae7a5aa357f",
+      "backend/auth/dependencies.py": "6d53fe3de929e6b1fcd1f79a6981bd6e3678f7a80a82ec69ca63f99f9683ab57",
+      "backend/main.py": "fa9f2bce3dcf7672b139d08c9f854ad2feb15c3b3819f8f72d7387d67f946c53",
+      "backend/routers/backup.py": "cf9ac1283f12057c977342485d2f7cd4ef383e63ee747e607ed8f66ca15a29da",
+      "backend/routers/settings.py": "210f8668d3cbc64671af69b75fc2c4f87bb8e8b5eb8ec1290231499d5fe59b72",
+      "backend/routers/stream_preview.py": "858c40e4b88267cf2a71812cb5e96f6363488790060b69f040770bd53806b07f",
+      "backend/security/ssrf.py": "4dca581a44fd1ce2e8f059b015713601ccb0caebcfbc7770765280b6722761f9",
+      "backend/security/stream_outbound.py": "cdfa79a7d71e0ca1d48134b92fdb2c19a50740b197471c0c10c51cf7024ad34f",
+      "backend/stream_prober.py": "454a6ccdcbee3b14ef203a43aa19029c54ca0057b8c20dc8a1c00a8f5b5f1e43",
+      "frontend/package.json": "751db9d677e6a140ace99e91c21abd5cbc45b51b23e577debe4c470b41f9830c",
+      "frontend/src/components/settings/OutboundPolicyCard.test.tsx": "a4dcd6fe518c48a36769cf59edc742b88744c74e8a830dd1606868e790ae7282",
+      "frontend/src/components/settings/OutboundPolicyCard.tsx": "793761adb6f07d465d0c97a69be48f2fadc75173f0bfc6eda697b35f33602e58"
+    },
+    "previous_manifest_sha256": "668eff525c27ddcd3e17c7d0453e16cffd708a82a20582ae27aa208d68b93c8d",
+    "scope": "Two outbound address-band changes (beads m1s9w, cwa39). backend/security/ssrf.py: IPv6 unique-local fc00::/7 moves from the always-denied list to the toggled band (_TOGGLED_V6), so it is allowed under lan_friendly and refused under public_only, and is_lan_band counts it as LAN; the cloud metadata /128s inside it (fd00:ec2::254, fd00:ec2::23, fd20:ce::254, fd00:42::42, fd00:c1::a9fe:a9fe) stay always denied; ResolvedTarget carries every checked record (records). Adds PublicAccountLanStreamError (a PublicToLanRedirectError with server_checked) and its outbound_source_refusal_message texts. backend/security/stream_outbound.py: M3UAccountSource classifies an M3U account's server once per preview or probe (public when any resolved record is outside the LAN band, or when the server cannot be read or looked up; an account with no server URL is LAN); stream_media_source sets it in a context variable; SSRFPinnedTransport and validated_subprocess_input refuse a LAN-band stream hop of a public account before any socket (PUBLIC_ACCOUNT_LAN_STREAM_REFUSED, PUBLIC_ACCOUNT_SERVER_UNCHECKED_REFUSED), with the account lookup kept out of the connect budget; validate_stream_subprocess_url returns the ResolvedTarget. backend/routers/stream_preview.py: every stream preview runs in the scope of the stream's M3U account (_stream_source). backend/stream_prober.py: _reserve_probe_capacity records the account source and probe_stream runs the probe task in its scope; PublicAccountLanStreamError is operator-safe. backend/routers/settings.py, backend/auth/dependencies.py and backend/alert_methods_webhook.py change comments only. frontend/src/components/settings/OutboundPolicyCard.tsx and its test say that unique-local addresses are the home network and name the stream rule. Inventoried source changes are backend/alert_methods_webhook.py, backend/auth/dependencies.py, backend/main.py, backend/routers/backup.py, backend/routers/settings.py, backend/routers/stream_preview.py, backend/security/ssrf.py, backend/security/stream_outbound.py, backend/stream_prober.py, frontend/package.json and the two frontend files above (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). No inventoried file is added. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0271"
   }
 }
