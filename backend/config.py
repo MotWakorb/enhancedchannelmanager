@@ -2374,7 +2374,15 @@ def set_log_level(level: str) -> None:
     logger.info("[CONFIG] Log level set to %s", level_upper)
 
 
-# The SSRF chokepoint reads the outbound mode through this, looked up on every
-# call so a patched ``get_settings`` is seen. Registered from here because the
-# chokepoint imports nothing from ECM (no import cycle through it; bead 8mpbh).
-register_settings_reader(lambda: get_settings())
+def _current_settings():
+    """The settings the SSRF chokepoint reads the outbound mode from.
+
+    A named function, not ``get_settings`` itself, so the name is looked up
+    on every call and a patched ``config.get_settings`` is seen. Registered
+    from here because the chokepoint imports nothing from ECM (no import
+    cycle through it; bead 8mpbh).
+    """
+    return get_settings()
+
+
+register_settings_reader(_current_settings)

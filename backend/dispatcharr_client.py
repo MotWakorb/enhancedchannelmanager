@@ -458,7 +458,7 @@ def upstream_http_exception(exc: Exception):
       (enhancedchannelmanager-0tdde).
 
     A request refused before connecting
-    (:class:`media_connection_errors.OutboundRefusedError`, bead 8mpbh)
+    (:class:`security.ssrf.OutboundRefusedError`, bead 8mpbh)
     becomes **502** with its fixed text.
 
     For anything else (5xx, connection errors, non-matching exceptions) it

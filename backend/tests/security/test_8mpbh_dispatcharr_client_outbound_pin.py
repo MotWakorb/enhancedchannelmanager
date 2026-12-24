@@ -31,8 +31,7 @@ import pytest
 import dispatcharr_client
 from config import DispatcharrSettings
 from dispatcharr_client import DispatcharrClient
-from media_connection_errors import OutboundRefusedError
-from security.ssrf import SSRFError
+from security.ssrf import OutboundRefusedError, SSRFError
 from tests._outbound_pin_harness import (  # noqa: F401 -- mode, socket_guard and sockets are fixtures
     install_resolver,
     mode,

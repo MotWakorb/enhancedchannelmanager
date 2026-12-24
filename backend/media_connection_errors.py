@@ -10,15 +10,16 @@ import xml.etree.ElementTree as ET
 import httpx
 
 from obfuscate import REDACTED, obfuscate_text
-# outbound_refusal_message and OutboundRefusedError live in security.ssrf (no
-# project imports, so the Dispatcharr client imports them without an import
-# cycle) and are re-exported here for the media clients.
-from security.ssrf import (  # noqa: F401 - re-exported
-    DNSResolutionError,
-    OutboundRefusedError,
-    SSRFError,
-    outbound_refusal_message,
-)
+# outbound_refusal_message lives in security.ssrf (no project imports, so the
+# Dispatcharr client imports it and OutboundRefusedError without an import
+# cycle). It is used here and re-exported for the media clients.
+from security.ssrf import SSRFError, outbound_refusal_message
+
+__all__ = [
+    "media_connection_error",
+    "outbound_refusal_message",
+    "redact_media_diagnostic",
+]
 from tls.redaction import redact_secret_values
 
 logger = logging.getLogger(__name__)

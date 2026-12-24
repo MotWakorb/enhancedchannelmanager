@@ -139,13 +139,15 @@ async def _validate_with_dns_retry(validator, *args, lookup_timeout: float | Non
     budget = DEFAULT_LOOKUP_TIMEOUT if lookup_timeout is None else lookup_timeout
     try:
         async with asyncio.timeout(budget):
-            for attempt in range(len(DNS_RETRY_DELAYS) + 1):
+            for delay in DNS_RETRY_DELAYS:
                 try:
                     return await _in_lookup_thread(validator, *args, **kwargs)
                 except DNSResolutionError as exc:
-                    if not exc.transient or attempt == len(DNS_RETRY_DELAYS):
+                    if not exc.transient:
                         raise
-                    await asyncio.sleep(DNS_RETRY_DELAYS[attempt])
+                await asyncio.sleep(delay)
+            # The last attempt: any failure is final.
+            return await _in_lookup_thread(validator, *args, **kwargs)
     except TimeoutError as exc:
         raise DNSResolutionError(transient=True) from exc
 
