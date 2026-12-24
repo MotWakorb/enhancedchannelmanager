@@ -298,8 +298,10 @@ following items extend the checklist; they are acceptance criteria for the Phase
     first-run wizard (`0i2vt.5`) chose LAN-friendly mode, the validator ALWAYS rejects, with
     no opt-out: link-local `169.254.0.0/16` (incl. IMDS `169.254.169.254/32`),
     `0.0.0.0/8`, IPv6 ULA `fc00::/7`, IPv6 link-local
-    `fe80::/10`, IPv6 site-local `fec0::/10`, IPv4-mapped-IPv6 `::ffff:0:0/96`, and any
-    non-`http`/`https` scheme. Loopback (`127.0.0.0/8` **and `::1`**), RFC1918 ranges, and RFC 6598
+    `fe80::/10`, IPv6 site-local `fec0::/10`, IPv4-mapped-IPv6 `::ffff:0:0/96`, the cloud
+    host-service addresses `100.100.100.200/32` (Alibaba ECS metadata), `168.63.129.16/32`
+    (Azure WireServer) and `192.0.0.192/32` (Oracle Cloud Classic metadata; bead
+    `v4ed6`), and any non-`http`/`https` scheme. Loopback (`127.0.0.0/8` **and `::1`**), RFC1918 ranges, and RFC 6598
     Shared Address Space (`100.64.0.0/10`) are
     rejected in public-only mode and allowed in LAN-friendly mode; everything in the always-on
     list is rejected in **both**. *(`::1` moved from always-on to the toggled band by GH #754 /
@@ -714,7 +716,12 @@ DNS-rebinding coverage that `zbt74` does not.)
      `0.0.0.0/8`, `169.254.0.0/16` (incl. `169.254.169.254/32` IMDS),
      `fc00::/7` (ULA), `fe80::/10` (link-local), `fec0::/10` (site-local),
      `::ffff:0:0/96` (IPv4-mapped: must be unwrapped and re-checked against the IPv4 rules so
-     `::ffff:169.254.169.254` is caught), `::/128`, multicast (`224.0.0.0/4`, `ff00::/8`).
+     `::ffff:169.254.169.254` is caught), `::/128`, multicast (`224.0.0.0/4`, `ff00::/8`),
+     and three cloud host-service /32s outside `169.254/16` (bead `v4ed6`):
+     `100.100.100.200` (Alibaba Cloud ECS metadata, inside `100.64/10`), `168.63.129.16`
+     (Azure WireServer, a public address) and `192.0.0.192` (Oracle Cloud Classic
+     metadata). Exact /32s only: Tailscale peers and its MagicDNS resolver
+     (`100.100.100.100`) live in `100.64/10`, so the rest of that range stays toggled.
    - Wizard-toggled: loopback (`127.0.0.0/8` and `::1/128`), RFC1918 (`10/8`, `172.16/12`,
      `192.168/16`), and RFC 6598 Shared Address Space (`100.64/10`): *allowed* in LAN-friendly
      (default), *rejected* in public-only. There is

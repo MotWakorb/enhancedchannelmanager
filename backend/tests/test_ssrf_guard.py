@@ -97,6 +97,12 @@ ALWAYS_ON_DENIED = [
     # IMDS + link-local
     "http://169.254.169.254/latest/meta-data/",   # AWS/GCP/Azure IMDS
     "http://169.254.1.1/",                          # link-local 169.254.0.0/16
+    # Cloud host-service /32s outside 169.254/16 (bead v4ed6; the rest of
+    # 100.64/10 follows the toggle, see TestWizardToggledBand)
+    "http://100.100.100.200/latest/meta-data/",    # Alibaba Cloud ECS metadata
+    "http://168.63.129.16/machine?comp=goalstate",  # Azure WireServer
+    "http://192.0.0.192/",                          # Oracle Cloud Classic metadata
+    "http://[::ffff:100.100.100.200]/",            # mapped Alibaba metadata
     # 0.0.0.0/8 wildcard
     "http://0.0.0.0/",
     "http://0.1.2.3/",

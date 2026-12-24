@@ -884,15 +884,18 @@ async def test_lcn_and_migration_refuse_a_public_to_lan_redirect(
 
 
 @pytest.mark.asyncio
-async def test_stream_requests_without_the_option_keep_following_public_to_lan(
+async def test_stream_request_follows_public_to_lan_only_when_the_option_is_off(
     monkeypatch, provider, live_mode,
 ):
-    # Stream probes and previews do not set the option (see the docs).
+    # The refusal is the default for every caller (bead 7zp2t); only a caller
+    # naming False follows the redirect. No ECM caller does.
     _resolve_by_host(monkeypatch, {"cdn.example.net": PUBLIC_IP, "nas.lan": "192.168.1.30"})
     provider.redirect("cdn.example.net", "/live.ts", "http://nas.lan/live.ts")
     provider.answer("nas.lan", "/live.ts", body=b"media")
 
-    async with stream_outbound.stream_request("http://cdn.example.net/live.ts") as response:
+    async with stream_outbound.stream_request(
+        "http://cdn.example.net/live.ts", refuse_public_to_lan_redirect=False,
+    ) as response:
         assert await response.aread() == b"media"
     assert provider.connected_to == [PUBLIC_IP, "192.168.1.30"]
 

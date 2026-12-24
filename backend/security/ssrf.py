@@ -27,12 +27,19 @@ Design (per §9.4)
   ``::``, ``fc00::/7`` (ULA),
   ``fe80::/10`` (link-local), ``fec0::/10`` (site-local), IPv4-mapped IPv6
   ``::ffff:0:0/96`` (unwrapped + re-checked against the v4 rules), multicast
-  (``224.0.0.0/4`` / ``ff00::/8``). Backed by the stdlib ``ipaddress``
+  (``224.0.0.0/4`` / ``ff00::/8``), and three cloud host-service addresses
+  outside ``169.254/16`` (bead v4ed6): ``100.100.100.200/32`` (Alibaba Cloud
+  ECS metadata, inside the ``100.64/10`` LAN band), ``168.63.129.16/32``
+  (Azure WireServer, a public address) and ``192.0.0.192/32`` (Oracle Cloud
+  Classic metadata). These are exact /32s: Tailscale peers and its MagicDNS
+  resolver (``100.100.100.100``) live in ``100.64/10``, so the range keeps
+  following the toggle. Backed by the stdlib ``ipaddress``
   ``is_private`` / ``is_reserved`` / ``is_loopback`` / ``is_link_local`` /
   ``is_multicast`` properties as a **fail-closed backstop** so a future special
   range we did not enumerate is still denied.
 * **Wizard-toggled band** — RFC1918 (``10/8``, ``172.16/12``, ``192.168/16``),
-  RFC 6598 Shared Address Space (``100.64/10``), and loopback
+  RFC 6598 Shared Address Space (``100.64/10``, less the always-on
+  ``100.100.100.200``), and loopback
   (``127.0.0.0/8`` and ``::1``) are ALLOWED in LAN-friendly
   (default) and REJECTED in public-only. IPv6 unique-local ``fc00::/7`` is
   *always* denied — there is no LAN IPv6 ULA carve-out in §9.4.
@@ -212,6 +219,13 @@ _ALWAYS_ON_V4 = tuple(ipaddress.ip_network(c) for c in (
     "0.0.0.0/8",            # "this" network / wildcard
     "169.254.0.0/16",      # link-local (incl. IMDS 169.254.169.254)
     "224.0.0.0/4",         # multicast
+    # Cloud host-service addresses outside 169.254/16 (bead v4ed6). Exact /32s
+    # only: 100.100.100.200 sits in 100.64/10, the LAN band, where Tailscale
+    # peers and its MagicDNS resolver (100.100.100.100) live, so the range
+    # itself must keep following the toggle.
+    "100.100.100.200/32",  # Alibaba Cloud ECS metadata (RAM-role STS credentials)
+    "168.63.129.16/32",    # Azure WireServer (a public address: allowed in both modes before)
+    "192.0.0.192/32",      # Oracle Cloud Classic metadata (also caught by the not-global backstop)
 ))
 _ALWAYS_ON_V6 = tuple(ipaddress.ip_network(c) for c in (
     "::/128",              # unspecified
@@ -370,10 +384,12 @@ class SchemeDowngradeError(SSRFError):
 class PublicToLanRedirectError(SSRFError):
     """A redirect from a public address into the LAN band (bead nhwb1).
 
-    Refused for ECM's own M3U and XMLTV reads even under ``lan_friendly``: a
-    provider on the internet has no business sending ECM to an address on
-    the operator's network. A LAN source redirecting within the LAN, or out
-    to the internet, is not affected.
+    Refused on every ``security.stream_outbound.stream_request`` (ECM's own
+    M3U and XMLTV reads, stream previews, the loopback relay and the probes;
+    beads nhwb1 and 7zp2t) even under ``lan_friendly``: a provider on the
+    internet has no business sending ECM to an address on the operator's
+    network. A LAN source redirecting within the LAN, or out to the internet,
+    is not affected.
     """
 
 

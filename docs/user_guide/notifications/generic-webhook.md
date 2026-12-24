@@ -161,7 +161,7 @@ Group and stream names are cut to 100 characters. Credentials in them (a URL wit
 
 The URL must be an absolute `http://` or `https://` URL without a user name or password in it (put credentials in a header) and without a `#fragment`. ECM checks the address with the same outbound address policy it uses for cloud backup targets and EPG downloads:
 
-- Cloud metadata (`169.254.169.254`), link-local, multicast and IPv6 unique-local addresses are always refused.
+- Cloud metadata (`169.254.169.254`, and `100.100.100.200`, `168.63.129.16` and `192.0.0.192`), link-local, multicast and IPv6 unique-local addresses are always refused.
 - Private LAN addresses (`10.x`, `172.16-31.x`, `192.168.x`), `100.64.x` and loopback are allowed in the default **LAN-friendly** mode and refused in **public-only** mode.
 - A host name is checked against every address it resolves to; one refused address refuses the URL.
 

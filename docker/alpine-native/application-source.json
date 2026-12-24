@@ -1122,7 +1122,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "871204828da6bc98c3cbc5f0ed99f1bbb4e13a421567dcec83863db44a5f3ec1",
+      "sha256": "7118cd38ea09de44b6565cee38ac1ff7e1fee9c356261c49a21ce87322bdd532",
       "type": "file"
     },
     {
@@ -1296,7 +1296,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "5fe5a1e3e6ac9894e55cc7ca1f76aee4e889a4e410d6b649a175e0f00a493e44",
+      "sha256": "7a112151631500427993a1c1e0aaf95faa41de6a08c980ed33055c73eb49970f",
       "type": "file"
     },
     {
@@ -1440,7 +1440,7 @@
     {
       "executable": false,
       "path": "backend/routers/stream_preview.py",
-      "sha256": "4d9c03fcc8ace734eec28785b372d362beaa7264db70e80c3c7b01dad426abf7",
+      "sha256": "858c40e4b88267cf2a71812cb5e96f6363488790060b69f040770bd53806b07f",
       "type": "file"
     },
     {
@@ -1512,13 +1512,13 @@
     {
       "executable": false,
       "path": "backend/security/ssrf.py",
-      "sha256": "53eb6d524d0c4303f378dc2f1dda060dac668892bceda36c131ebbb5b53caddc",
+      "sha256": "4dca581a44fd1ce2e8f059b015713601ccb0caebcfbc7770765280b6722761f9",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/security/stream_outbound.py",
-      "sha256": "6b49ee14d3326cf0481b3494e2bca15700be84ccd7e6cb6e2ac1fae136b6ac13",
+      "sha256": "cdfa79a7d71e0ca1d48134b92fdb2c19a50740b197471c0c10c51cf7024ad34f",
       "type": "file"
     },
     {
@@ -1716,7 +1716,7 @@
     {
       "executable": false,
       "path": "backend/stream_prober.py",
-      "sha256": "1e9c7957b0bb2bd22095c62acfcc5fc7365f86c713f6fc63160f2f6fb8aa673e",
+      "sha256": "454a6ccdcbee3b14ef203a43aa19029c54ca0057b8c20dc8a1c00a8f5b5f1e43",
       "type": "file"
     },
     {
@@ -2028,7 +2028,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "6cb96a8d820fead4255dcb3e1cf82d51bbc9a976e9bad393c9d0d3c701487ba3",
+      "sha256": "9ed60ab4392aa8983c1ad8797eec8bd2de0fdac5713d4f1c7cfcfbd1b6ebbd13",
       "type": "file"
     },
     {
@@ -12245,5 +12245,27 @@
     "previous_manifest_sha256": "bc3517e9582fa16c64bc6b1fedcb2b682f2d2531a43f5922ef18a543cbd472e6",
     "scope": "ECM's own M3U and XMLTV source reads are pinned and bounded (beads nhwb1, eyjxn, 40t4k). backend/routers/m3u.py: GET /api/m3u/accounts/{id}/stream-metadata reads the playlist through security.stream_outbound.stream_request (timeout M3U_FETCH_TIMEOUT, Accept-Encoding gzip, refuse_public_to_lan_redirect=True) and services.bounded_body.read_bounded under M3U_FETCH_MAX_BYTES (200 MiB raw and inflated); the Xtream Codes get.php query is built with urlencode; an SSRFError, a cap or an undecodable body answers 502 naming the account (operator_names.name_phrase), never the URL. backend/routers/epg.py: the LCN lookups and the guide migration share _read_xmltv_header (one pinned GET, stopped at the first <programme>, _XMLTV_HEADER_MAX_DOWNLOAD 25 MiB raw and _XMLTV_HEADER_MAX_DECOMPRESSED 30 MiB inflated, 413/422 naming the source); the LCN lookups skip a refused or oversized source and name it (404 detail, batch warnings); _PinnedSSRFTransport use, _read_epg_url and _append_gzip_bounded are removed. backend/services/bounded_body.py (added): read_bounded streams aiter_raw under a raw cap and inflates at most two gzip layers (Content-Encoding, then a .gz body) through a budgeted zlib loop. backend/security/ssrf.py: RedirectLimitError, SchemeDowngradeError, PublicToLanRedirectError, InvalidRedirectError, is_lan_band and outbound_source_refusal_message. backend/security/stream_outbound.py: stream_request is GET-only, parses Location itself (a response hook holds it from httpx) and refuses a non-http(s) or unparsable target, keeps only Range, Accept, Accept-Encoding, User-Agent and If-* on a cross-origin hop, and with refuse_public_to_lan_redirect refuses a hop from a public connected address into the LAN band; SSRFPinnedTransport reports the connected address (ssrf_connected_ip). frontend/src/components/settings/OutboundPolicyCard.tsx says the setting also governs these reads and that they are not checked at the switch; with its test. Inventoried source changes are backend/main.py, backend/routers/backup.py, backend/routers/epg.py, backend/routers/m3u.py, backend/security/ssrf.py, backend/security/stream_outbound.py, frontend/package.json, frontend/src/components/settings/OutboundPolicyCard.test.tsx, frontend/src/components/settings/OutboundPolicyCard.tsx (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). Added: backend/services/bounded_body.py. No files are removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0266"
+  },
+  "stream_lan_redirect_metadata_deny": {
+    "added_files": [],
+    "base_commit": "913695373b9ca5209fc74daa775c2512008e8cd0",
+    "beads": [
+      "enhancedchannelmanager-5bjhu",
+      "enhancedchannelmanager-6u5la",
+      "enhancedchannelmanager-7zp2t",
+      "enhancedchannelmanager-v4ed6"
+    ],
+    "changed_files": {
+      "backend/main.py": "871204828da6bc98c3cbc5f0ed99f1bbb4e13a421567dcec83863db44a5f3ec1",
+      "backend/routers/backup.py": "5fe5a1e3e6ac9894e55cc7ca1f76aee4e889a4e410d6b649a175e0f00a493e44",
+      "backend/routers/stream_preview.py": "4d9c03fcc8ace734eec28785b372d362beaa7264db70e80c3c7b01dad426abf7",
+      "backend/security/ssrf.py": "53eb6d524d0c4303f378dc2f1dda060dac668892bceda36c131ebbb5b53caddc",
+      "backend/security/stream_outbound.py": "6b49ee14d3326cf0481b3494e2bca15700be84ccd7e6cb6e2ac1fae136b6ac13",
+      "backend/stream_prober.py": "1e9c7957b0bb2bd22095c62acfcc5fc7365f86c713f6fc63160f2f6fb8aa673e",
+      "frontend/package.json": "6cb96a8d820fead4255dcb3e1cf82d51bbc9a976e9bad393c9d0d3c701487ba3"
+    },
+    "previous_manifest_sha256": "92b3d3b337421985e3374acbc7a59a92b5a3365b2284aff2da67933d751ea560",
+    "scope": "Stream previews, the loopback relay and the probes refuse a public-to-LAN hop (beads 7zp2t, 5bjhu), probe reports name the redirect refusals (bead 6u5la), and cloud host-service addresses outside 169.254/16 are always denied (bead v4ed6). backend/security/stream_outbound.py: stream_request refuses a redirect from a hop that connected to a public address into the LAN band by default (refuse_public_to_lan_redirect=True), so the passthrough preview, the Dispatcharr channel preview, the relay's first fetch and every HLS resource it fetches, the ffprobe, resdet, black-screen and playback probes and the bitrate sample all refuse it; listed_by_public_playlist refuses a LAN-band first hop for a segment, child playlist or key that a playlist served from a public address listed (served_from_public_address reads ssrf_connected_ip; unknown counts as public); _LocalStreamRelay records the resources a public-served playlist listed (_listed_by_public) and passes the flag on each fetch; SSRFPinnedTransport raises PublicToLanRedirectError with one of two fixed texts (PUBLIC_TO_LAN_REDIRECT_REFUSED, PUBLIC_PLAYLIST_LAN_RESOURCE_REFUSED). backend/stream_prober.py: the bitrate sample's HLS walk passes the flag to the variant and segment requests; OPERATOR_SAFE_EXCEPTION_TYPES gains PublicToLanRedirectError, RedirectLimitError, SchemeDowngradeError and InvalidRedirectError, each raised with fixed text naming no URL or address, and its SSRFError comment no longer claims fixed text. backend/routers/stream_preview.py: a PublicToLanRedirectError at preview startup answers 403 with outbound_source_refusal_message('The stream', ...). backend/security/ssrf.py: _ALWAYS_ON_V4 gains 100.100.100.200/32 (Alibaba Cloud ECS metadata), 168.63.129.16/32 (Azure WireServer) and 192.0.0.192/32 (Oracle Cloud Classic metadata), exact /32s so the rest of 100.64/10 (Tailscale) keeps following the toggle; docstrings updated. Inventoried source changes are backend/main.py, backend/routers/backup.py, backend/routers/stream_preview.py, backend/security/ssrf.py, backend/security/stream_outbound.py, backend/stream_prober.py, frontend/package.json (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0267"
   }
 }

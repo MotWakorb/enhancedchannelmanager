@@ -13,6 +13,44 @@ remain denied in both modes. RFC1918, shared-address-space, and loopback targets
 remain available only in `lan_friendly` mode so configured local IPTV and
 Dispatcharr installations continue to work.
 
+## Cloud metadata and host-service addresses
+
+Most cloud metadata services answer on a link-local or IPv6 unique-local
+address, and both ranges are always denied. Three answer outside them, and
+each is on the always-on deny list as an exact /32, in both modes (bead
+`enhancedchannelmanager-v4ed6`, `security/ssrf.py` `_ALWAYS_ON_V4`):
+
+| Address | Service | Before v4ed6 |
+|-|-|-|
+| `100.100.100.200` | Alibaba Cloud ECS metadata (RAM-role STS credentials) | Allowed under `lan_friendly`: it is in RFC 6598 `100.64.0.0/10`, the LAN band |
+| `168.63.129.16` | Azure WireServer (guest agent, VM extension settings, health probes) | Allowed in both modes: it is a public address |
+| `192.0.0.192` | Oracle Cloud Classic metadata | Denied already, by the not-global backstop (`192.0.0.0/24`); listed so the denial does not depend on the stdlib's `is_global` table |
+
+The other well-known addresses were already denied, and stay so:
+
+| Address | Service | Denied by |
+|-|-|-|
+| `169.254.169.254` | IMDS on AWS, GCP (`metadata.google.internal`), Azure, Oracle OCI, DigitalOcean, Hetzner, OpenStack, Linode, Vultr, IBM Cloud | `169.254.0.0/16` |
+| `169.254.170.2`, `169.254.170.23` | AWS ECS task metadata, EKS Pod Identity | `169.254.0.0/16` |
+| `169.254.0.23` | Tencent Cloud metadata | `169.254.0.0/16` |
+| `169.254.42.42` | Scaleway metadata | `169.254.0.0/16` |
+| `fd00:ec2::254`, `fd00:ec2::23` | AWS IMDS and EKS Pod Identity over IPv6 | `fc00::/7` (ULA) |
+| `fd20:ce::254` | GCP metadata over IPv6 | `fc00::/7` |
+| `fd00:42::42` | Scaleway metadata over IPv6 | `fc00::/7` |
+| `fe80::a9fe:a9fe` | OpenStack metadata over IPv6 | `fe80::/10` |
+
+An IPv4-mapped (`::ffff:100.100.100.200`) or 6to4 (`2002:6464:64c8::`) form
+is unwrapped and checked as the IPv4 address it carries.
+
+The rest of `100.64.0.0/10` still follows the toggle. Tailscale gives peers
+addresses there and runs its MagicDNS resolver on `100.100.100.100`, so a
+Tailscale peer stays reachable under `lan_friendly`. A Tailscale peer whose
+address is exactly `100.100.100.200` would be refused; Alibaba's resolvers
+(`100.100.2.136`, `100.100.2.138`) are DNS servers with no credential
+service and are not listed. Tests:
+`backend/tests/security/test_v4ed6_cloud_metadata_always_denied.py` and the
+corpus in `backend/tests/test_ssrf_guard.py`.
+
 ## Media-server clients
 
 The Emby, Plex, and Jellyfin clients (`emby_client.py`, `plex_client.py`,
@@ -127,9 +165,10 @@ also refused when:
 - it goes from `https` to `http`, as on every outbound path except stream
   media (see below);
 - it goes from a hop that connected to a public address to one in the LAN
-  band (RFC1918, `100.64.0.0/10`, loopback), whatever the mode. These reads
-  pass `refuse_public_to_lan_redirect=True`; a LAN source redirecting within
-  the LAN, or out to the internet, is unaffected;
+  band (RFC1918, `100.64.0.0/10`, loopback), whatever the mode. This holds
+  for every `stream_request` caller (see "Public-to-LAN redirects on stream
+  previews and probes" below); a LAN source redirecting within the LAN, or
+  out to the internet, is unaffected;
 - its `Location` is not an http or https URL (`file:`, `data:`, `gopher:`) or
   cannot be parsed. This holds for every `stream_request` caller.
 
@@ -138,11 +177,7 @@ A hop to another origin keeps only `Range`, `Accept`, `Accept-Encoding`,
 `Cookie`, a caller's own) stays with its origin. This also holds for every
 `stream_request` caller.
 
-Stream probes and previews do not pass `refuse_public_to_lan_redirect`, so a
-public provider may still redirect them into the LAN under `lan_friendly`.
-A direct preview relays the body to the browser, so that redirect is a
-readable request into the LAN, not a blind one; whether to refuse it there
-too is open.
+Stream previews and probes refuse the same redirect (next section).
 
 Bodies are read raw and bounded (`services/bounded_body.py`, bead
 `enhancedchannelmanager-eyjxn`). ECM asks for `Accept-Encoding: gzip` and
@@ -193,6 +228,81 @@ sent** card says so. Tests:
 `backend/tests/security/test_nhwb1_m3u_epg_fetch_outbound_pin.py`; the
 chokepoint guard (`backend/tests/test_ssrf_chokepoint_guard.py`) scans both
 routers.
+
+## Public-to-LAN redirects on stream previews and probes
+
+Bead nhwb1 refused a redirect from a public address into the LAN band only on
+the M3U and XMLTV reads. Every other `stream_request` caller followed it under
+`lan_friendly`, and a direct stream preview relays the body to the browser.
+A public provider could therefore make ECM fetch a page on the operator's
+network and show it in the browser of the ECM user who opened the preview
+(the body goes to that user, not back to the provider). `stream_request` now
+refuses that redirect by default
+(`refuse_public_to_lan_redirect=True`, bead `enhancedchannelmanager-7zp2t`), so
+every caller gets it, and the loopback relay inherits it for its first fetch
+and for every HLS resource it fetches for FFmpeg:
+
+| Path | Module | Relays a body? | Refused |
+|-|-|-|-|
+| Direct stream preview, passthrough | `routers/stream_preview.py` (`stream_request`) | Yes, raw to the browser | Yes |
+| Direct stream preview, transcode and video-only | `routers/stream_preview.py` (relay, then FFmpeg) | Yes, as FFmpeg's output | Yes, first fetch and every HLS resource |
+| Dispatcharr channel preview, all modes | `routers/stream_preview.py` | Yes | Yes. A Dispatcharr on the LAN redirecting within the LAN is unaffected |
+| ffprobe metadata probe, resdet frame, black-screen detection | `stream_prober.py` (relay) | No: a measurement | Yes |
+| Bitrate sample, its HLS variant playlist and segments | `stream_prober.py` (`_bitrate_request`) | No: a measurement | Yes |
+| Playback sample | `tasks/playback_probe.py` (relay) | No: a measurement | Yes |
+
+The probes do not relay a body, but a followed redirect is still a request
+into the LAN, and what the probe measured (codec, resolution, bitrate, a
+playable stream or not) is reported. No documented flow needs it: a LAN
+source (xTeVe, tvheadend, an HDHomeRun) is reached directly or redirects
+within the LAN, and a provider's CDN is public. A provider that redirects to
+a CDN node on the operator's LAN would be refused; point the stream at that
+node instead. No ECM caller passes `refuse_public_to_lan_redirect=False`.
+
+A refused preview answers 403 with fixed text:
+
+```
+The stream redirected to a local network address from a public one, which ECM refuses, so no connection was made.
+```
+
+A refused probe is saved as an ECM-side error (no strike, like every other
+outbound-policy refusal), and the run report names it: `Refusing redirect from
+a public address to a local network address`. Tests:
+`backend/tests/security/test_7zp2t_stream_public_to_lan_redirect.py`.
+
+### Resources a public playlist lists
+
+A playlist can name a LAN address without any redirect. Each resource an HLS
+playlist lists (a segment, a child or variant playlist, a key) inherits the
+playlist's standing (bead `enhancedchannelmanager-5bjhu`): when the playlist
+was served from an address outside the LAN band, the resource's first hop is
+refused before connecting if it is in the LAN band, with the same
+`PublicToLanRedirectError` and the fixed text `Refusing a local network
+address listed by a playlist served from a public address`. A resource's
+standing comes from the playlist that listed it, so a public master playlist
+pointing at a public variant that lists LAN segments is refused at the
+segments, and a public master listing a LAN variant is refused at the
+variant. A playlist served from the LAN listing LAN resources, or any
+playlist listing public resources, is unaffected. A URL listed by both a LAN
+and a public playlist is treated as listed by the public one. This holds in
+the relay (previews in transcode and video-only mode, and the relay-based
+probes) and in the bitrate sample's own HLS walk (`served_from_public_address`
+in `security/stream_outbound.py`). Passthrough preview does not parse
+playlists: it relays the playlist's bytes, and ECM fetches nothing the
+playlist lists on that path.
+
+### What the rule does not stop
+
+The rule stops someone who controls a provider's responses (its redirects and
+the playlists it serves) but not its M3U entries. A provider writes the M3U,
+so a stream URL can itself be a LAN address, or a name that resolves into the
+LAN. No redirect is involved: under `lan_friendly` ECM connects to it as it
+would to any LAN source, and a passthrough preview relays the body raw to the
+browser. Refusing that would also refuse every legitimate LAN source (xTeVe,
+tvheadend, an HDHomeRun), so `public_only` is the setting that closes it. For
+the same reason a split-DNS cache that answers a public provider's name with a
+LAN address works for the stream URL itself, while a redirect or playlist
+entry from the public provider to that cache is refused.
 
 ## Redirect scheme downgrades
 

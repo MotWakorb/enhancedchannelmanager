@@ -11,7 +11,13 @@ from fastapi.responses import StreamingResponse
 
 from config import get_settings
 from dispatcharr_client import get_client
-from security.ssrf import DNSResolutionError, SSRFError, SchemeDowngrade
+from security.ssrf import (
+    DNSResolutionError,
+    PublicToLanRedirectError,
+    SSRFError,
+    SchemeDowngrade,
+    outbound_source_refusal_message,
+)
 from security.stream_outbound import (
     DIRECT_FORMAT_WHITELIST,
     RELAY_FORMAT_WHITELIST,
@@ -50,6 +56,10 @@ router = APIRouter(tags=["Stream Preview"])
 def _startup_error(exc: Exception) -> HTTPException:
     if isinstance(exc, DNSResolutionError):
         status, detail = 502, "Stream DNS resolution failed from ECM"
+    elif isinstance(exc, PublicToLanRedirectError):
+        # Bead 7zp2t: named, so the operator can tell the provider sent ECM
+        # into the LAN from a plain policy refusal. Fixed text, no address.
+        status, detail = 403, outbound_source_refusal_message("The stream", exc)
     elif isinstance(exc, SSRFError):
         status, detail = 403, "Stream destination is not permitted"
     elif isinstance(exc, StreamUserAgentError):
