@@ -1122,7 +1122,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "7118cd38ea09de44b6565cee38ac1ff7e1fee9c356261c49a21ce87322bdd532",
+      "sha256": "0f9a2633a17d26c7f10f7a8c56d68840e5097e7c1cc8b5d49357ab731553b3a3",
       "type": "file"
     },
     {
@@ -1296,7 +1296,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "7a112151631500427993a1c1e0aaf95faa41de6a08c980ed33055c73eb49970f",
+      "sha256": "3f93562b616f96163b185bc4692369258e8e88c04ee4fbeb3a4466efbf74dd9d",
       "type": "file"
     },
     {
@@ -2028,7 +2028,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "9ed60ab4392aa8983c1ad8797eec8bd2de0fdac5713d4f1c7cfcfbd1b6ebbd13",
+      "sha256": "c6d3053bcf5d7cc7839a99030896aa8c368cdadc99a5fb93c78a1250de1397ec",
       "type": "file"
     },
     {
@@ -6818,7 +6818,7 @@
       "path": "mcp-server/Dockerfile",
       "baseline_sha256": "c5362f558ffbb15522bda00cc3a088b6e3e82429123c06720549c8a93e56b125",
       "adaptation_reason": "ADR-017 stable Alpine 3.24 release-qualified Python base alignment; package floors and application instructions unchanged",
-      "sha256": "e72f83e2ad52094acda50c2993bef5856bde5cec85e8257314c1f0cfbee6766d",
+      "sha256": "7502f6d31b82be773842b18457bd2cc93c40b5fd4be101c24c5706ac061cdef3",
       "type": "file"
     },
     {
@@ -12267,5 +12267,23 @@
     "previous_manifest_sha256": "92b3d3b337421985e3374acbc7a59a92b5a3365b2284aff2da67933d751ea560",
     "scope": "Stream previews, the loopback relay and the probes refuse a public-to-LAN hop (beads 7zp2t, 5bjhu), probe reports name the redirect refusals (bead 6u5la), and cloud host-service addresses outside 169.254/16 are always denied (bead v4ed6). backend/security/stream_outbound.py: stream_request refuses a redirect from a hop that connected to a public address into the LAN band by default (refuse_public_to_lan_redirect=True), so the passthrough preview, the Dispatcharr channel preview, the relay's first fetch and every HLS resource it fetches, the ffprobe, resdet, black-screen and playback probes and the bitrate sample all refuse it; listed_by_public_playlist refuses a LAN-band first hop for a segment, child playlist or key that a playlist served from a public address listed (served_from_public_address reads ssrf_connected_ip; unknown counts as public); _LocalStreamRelay records the resources a public-served playlist listed (_listed_by_public) and passes the flag on each fetch; SSRFPinnedTransport raises PublicToLanRedirectError with one of two fixed texts (PUBLIC_TO_LAN_REDIRECT_REFUSED, PUBLIC_PLAYLIST_LAN_RESOURCE_REFUSED). backend/stream_prober.py: the bitrate sample's HLS walk passes the flag to the variant and segment requests; OPERATOR_SAFE_EXCEPTION_TYPES gains PublicToLanRedirectError, RedirectLimitError, SchemeDowngradeError and InvalidRedirectError, each raised with fixed text naming no URL or address, and its SSRFError comment no longer claims fixed text. backend/routers/stream_preview.py: a PublicToLanRedirectError at preview startup answers 403 with outbound_source_refusal_message('The stream', ...). backend/security/ssrf.py: _ALWAYS_ON_V4 gains 100.100.100.200/32 (Alibaba Cloud ECS metadata), 168.63.129.16/32 (Azure WireServer) and 192.0.0.192/32 (Oracle Cloud Classic metadata), exact /32s so the rest of 100.64/10 (Tailscale) keeps following the toggle; docstrings updated. Inventoried source changes are backend/main.py, backend/routers/backup.py, backend/routers/stream_preview.py, backend/security/ssrf.py, backend/security/stream_outbound.py, backend/stream_prober.py, frontend/package.json (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0267"
+  },
+  "alpine_vendor_fix_floors": {
+    "added_files": [],
+    "base_commit": "207e81f3cb67e6f5c330a40267a3dfdb7a306bf0",
+    "beads": [
+      "enhancedchannelmanager-4izbc",
+      "enhancedchannelmanager-4izbc.3",
+      "enhancedchannelmanager-yoq8i"
+    ],
+    "changed_files": {
+      "backend/main.py": "7118cd38ea09de44b6565cee38ac1ff7e1fee9c356261c49a21ce87322bdd532",
+      "backend/routers/backup.py": "7a112151631500427993a1c1e0aaf95faa41de6a08c980ed33055c73eb49970f",
+      "frontend/package.json": "9ed60ab4392aa8983c1ad8797eec8bd2de0fdac5713d4f1c7cfcfbd1b6ebbd13",
+      "mcp-server/Dockerfile": "e72f83e2ad52094acda50c2993bef5856bde5cec85e8257314c1f0cfbee6766d"
+    },
+    "previous_manifest_sha256": "26a6d177db447c2fca0ea5d320bc1b16499914de98a43509a62e1663f49aefac",
+    "scope": "The images require Alpine v3.24's vendor-fixed BusyBox, GLib and SQLite releases (beads yoq8i, 4izbc.3, 4izbc). mcp-server/Dockerfile: the apk add raises 'sqlite-libs>=3.54.1-r0' to 'sqlite-libs>=3.54.1-r1' (the release whose secfixes list CVE-2026-119586; its patch changes only the CLI's shell.c, which no image ships) and adds 'busybox>=1.37.0-r35' (the first release whose secfixes list CVE-2025-60876); the comment above it says so. The ECM Dockerfile's runtime-base raises 'busybox>=1.37.0-r32' to 'busybox>=1.37.0-r35', and the ECM scan gate requires glib 2.88.4-r1 (CVE-2026-58016) and sqlite-libs 3.54.1-r1; those files are not inventoried. Inventoried source changes are backend/main.py, backend/routers/backup.py, frontend/package.json and mcp-server/Dockerfile (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0268"
   }
 }

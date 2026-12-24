@@ -505,6 +505,54 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+ALPINE_VENDOR_FIX_FLOORS_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "mcp-server/Dockerfile",
+    }
+)
+
+
+def _before_alpine_vendor_fix_floors(manifest):
+    key = "alpine_vendor_fix_floors"
+    update = manifest[key]
+    assert update["base_commit"] == "207e81f3cb67e6f5c330a40267a3dfdb7a306bf0"
+    assert update["beads"] == [
+        "enhancedchannelmanager-4izbc",
+        "enhancedchannelmanager-4izbc.3",
+        "enhancedchannelmanager-yoq8i",
+    ]
+    assert update["version"] == "0.18.2-0268"
+    assert update["previous_manifest_sha256"] == (
+        "26a6d177db447c2fca0ea5d320bc1b16499914de98a43509a62e1663f49aefac"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == ALPINE_VENDOR_FIX_FLOORS_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1248
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_alpine_vendor_fix_floors_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_alpine_vendor_fix_floors(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["alpine_vendor_fix_floors"] == manifest["alpine_vendor_fix_floors"]
+
+
 STREAM_LAN_REDIRECT_METADATA_DENY_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -517,6 +565,7 @@ STREAM_LAN_REDIRECT_METADATA_DENY_CHANGED_FILES = frozenset(
 
 
 def _before_stream_lan_redirect_metadata_deny(manifest):
+    manifest = _before_alpine_vendor_fix_floors(manifest)
     key = "stream_lan_redirect_metadata_deny"
     update = manifest[key]
     assert update["base_commit"] == "913695373b9ca5209fc74daa775c2512008e8cd0"
