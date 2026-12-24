@@ -1027,6 +1027,35 @@ describe('SyncTargetsCard', () => {
     expect(api.createSyncTarget).not.toHaveBeenCalled();
   });
 
+  // Bead er5p5: the backend refuses a backslash anywhere in a new base URL.
+  it.each(['https://evil.example\\@b.example.com', 'https://b.example.com/a\\b'])(
+    'refuses a new base URL with a backslash (%s) before saving',
+    async (baseUrl) => {
+      await editBaseUrl({ ...TARGET, credentials: {} }, baseUrl);
+
+      expect(screen.getByTestId('stc-base-url-query-hint')).toHaveTextContent(
+        /cannot contain a backslash/,
+      );
+      fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+
+      await waitFor(() => expect(notify.error).toHaveBeenCalledTimes(1));
+      expect(notify.error.mock.calls[0][0]).toMatch(/backslash/);
+      expect(api.updateSyncTarget).not.toHaveBeenCalled();
+    },
+  );
+
+  it('leaves a stored base URL that already has a backslash alone', async () => {
+    (api.updateSyncTarget as Mock).mockResolvedValue({ ...TARGET });
+    await renderCard([{ ...TARGET, base_url: 'https://b.example.com/a\\b' }]);
+    await waitFor(() => expect(screen.getByText('Living Room B')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('sync-target-edit-7'));
+    fireEvent.change(await screen.findByLabelText(/^name/i), { target: { value: 'Renamed' } });
+
+    expect(screen.queryByTestId('stc-base-url-query-hint')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await waitFor(() => expect(api.updateSyncTarget).toHaveBeenCalledTimes(1));
+  });
+
   it('leaves a stored base URL that already has a query alone', async () => {
     (api.updateSyncTarget as Mock).mockResolvedValue({ ...TARGET });
     await renderCard([{ ...TARGET, base_url: 'https://b.example.com/?legacy=1' }]);

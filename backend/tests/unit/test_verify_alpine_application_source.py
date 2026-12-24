@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1257
+    assert len(manifest["files"]) == 1258
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -505,6 +505,72 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+OUTBOUND_DESTINATION_VALIDATION_ADDED_FILES = frozenset(
+    {"mcp-server/tests/test_er5p5_sync_target_base_url_backslash.py"}
+)
+OUTBOUND_DESTINATION_VALIDATION_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/alert_methods_ntfy.py",
+        "backend/config.py",
+        "backend/dbas/importers/epg_sources.py",
+        "backend/dbas/restore_contracts.py",
+        "backend/routers/sync_targets.py",
+        "frontend/src/components/RestoreCompleteSummary.tsx",
+        "frontend/src/components/settings/SyncTargetsCard.test.tsx",
+        "frontend/src/components/settings/SyncTargetsCard.tsx",
+        "frontend/src/services/api.ts",
+        "mcp-server/tools/sync_targets.py",
+    }
+)
+
+
+def _before_outbound_destination_validation(manifest):
+    key = "outbound_destination_validation"
+    update = manifest[key]
+    assert update["base_commit"] == "e83c31601dd707c2a48153e5c31d238b0d42b984"
+    assert update["beads"] == [
+        "enhancedchannelmanager-tr6mh",
+        "enhancedchannelmanager-nnvl1",
+        "enhancedchannelmanager-er5p5",
+        "enhancedchannelmanager-5zt83",
+    ]
+    assert update["version"] == "0.18.2-0274"
+    assert update["previous_manifest_sha256"] == (
+        "65a90d0ea1ebbf6eb52fb971ef9c8a98f1c2c5a31b63ea029fcf4f38e240297f"
+    )
+    assert set(update["added_files"]) == OUTBOUND_DESTINATION_VALIDATION_ADDED_FILES
+    assert set(update["changed_files"]) == OUTBOUND_DESTINATION_VALIDATION_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1257
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_outbound_destination_validation_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_outbound_destination_validation(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["outbound_destination_validation"]
+        == manifest["outbound_destination_validation"]
+    )
+
+
 M3U_BASELINE_AND_DELETED_ACCOUNT_SNAPSHOTS_ADDED_FILES = frozenset(
     {"backend/alembic/versions/20261224_1200_0068_m3u_account_baselines.py"}
 )
@@ -523,6 +589,7 @@ M3U_BASELINE_AND_DELETED_ACCOUNT_SNAPSHOTS_CHANGED_FILES = frozenset(
 
 
 def _before_m3u_baseline_and_deleted_account_snapshots(manifest):
+    manifest = _before_outbound_destination_validation(manifest)
     key = "m3u_baseline_and_deleted_account_snapshots"
     update = manifest[key]
     assert update["base_commit"] == "31c485e36495bf3738811b1994dea8962a4f66b5"

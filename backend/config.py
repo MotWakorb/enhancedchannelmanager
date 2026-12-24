@@ -467,14 +467,32 @@ def normalize_public_base_url(raw_url: str) -> tuple[str, str | None]:
     return f"{scheme}://{host}", None
 
 
+def url_scheme_refusal(url: object) -> str | None:
+    """Why ``url`` fails the http/https scheme rule, or ``None`` when it passes.
+
+    The one predicate behind :func:`validate_url_scheme` (Save) and the EPG
+    source restores (bead nnvl1), so a restore refuses exactly what Save
+    refuses. A value that is not text is refused rather than coerced. The
+    reason never contains the URL.
+    """
+    if not isinstance(url, str):
+        return "it is not text"
+    try:
+        scheme = urlparse(url).scheme
+    except ValueError:
+        return "it is not a valid URL"
+    if scheme.lower() not in ALLOWED_URL_SCHEMES:
+        return "only http and https URLs are allowed"
+    return None
+
+
 def validate_url_scheme(url: str, field_name: str = "URL") -> None:
     """Validate that a URL uses an allowed scheme (http/https only).
 
     Raises HTTPException 400 if the scheme is not allowed.
     """
     from fastapi import HTTPException
-    parsed = urlparse(url)
-    if parsed.scheme.lower() not in ALLOWED_URL_SCHEMES:
+    if url_scheme_refusal(url) is not None:
         raise HTTPException(
             status_code=400,
             detail=f"Invalid {field_name}: only http and https URLs are allowed",

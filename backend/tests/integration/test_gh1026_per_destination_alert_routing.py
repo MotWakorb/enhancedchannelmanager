@@ -24,6 +24,7 @@ from alert_methods_smtp import SMTPMethod
 from alert_methods_telegram import TelegramBotMethod
 from credential_sentinel import REDACTION_SENTINEL
 from models import AlertMethod
+from tests.conftest import patch_ssrf_dns
 
 WEBHOOK_A = "https://discord.com/api/webhooks/101/aaaaaaaa"
 WEBHOOK_B = "https://discord.com/api/webhooks/202/bbbbbbbb"
@@ -338,14 +339,17 @@ class TestEditKeepsStoredSecrets:
     async def test_ntfy_masked_token_is_still_refused(self, async_client, manager):
         """The keep-stored-secret rule deliberately excludes ntfy: its token
         must never ride along to a new server_url (credential harvesting)."""
-        method_id = await _create(
-            async_client, name="ntfy", method_type="ntfy",
-            config={"server_url": "https://ntfy.example.test", "topic": "ecm", "access_token": "tk_" + "abc"},
-        )
+        # The made-up hosts resolve to a public address, so only the mask rule
+        # can refuse the edit (Save also runs the outbound policy, bead tr6mh).
+        with patch_ssrf_dns("93.184.216.34"):
+            method_id = await _create(
+                async_client, name="ntfy", method_type="ntfy",
+                config={"server_url": "https://ntfy.example.test", "topic": "ecm", "access_token": "tk_" + "abc"},
+            )
 
-        response = await async_client.patch(f"/api/alert-methods/{method_id}", json={
-            "config": {"server_url": "https://attacker.example.test", "topic": "ecm", "access_token": MASK},
-        })
+            response = await async_client.patch(f"/api/alert-methods/{method_id}", json={
+                "config": {"server_url": "https://attacker.example.test", "topic": "ecm", "access_token": MASK},
+            })
 
         assert response.status_code == 400
 

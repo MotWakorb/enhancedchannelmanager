@@ -115,17 +115,25 @@ const EMPTY_FORM: TargetForm = {
   removeSdPassword: false,
 };
 
-/**
- * Whether a newly typed base URL carries a query or fragment, which the
- * backend refuses (bead ev1y8): the sync client appends the API path to the
- * base URL. A stored value that already has one is left alone until changed.
- */
 const QUERY_OR_FRAGMENT_MESSAGE =
   'The base URL cannot contain a query (?) or fragment (#): ECM adds the API path ' +
   'after it. Remove everything from the ? or #.';
+const BACKSLASH_MESSAGE =
+  'The base URL cannot contain a backslash (\\): a browser reads it as / and would ' +
+  'show a different host than the one ECM connects to. Use / instead.';
 
-function hasQueryOrFragment(typed: string, saved: string | null): boolean {
-  return typed !== saved && /[?#]/.test(typed);
+/**
+ * Why the backend would refuse a newly typed base URL, or null. Mirrors
+ * `_refuse_new_base_url_shape`: a query or fragment (bead ev1y8; the sync
+ * client appends the API path to the base URL) or a backslash anywhere (bead
+ * er5p5; a browser and ECM read a different host). A stored value that
+ * already has one is left alone until changed.
+ */
+function baseUrlRefusal(typed: string, saved: string | null): string | null {
+  if (typed === saved) return null;
+  if (/[?#]/.test(typed)) return QUERY_OR_FRAGMENT_MESSAGE;
+  if (typed.includes('\\')) return BACKSLASH_MESSAGE;
+  return null;
 }
 
 /**
@@ -330,8 +338,9 @@ export function SyncTargetsCard() {
     const credentialsComplete = Object.values(credentials).every((v) => v !== '');
     const credentialsTouched = Object.values(credentials).some((v) => v !== '');
 
-    if (hasQueryOrFragment(form.baseUrl.trim(), editing?.base_url ?? null)) {
-      notifications.error(QUERY_OR_FRAGMENT_MESSAGE, 'Cross-Instance Sync');
+    const refusal = baseUrlRefusal(form.baseUrl.trim(), editing?.base_url ?? null);
+    if (refusal) {
+      notifications.error(refusal, 'Cross-Instance Sync');
       return;
     }
 
@@ -605,7 +614,7 @@ export function SyncTargetsCard() {
     setForm((prev) => ({ ...prev, [key]: value }));
   const required = secretsForMovedBaseUrl(editing, form);
   const sdPasswordStored = editing?.has_schedules_direct_password === true;
-  const queryOrFragment = hasQueryOrFragment(form.baseUrl.trim(), editing?.base_url ?? null);
+  const baseUrlProblem = baseUrlRefusal(form.baseUrl.trim(), editing?.base_url ?? null);
   const credentialsRequiredHint = required.credentials && (
     <p className="field-error" role="alert" data-testid="stc-credentials-required-hint">
       The base URL changed, so enter the {credentialWords(form.authMode)} again. ECM only sends
@@ -821,9 +830,9 @@ export function SyncTargetsCard() {
               onChange={(e) => updateForm('baseUrl', e.target.value)}
               placeholder="https://dispatcharr-b.example.com"
             />
-            {queryOrFragment && (
+            {baseUrlProblem && (
               <p className="field-error" role="alert" data-testid="stc-base-url-query-hint">
-                {QUERY_OR_FRAGMENT_MESSAGE}
+                {baseUrlProblem}
               </p>
             )}
           </div>

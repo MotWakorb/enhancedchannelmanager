@@ -97,7 +97,9 @@ def register(mcp: FastMCP):
             name: Target name (must be unique).
             base_url: The remote instance's base URL (http/https only;
                 config-time format check only — see backend module
-                docstring for why DNS isn't resolved here).
+                docstring for why DNS isn't resolved here). ECM refuses a
+                new base URL that contains a query (?), a fragment (#), a
+                backslash (\\) or a user name or password (user:pass@).
             credentials: Auth credentials for the remote instance.
             enabled: Whether this target is available for sync runs.
             insecure: Skip TLS certificate verification (not recommended).
@@ -147,7 +149,9 @@ def register(mcp: FastMCP):
         REPLACES the stored one). The backend bumps credential_version only
         when credentials are actually written — a rename or enable-toggle
         does not. Send the real values: the masked values a read returns
-        ("***" and up to 4 characters) are refused.
+        ("***" and up to 4 characters), the {"error": "Could not decrypt"}
+        a read returns for credentials ECM cannot decrypt, and the
+        "***REDACTED***" placeholder are refused.
 
         Moving the target (bead ev1y8): a new base_url (another scheme, host,
         port, user name or path; a trailing slash or letter case of the scheme
