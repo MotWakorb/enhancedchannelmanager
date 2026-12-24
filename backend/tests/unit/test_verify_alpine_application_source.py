@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1256
+    assert len(manifest["files"]) == 1257
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -505,6 +505,72 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+M3U_BASELINE_AND_DELETED_ACCOUNT_SNAPSHOTS_ADDED_FILES = frozenset(
+    {"backend/alembic/versions/20261224_1200_0068_m3u_account_baselines.py"}
+)
+M3U_BASELINE_AND_DELETED_ACCOUNT_SNAPSHOTS_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/m3u_change_detector.py",
+        "backend/models.py",
+        "backend/operator_names.py",
+        "backend/routers/m3u.py",
+        "backend/routers/settings.py",
+        "backend/tasks/cleanup.py",
+        "backend/tasks/m3u_refresh.py",
+    }
+)
+
+
+def _before_m3u_baseline_and_deleted_account_snapshots(manifest):
+    key = "m3u_baseline_and_deleted_account_snapshots"
+    update = manifest[key]
+    assert update["base_commit"] == "31c485e36495bf3738811b1994dea8962a4f66b5"
+    assert update["beads"] == [
+        "enhancedchannelmanager-eq3sx",
+        "enhancedchannelmanager-e75e9",
+    ]
+    assert update["version"] == "0.18.2-0273"
+    assert update["previous_manifest_sha256"] == (
+        "6220ed71aa8ef4c4e875f8dd9a06b20ac8d7ffcf35343da49a28639934f8cde1"
+    )
+    assert set(update["added_files"]) == M3U_BASELINE_AND_DELETED_ACCOUNT_SNAPSHOTS_ADDED_FILES
+    assert (
+        set(update["changed_files"])
+        == M3U_BASELINE_AND_DELETED_ACCOUNT_SNAPSHOTS_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1256
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_m3u_baseline_and_deleted_account_snapshots_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_m3u_baseline_and_deleted_account_snapshots(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["m3u_baseline_and_deleted_account_snapshots"]
+        == manifest["m3u_baseline_and_deleted_account_snapshots"]
+    )
+
+
 M3U_ACCOUNT_READ_SHAPE_ADDED_FILES = frozenset(
     {
         "backend/services/m3u_account_read.py",
@@ -531,6 +597,7 @@ M3U_ACCOUNT_READ_SHAPE_CHANGED_FILES = frozenset(
 
 
 def _before_m3u_account_read_shape(manifest):
+    manifest = _before_m3u_baseline_and_deleted_account_snapshots(manifest)
     key = "m3u_account_read_shape"
     update = manifest[key]
     assert update["base_commit"] == "aa484e765b3e9972bc2e0f9fbb2e4d7cf7081d19"

@@ -536,6 +536,12 @@
     },
     {
       "executable": false,
+      "path": "backend/alembic/versions/20261224_1200_0068_m3u_account_baselines.py",
+      "sha256": "94c143e589d8bc3cbc0fb0b11e11fde490a20cdbe1a5574ed64d941e06f8af61",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "backend/alert_methods.py",
       "sha256": "e274db679e2eb1a64a8a5ddaa84231bfb35cd53813a667d8aec67f774a2c7f6b",
       "type": "file"
@@ -1104,7 +1110,7 @@
     {
       "executable": false,
       "path": "backend/m3u_change_detector.py",
-      "sha256": "71eac28f4b145bf8b8e8c0051e58084e8ba52596b4e780a98c29fdc09d5fcd47",
+      "sha256": "d3b09e5d905da97bbe1d21fe1938905a38cf5ffbb4d686b40cb3281e484eefaa",
       "type": "file"
     },
     {
@@ -1122,7 +1128,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "1588b303c93e92b85ea4f96cf6838ae5a92fb64ba03f64a77674a433989205f7",
+      "sha256": "d245b1c9f9c61ea23743b8041957406ad9920e42a2bb2218fa4b930ec9c5864a",
       "type": "file"
     },
     {
@@ -1146,7 +1152,7 @@
     {
       "executable": false,
       "path": "backend/models.py",
-      "sha256": "9b07d2c385296f06cfe57dc981270d9a50b0cad38fd51ed0ce7ca0faaac66003",
+      "sha256": "124e114ef6228ca2d1fb952edfb510eb2492658316b4535db6243159b85799fb",
       "type": "file"
     },
     {
@@ -1188,7 +1194,7 @@
     {
       "executable": false,
       "path": "backend/operator_names.py",
-      "sha256": "bd2b57182e70ff7dde85b5a3125a715fb1274d302a934e3080194ebbdbae047a",
+      "sha256": "7ee2d6fd9e0985a9221e335cefa93524e4694c49488ac82bcbcbb4bbe3cf5eee",
       "type": "file"
     },
     {
@@ -1296,7 +1302,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "0ddc2501ad13db9c79073613c64f32ebd577f27867f4168fa1c10c4e743e1217",
+      "sha256": "0bf0d930e35746417d2972f215e80e6b3000c41306ce5492afe833a44e89bcde",
       "type": "file"
     },
     {
@@ -1386,7 +1392,7 @@
     {
       "executable": false,
       "path": "backend/routers/m3u.py",
-      "sha256": "1afa0ab3afaddb9448eb6828c165f4ec592a0a27bf74cc9adb609129206b5048",
+      "sha256": "7a228bb4e378a9c147448e83fd7ebabd4c39989bb4cc149cb3efd0bb663101aa",
       "type": "file"
     },
     {
@@ -1428,7 +1434,7 @@
     {
       "executable": false,
       "path": "backend/routers/settings.py",
-      "sha256": "e58029dc5545bddbc4a498c65ec450a96d8b90311a3d96c4de524847ab5a7a07",
+      "sha256": "50c0bf8f9e6896d581b84b3accf81196496b1cac1ce5b568307a82ca827a7a2f",
       "type": "file"
     },
     {
@@ -1770,7 +1776,7 @@
     {
       "executable": false,
       "path": "backend/tasks/cleanup.py",
-      "sha256": "0f928818818ca6ea12abac49bc2fca5985830c219fdb85c5dce313a3183fb7d7",
+      "sha256": "009dde2d5dcea0215750c669331f4861585a0a525a42515e39a76f58829f83f7",
       "type": "file"
     },
     {
@@ -1848,7 +1854,7 @@
     {
       "executable": false,
       "path": "backend/tasks/m3u_refresh.py",
-      "sha256": "e576bd995c7c5f0c17c597931f1b31e5057e889daf7c304c207b92dd28d6dea8",
+      "sha256": "e40e0fe5ed96830c85c65098cd20815cfb586427284817ae52075668dae53c5a",
       "type": "file"
     },
     {
@@ -2034,7 +2040,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "5908d6f50f06e6f0811518d15ebae9de52fdc22aedec68e77dff81ec34b09718",
+      "sha256": "0e4a5ea03917bf3dc63acdc17342452a56d3fead9cbb39eaa8f0681593a54f2c",
       "type": "file"
     },
     {
@@ -12453,5 +12459,30 @@
     "previous_manifest_sha256": "354df26460feadd8285b027a225262b56ba86c913c028fdd199e5e139f21708c",
     "scope": "The M3U account read shape (bead nqob0). backend/services/m3u_account_read.py (added): m3u_account_read_shape drops credential-named keys (password) from an account and adds password_configured (credential_is_present, so the redaction placeholder reads as not stored), scrubs last_message with redact_stored_credentials, and shapes each profile; m3u_profile_read_shape drops credential-named keys from custom_properties.user_info; with sees_locators false both also cut server_url to journal_url_origin, null username, drop user_info.username and null search_pattern and replace_pattern; is_password_placeholder matches ***REDACTED*** and *** plus up to 4 characters. Inputs are never mutated. backend/auth/dependencies.py and backend/auth/__init__.py: resolve_is_human_admin_if_enabled and ResolveIsHumanAdminIfEnabled (true with auth off or for a human admin, false for a non-admin or the MCP service principal). backend/routers/m3u.py: GET, POST, PUT and PATCH of an account and the profile GET, POST and PATCH routes return the read shape; _account_write_data drops an empty or null password from the forwarded body and answers 400 for a placeholder; the ekmum check still reads the account from Dispatcharr. backend/routers/streams.py: GET /api/providers returns the read shape. mcp-server/tools/m3u.py: get_m3u_account and update_m3u_account print the server URL through redact_url_credentials; one MCP test file is added. frontend/src/types/index.ts replaces M3UAccount.password with password_configured; frontend/src/components/M3UAccountModal.tsx reads it and says Password stored; leave blank to keep; the modal test, three M3UManagerTab test fixtures and frontend/src/devHarness/stubData.ts follow the type. Inventoried source changes are backend/auth/__init__.py, backend/auth/dependencies.py, backend/main.py, backend/routers/backup.py, backend/routers/m3u.py, backend/routers/streams.py, frontend/package.json, the seven frontend files above and mcp-server/tools/m3u.py (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). Two inventoried files are added. Changed and added files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0272"
+  },
+  "m3u_baseline_and_deleted_account_snapshots": {
+    "added_files": [
+      "backend/alembic/versions/20261224_1200_0068_m3u_account_baselines.py"
+    ],
+    "base_commit": "31c485e36495bf3738811b1994dea8962a4f66b5",
+    "beads": [
+      "enhancedchannelmanager-eq3sx",
+      "enhancedchannelmanager-e75e9"
+    ],
+    "changed_files": {
+      "backend/m3u_change_detector.py": "71eac28f4b145bf8b8e8c0051e58084e8ba52596b4e780a98c29fdc09d5fcd47",
+      "backend/main.py": "1588b303c93e92b85ea4f96cf6838ae5a92fb64ba03f64a77674a433989205f7",
+      "backend/models.py": "9b07d2c385296f06cfe57dc981270d9a50b0cad38fd51ed0ce7ca0faaac66003",
+      "backend/operator_names.py": "bd2b57182e70ff7dde85b5a3125a715fb1274d302a934e3080194ebbdbae047a",
+      "backend/routers/backup.py": "0ddc2501ad13db9c79073613c64f32ebd577f27867f4168fa1c10c4e743e1217",
+      "backend/routers/m3u.py": "1afa0ab3afaddb9448eb6828c165f4ec592a0a27bf74cc9adb609129206b5048",
+      "backend/routers/settings.py": "e58029dc5545bddbc4a498c65ec450a96d8b90311a3d96c4de524847ab5a7a07",
+      "backend/tasks/cleanup.py": "0f928818818ca6ea12abac49bc2fca5985830c219fdb85c5dce313a3183fb7d7",
+      "backend/tasks/m3u_refresh.py": "e576bd995c7c5f0c17c597931f1b31e5057e889daf7c304c207b92dd28d6dea8",
+      "frontend/package.json": "5908d6f50f06e6f0811518d15ebae9de52fdc22aedec68e77dff81ec34b09718"
+    },
+    "previous_manifest_sha256": "6220ed71aa8ef4c4e875f8dd9a06b20ac8d7ffcf35343da49a28639934f8cde1",
+    "scope": "M3U change baselines and the snapshots of accounts deleted in Dispatcharr (beads eq3sx, e75e9). backend/alembic/versions/20261224_1200_0068_m3u_account_baselines.py (added): revision 0068 creates m3u_account_baselines (m3u_account_id primary key, check > 0; first_captured_at; account_name) and backfills it with INSERT OR IGNORE from m3u_snapshots, m3u_change_logs and journal m3u/refresh rows, dated by the earliest row and named from the newest refresh row; destructive replay marker; downgrade drops only the table. backend/models.py declares M3UAccountBaseline. backend/m3u_change_detector.py: create_snapshot adds or updates the account's baseline row in the snapshot transaction; detect_changes treats no snapshot plus a baseline row or any change-log row as a lost baseline, stores the listing, records nothing as added and sets baseline_reestablished. backend/tasks/m3u_refresh.py passes Dispatcharr's account name and writes one journal row when a baseline is re-established. backend/routers/m3u.py (account delete) and backend/routers/settings.py (Dispatcharr URL-change purge) also delete baseline rows; backend/routers/backup.py permits the table in the standard artifact's journal.db, which still drops m3u_snapshots, so a restored install re-establishes each baseline quietly. backend/tasks/cleanup.py: step 8 fetches the Dispatcharr account list and deletes the snapshots, not the baseline rows, of accounts with snapshots that are missing from it, only for a non-empty list of entries with positive integer ids that shares an account with ECM's records, naming the accounts in the task result. backend/operator_names.py adds REMOVED_M3U_ACCOUNT. Inventoried source changes are backend/m3u_change_detector.py, backend/main.py, backend/models.py, backend/operator_names.py, backend/routers/backup.py, backend/routers/m3u.py, backend/routers/settings.py, backend/tasks/cleanup.py, backend/tasks/m3u_refresh.py and frontend/package.json (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). One inventoried file is added. Changed and added files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0273"
   }
 }
