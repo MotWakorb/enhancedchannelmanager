@@ -38,6 +38,7 @@ bypass in a new adapter) without falsely failing on the pre-.8 baseline.
 import ast
 from pathlib import Path
 
+import httpx
 import pytest
 
 # Outbound HTTP primitives that must not be used raw in an adapter. Includes the
@@ -48,7 +49,7 @@ import pytest
 # exempted in the scanner.
 _FORBIDDEN_IMPORT_ROOTS = {
     "httpx", "requests", "urllib", "aiohttp", "http", "boto3",
-    "dropbox", "google", "googleapiclient",
+    "dropbox", "google", "googleapiclient", "websockets",
 }
 _ALLOW_TAG = "ssrf-ok:"
 
@@ -75,6 +76,25 @@ _SYNC_GLOB = "dbas_sync*.py"
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 _MEDIA_CLIENTS = ("emby_client.py", "plex_client.py", "jellyfin_client.py")
 
+# Dispatcharr clients (bead enhancedchannelmanager-8mpbh). The REST client, the
+# login provider and the channel_stats WebSocket all reach the operator's
+# Dispatcharr URL with a credential. The two httpx clients pin through
+# SSRFPinnedTransport; the WebSocket connects to the address security.ssrf
+# checked. Each tags its import.
+_DISPATCHARR_CLIENTS = (
+    "dispatcharr_client.py",
+    "auth/providers/dispatcharr.py",
+    "channel_stats_subscriber.py",
+)
+
+# In the media and Dispatcharr clients a tagged import is not enough on its
+# own: what the module does with httpx and websockets is checked too
+# (``_unpinned_outbound``). Every httpx client must be built with
+# ``transport=SSRFPinnedTransport(...)``, and every WebSocket connect must pass
+# ``host=`` (the checked address); anything else would resolve the name and
+# connect by itself.
+_PINNED_CLIENT_MODULES = _MEDIA_CLIENTS + _DISPATCHARR_CLIENTS
+
 # Known pre-.8 baseline: modules that still make raw outbound calls today and
 # are scheduled to be migrated onto the chokepoint in bead .8. The guard
 # tolerates these specific modules so it does not falsely fail before .8, but
@@ -95,10 +115,175 @@ def _adapter_modules():
     cloud = [p for p in CLOUD_DIR.glob("*.py") if p.name != "__init__.py"]
     sync = list(SYNC_DIR.glob(_SYNC_GLOB))
     media = [BACKEND_DIR / name for name in _MEDIA_CLIENTS]
+    dispatcharr = [BACKEND_DIR / name for name in _DISPATCHARR_CLIENTS]
     assert cloud, f"no cloud adapter cases discovered in {CLOUD_DIR}"
     assert sync, f"no sync adapter cases discovered in {SYNC_DIR}"
     assert all(p.is_file() for p in media), f"media clients missing: {media}"
-    return sorted(set(cloud + sync + media))
+    assert all(p.is_file() for p in dispatcharr), f"Dispatcharr clients missing: {dispatcharr}"
+    return sorted(set(cloud + sync + media + dispatcharr))
+
+
+# What a pinned-client module may use from httpx (bead 8mpbh, review S2):
+# value and exception types, which open no connection. ``AsyncClient`` /
+# ``Client`` only as a call with ``transport=SSRFPinnedTransport(...)``, and
+# ``AsyncHTTPTransport`` (the socket layer) only inside ``_socket_transport``,
+# the factory the pinned transport is given. Anything else (``httpx.get``,
+# ``httpx.stream``, ``MockTransport``, a client class passed around as a value)
+# is a finding. Type annotations are not executed calls and are skipped.
+_HTTPX_VALUE_TYPES = {"Timeout", "Limits", "Request", "Response", "URL"}
+_HTTPX_EXCEPTIONS = {
+    name for name in dir(httpx)
+    if isinstance(getattr(httpx, name), type) and issubclass(getattr(httpx, name), BaseException)
+}
+_HTTPX_CLIENTS = {"AsyncClient", "Client"}
+_SOCKET_TRANSPORT = "AsyncHTTPTransport"
+_SOCKET_TRANSPORT_HOME = "_socket_transport"
+# The attribute the WebSocket subscriber keeps its connect callable in.
+_WS_CONNECT_ATTR = "_connect_factory"
+
+
+def _keyword(call: ast.Call, name: str):
+    return next((k.value for k in call.keywords if k.arg == name), None)
+
+
+def _is_pinned_transport(node) -> bool:
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "SSRFPinnedTransport"
+    )
+
+
+def _unpinned_outbound(source: str):
+    """Return (lineno, description) for outbound primitives a pinned-client module may not use.
+
+    Aliases are resolved: ``import httpx as hx``, ``import httpx._client``,
+    ``from httpx import AsyncClient as C`` and ``from websockets.asyncio.client
+    import connect as c`` are all tracked to what they name. Every call of a
+    WebSocket ``connect`` name, and of ``<obj>._connect_factory``, must pass
+    ``host=`` (the checked address); a ``connect`` name may otherwise only be
+    stored in ``_connect_factory``.
+    """
+    tree = ast.parse(source)
+    findings = []
+    httpx_modules: set[str] = set()
+    httpx_members: dict[str, str] = {}
+    ws_modules: set[str] = set()
+    ws_connects: set[str] = set()
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root = alias.name.split(".")[0]
+                bound = alias.asname or root
+                if root == "httpx":
+                    httpx_modules.add(bound)
+                elif root == "websockets":
+                    ws_modules.add(bound)
+        elif isinstance(node, ast.ImportFrom):
+            root = (node.module or "").split(".")[0]
+            for alias in node.names:
+                bound = alias.asname or alias.name
+                if root == "httpx":
+                    if alias.name == "*":
+                        findings.append((node.lineno, "from httpx import *"))
+                    httpx_members[bound] = alias.name
+                elif root == "websockets":
+                    if alias.name == "*":
+                        findings.append((node.lineno, "from websockets... import *"))
+                    if alias.name == "connect":
+                        ws_connects.add(bound)
+
+    parents = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parents[child] = node
+
+    annotation_nodes: set[int] = set()
+    for node in ast.walk(tree):
+        roots = []
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            args = node.args
+            for arg in [*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg]:
+                if arg is not None and arg.annotation is not None:
+                    roots.append(arg.annotation)
+            if node.returns is not None:
+                roots.append(node.returns)
+        elif isinstance(node, ast.AnnAssign):
+            roots.append(node.annotation)
+        for root_node in roots:
+            annotation_nodes.update(id(n) for n in ast.walk(root_node))
+
+    def enclosing_function(node):
+        while node in parents:
+            node = parents[node]
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                return node.name
+        return None
+
+    def called(node):
+        parent = parents.get(node)
+        return parent if isinstance(parent, ast.Call) and parent.func is node else None
+
+    def stored_as_connect_factory(node):
+        while node in parents:
+            parent = parents[node]
+            if isinstance(parent, ast.Assign):
+                return any(
+                    isinstance(t, ast.Attribute) and t.attr == _WS_CONNECT_ATTR
+                    for t in parent.targets
+                )
+            if not isinstance(parent, (ast.BoolOp, ast.IfExp)):
+                return False
+            node = parent
+        return False
+
+    for node in ast.walk(tree):
+        if id(node) in annotation_nodes:
+            continue
+        member = None
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) \
+                and node.value.id in httpx_modules:
+            member = node.attr
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            if node.id in httpx_members:
+                member = httpx_members[node.id]
+            elif node.id in httpx_modules and not (
+                isinstance(parents.get(node), ast.Attribute) and parents[node].value is node
+            ):
+                findings.append((node.lineno, f"the httpx module used as a value ({node.id})"))
+                continue
+        if member is not None:
+            if member in _HTTPX_VALUE_TYPES or member in _HTTPX_EXCEPTIONS:
+                continue
+            call = called(node)
+            if member in _HTTPX_CLIENTS:
+                if call is None or not _is_pinned_transport(_keyword(call, "transport")):
+                    findings.append((node.lineno, f"httpx.{member} without SSRFPinnedTransport"))
+                continue
+            if member == _SOCKET_TRANSPORT and enclosing_function(node) == _SOCKET_TRANSPORT_HOME:
+                continue
+            findings.append((node.lineno, f"httpx.{member}"))
+            continue
+
+        # WebSocket connects.
+        is_connect = (
+            isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in ws_connects
+        ) or (
+            isinstance(node, ast.Attribute) and node.attr == "connect"
+            and isinstance(node.value, (ast.Name, ast.Attribute))
+            and ast.unparse(node.value).split(".")[0] in ws_modules
+        )
+        is_factory = isinstance(node, ast.Attribute) and node.attr == _WS_CONNECT_ATTR \
+            and isinstance(node.ctx, ast.Load)
+        if is_connect or is_factory:
+            call = called(node)
+            if call is not None:
+                if _keyword(call, "host") is None:
+                    findings.append((node.lineno, "WebSocket connect without host="))
+            elif is_connect and not stored_as_connect_factory(node):
+                findings.append((node.lineno, "WebSocket connect used as a value"))
+    return findings
 
 
 def _has_allow_tag(source: str, lineno: int) -> bool:
@@ -195,6 +380,88 @@ class TestCloudStorageChokepointGuard:
         """The Emby, Plex and Jellyfin clients are scanned (bead cl8z5)."""
         scanned = {p.name for p in _adapter_modules()}
         assert set(_MEDIA_CLIENTS) <= scanned
+
+    def test_dispatcharr_clients_are_in_scope(self):
+        """The Dispatcharr REST, login and WebSocket clients are scanned (bead 8mpbh)."""
+        scanned = set(_adapter_modules())
+        assert {BACKEND_DIR / name for name in _DISPATCHARR_CLIENTS} <= scanned
+
+    @pytest.mark.parametrize("name", _PINNED_CLIENT_MODULES)
+    def test_every_outbound_primitive_is_pinned(self, name):
+        """A tagged import is not a pass: what the module calls is checked (bead 8mpbh)."""
+        source = (BACKEND_DIR / name).read_text()
+        assert not _unpinned_outbound(source)
+
+    def test_the_real_client_fails_once_its_transport_is_dropped(self):
+        """Red-before-green on the real module, not only on synthetic source."""
+        source = (BACKEND_DIR / "dispatcharr_client.py").read_text()
+        assert "transport=SSRFPinnedTransport(" in source
+        unpinned = source.replace("transport=SSRFPinnedTransport(", "_unpinned=SSRFPinnedTransport(")
+        assert _unpinned_outbound(unpinned)
+
+    def test_the_real_websocket_fails_once_its_host_is_dropped(self):
+        source = (BACKEND_DIR / "channel_stats_subscriber.py").read_text()
+        assert "host=str(target.ip)" in source
+        assert _unpinned_outbound(source.replace("host=str(target.ip), ", ""))
+
+    @pytest.mark.parametrize("source", [
+        # Aliased module and aliased members.
+        "import httpx as hx\nhx.AsyncClient()\n",
+        "from httpx import AsyncClient\nAsyncClient(timeout=1)\n",
+        "from httpx import AsyncClient as C\nC()\n",
+        "import httpx._client\nhttpx._client.AsyncClient()\n",
+        "from httpx import *\n",
+        # Module-level request helpers.
+        "import httpx\nhttpx.get('http://h/')\n",
+        "import httpx\nhttpx.post('http://h/')\n",
+        "import httpx\nhttpx.request('GET', 'http://h/')\n",
+        "import httpx\nhttpx.stream('GET', 'http://h/')\n",
+        "from httpx import get as fetch\nfetch('http://h/')\n",
+        # A client with the wrong transport, or none.
+        "import httpx\nhttpx.AsyncClient(transport=httpx.AsyncHTTPTransport())\n",
+        "import httpx\nhttpx.AsyncClient(transport=SSRFPinnedTransport)\n",
+        "import httpx\nhttpx.AsyncClient(timeout=1)\n",
+        "import httpx\nhttpx.Client(transport=Other())\n",
+        # A client class or the module passed around as a value.
+        "import httpx\nmake = httpx.AsyncClient\nmake(transport=SSRFPinnedTransport())\n",
+        "import httpx\nfetch = getattr(httpx, 'get')\n",
+        # The socket layer outside its one factory.
+        "import httpx\ndef build():\n    return httpx.AsyncHTTPTransport()\n",
+        "import httpx\nhttpx.MockTransport(handler)\n",
+        # WebSocket connects without the checked address.
+        "from websockets.asyncio.client import connect\nconnect('ws://h/')\n",
+        "from websockets.asyncio.client import connect as c\nc('ws://h/', port=1)\n",
+        "import websockets\nwebsockets.connect('ws://h/')\n",
+        "import websockets.asyncio.client as wsc\nwsc.connect('ws://h/')\n",
+        "class S:\n    def go(self):\n        return self._connect_factory('ws://h/')\n",
+        "from websockets.asyncio.client import connect as c\nopen_ws = c\n",
+    ])
+    def test_each_bypass_is_caught(self, source):
+        """Every bypass named in the 8mpbh review is a finding (synthetic source)."""
+        assert _unpinned_outbound(source), source
+
+    def test_the_allowed_uses_pass(self):
+        source = (
+            "import httpx\n"
+            "from websockets.asyncio.client import connect as _ws_connect\n"
+            "LIMITS = httpx.Limits(max_connections=1)\n"
+            "def _socket_transport() -> httpx.AsyncHTTPTransport:\n"
+            "    return httpx.AsyncHTTPTransport(limits=LIMITS)\n"
+            "class C:\n"
+            "    def __init__(self, factory=None):\n"
+            "        self._connect_factory = factory or _ws_connect\n"
+            "        self.leases: dict[httpx.AsyncClient, int] = {}\n"
+            "        self.http = httpx.AsyncClient(\n"
+            "            timeout=httpx.Timeout(1.0),\n"
+            "            transport=SSRFPinnedTransport(inner_factory=_socket_transport),\n"
+            "        )\n"
+            "    def use(self, http: httpx.AsyncClient) -> httpx.Response:\n"
+            "        try:\n"
+            "            return self._connect_factory('ws://h/', host='1.2.3.4', port=1)\n"
+            "        except (httpx.HTTPError, httpx.PoolTimeout):\n"
+            "            raise\n"
+        )
+        assert _unpinned_outbound(source) == []
 
     # THE PROVISIONING-WRITER TESTS WERE DELETED HERE (2026-08-22).
     #

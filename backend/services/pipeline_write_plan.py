@@ -241,13 +241,16 @@ def _failure_precludes_mutation(exc: BaseException) -> bool:
     """True only when the failure provably happened before upstream mutated.
 
     A 4xx response is a rejection (429 rate limit, 400 validation, 404 gone)
-    and a refused connection never reached Dispatcharr. Timeouts, dropped
+    and a refused connection never reached Dispatcharr, nor did a request the
+    outbound policy refused before connecting (bead 8mpbh). Timeouts, dropped
     connections, 5xx, and every unknown exception are treated as "may have
     landed" so a caller is never told a retry is safe when it is not.
     """
+    from security.ssrf import OutboundRefusedError
+
     if isinstance(exc, httpx.HTTPStatusError):
         return 400 <= exc.response.status_code < 500
-    return isinstance(exc, httpx.ConnectError)
+    return isinstance(exc, (httpx.ConnectError, OutboundRefusedError))
 
 
 class PlanningDispatcharrClient:

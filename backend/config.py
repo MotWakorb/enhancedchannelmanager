@@ -30,6 +30,7 @@ from credential_sentinel import (
 )
 # ``log_utils`` imports only the leaf ``credential_sentinel`` at module level.
 from log_utils import redact_exception, redact_exception_text
+from security.ssrf import register_settings_reader
 from pathlib import Path
 from smart_sort_evaluator import (
     CODEC_RANK,
@@ -2371,3 +2372,17 @@ def set_log_level(level: str) -> None:
         logger_obj.setLevel(numeric_level)
 
     logger.info("[CONFIG] Log level set to %s", level_upper)
+
+
+def _current_settings():
+    """The settings the SSRF chokepoint reads the outbound mode from.
+
+    A named function, not ``get_settings`` itself, so the name is looked up
+    on every call and a patched ``config.get_settings`` is seen. Registered
+    from here because the chokepoint imports nothing from ECM (no import
+    cycle through it; bead 8mpbh).
+    """
+    return get_settings()
+
+
+register_settings_reader(_current_settings)

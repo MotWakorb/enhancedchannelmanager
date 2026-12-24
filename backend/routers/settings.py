@@ -64,7 +64,11 @@ from dispatcharr_client import (
 from emby_client import EmbyClient
 from jellyfin_client import JellyfinClient
 from plex_client import PlexClient
-from media_connection_errors import media_connection_error, redact_media_diagnostic
+from media_connection_errors import (
+    media_connection_error,
+    outbound_refusal_message,
+    redact_media_diagnostic,
+)
 from cache import get_cache
 from database import get_session
 from discord_markdown import discord_body_for_log, no_mentions
@@ -2124,6 +2128,9 @@ async def test_connection(
     """
     import httpx
 
+    from security.ssrf import SSRFError
+    from security.stream_outbound import SSRFPinnedTransport
+
     logger.debug("[SETTINGS-TEST] POST /api/settings/test")
     # Scheme allowlist + netloc-only reconstruction + mode-aware host policy —
     # the SAME chokepoint the save path uses, so test and save agree.
@@ -2281,7 +2288,12 @@ async def test_connection(
         return result
 
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        # Bead 8mpbh: the check above lets a name that does not resolve
+        # through, and the name is looked up again to connect, so this
+        # connection is pinned to an address checked under the live mode.
+        async with httpx.AsyncClient(
+            timeout=10.0, transport=SSRFPinnedTransport(),
+        ) as client:
             if request.auth_method == "api_key":
                 # API key auth: probe /api/accounts/users/me/ with X-API-Key.
                 # A 2xx means the key authenticates to an active user.
@@ -2339,6 +2351,12 @@ async def test_connection(
                 "success": False,
                 "message": f"Authentication failed: {response.status_code}",
             }
+    except SSRFError as e:
+        logger.warning(
+            "[SETTINGS-TEST] Connection test refused before connecting to %s: %s",
+            parsed.hostname, redact_exception_text(e),
+        )
+        return {"success": False, "message": outbound_refusal_message("Dispatcharr", e)}
     except httpx.ConnectError as e:
         logger.error(
             "[SETTINGS-TEST] Connection test failed - could not connect to %s: %s",
@@ -2683,8 +2701,9 @@ def _host_denied_by_outbound_policy(
     request resolves the name once under the live mode, checks every record,
     connects to the checked address and fails closed on a lookup error. That
     covers a name that did not resolve here and a name that resolves to a
-    denied address later (DNS rebinding). The Dispatcharr client is not
-    covered by that transport; it relies on this check alone.
+    denied address later (DNS rebinding). The Dispatcharr client, its Test
+    Connection, the Dispatcharr login provider and the ``channel_stats``
+    WebSocket re-check the same way (bead 8mpbh).
 
     Args:
         url: an already scheme-checked base URL (scheme + netloc).
@@ -2706,7 +2725,7 @@ def _host_denied_by_outbound_policy(
         if isinstance(exc, DNSResolutionError):
             logger.info(
                 "[SETTINGS] Outbound host did not resolve; not treating as a "
-                "policy denial (media clients re-check before each connect): %s",
+                "policy denial (the clients re-check before each connect): %s",
                 redact_media_diagnostic(message, credential),
             )
             return None
@@ -3397,6 +3416,64 @@ async def revoke_mcp_api_key(
     return {"status": "revoked"}
 
 
+def _join_names(names: list[str]) -> str:
+    """``A``, ``A and B``, ``A, B and C``."""
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+async def _servers_cut_off_by_mode(settings, current, wanted) -> list[str]:
+    """The configured servers ``wanted`` would refuse and ``current`` allows (bead 8mpbh).
+
+    Every Dispatcharr connection (REST, login, live stats) and every Emby,
+    Plex and Jellyfin request is checked against the live mode, so tightening
+    it can cut ECM off from a server it uses, Dispatcharr login included. The
+    Dispatcharr login provider uses the same saved Dispatcharr URL, so it has
+    no address of its own to check. A disabled integration makes no
+    connections and is not checked.
+
+    A name that does not resolve now (in either mode) does not count: ECM
+    cannot know what it will answer later, and the per-connection check
+    refuses it then if it must. A server the current mode already refuses is
+    not cut off by the change either.
+
+    Returns:
+        Display names, in a fixed order, of the servers that would be cut off.
+    """
+    from security.ssrf import DNSResolutionError, SSRFError
+    from security.stream_outbound import validate_outbound_target
+
+    candidates = [("Dispatcharr", settings.url)]
+    for name, enabled, url in (
+        ("Emby", settings.emby_enabled, settings.emby_base_url),
+        ("Plex", settings.plex_enabled, settings.plex_base_url),
+        ("Jellyfin", settings.jellyfin_enabled, settings.jellyfin_base_url),
+    ):
+        if enabled and url:
+            candidates.append((name, url))
+    candidates = [(name, url) for name, url in candidates if url]
+
+    async def refused(url: str, mode) -> Optional[bool]:
+        """True if ``mode`` refuses ``url``, False if it allows it, None if unknown.
+
+        The lookup is bounded (bead 2of26); one that times out is unknown.
+        """
+        try:
+            await validate_outbound_target(url, mode)
+        except DNSResolutionError:
+            return None
+        except SSRFError:
+            return True
+        return False
+
+    async def is_cut_off(url: str) -> bool:
+        return await refused(url, wanted) is True and await refused(url, current) is False
+
+    # Concurrently, so a slow resolver costs one lookup budget, not one per server.
+    results = await asyncio.gather(*(is_cut_off(url) for _, url in candidates))
+    cut_off = [name for (name, _), hit in zip(candidates, results) if hit]
+    return cut_off
+
+
 @router.patch("/security")
 async def update_security_settings(
     request: SecuritySettingsRequest,
@@ -3435,6 +3512,30 @@ async def update_security_settings(
         )
 
     settings = get_settings()
+    try:
+        current = SSRFMode(settings.ssrf_outbound_mode)
+    except ValueError:
+        current = SSRFMode.LAN_FRIENDLY
+    if mode is SSRFMode.PUBLIC_ONLY and current is not SSRFMode.PUBLIC_ONLY:
+        # Bead 8mpbh: refuse a change that would cut ECM off from a server it
+        # uses. A lookup failure does not block it (see the helper); it is not
+        # mentioned in the answer either, because the connection that later
+        # fails reports it, naming the server.
+        cut_off = await _servers_cut_off_by_mode(settings, current, mode)
+        if cut_off:
+            plural = len(cut_off) > 1
+            detail = (
+                f"Public internet only would block ECM from reaching {_join_names(cut_off)}: "
+                + ("their saved addresses are" if plural else "its saved address is")
+                + " on your local network. Change "
+                + ("those addresses" if plural else "that address")
+                + " first."
+            )
+            logger.warning(
+                "[SETTINGS] Outbound-policy change to %s refused: it would cut off %s",
+                mode.value, ", ".join(cut_off),
+            )
+            raise HTTPException(status_code=400, detail=detail)
     settings.ssrf_outbound_mode = mode.value
     save_settings(settings)
     clear_settings_cache()

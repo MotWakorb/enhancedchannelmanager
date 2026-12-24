@@ -34,6 +34,7 @@ from container_diagnostics import container_metadata
 from database import get_session
 from dispatcharr_client import get_client
 from log_utils import redact_exception, redact_exception_text
+from security.ssrf import OutboundRefusedError
 from observability import get_metric
 
 logger = logging.getLogger(__name__)
@@ -114,6 +115,12 @@ async def _ping_dispatcharr() -> dict:
             "status": "fail",
             "detail": f"timeout after {_DISPATCHARR_PING_TIMEOUT_SECONDS}s",
         }
+    except OutboundRefusedError as e:
+        # Bead 8mpbh: ECM refused to connect (outbound policy or a failed
+        # lookup). A fixed label, like the timeout's: this endpoint is
+        # unauthenticated, and the reason is in the log.
+        logger.error("[HEALTH] Dispatcharr readiness ping refused: %s", redact_exception(e))
+        return {"status": "fail", "detail": "refused before connecting"}
     except Exception as e:
         # CodeQL py/stack-trace-exposure (#1414): /api/health/ready is
         # AUTH-EXEMPT — return only the exception class so Dispatcharr URL

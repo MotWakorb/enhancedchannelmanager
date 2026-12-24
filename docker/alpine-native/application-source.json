@@ -627,7 +627,7 @@
     {
       "executable": false,
       "path": "backend/auth/providers/dispatcharr.py",
-      "sha256": "41b9c07a41efa5b7d7a7098445d56ca8a6cb88cfe5acc67ed1980b4b2f261d81",
+      "sha256": "d62717e8725b88392c1d579c03bd9ffe3877296aea8710b2822c7acbf176437d",
       "type": "file"
     },
     {
@@ -741,7 +741,7 @@
     {
       "executable": false,
       "path": "backend/channel_stats_subscriber.py",
-      "sha256": "28c0e6d9476cb0a5c67e2f9cbe1f98ddb6957e208593e9c7683e25e3bd7e0a3f",
+      "sha256": "f8a9a76fb2d4a89e23fe1daad45be5d02699683d983e80162585006469f373dc",
       "type": "file"
     },
     {
@@ -825,7 +825,7 @@
     {
       "executable": false,
       "path": "backend/config.py",
-      "sha256": "064fe41d5fcf3cdb00698c54f02090f8cd2ac9542b7e4f565ff84a2d59337f06",
+      "sha256": "2269790e9603878b3b74f9a7858c2f0aec8f199bc926ea2d70cf7ee9bbd469df",
       "type": "file"
     },
     {
@@ -1020,7 +1020,7 @@
     {
       "executable": false,
       "path": "backend/dispatcharr_client.py",
-      "sha256": "c371570290de67bbcecee9dd04f648226de1080e04e1ae9931af645c071008ce",
+      "sha256": "b482af89dfcba5beff1873302bb67e912425400182652e43159b04668dfe0af4",
       "type": "file"
     },
     {
@@ -1122,7 +1122,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "8c5bbe51e827de0c7c38bce697fa5452829d2a434207567449bfab97cb9f660a",
+      "sha256": "e47062abc900ab4302b88132bc8641c65365515576ca8b42854926159c10bdce",
       "type": "file"
     },
     {
@@ -1140,7 +1140,7 @@
     {
       "executable": false,
       "path": "backend/media_connection_errors.py",
-      "sha256": "b98d664ba2aa66397557f69a35d7b136778167cce77bfe51bae1a45409faf932",
+      "sha256": "626cb8ade391176c487ea6ecc8535b48a0a21cbf34b20896c2cf17dc7352978c",
       "type": "file"
     },
     {
@@ -1296,7 +1296,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "cdc8eefe86720a5789d1177caa0b97f73dc92e17019a5d9b37c36da3a1e52cff",
+      "sha256": "2b56ab6f430edee7a3221934c51435c82bab5daea40a68671d76f14ee505bca2",
       "type": "file"
     },
     {
@@ -1374,7 +1374,7 @@
     {
       "executable": false,
       "path": "backend/routers/health.py",
-      "sha256": "c49c39f60e8fc72bb4033838c1460ea7f4dfb913582b76a167c9922efe2903de",
+      "sha256": "dcc872f99e363a4b323683a550ffd7b5dbc458703088a0c6ac61048106232f40",
       "type": "file"
     },
     {
@@ -1428,7 +1428,7 @@
     {
       "executable": false,
       "path": "backend/routers/settings.py",
-      "sha256": "66f682b43d00facd197be100a05e6dd2e6505218e11f731eee848c2879c38c9d",
+      "sha256": "113c69cbc3bce4801ac8773d78cbfa34b8d8180e59023ea511b8d6b04e28d975",
       "type": "file"
     },
     {
@@ -1512,13 +1512,13 @@
     {
       "executable": false,
       "path": "backend/security/ssrf.py",
-      "sha256": "712b801bc216934dc0b57ed4d86971a092861a1919f15d75b72058326b02373f",
+      "sha256": "d7229155aefafc4454ac6f0dbaf770434485365f190a46bc77b7392fd8a25498",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/security/stream_outbound.py",
-      "sha256": "5a5584388b2ea6a027e67164e89edf1e31787cb9b46ed3d0baf73a49e834a74e",
+      "sha256": "80b750855396c27cc832a3ac31c180a4642ce9fb45c62fa2207b379ce53ec93d",
       "type": "file"
     },
     {
@@ -1656,7 +1656,7 @@
     {
       "executable": false,
       "path": "backend/services/pipeline_write_plan.py",
-      "sha256": "5f13f54a711741bcfe35d770c8c90b9f03a13f79c492f9a7b2c9a28db75c0e89",
+      "sha256": "a25eda5e7f85d9babb43038a1ce8014b7956ef71fc1b3459f6a1bcf61d3e82b7",
       "type": "file"
     },
     {
@@ -2022,7 +2022,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "e4a226971000ac3f76c7441239cd0ab5da7ed5ed30dd58d0b0105dde1f89d076",
+      "sha256": "fcb2ca03a5234c9d5529acbb4f48acabb6a30cb036d611eb934734f5033ed91f",
       "type": "file"
     },
     {
@@ -4824,13 +4824,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/OutboundPolicyCard.test.tsx",
-      "sha256": "b79beaf9bb5652e65475f0a3299af17ff47a176cd218e5b787fcc54272959088",
+      "sha256": "0ef8650a4d2f3d5e43d146589a8df1722620ee47ae26f90005b45fc7379bc293",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/OutboundPolicyCard.tsx",
-      "sha256": "17fdccdda414168ecd61f7f2d9d35d951756261f0599981f31623f05a58b7a4c",
+      "sha256": "252a29b64eee1d994e17312a9998769f88e3480bbc23a34bc6ca16b406a42643",
       "type": "file"
     },
     {
@@ -12187,5 +12187,32 @@
     "previous_manifest_sha256": "39715298e1cef0d848ddc3952f2c1f304310d14de43067ce8e153184d7083500",
     "scope": "A sync target's stored secrets never follow it to a new address (bead ev1y8). backend/routers/settings.py: SYNC_TARGET_BASE_URL and sync_target_base_url_key (scheme and host lower-cased, an IPv6 zone kept as typed, userinfo and port as typed, path without trailing slashes, then query and fragment; None when _base_url_syntax refuses the URL or the authority is not ASCII); destination_changed compares that destination by the key on both sides, the settings destinations unchanged. backend/routers/sync_targets.py: PUT /api/sync-targets/{id} refuses a moved base_url without credentials (when any are stored) and schedules_direct_password (when one is stored) with a 400 naming each, before anything is written, then runs a conditional no-op UPDATE matching the secrets the check read (409 on 0 rows) so the check and the write are one decision; create and update refuse credentials values that are the read shape's mask (\"***\" plus at most four characters) and a new base_url with ? or #. mcp-server/tools/sync_targets.py and mcp-server/_endpoint_contracts.py: update_sync_target takes an optional write-only schedules_direct_password (bead ispab). frontend/src/utils/outboundBaseUrl.ts: syncTargetBaseUrlKey and syncTargetBaseUrlChanged port the key, held with the backend to the added frontend/src/utils/syncTargetBaseUrlVectors.json. frontend/src/components/settings/SyncTargetsCard.tsx asks for the secrets on a move, refuses ? or #, and can remove a stored Schedules Direct password (bead ojpre); with their tests. Inventoried source changes are backend/main.py, backend/routers/backup.py, backend/routers/settings.py, backend/routers/sync_targets.py, frontend/package.json, frontend/src/components/settings/SyncTargetsCard.test.tsx, frontend/src/components/settings/SyncTargetsCard.tsx, frontend/src/utils/outboundBaseUrl.test.ts, frontend/src/utils/outboundBaseUrl.ts, mcp-server/_endpoint_contracts.py, mcp-server/tests/test_jcj0f_cloud_sync_targets.py, mcp-server/tools/sync_targets.py (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json); 1 file(s) added: frontend/src/utils/syncTargetBaseUrlVectors.json. No files are removed. Changed files are listed explicitly; backend/tests, docs, e2e and the changelog are not inventoried.",
     "version": "0.18.2-0264"
+  },
+  "dispatcharr_client_outbound_pin": {
+    "added_files": [],
+    "base_commit": "15bad384630d1cc1d927e17e18dceb3281d4d0df",
+    "beads": [
+      "enhancedchannelmanager-8mpbh"
+    ],
+    "changed_files": {
+      "backend/auth/providers/dispatcharr.py": "41b9c07a41efa5b7d7a7098445d56ca8a6cb88cfe5acc67ed1980b4b2f261d81",
+      "backend/channel_stats_subscriber.py": "28c0e6d9476cb0a5c67e2f9cbe1f98ddb6957e208593e9c7683e25e3bd7e0a3f",
+      "backend/config.py": "064fe41d5fcf3cdb00698c54f02090f8cd2ac9542b7e4f565ff84a2d59337f06",
+      "backend/dispatcharr_client.py": "c371570290de67bbcecee9dd04f648226de1080e04e1ae9931af645c071008ce",
+      "backend/main.py": "8c5bbe51e827de0c7c38bce697fa5452829d2a434207567449bfab97cb9f660a",
+      "backend/media_connection_errors.py": "b98d664ba2aa66397557f69a35d7b136778167cce77bfe51bae1a45409faf932",
+      "backend/routers/backup.py": "cdc8eefe86720a5789d1177caa0b97f73dc92e17019a5d9b37c36da3a1e52cff",
+      "backend/routers/health.py": "c49c39f60e8fc72bb4033838c1460ea7f4dfb913582b76a167c9922efe2903de",
+      "backend/routers/settings.py": "66f682b43d00facd197be100a05e6dd2e6505218e11f731eee848c2879c38c9d",
+      "backend/security/ssrf.py": "712b801bc216934dc0b57ed4d86971a092861a1919f15d75b72058326b02373f",
+      "backend/security/stream_outbound.py": "5a5584388b2ea6a027e67164e89edf1e31787cb9b46ed3d0baf73a49e834a74e",
+      "backend/services/pipeline_write_plan.py": "5f13f54a711741bcfe35d770c8c90b9f03a13f79c492f9a7b2c9a28db75c0e89",
+      "frontend/package.json": "e4a226971000ac3f76c7441239cd0ab5da7ed5ed30dd58d0b0105dde1f89d076",
+      "frontend/src/components/settings/OutboundPolicyCard.test.tsx": "b79beaf9bb5652e65475f0a3299af17ff47a176cd218e5b787fcc54272959088",
+      "frontend/src/components/settings/OutboundPolicyCard.tsx": "17fdccdda414168ecd61f7f2d9d35d951756261f0599981f31623f05a58b7a4c"
+    },
+    "previous_manifest_sha256": "e4768d5bb38453a57c732fa919ac7599ddc6ec6cfbc0d78b50b7a31c35cf59a3",
+    "scope": "Every Dispatcharr connection re-checks the outbound policy (bead 8mpbh), and that check's lookup is bounded (bead 2of26). backend/dispatcharr_client.py: _build_http_client builds the httpx.AsyncClient on security.stream_outbound.SSRFPinnedTransport(inner_factory=_socket_transport) with no fixed mode, so every request (API, login, token refresh, readiness ping, bounded EPG read) reads the live ssrf_outbound_mode, resolves the host once, checks every record, fails closed on a lookup error (after the transport's EAI_AGAIN retries) and connects to the checked IP with the hostname kept for SNI, certificate verification and Host; the pool limits (20/5/5s) move onto the socket-layer transport; _pool_of reads the httpcore pool through the pinning transport for _pool_occupancy and _prune_orphaned_connections; _http_call turns an SSRFError into OutboundRefusedError (fixed text, reason logged through redact_exception_text) and upstream_http_exception maps it to 502; it no longer imports media_connection_errors. backend/security/ssrf.py: OutboundRefusedError(server, cause), an SSRFError with outbound_refusal_message text and lookup_failed, and outbound_refusal_message, both moved here from backend/media_connection_errors.py, which re-exports outbound_refusal_message for the media clients and declares __all__; get_ssrf_mode reads the settings through a reader backend/config.py registers at import (register_settings_reader) instead of importing config (config registers the named function _current_settings, looked up on every call), and refuses with an SSRFError when none is registered, so security.ssrf and security.stream_outbound import nothing from ECM and the client forms no import cycle (CodeQL py/cyclic-import). backend/routers/settings.py: the Dispatcharr Test Connection probe client is pinned and reports the refusal text; PATCH /api/settings/security refuses (400 naming the servers, nothing saved) a change to public_only that the saved Dispatcharr URL or an enabled Emby, Plex or Jellyfin base URL is allowed under now and refused under then (a lookup failure does not block; the lookups run concurrently through validate_outbound_target); the _host_denied_by_outbound_policy docstring and DNS log line. backend/auth/providers/dispatcharr.py: the login provider is pinned and raises DispatcharrConnectionError with the refusal text. backend/channel_stats_subscriber.py: the channel_stats WebSocket checks the address with validate_outbound_target and connects with host=<checked IP>, port, proxy=None; its reconnect log is redacted. backend/security/stream_outbound.py: validate_outbound_target; every check (all attempts and the backoff) runs under asyncio.timeout, the request's connect timeout in SSRFPinnedTransport, which passes what is left of it to the socket connect, or DEFAULT_LOOKUP_TIMEOUT (10 s) without one and for validate_outbound_target, failing closed as a transient DNSResolutionError at the deadline; lookups run on a dedicated 16-thread pool (LOOKUP_WORKERS), so an abandoned getaddrinfo holds one of at most 16 threads and a queued lookup is cancelled with its caller. backend/routers/health.py: the readiness ping reports \"refused before connecting\" for a refusal. backend/services/pipeline_write_plan.py: _failure_precludes_mutation counts a refusal as never reaching Dispatcharr. frontend/src/components/settings/OutboundPolicyCard.tsx shows a refused change inline and says the setting also governs Dispatcharr, Emby, Plex and Jellyfin; with its test. Inventoried source changes are backend/auth/providers/dispatcharr.py, backend/channel_stats_subscriber.py, backend/config.py, backend/dispatcharr_client.py, backend/main.py, backend/media_connection_errors.py, backend/routers/backup.py, backend/routers/health.py, backend/routers/settings.py, backend/security/ssrf.py, backend/security/stream_outbound.py, backend/services/pipeline_write_plan.py, frontend/package.json, frontend/src/components/settings/OutboundPolicyCard.test.tsx, frontend/src/components/settings/OutboundPolicyCard.tsx (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0265"
   }
 }

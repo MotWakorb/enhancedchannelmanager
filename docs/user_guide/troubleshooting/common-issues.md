@@ -98,7 +98,7 @@ Look at `checks.dispatcharr`. It reports one of three statuses:
 |-|-|-|
 | `ok` | `reachable (HTTP 200)` | ECM got an HTTP response from Dispatcharr's base URL. |
 | `skipped` | `not configured` | No Dispatcharr URL is saved yet. This is a valid first-run state, not a failure. |
-| `fail` | `timeout after 3.0s`, or an exception class name such as `ConnectError` | ECM could not get a response. |
+| `fail` | `timeout after 3.0s`, `refused before connecting`, or an exception class name such as `ConnectError` | ECM could not get a response. `refused before connecting` means ECM refused to connect because the Dispatcharr hostname resolved to an address the outbound policy denies, or did not resolve; see ["Invalid host" when saving a URL](#invalid-host-when-saving-a-url). |
 
 The whole endpoint returns **503** when any required check fails, and `200`
 when everything is `ok` or `skipped`. The Dispatcharr result is cached for 30
@@ -125,6 +125,8 @@ The messages that button can return, verbatim:
 | `Authentication failed: 403` (the number is the HTTP status Dispatcharr returned) | Dispatcharr answered but refused the credentials. | Re-check the username and password, or switch to API key auth. |
 | `Dispatcharr is rate-limiting login (3/min per IP). Wait a minute or switch to API key auth.` | You have tested password auth too many times in a row. | Wait a minute, or switch the auth method to API key, which is not rate-limited this way. |
 | `Dispatcharr rejected this server by network policy` | Dispatcharr's own outbound policy refused. | This is a Dispatcharr-side setting, not an ECM one. |
+| `Dispatcharr server address is refused by the outbound address policy, so no connection was made.` | The URL passed the save-time check, but when ECM looked the hostname up to connect it resolved to an address ECM's outbound policy denies. | Check what the hostname resolves to from inside the container. See ["Invalid host" when saving a URL](#invalid-host-when-saving-a-url). |
+| `Dispatcharr server address could not be resolved, so no connection was made. Check the address and DNS.` | The hostname did not resolve when ECM tried to connect, or the DNS server did not answer within the connection timeout. | Check the hostname and the container's DNS. |
 
 ## "Invalid host" when saving a URL
 
@@ -174,30 +176,46 @@ Leave it on **Allow your home network (recommended)** unless you deliberately
 want ECM to refuse every address on your own network. Switching to **Public
 internet only** is what makes a loopback, LAN, or `100.64.0.0/10` peer URL start failing.
 
+The same setting decides which addresses ECM may connect to for Dispatcharr,
+Emby, Plex, and Jellyfin, not just backups. So ECM refuses to switch to
+**Public internet only** while a server it uses is saved with an address on
+your local network, and saves nothing:
+
+```
+Public internet only would block ECM from reaching Dispatcharr and Emby: their saved addresses are on your local network. Change those addresses first.
+```
+
+Only Dispatcharr and the enabled Emby, Plex, and Jellyfin integrations are
+checked. A saved hostname that does not resolve at that moment does not block
+the change, because ECM cannot tell what it will answer later; if it later
+resolves to a local address, those requests are refused and report it.
+
 One deliberate exception on the settings path: a host that cannot be **resolved**
 at all is not treated as a policy denial. A LAN media server that happens to be
 powered off stays saveable.
 
-The save is not the only check. Every request ECM makes to Emby, Plex, or
-Jellyfin looks the hostname up again, checks every address it gets under the
+The save is not the only check. Every request ECM makes to Dispatcharr, Emby,
+Plex, or Jellyfin looks the hostname up again, checks every address it gets under the
 mode in effect at that moment, and connects to the address it checked. A name
 that later starts answering with a refused address (DNS rebinding), or that
 cannot be resolved when ECM connects, is refused before any connection is
 made. Test Connection and the logs then report one of these, naming the server:
 
 ```
+Dispatcharr server address is refused by the outbound address policy, so no connection was made.
 Emby server address is refused by the outbound address policy, so no connection was made.
 Emby server address could not be resolved, so no connection was made. Check the address and DNS.
 ```
 
-The log line carries the reason (prefix `[EMBY]`, `[PLEX]`, or `[JELLYFIN]`,
-text `refused before connecting`). Changing **Where backups can be sent**
-applies to the next request; no restart is needed. The Dispatcharr URL is
-checked on save only.
+The log line carries the reason (prefix `[DISPATCHARR]`, `[EMBY]`, `[PLEX]`,
+or `[JELLYFIN]`, text `refused before connecting`). Changing **Where backups
+can be sent** applies to the next request; no restart is needed. This covers
+Dispatcharr logins (when ECM users sign in with Dispatcharr accounts) and the
+live-stats WebSocket too.
 
 Because ECM connects to the address it checked, the HTTP proxy environment
-variables (`HTTP_PROXY`, `HTTPS_PROXY`) do not apply to Emby, Plex, or
-Jellyfin requests. The Base URL has to be reachable from the container
+variables (`HTTP_PROXY`, `HTTPS_PROXY`) do not apply to Dispatcharr, Emby,
+Plex, or Jellyfin requests. The URL has to be reachable from the container
 directly.
 
 ## Requests fail in bursts behind a reverse proxy

@@ -145,6 +145,37 @@ describe('OutboundPolicyCard', () => {
     expect(screen.getByTestId('outbound-policy-save')).not.toBeDisabled();
   });
 
+  it('shows a refused change in the card and keeps the saved mode (bead 8mpbh)', async () => {
+    mockMode('lan_friendly');
+    const refusal =
+      'Public internet only would block ECM from reaching Dispatcharr: its saved address ' +
+      'is on your local network. Change that address first.';
+    (api.saveSecurityMode as Mock).mockRejectedValueOnce(new Error(refusal));
+    render(<OutboundPolicyCard />);
+    await waitFor(() => expect(api.getSettings).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByTestId('outbound-mode-public_only'));
+    fireEvent.click(screen.getByTestId('outbound-policy-save'));
+
+    const alert = await screen.findByTestId('outbound-policy-error');
+    expect(alert).toHaveTextContent(refusal);
+    expect(alert).toHaveAttribute('role', 'alert');
+    expect(notify.success).not.toHaveBeenCalled();
+
+    // Picking another option clears the message.
+    fireEvent.click(screen.getByTestId('outbound-mode-lan_friendly'));
+    expect(screen.queryByTestId('outbound-policy-error')).not.toBeInTheDocument();
+  });
+
+  it('says the setting also governs Dispatcharr and the media servers (bead 8mpbh)', async () => {
+    mockMode('lan_friendly');
+    render(<OutboundPolicyCard />);
+    await waitFor(() => expect(api.getSettings).toHaveBeenCalled());
+    expect(
+      screen.getByText(/also decides which addresses ECM may connect to for Dispatcharr, Emby, Plex and Jellyfin/),
+    ).toBeInTheDocument();
+  });
+
   it('uses plain language — no SSRF / RFC1918 jargon', async () => {
     mockMode('lan_friendly');
     const { container } = render(<OutboundPolicyCard />);

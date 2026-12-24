@@ -10,7 +10,16 @@ import xml.etree.ElementTree as ET
 import httpx
 
 from obfuscate import REDACTED, obfuscate_text
-from security.ssrf import DNSResolutionError, SSRFError
+# outbound_refusal_message lives in security.ssrf (no project imports, so the
+# Dispatcharr client imports it and OutboundRefusedError without an import
+# cycle). It is used here and re-exported for the media clients.
+from security.ssrf import SSRFError, outbound_refusal_message
+
+__all__ = [
+    "media_connection_error",
+    "outbound_refusal_message",
+    "redact_media_diagnostic",
+]
 from tls.redaction import redact_secret_values
 
 logger = logging.getLogger(__name__)
@@ -70,32 +79,6 @@ def _sweep_registered_values(text: str) -> str:
         return text
     except Exception:  # noqa: BLE001 - a diagnostic must fail closed, not leak
         return REDACTED
-
-
-def outbound_refusal_message(server: str, exc: SSRFError) -> str:
-    """The operator-facing text for a connect-time outbound-policy refusal.
-
-    Bead cl8z5. The Emby, Plex and Jellyfin clients check their destination on
-    every request and refuse before any socket opens. The text is fixed: it
-    names the server and the kind of refusal, never the URL, the address or
-    the key, so it is safe in an API response, a notification and a log.
-
-    Args:
-        server: the media server's display name (``Emby``, ``Plex``, ``Jellyfin``).
-        exc: the refusal raised by the ``security.ssrf`` chokepoint.
-
-    Returns:
-        A one-sentence message for the operator.
-    """
-    if isinstance(exc, DNSResolutionError):
-        return (
-            f"{server} server address could not be resolved, so no connection "
-            "was made. Check the address and DNS."
-        )
-    return (
-        f"{server} server address is refused by the outbound address policy, "
-        "so no connection was made."
-    )
 
 
 def media_connection_error(exc: Exception, api_key: str, server: str = "Media") -> str:

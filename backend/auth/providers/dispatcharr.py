@@ -7,9 +7,12 @@ import logging
 from dataclasses import dataclass
 from typing import Optional
 
-import httpx
+import httpx  # ssrf-ok: every request goes through security.stream_outbound.SSRFPinnedTransport
 
 from config import get_settings
+from log_utils import redact_exception_text
+from security.ssrf import SSRFError, outbound_refusal_message
+from security.stream_outbound import SSRFPinnedTransport
 
 
 logger = logging.getLogger(__name__)
@@ -85,7 +88,11 @@ class DispatcharrClient:
                 )
             self._base_url = settings.url.rstrip("/")
 
-        self._client = httpx.AsyncClient(timeout=30.0)
+        # Bead 8mpbh: the user's password goes to this address, and the name
+        # can resolve differently from when it was saved (DNS rebinding), so
+        # every request resolves once under the live outbound mode and
+        # connects to the checked address.
+        self._client = httpx.AsyncClient(timeout=30.0, transport=SSRFPinnedTransport())
 
     async def close(self) -> None:
         """Close the HTTP client."""
@@ -173,6 +180,13 @@ class DispatcharrClient:
                 email=user_info.get("email"),
                 display_name=user_info.get("display_name") or user_info.get("first_name"),
             )
+
+        except SSRFError as e:
+            logger.warning(
+                "[AUTH-DISPATCHARR] Login request refused before connecting: %s",
+                redact_exception_text(e),
+            )
+            raise DispatcharrConnectionError(outbound_refusal_message("Dispatcharr", e)) from e
 
         except httpx.TimeoutException:
             logger.error("[AUTH-DISPATCHARR] Dispatcharr connection timed out: %s", self._base_url)

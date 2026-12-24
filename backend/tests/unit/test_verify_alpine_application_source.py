@@ -505,6 +505,61 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+DISPATCHARR_CLIENT_OUTBOUND_PIN_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/auth/providers/dispatcharr.py",
+        "backend/channel_stats_subscriber.py",
+        "backend/config.py",
+        "backend/dispatcharr_client.py",
+        "backend/media_connection_errors.py",
+        "backend/routers/health.py",
+        "backend/routers/settings.py",
+        "backend/security/ssrf.py",
+        "backend/security/stream_outbound.py",
+        "backend/services/pipeline_write_plan.py",
+        "frontend/src/components/settings/OutboundPolicyCard.test.tsx",
+        "frontend/src/components/settings/OutboundPolicyCard.tsx",
+    }
+)
+
+
+def _before_dispatcharr_client_outbound_pin(manifest):
+    key = "dispatcharr_client_outbound_pin"
+    update = manifest[key]
+    assert update["base_commit"] == "15bad384630d1cc1d927e17e18dceb3281d4d0df"
+    assert update["beads"] == ["enhancedchannelmanager-8mpbh"]
+    assert update["version"] == "0.18.2-0265"
+    assert update["previous_manifest_sha256"] == (
+        "e4768d5bb38453a57c732fa919ac7599ddc6ec6cfbc0d78b50b7a31c35cf59a3"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == DISPATCHARR_CLIENT_OUTBOUND_PIN_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1247
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_dispatcharr_client_outbound_pin_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_dispatcharr_client_outbound_pin(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["dispatcharr_client_outbound_pin"] == manifest["dispatcharr_client_outbound_pin"]
+
+
 SYNC_TARGET_DESTINATION_MOVE_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -522,6 +577,7 @@ SYNC_TARGET_DESTINATION_MOVE_CHANGED_FILES = frozenset(
 
 
 def _before_sync_target_destination_move(manifest):
+    manifest = _before_dispatcharr_client_outbound_pin(manifest)
     key = "sync_target_destination_move"
     update = manifest[key]
     assert update["base_commit"] == "f9e18af5097ee50e236bb162dd4e7c0358d12e96"

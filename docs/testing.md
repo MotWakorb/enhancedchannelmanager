@@ -267,6 +267,12 @@ ECM_E2E_LIVE=1 scripts/backend-gate.sh --subset --allow-live-e2e tests/e2e
 
 Both opt-ins are needed: the runner flag lets the path through, and the environment variable lets the tests run. `--ignore` does not apply to a path named on the command line, so the `addopts` ignore does not block this command. Without `ECM_E2E_LIVE=1`, nothing is collected and the run prints the reason. No CI workflow runs this suite.
 
+### No test looks a name up on the real resolver
+
+Many backend tests use made-up host names (`dispatcharr`, `emby.other`, `rebind.evil.test`) that reach `socket.getaddrinfo` through the SSRF chokepoint, httpx or websockets. On a machine with working DNS such a lookup fails fast as an unknown name. In CI's network-less Alpine sandbox getaddrinfo is slow to fail, and a Dispatcharr call then ran past the 30 s gateway timeout (`test_import_round_trips_flag`, bead `enhancedchannelmanager-2of26`). So the autouse `_real_dns_guard` fixture in `backend/tests/conftest.py` makes every lookup of a name fail at once as an unknown name (`EAI_NONAME`), the answer those tests already expect. Numeric addresses and `localhost` reach the real getaddrinfo, which looks nothing up for them. A test that needs a name to resolve patches `security.ssrf._resolve` (`patch_ssrf_dns`) or `socket.getaddrinfo` itself.
+
+`ECM_TEST_DNS` changes the default. `slow` waits 2 s before failing each lookup as a dead resolver does (`EAI_AGAIN`), which shows which tests depend on a lookup; add `ECM_TEST_DNS_LOG=<file>` to record each one with its test id. `real` leaves getaddrinfo alone. `backend/tests/unit/test_2of26_dns_guard.py` checks that the guard is installed. When this landed, a `slow` run of the full suite found 279 tests in 27 files that look a name up; all of them pass in every mode, and by default none of them waits.
+
 ## Backend Test Layers: `integration/` vs `routers/`
 
 These two directories are distinct testing layers. They are not duplicates of each other.
