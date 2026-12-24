@@ -4625,7 +4625,13 @@ export type RestoreSkipReason =
    * loss. Counted in `logos_source_unavailable`. Render it as an informational
    * no-op, never as a problem.
    */
-  | 'logo_source_unavailable';
+  | 'logo_source_unavailable'
+  /**
+   * The archived row carries a URL its Save refuses (bead nnvl1): an EPG
+   * source whose url is not http or https. It is not written, and a restore
+   * note names the source for the operator to add again.
+   */
+  | 'url_refused';
 
 /** Why an entity failed to apply. */
 export type RestoreFailureReason =

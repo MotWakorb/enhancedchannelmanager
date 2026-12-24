@@ -70,6 +70,7 @@ from __future__ import annotations
 
 import logging
 
+from config import url_scheme_refusal
 from credential_sentinel import (
     credential_is_present,
     strip_redaction_sentinels,
@@ -223,6 +224,19 @@ def _build_create_payload(
         # free-standing).
         payload[_M3U_ACCOUNT_FK] = m3u_dest_id
     return strip_redaction_sentinels(payload)
+
+
+def _url_refusal(payload: dict) -> str | None:
+    """Why Save would refuse the payload's URL, or ``None`` (bead nnvl1).
+
+    The EPG source Save checks a non-empty ``url`` with
+    ``config.validate_url_scheme`` (http and https only); the same predicate
+    runs here, because Dispatcharr fetches the URL a restore sends it.
+    """
+    url = payload.get("url")
+    if not url:
+        return None
+    return url_scheme_refusal(url)
 
 
 def _blank_on_destination(payload: dict, existing_src: dict) -> list[str]:
@@ -585,6 +599,15 @@ async def import_epg_sources(
             # link (bead …-v7d37), and on cycle two it was reported as nothing at
             # all.
             payload, _ = _build_create_payload(archive_source, m3u_dest_id)
+            refusal = _url_refusal(payload)
+            if refusal is not None:
+                # Never written onto the matched source by the sync repair.
+                payload.pop("url")
+                report.notes.append(
+                    "The archived URL of EPG source '%s' was not used: it is "
+                    "refused (%s). The existing source was left as it is."
+                    % (label, refusal)
+                )
             blank = _blank_on_destination(payload, existing_src)
             repair = blank if repair_blank_addresses else []
             send_password = write_supplied_password and _carries_supplied_password(
@@ -622,6 +645,24 @@ async def import_epg_sources(
             continue
 
         payload, redacted_fields = _build_create_payload(archive_source, m3u_dest_id)
+
+        refusal = _url_refusal(payload)
+        if refusal is not None:
+            # Save's scheme check (bead nnvl1): the row is skipped, not failed
+            # (a failure rolls the whole restore back), with a note naming the
+            # source, never the URL.
+            _skip(cat, SkipReason.URL_REFUSED, label, source_id, is_dry_run)
+            report.notes.append(
+                "EPG source '%s' %s restored: its URL is refused (%s). Add it "
+                "again in the EPG Manager."
+                % (label, "would not be" if is_dry_run else "was not", refusal)
+            )
+            logger.warning(
+                "[DBAS-EPG] Source '%s' (type=%s) not restored: its URL scheme is refused.",
+                label,
+                archive_source.get("source_type"),
+            )
+            continue
 
         if is_dry_run:
             cat.would_create += 1

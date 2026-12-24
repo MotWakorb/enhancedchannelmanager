@@ -57,6 +57,7 @@ from config import (
     prepare_settings_data,
     save_settings,
     clear_settings_cache,
+    url_scheme_refusal,
 )
 from credential_sentinel import (
     ALERT_METHOD_CREDENTIAL_KEYS,
@@ -9379,6 +9380,17 @@ async def _restore_epg_sources(items: list) -> dict:
         create_data = {k: v for k, v in item.items() if k not in ("id",)}
         # Same rule as the M3U path above — see its comment.
         create_data, removed = strip_redaction_sentinels(create_data)
+        # Save's scheme check (bead nnvl1): Dispatcharr fetches this URL, so a
+        # file:// or gopher:// address Save refuses is not restored either.
+        # The warning names the source, never the URL (it can carry a token).
+        if create_data.get("url"):
+            refusal = url_scheme_refusal(create_data["url"])
+            if refusal is not None:
+                warnings.append(
+                    "EPG source %s was not restored: its URL is refused (%s). "
+                    "Add it again in the EPG Manager." % (item.get("name"), refusal)
+                )
+                continue
         try:
             await client.create_epg_source(create_data)
         except Exception as e:

@@ -219,6 +219,12 @@ class SkipReason(str, Enum):
     # See :meth:`RestoreReport.record_dependency_unresolved`, the one place that
     # decides it.
     DEPENDENCY_DESELECTED = "dependency_deselected"
+    # The archived row carries a URL its Save refuses (bead …-nnvl1): an EPG
+    # source whose url is not http or https (``config.url_scheme_refusal``).
+    # The destination would fetch it, so the row is not written; it is skipped,
+    # not failed, so one such row does not roll the whole restore back, and a
+    # note names the source for the operator to add again.
+    URL_REFUSED = "url_refused"
 
 
 class FailureReason(str, Enum):

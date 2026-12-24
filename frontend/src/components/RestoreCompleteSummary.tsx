@@ -110,6 +110,8 @@ const SKIP_REASON_LABELS: Record<RestoreSkipReason, string> = {
   // could not serve this logo's image either, so there was nothing to bring
   // back. A no-op beside the two above, never a logo miss.
   logo_source_unavailable: 'Source logo unavailable (not served by Dispatcharr)',
+  // Bead nnvl1. The row was left out on purpose: its URL is one Save refuses.
+  url_refused: 'URL refused (not http or https)',
 };
 
 const FAILURE_REASON_LABELS: Record<RestoreFailureReason, string> = {
