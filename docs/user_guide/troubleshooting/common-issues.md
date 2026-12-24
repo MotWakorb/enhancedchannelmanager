@@ -213,6 +213,27 @@ can be sent** applies to the next request; no restart is needed. This covers
 Dispatcharr logins (when ECM users sign in with Dispatcharr accounts) and the
 live-stats WebSocket too.
 
+The same check applies when ECM reads an M3U playlist or an EPG file itself:
+stream metadata for an M3U account, the LCN lookup, and the guide migration
+preview. Each redirect the provider answers with is checked too, up to five,
+and a redirect from `https` to `http` is refused. The error names the account
+or source:
+
+```
+Failed to fetch M3U file: The address of M3U account 'Provider', or an address it redirected to, is refused by the outbound address policy, so no connection was made.
+The address of EPG source 'Guide', or of an address it redirected to, could not be resolved, so no connection was made. Check the address and DNS.
+M3U account 'Provider' redirected more than 5 times, so ECM stopped following it.
+M3U account 'Provider' redirected from https to http, which the outbound address policy refuses, so no connection was made.
+```
+
+Unlike Dispatcharr and the media servers, an M3U account or EPG source on your
+local network does not stop the switch to **Public internet only**. After the
+switch ECM can no longer read it for these features. Dispatcharr's own M3U and
+EPG refreshes are not affected, because Dispatcharr makes those connections.
+If the https to http message appears, the provider's https address sends ECM
+to a plain-http one; use the address it redirects to, or ask the provider for
+an https one.
+
 Because ECM connects to the address it checked, the HTTP proxy environment
 variables (`HTTP_PROXY`, `HTTPS_PROXY`) do not apply to Dispatcharr, Emby,
 Plex, or Jellyfin requests. The URL has to be reachable from the container

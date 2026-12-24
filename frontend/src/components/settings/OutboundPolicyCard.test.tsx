@@ -176,6 +176,16 @@ describe('OutboundPolicyCard', () => {
     ).toBeInTheDocument();
   });
 
+  it('says ECM reads M3U and EPG sources under the same setting, unchecked at the switch (bead nhwb1)', async () => {
+    mockMode('lan_friendly');
+    render(<OutboundPolicyCard />);
+    await waitFor(() => expect(api.getSettings).toHaveBeenCalled());
+    expect(
+      screen.getByText(/applies as well when ECM reads an M3U playlist or an EPG file itself/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Those addresses are not checked before the switch/)).toBeInTheDocument();
+  });
+
   it('uses plain language — no SSRF / RFC1918 jargon', async () => {
     mockMode('lan_friendly');
     const { container } = render(<OutboundPolicyCard />);

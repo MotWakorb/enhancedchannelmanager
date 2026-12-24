@@ -86,6 +86,10 @@ interruption, create a fresh preview, verify affected channels directly in
 Dispatcharr, and reconcile their current assignments before retrying.
 
 XMLTV downloads use ECM's established outbound SSRF policy: HTTP(S) only,
-resolve-and-connect by validated IP, and every redirect is revalidated.
-Link-local/cloud-metadata destinations are always blocked; RFC1918 and loopback
-follow the instance's global LAN-friendly/public-only outbound setting.
+resolve-and-connect by validated IP, and every redirect is revalidated (at most
+five, and never from https to http). Link-local/cloud-metadata destinations are
+always blocked; RFC1918 and loopback follow the instance's global
+LAN-friendly/public-only outbound setting. A refused source is named in the
+error, for example "The address of XMLTV source 'Guide', or an address it
+redirected to, is refused by the outbound address policy, so no connection was
+made." See [Troubleshooting](../troubleshooting/common-issues.md#invalid-host-when-saving-a-url).
