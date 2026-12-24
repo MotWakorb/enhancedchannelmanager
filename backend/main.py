@@ -63,6 +63,7 @@ logging.getLogger("httpcore").setLevel(logging.WARNING)
 logging.getLogger("httpx").setLevel(logging.WARNING)
 # Sanitize all log arguments to prevent log injection (CWE-117)
 from log_utils import (  # noqa: E402
+    install_http_client_log_redaction,
     install_log_redaction,
     install_persistent_json_logging,
     install_ring_buffer,
@@ -93,6 +94,9 @@ install_observability(level=getattr(logging, initial_log_level))
 # (it configures them before importing the app and they do not propagate to
 # root), the same way ecm.log does (enhancedchannelmanager-f88y3.29).
 install_log_redaction()
+# httpx and httpcore records name only a URL's origin, whatever their level
+# (enhancedchannelmanager-evoj1); the WARNING pin above is no longer the only guard.
+install_http_client_log_redaction()
 # warnings.warn() would print its text raw to stderr; route it through the
 # scrubbed handlers instead (enhancedchannelmanager-f88y3.31).
 logging.captureWarnings(True)

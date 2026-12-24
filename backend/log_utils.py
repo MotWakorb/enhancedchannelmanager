@@ -253,6 +253,71 @@ def install_log_redaction(logger_names: tuple[str, ...] = _REDACTED_LOGGER_NAMES
             redact_handler_output(handler)
 
 
+# The HTTP client loggers (enhancedchannelmanager-evoj1). httpx logs
+# ``HTTP Request: GET <url>`` at INFO, and an Xtream Codes URL carries the
+# account in its path or query. ``main`` pins these loggers at WARNING, but a
+# level change would hand that URL to every handler, including one that does
+# not scrub (pytest's ``caplog``, a handler added after startup). A filter on
+# the logger rewrites the record itself, before any handler sees it. A
+# logger's filters do not apply to its children's records, so each httpcore
+# child logger (httpcore 1.x names) is listed.
+HTTP_CLIENT_LOGGER_NAMES = (
+    "httpx",
+    "httpcore",
+    "httpcore.connection",
+    "httpcore.http11",
+    "httpcore.http2",
+    "httpcore.proxy",
+    "httpcore.socks",
+)
+_HTTP_CLIENT_URL_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]{0,31}://[^\s\"'<>]+")
+
+
+def _redact_http_client_message(text: str) -> str:
+    """Reduce every URL in ``text`` to its origin, then scrub the whole text.
+
+    The origin (:func:`journal_url_origin`) drops the path, query and
+    fragment, where a provider URL carries its credentials in shapes no rule
+    can tell from an ordinary path. The scrub (:func:`_redact_persistent_string`)
+    then covers a registered value or a credential outside a URL.
+    """
+    return _redact_persistent_string(
+        _HTTP_CLIENT_URL_RE.sub(lambda match: journal_url_origin(match.group(0)), text)
+    )
+
+
+class HttpClientLogRedactionFilter(logging.Filter):
+    """Rewrite an httpx or httpcore record so no URL path or query reaches a handler.
+
+    Never drops the record and never raises: a record that cannot be
+    formatted, or a scrub that fails, is written as a "withheld" line.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:  # noqa: A003 - stdlib signature
+        try:
+            message = record.getMessage()
+        except Exception:  # noqa: BLE001 - logging must not raise or print raw args
+            text = _REDACTION_WITHHELD % "format failed"
+        else:
+            try:
+                text = _redact_http_client_message(message)
+            except Exception:  # noqa: BLE001 - fail closed, keep the record
+                text = _REDACTION_WITHHELD % "redaction failed"
+        record.msg = text
+        record.args = ()
+        return True
+
+
+def install_http_client_log_redaction(
+    logger_names: tuple[str, ...] = HTTP_CLIENT_LOGGER_NAMES,
+) -> None:
+    """Add :class:`HttpClientLogRedactionFilter` to each HTTP client logger. Idempotent."""
+    for name in logger_names:
+        logger = logging.getLogger(name)
+        if not any(isinstance(f, HttpClientLogRedactionFilter) for f in logger.filters):
+            logger.addFilter(HttpClientLogRedactionFilter())
+
+
 def install_ring_buffer(capacity: int = 10000):
     """Install a ring-buffer handler on the root logger.
 

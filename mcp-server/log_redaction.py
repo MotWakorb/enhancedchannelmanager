@@ -39,6 +39,7 @@ through logging (``captureWarnings``), and the crash hooks
 (``sys.excepthook``, ``threading.excepthook``, ``sys.unraisablehook``) log a
 scrubbed traceback instead of letting Python print the raw one to stderr.
 """
+import ipaddress
 import json
 import logging
 import re
@@ -866,6 +867,69 @@ def _redact_reencoded_urls(text: str, redact, depth: int = 0) -> str:
 
 
 # ----------------------------------------------------------------------
+# From backend/log_utils.py: the httpx and httpcore record rewrite
+# (enhancedchannelmanager-evoj1). The client in ecm_client.py is httpx.
+# ----------------------------------------------------------------------
+
+JOURNAL_URL_UNPARSEABLE = "[URL withheld]"
+_HOSTNAME_RE = re.compile(
+    r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*"
+)
+
+
+def journal_url_origin(url):
+    """``scheme://host[:port]`` of a URL (copied from the backend)."""
+    if url is None or url == "":
+        return url
+    if not isinstance(url, str):
+        return JOURNAL_URL_UNPARSEABLE
+    candidate = url.strip()
+    has_scheme = "://" in candidate
+    try:
+        parts = urlsplit(candidate if has_scheme else "//" + candidate)
+        host = parts.hostname
+        port = parts.port
+    except ValueError:
+        return JOURNAL_URL_UNPARSEABLE
+    if not host or (has_scheme and not _URL_SCHEME_RE.fullmatch(parts.scheme)):
+        return JOURNAL_URL_UNPARSEABLE
+    if ":" in host:
+        address = host.split("%", 1)[0]
+        try:
+            ipaddress.IPv6Address(address)
+        except ValueError:
+            return JOURNAL_URL_UNPARSEABLE
+        netloc = f"[{address}]"
+    elif _HOSTNAME_RE.fullmatch(host):
+        netloc = host
+    else:
+        return JOURNAL_URL_UNPARSEABLE
+    if port is not None:
+        netloc += f":{port}"
+    return f"{parts.scheme.lower()}://{netloc}" if has_scheme else netloc
+
+
+HTTP_CLIENT_LOGGER_NAMES = (
+    "httpx",
+    "httpcore",
+    "httpcore.connection",
+    "httpcore.http11",
+    "httpcore.http2",
+    "httpcore.proxy",
+    "httpcore.socks",
+)
+_HTTP_CLIENT_URL_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]{0,31}://[^\s\"'<>]+")
+
+
+def _redact_http_client_message(text: str) -> str:
+    """Reduce every URL in ``text`` to its origin, then scrub the whole text."""
+    return _redact_persistent_string(
+        _HTTP_CLIENT_URL_RE.sub(lambda match: journal_url_origin(match.group(0)), text)
+    )
+
+
+# ----------------------------------------------------------------------
 # This module's own: the registered-value store and the entry point
 # ----------------------------------------------------------------------
 
@@ -940,6 +1004,33 @@ def redact_handler_output(handler: logging.Handler) -> logging.Handler:
     if not isinstance(handler.formatter, RedactingFormatter):
         handler.setFormatter(RedactingFormatter(handler.formatter))
     return handler
+
+
+class HttpClientLogRedactionFilter(logging.Filter):
+    """Rewrite an httpx or httpcore record so no URL path or query reaches a
+    handler (enhancedchannelmanager-evoj1). Never drops a record, never raises."""
+
+    def filter(self, record: logging.LogRecord) -> bool:  # noqa: A003 - stdlib signature
+        try:
+            message = record.getMessage()
+        except Exception:  # noqa: BLE001 - never print raw arguments
+            text = _WITHHELD % "format failed"
+        else:
+            try:
+                text = _redact_http_client_message(message)
+            except Exception:  # noqa: BLE001 - fail closed, keep the record
+                text = _WITHHELD % "redaction failed"
+        record.msg = text
+        record.args = ()
+        return True
+
+
+def install_http_client_log_redaction(logger_names: tuple = HTTP_CLIENT_LOGGER_NAMES) -> None:
+    """Add :class:`HttpClientLogRedactionFilter` to each HTTP client logger. Idempotent."""
+    for name in logger_names:
+        logger = logging.getLogger(name)
+        if not any(isinstance(f, HttpClientLogRedactionFilter) for f in logger.filters):
+            logger.addFilter(HttpClientLogRedactionFilter())
 
 
 # --- crash hooks --------------------------------------------------------------
@@ -1067,7 +1158,8 @@ LOG_FORMAT = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 def install_logging(level: int = logging.INFO, fmt: str = LOG_FORMAT) -> None:
     """What ``logging.basicConfig`` did, scrubbed: one stderr handler on the
     root logger with ``fmt``, every other root handler's output scrubbed too,
-    and the crash hooks. Idempotent."""
+    httpx and httpcore records reduced to URL origins, and the crash hooks.
+    Idempotent."""
     root = logging.getLogger()
     if not any(getattr(h, "_ecm_mcp_console", False) for h in root.handlers):
         handler = logging.StreamHandler()
@@ -1076,6 +1168,8 @@ def install_logging(level: int = logging.INFO, fmt: str = LOG_FORMAT) -> None:
         root.addHandler(handler)
     for handler in root.handlers:
         redact_handler_output(handler)
+    # httpx logs every request at INFO with its whole URL (evoj1).
+    install_http_client_log_redaction()
     root.setLevel(level)
     # warnings.warn() would print its text raw to stderr.
     logging.captureWarnings(True)

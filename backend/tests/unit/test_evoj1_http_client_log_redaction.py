@@ -1,0 +1,129 @@
+"""httpx and httpcore log lines never quote a full URL, whatever their level.
+
+Bead ``enhancedchannelmanager-evoj1``. httpx logs ``HTTP Request: GET <url>``
+at INFO with the whole URL, which for an Xtream Codes provider carries the
+account in the path or the query. ``main`` pins the ``httpx`` logger at
+WARNING, so the line is not written today, but a level change (a test run, a
+debugging session, a library default) would put credentials in every sink
+that does not scrub, ``caplog`` and a handler added later among them.
+
+A filter on the ``httpx`` and ``httpcore`` loggers now rewrites each record
+before any handler sees it: every URL becomes its origin, and the text then
+goes through the log scrubber. The values are synthetic (docs/pytest_conventions.md).
+"""
+import logging
+import re
+from urllib.parse import urlsplit
+
+import httpx
+import pytest
+
+import log_utils
+from log_utils import HTTP_CLIENT_LOGGER_NAMES, HttpClientLogRedactionFilter, install_http_client_log_redaction
+
+USER = "evoj1user42"
+PASSWORD = "evoj1pw9Kq"
+TOKEN = "evoj1tok7Zr"
+ORIGIN_HOST = "evoj1-provider.example"
+XC_URL = f"http://{ORIGIN_HOST}:8080/live/{USER}/{PASSWORD}/13365.ts?token={TOKEN}"
+QUERY_URL = f"http://{ORIGIN_HOST}:8080/player_api.php?username={USER}&password={PASSWORD}"
+URL_IN_TEXT_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://[^\s\"'<>]+")
+
+
+@pytest.fixture
+def http_client_loggers():
+    """INFO on httpx and DEBUG on httpcore, with the filter installed; restored after."""
+    saved = {}
+    for name in HTTP_CLIENT_LOGGER_NAMES:
+        logger = logging.getLogger(name)
+        saved[name] = (logger.level, list(logger.filters))
+        for log_filter in list(logger.filters):
+            if isinstance(log_filter, HttpClientLogRedactionFilter):
+                logger.removeFilter(log_filter)
+    logging.getLogger("httpx").setLevel(logging.INFO)
+    logging.getLogger("httpcore").setLevel(logging.DEBUG)
+    install_http_client_log_redaction()
+    yield
+    for name, (level, filters) in saved.items():
+        logger = logging.getLogger(name)
+        logger.setLevel(level)
+        logger.filters[:] = filters
+
+
+async def _request(url):
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, text="ok"))
+    async with httpx.AsyncClient(transport=transport) as client:
+        response = await client.get(url)
+    assert response.status_code == 200
+
+
+def _httpx_messages(caplog):
+    return [record.getMessage() for record in caplog.records if record.name == "httpx"]
+
+
+def _assert_origin_only(message):
+    urls = URL_IN_TEXT_RE.findall(message)
+    assert len(urls) == 1, message
+    parts = urlsplit(urls[0])
+    assert (parts.hostname, parts.port, parts.path, parts.query) == (ORIGIN_HOST, 8080, "", "")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("url", [XC_URL, QUERY_URL], ids=["xc-path", "xc-query"])
+async def test_an_info_request_line_names_only_the_origin(http_client_loggers, caplog, url):
+    with caplog.at_level(logging.INFO, logger="httpx"):
+        await _request(url)
+
+    [message] = _httpx_messages(caplog)
+    assert message.startswith("HTTP Request: GET ")
+    _assert_origin_only(message)
+    for secret in (USER, PASSWORD, TOKEN):
+        assert secret not in message
+
+
+def test_the_filter_rewrites_the_record_for_every_handler(http_client_loggers):
+    record = logging.LogRecord(
+        "httpx", logging.INFO, __file__, 1, "HTTP Request: %s %s \"%s %d %s\"",
+        ("GET", httpx.URL(XC_URL), "HTTP/1.1", 200, "OK"), None,
+    )
+
+    assert HttpClientLogRedactionFilter().filter(record) is True
+    assert record.args == ()
+    _assert_origin_only(record.getMessage())
+    assert PASSWORD not in record.getMessage()
+
+
+def test_a_registered_value_outside_a_url_is_still_scrubbed(http_client_loggers):
+    log_utils._reset_sensitive_values_for_tests()
+    try:
+        log_utils.register_sensitive_values(PASSWORD)
+        record = logging.LogRecord(
+            "httpcore.connection", logging.DEBUG, __file__, 1, "trace %s", (f"pw {PASSWORD}",), None,
+        )
+        HttpClientLogRedactionFilter().filter(record)
+    finally:
+        log_utils._reset_sensitive_values_for_tests()
+    assert record.getMessage() == "trace pw ***REDACTED***"
+
+
+def test_a_record_that_cannot_be_formatted_is_withheld():
+    record = logging.LogRecord("httpx", logging.INFO, __file__, 1, "%s %s", (XC_URL,), None)
+
+    assert HttpClientLogRedactionFilter().filter(record) is True
+    assert record.getMessage() == "[log message withheld: format failed]"
+
+
+def test_install_is_idempotent(http_client_loggers):
+    install_http_client_log_redaction()
+    for name in HTTP_CLIENT_LOGGER_NAMES:
+        filters = logging.getLogger(name).filters
+        assert sum(isinstance(f, HttpClientLogRedactionFilter) for f in filters) == 1, name
+
+
+def test_the_app_installs_the_filter_at_startup():
+    import main  # noqa: F401 - importing the app runs its logging setup
+
+    for name in ("httpx", "httpcore", "httpcore.connection", "httpcore.http11", "httpcore.http2"):
+        assert any(
+            isinstance(f, HttpClientLogRedactionFilter) for f in logging.getLogger(name).filters
+        ), name

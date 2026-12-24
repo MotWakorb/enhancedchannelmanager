@@ -57,6 +57,9 @@ IMPORT_ALIASES = {
 ROOTS = (
     (log_utils, "_redact_persistent_string"),
     (log_utils, "_sensitive_forms"),
+    # The httpx and httpcore record rewrite (bead evoj1).
+    (log_utils, "_redact_http_client_message"),
+    (log_utils, "HTTP_CLIENT_LOGGER_NAMES"),
 )
 # Reached by the backend chain but implemented by the MCP module itself.
 MCP_OWN = frozenset({"get_registered_sensitive_value_forms"})
@@ -224,6 +227,8 @@ def test_closure_walk_reaches_the_whole_chain():
         "_redact_reencoded_urls", "_redact_decoded_url_layer", "_TELEGRAM_BOT_TOKEN_RE",
         "URL_CREDENTIAL_QUERY_KEYS", "_LOG_EXTRA_QUERY_KEYS", "_XC_KINDS",
         "REDACTION_SENTINEL", "_sensitive_forms", "get_registered_sensitive_value_forms",
+        "_redact_http_client_message", "_HTTP_CLIENT_URL_RE", "journal_url_origin",
+        "_HOSTNAME_RE", "JOURNAL_URL_UNPARSEABLE", "HTTP_CLIENT_LOGGER_NAMES",
     ):
         assert name in reached, name
     assert len(reached) > 60
