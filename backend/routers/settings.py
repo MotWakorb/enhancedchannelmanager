@@ -3416,6 +3416,61 @@ async def revoke_mcp_api_key(
     return {"status": "revoked"}
 
 
+def _join_names(names: list[str]) -> str:
+    """``A``, ``A and B``, ``A, B and C``."""
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+async def _servers_cut_off_by_mode(settings, current, wanted) -> list[str]:
+    """The configured servers ``wanted`` would refuse and ``current`` allows (bead 8mpbh).
+
+    Every Dispatcharr connection (REST, login, live stats) and every Emby,
+    Plex and Jellyfin request is checked against the live mode, so tightening
+    it can cut ECM off from a server it uses, Dispatcharr login included. The
+    Dispatcharr login provider uses the same saved Dispatcharr URL, so it has
+    no address of its own to check. A disabled integration makes no
+    connections and is not checked.
+
+    A name that does not resolve now (in either mode) does not count: ECM
+    cannot know what it will answer later, and the per-connection check
+    refuses it then if it must. A server the current mode already refuses is
+    not cut off by the change either.
+
+    Returns:
+        Display names, in a fixed order, of the servers that would be cut off.
+    """
+    from security.ssrf import DNSResolutionError, SSRFError, validate_outbound_url
+
+    candidates = [("Dispatcharr", settings.url)]
+    for name, enabled, url in (
+        ("Emby", settings.emby_enabled, settings.emby_base_url),
+        ("Plex", settings.plex_enabled, settings.plex_base_url),
+        ("Jellyfin", settings.jellyfin_enabled, settings.jellyfin_base_url),
+    ):
+        if enabled:
+            candidates.append((name, url))
+
+    def refused(url: str, mode) -> Optional[bool]:
+        """True if ``mode`` refuses ``url``, False if it allows it, None if unknown."""
+        try:
+            validate_outbound_url(url, mode)
+        except DNSResolutionError:
+            return None
+        except SSRFError:
+            return True
+        return False
+
+    cut_off = []
+    for name, url in candidates:
+        if not url:
+            continue
+        if await asyncio.to_thread(refused, url, wanted) is not True:
+            continue
+        if await asyncio.to_thread(refused, url, current) is False:
+            cut_off.append(name)
+    return cut_off
+
+
 @router.patch("/security")
 async def update_security_settings(
     request: SecuritySettingsRequest,
@@ -3454,6 +3509,30 @@ async def update_security_settings(
         )
 
     settings = get_settings()
+    try:
+        current = SSRFMode(settings.ssrf_outbound_mode)
+    except ValueError:
+        current = SSRFMode.LAN_FRIENDLY
+    if mode is SSRFMode.PUBLIC_ONLY and current is not SSRFMode.PUBLIC_ONLY:
+        # Bead 8mpbh: refuse a change that would cut ECM off from a server it
+        # uses. A lookup failure does not block it (see the helper); it is not
+        # mentioned in the answer either, because the connection that later
+        # fails reports it, naming the server.
+        cut_off = await _servers_cut_off_by_mode(settings, current, mode)
+        if cut_off:
+            plural = len(cut_off) > 1
+            detail = (
+                f"Public internet only would block ECM from reaching {_join_names(cut_off)}: "
+                + ("their saved addresses are" if plural else "its saved address is")
+                + " on your local network. Change "
+                + ("those addresses" if plural else "that address")
+                + " first."
+            )
+            logger.warning(
+                "[SETTINGS] Outbound-policy change to %s refused: it would cut off %s",
+                mode.value, ", ".join(cut_off),
+            )
+            raise HTTPException(status_code=400, detail=detail)
     settings.ssrf_outbound_mode = mode.value
     save_settings(settings)
     clear_settings_cache()

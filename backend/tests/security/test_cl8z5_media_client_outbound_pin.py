@@ -29,12 +29,18 @@ import pytest
 from emby_client import EmbyClient, EmbyClientError
 from jellyfin_client import JellyfinClient, JellyfinClientError
 from plex_client import PlexClient, PlexClientError
-from tests._outbound_pin_harness import (  # noqa: F401 -- sockets and mode are fixtures
+from tests._outbound_pin_harness import (  # noqa: F401 -- mode, socket_guard and sockets are fixtures
     Resolver,
     install_resolver,
     mode,
+    socket_guard,
     sockets,
 )
+
+
+@pytest.fixture(autouse=True)
+def _no_socket_leaves_the_host(socket_guard):
+    """Every test here fails on a real connection to a non-loopback address."""
 
 SECRET = "synthetic-cl8z5-key+/=7Qx"
 PUBLIC_IP = "93.184.216.34"

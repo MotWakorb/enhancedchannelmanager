@@ -3043,7 +3043,10 @@ class TestSecuritySettings:
         def capture_save(new_settings):
             captured["settings"] = new_settings
 
-        with patch("routers.settings.get_settings", return_value=current), \
+        # Tightening checks the saved Dispatcharr URL first (bead 8mpbh); a
+        # public answer lets the change through.
+        with _patch_ssrf_dns("93.184.216.34"), \
+             patch("routers.settings.get_settings", return_value=current), \
              patch("routers.settings.save_settings", side_effect=capture_save), \
              patch("routers.settings.clear_settings_cache"):
             response = await async_client.patch(

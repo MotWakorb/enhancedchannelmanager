@@ -282,7 +282,7 @@ class ChannelStatsSubscriber:
                 except asyncio.CancelledError:
                     raise
                 except Exception as e:  # noqa: BLE001 — any failure -> backoff+reconnect
-                    logger.warning("[WS] connection error: %s", e)
+                    logger.warning("[WS] connection error: %s", redact_exception_text(e))
 
                 if not self._running:
                     break

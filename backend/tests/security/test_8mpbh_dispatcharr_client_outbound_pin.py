@@ -33,11 +33,17 @@ from config import DispatcharrSettings
 from dispatcharr_client import DispatcharrClient
 from media_connection_errors import OutboundRefusedError
 from security.ssrf import SSRFError
-from tests._outbound_pin_harness import (  # noqa: F401 -- sockets and mode are fixtures
+from tests._outbound_pin_harness import (  # noqa: F401 -- mode, socket_guard and sockets are fixtures
     install_resolver,
     mode,
+    socket_guard,
     sockets,
 )
+
+
+@pytest.fixture(autouse=True)
+def _no_socket_leaves_the_host(socket_guard):
+    """Every test here fails on a real connection to a non-loopback address."""
 
 API_KEY = "synthetic-8mpbh-key+/=7Qx"
 PASSWORD = "synthetic-8mpbh-pass+/=9Zy"
@@ -526,3 +532,77 @@ async def test_the_websocket_connects_to_the_checked_address(monkeypatch, mode, 
     # socket goes to the checked address, and no proxy is put in between.
     assert url.startswith(f"{scheme}://dispatcharr")
     assert (kwargs["host"], kwargs["port"], kwargs["proxy"]) == ("172.18.0.5", port, None)
+
+
+@pytest.mark.asyncio
+async def test_the_websocket_reaches_a_real_server_by_its_checked_address(monkeypatch, mode):
+    # Real websockets client and server, loopback only (review S3). The fake
+    # name resolves to 127.0.0.1 through the chokepoint; the server sees the
+    # name in Host and the token in the path.
+    from unittest.mock import AsyncMock, MagicMock
+
+    from websockets.asyncio.server import serve
+
+    from channel_stats_subscriber import ChannelStatsSubscriber
+
+    seen = {}
+
+    async def handler(connection):
+        seen["host"] = connection.request.headers["Host"]
+        seen["path"] = connection.request.path
+        seen["peer"] = connection.remote_address[0]
+        await connection.close()
+
+    resolver = install_resolver(monkeypatch, ["127.0.0.1"])
+    async with serve(handler, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        client = MagicMock()
+        client.base_url = f"http://dispatcharr-ws.test:{port}"
+        client.access_token = JWT
+        client._refresh_access_token = AsyncMock()
+        sub = ChannelStatsSubscriber(client, MagicMock())
+        await asyncio.wait_for(sub._connect_and_read(), 5)
+
+    assert resolver.lookups == ["dispatcharr-ws.test"]
+    assert seen == {
+        "host": f"dispatcharr-ws.test:{port}",
+        "path": f"/ws/?token={JWT}",
+        "peer": "127.0.0.1",
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", [
+    ["169.254.169.254"], socket.gaierror(socket.EAI_NONAME, "synthetic"),
+], ids=["refused", "unresolved"])
+async def test_the_readiness_ping_reports_a_neutral_label(monkeypatch, sockets, mode, answer):
+    # /api/health/ready is unauthenticated: a fixed label, no class name or address (review N3).
+    from unittest.mock import patch
+    from types import SimpleNamespace
+
+    from routers import health
+
+    install_resolver(monkeypatch, answer)
+    client = _api_key_client()
+    try:
+        with patch("routers.health.get_settings", return_value=SimpleNamespace(url=client.base_url)), \
+             patch("routers.health.get_client", return_value=client):
+            result = await health._ping_dispatcharr()
+    finally:
+        await client.close()
+
+    assert result == {"status": "fail", "detail": "refused before connecting"}
+    assert sockets.requests == []
+
+
+def test_the_socket_guard_refuses_a_non_loopback_connect(socket_guard):
+    # The harness guard itself (review S4): a real connect to a documentation
+    # address is refused before any packet is sent, and recorded.
+    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        with pytest.raises(ConnectionRefusedError):
+            probe.connect(("192.0.2.1", 9))
+    finally:
+        probe.close()
+    assert socket_guard == [("192.0.2.1", 9)]
+    socket_guard.clear()  # recorded as intended; do not fail this test at teardown

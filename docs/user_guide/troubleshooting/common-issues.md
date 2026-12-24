@@ -98,7 +98,7 @@ Look at `checks.dispatcharr`. It reports one of three statuses:
 |-|-|-|
 | `ok` | `reachable (HTTP 200)` | ECM got an HTTP response from Dispatcharr's base URL. |
 | `skipped` | `not configured` | No Dispatcharr URL is saved yet. This is a valid first-run state, not a failure. |
-| `fail` | `timeout after 3.0s`, or an exception class name such as `ConnectError` | ECM could not get a response. `OutboundRefusedError` means ECM refused to connect because the Dispatcharr hostname resolved to an address the outbound policy denies, or did not resolve; see ["Invalid host" when saving a URL](#invalid-host-when-saving-a-url). |
+| `fail` | `timeout after 3.0s`, `refused before connecting`, or an exception class name such as `ConnectError` | ECM could not get a response. `refused before connecting` means ECM refused to connect because the Dispatcharr hostname resolved to an address the outbound policy denies, or did not resolve; see ["Invalid host" when saving a URL](#invalid-host-when-saving-a-url). |
 
 The whole endpoint returns **503** when any required check fails, and `200`
 when everything is `ok` or `skipped`. The Dispatcharr result is cached for 30
@@ -175,6 +175,20 @@ The one operator-facing knob is on **Settings → Backup & Restore**, in the
 Leave it on **Allow your home network (recommended)** unless you deliberately
 want ECM to refuse every address on your own network. Switching to **Public
 internet only** is what makes a loopback, LAN, or `100.64.0.0/10` peer URL start failing.
+
+The same setting decides which addresses ECM may connect to for Dispatcharr,
+Emby, Plex, and Jellyfin, not just backups. So ECM refuses to switch to
+**Public internet only** while a server it uses is saved with an address on
+your local network, and saves nothing:
+
+```
+Public internet only would block ECM from reaching Dispatcharr and Emby: their saved addresses are on your local network. Change those addresses first.
+```
+
+Only Dispatcharr and the enabled Emby, Plex, and Jellyfin integrations are
+checked. A saved hostname that does not resolve at that moment does not block
+the change, because ECM cannot tell what it will answer later; if it later
+resolves to a local address, those requests are refused and report it.
 
 One deliberate exception on the settings path: a host that cannot be **resolved**
 at all is not treated as a policy denial. A LAN media server that happens to be

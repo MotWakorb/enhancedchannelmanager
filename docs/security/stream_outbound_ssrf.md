@@ -69,8 +69,18 @@ error, so none of the retry rules for transient network faults repeat it: the
 client's 429 backoff, 401 refresh and debug-bundle retries all stop at the
 first refusal. A transient lookup failure gets the transport's own two short
 retries first. A router that maps Dispatcharr errors through
-`upstream_http_exception` answers 502 with the fixed text; the readiness
-endpoint reports `OutboundRefusedError`.
+`upstream_http_exception` answers 502 with the fixed text; the
+unauthenticated readiness endpoint reports the fixed label `refused before
+connecting`.
+
+Because the mode now governs these connections, Dispatcharr login included,
+`PATCH /api/settings/security` refuses to switch to `public_only` when the
+saved Dispatcharr URL or an enabled Emby, Plex or Jellyfin base URL is
+allowed under the current mode and refused under `public_only`. Otherwise an
+admin could cut ECM off from Dispatcharr and, with local login disabled, lock
+everyone out. The 400 names the servers, not their addresses, and nothing is
+saved. A saved name that does not resolve does not block the change (it
+cannot be judged); loosening or keeping the mode is not checked.
 
 Keep-alive pooling still works: the transport keeps one socket-layer pool per
 origin, keyed by the checked address, so consecutive requests that resolve to
