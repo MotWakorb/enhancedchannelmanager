@@ -360,8 +360,8 @@
   border-color: var(--danger-text);
 }
 
+/* Block-level from the shared .form-hint rule (bead i9kqa). */
 .task-editor-modal .form-hint.form-hint-error {
-  display: block;
   color: var(--danger-text);
 }
 

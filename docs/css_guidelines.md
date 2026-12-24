@@ -623,7 +623,9 @@ number.
 ### Forms
 - `.form-group`: wrapper: `label` + `input/select` with consistent spacing
 - `.form-group label`: block label on the label role (13px / 500)
-- `.form-hint`: small helper text below inputs
+- `.form-hint`: small helper text below inputs. Block-level, so a `<small>`
+  or `<span>` hint starts on its own line even after a narrow control
+  (bead i9kqa)
 - `.field-hint` / `.field-error`: the hint and validation error under a form
   control (§ 26)
 - `.form-input` / `.form-select`: standalone inputs outside `.form-group`
