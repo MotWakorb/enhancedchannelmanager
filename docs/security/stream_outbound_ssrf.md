@@ -312,11 +312,15 @@ preview relayed the body raw to the browser. Bead
 to that first hop: a stream preview and every probe refuse a stream whose
 address is in the LAN band when its M3U account's server is public.
 
-- **Which account is public.** Decided as for a redirect: ECM looks up the
-  account's `server_url` the way a pinned request would (under the live mode,
-  the first checked record) and the account is public when that address is
-  outside the LAN band. The lookup runs only when a stream hop is in the LAN
-  band, once per preview or probe, so public streams cost nothing extra.
+- **Which account is public.** ECM looks up the account's `server_url` the
+  way a pinned request would, under the live mode, and the account is public
+  when any checked record is outside the LAN band. Judging by the first
+  record alone (as a pinned connection picks its address) would let a
+  provider add one LAN record, sorted first, and have its account taken for a
+  LAN one while Dispatcharr still reaches the public record. The lookup runs
+  only when a stream hop is in the LAN band, once per preview or probe
+  (concurrent hops share it), and it does not count against the hop's connect
+  timeout, so public streams cost nothing extra.
 - **Accounts ECM cannot classify.** An account with no `server_url` (an
   uploaded M3U file) is not public: the operator supplied the list. A stream
   with no M3U account (a custom stream) is not checked. An account whose
@@ -342,6 +346,13 @@ address is in the LAN band when its M3U account's server is public.
   Dispatcharr) and the reason `Refusing a local network address for a stream
   whose M3U account's server is public; local caches of an internet provider
   (split DNS) are refused by design`, which the run's failure breakdown groups.
+  When ECM could not check the server and counted it as public, the texts say
+  that instead (`server_checked=False`): the preview's `... ECM could not
+  check where its M3U account's server is, so it counts as on the internet
+  ...` and the probe's `Refusing a local network address for a stream whose
+  M3U account's server ECM could not check; it counts as public until ECM can
+  look it up`. A Docker service name that only Dispatcharr's network resolves
+  is the common cause.
 
 By design, a split-DNS cache that answers a public provider's edge name with
 a LAN address is refused, whether the stream URL, a redirect or a playlist
@@ -352,8 +363,9 @@ answers locally is a LAN account, and its LAN streams work.
 
 The account's standing comes from a lookup of its `server_url`, and the
 provider controls that name's DNS. A provider that answers ECM's lookup of its
-server name with a LAN address makes its account a LAN account, and its LAN
-streams are then allowed. Under `public_only` every LAN address is refused
+server name with LAN addresses only (and none public, for example by timing
+the answer to miss Dispatcharr's refresh) makes its account a LAN account,
+and its LAN streams are then allowed. Under `public_only` every LAN address is refused
 regardless, so that is still the setting that closes the class. Direct
 UDP/RTP/RTMP inputs are judged on ECM's lookup, while FFmpeg resolves the name
 again (the race documented under `validate_stream_subprocess_url`). Tests:

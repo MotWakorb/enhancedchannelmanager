@@ -29,6 +29,7 @@ each request connected to.
 """
 from __future__ import annotations
 
+import asyncio
 import copy
 import ipaddress
 import json
@@ -79,6 +80,15 @@ REFUSED_DETAIL = (
     "The stream is on a local network address, but its M3U account's server is on "
     "the internet, which ECM refuses, so no connection was made. A local cache of "
     "an internet provider (split DNS) is refused by design."
+)
+UNCHECKED = (
+    "Refusing a local network address for a stream whose M3U account's server ECM "
+    "could not check; it counts as public until ECM can look it up"
+)
+UNCHECKED_DETAIL = (
+    "The stream is on a local network address, and ECM could not check where its M3U "
+    "account's server is, so it counts as on the internet, which ECM refuses, and no "
+    "connection was made. Check that ECM can resolve the account's server address."
 )
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures/bd_igqcy/dispatcharr_v0272_m3u_account.json"
 
@@ -217,7 +227,7 @@ async def test_preview_treats_an_unclassifiable_server_as_public(upstream, accou
     result, _popen = await _preview("http://xteve.lan/live.ts", "passthrough", account)
 
     assert isinstance(result, HTTPException)
-    assert result.detail == REFUSED_DETAIL
+    assert result.detail == UNCHECKED_DETAIL
     assert upstream.connected_to == []
 
 
@@ -227,7 +237,7 @@ async def test_preview_treats_a_failed_account_read_as_public(upstream):
     )
 
     assert isinstance(result, HTTPException)
-    assert result.detail == REFUSED_DETAIL
+    assert result.detail == UNCHECKED_DETAIL
     assert upstream.connected_to == []
 
 
@@ -238,6 +248,92 @@ async def test_unclassifiable_server_does_not_affect_public_streams(upstream, ac
 
     assert not isinstance(result, HTTPException), result.detail
     assert upstream.connected_to == [CDN_IP]
+
+
+@pytest.mark.parametrize("answer", [
+    ["192.168.1.50", PUBLIC_IP], [PUBLIC_IP, "192.168.1.50"],
+    ["fd12:3456:789a::9", PUBLIC_IP], ["10.0.0.5", "2606:4700::1111"],
+], ids=["lan-first", "public-first", "ula-first", "lan-v4-public-v6"])
+async def test_a_server_with_any_public_record_is_public(upstream, monkeypatch, answer):
+    """Security review S1: a provider adding a LAN record first must not make its account LAN."""
+    HOSTS_MIXED = {**HOSTS, "mixed.example": answer}
+    monkeypatch.setattr(ssrf, "_resolve", lambda host, port: [
+        ipaddress.ip_address(a) for a in HOSTS_MIXED[host]
+    ])
+    result, _popen = await _preview(
+        "http://xteve.lan/live.ts", "passthrough", _account("http://mixed.example/"),
+    )
+
+    assert isinstance(result, HTTPException)
+    assert result.detail == REFUSED_DETAIL
+    assert upstream.connected_to == []
+
+
+async def test_a_server_whose_records_are_all_lan_is_lan(upstream, monkeypatch):
+    HOSTS_LAN = {**HOSTS, "lanonly.example": ["192.168.1.50", "fd12:3456:789a::9"]}
+    monkeypatch.setattr(ssrf, "_resolve", lambda host, port: [
+        ipaddress.ip_address(a) for a in HOSTS_LAN[host]
+    ])
+    result, _popen = await _preview(
+        "http://xteve.lan/live.ts", "passthrough", _account("http://lanonly.example/"),
+    )
+
+    assert not isinstance(result, HTTPException), result.detail
+
+
+async def test_an_unchecked_server_says_so_instead_of_internet(upstream):
+    """Review N2: a server ECM cannot look up is not said to be on the internet."""
+    result, _popen = await _preview("http://xteve.lan/live.ts", "passthrough", UNRESOLVABLE_ACCOUNT)
+
+    assert isinstance(result, HTTPException)
+    assert result.detail == UNCHECKED_DETAIL
+
+
+async def test_concurrent_checks_share_one_server_lookup(monkeypatch):
+    """Review N3: parallel hops of one source look the server up once."""
+    lookups = []
+
+    def counting(host, port):
+        lookups.append(host)
+        return _resolve(host, port)
+
+    monkeypatch.setattr(ssrf, "_resolve", counting)
+    source = stream_outbound.M3UAccountSource.for_account(PUBLIC_ACCOUNT)
+    results = await asyncio.gather(*(source.is_public() for _ in range(5)))
+
+    assert results == [True] * 5
+    assert lookups == [PROVIDER]
+
+
+async def test_the_server_lookup_does_not_eat_the_stream_connect_budget(monkeypatch):
+    """Review N4: a slow account lookup leaves the LAN stream its own connect timeout."""
+    seen = {}
+    real = stream_outbound.M3UAccountSource._classify
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(stream_outbound.time, "monotonic", lambda: clock["now"])
+
+    async def slow(self):
+        clock["now"] += 9.0  # the account lookup took 9 of the 10 s connect budget
+        return await real(self)
+
+    monkeypatch.setattr(stream_outbound.M3UAccountSource, "_classify", slow)
+    pinned = stream_outbound.SSRFPinnedTransport
+
+    def handler(request):
+        seen["connect"] = request.extensions["timeout"]["connect"]
+        return httpx.Response(200, content=b"media", request=request)
+
+    with patch.object(stream_outbound, "SSRFPinnedTransport", side_effect=lambda **kwargs: pinned(
+        inner_factory=lambda: httpx.MockTransport(handler), **kwargs
+    )):
+        source = stream_outbound.M3UAccountSource.for_account(LAN_ACCOUNT)
+        with stream_outbound.stream_media_source(source):
+            async with stream_outbound.stream_request(
+                "http://xteve.lan/live.ts", timeout=httpx.Timeout(10.0),
+            ) as response:
+                assert await response.aread() == b"media"
+
+    assert seen["connect"] == pytest.approx(10.0)
 
 
 async def test_server_is_looked_up_only_when_a_stream_hop_is_in_the_lan(upstream, monkeypatch):
@@ -394,8 +490,43 @@ async def test_probe_allows_a_lan_stream_of_an_uploaded_file_account(upstream):
 async def test_probe_treats_an_unresolvable_server_as_public(upstream):
     result, _spawn = await _probe(UNRESOLVABLE_ACCOUNT, "http://xteve.lan/live.ts")
 
-    assert result == {"probe_status": "error", "error_message": REFUSED}
+    assert result == {"probe_status": "error", "error_message": UNCHECKED}
     assert upstream.connected_to == []
+
+
+async def test_black_screen_only_scan_of_a_public_accounts_lan_stream_connects_nowhere(upstream):
+    prober, stream = _prober(PUBLIC_ACCOUNT, "http://xteve.lan/live.ts")
+    with patch.object(stream_prober.asyncio, "create_subprocess_exec",
+                      AsyncMock(return_value=_FakeFfprobe())) as spawn:
+        # The black-screen scan lets a policy refusal propagate (it is not
+        # "indeterminate"); the scan task records it.
+        with pytest.raises(ssrf.PublicAccountLanStreamError):
+            await prober.probe_stream(42, stream["url"], "Channel", stream=stream,
+                                      black_screen_only=True)
+
+    assert upstream.connected_to == []
+    spawn.assert_not_called()
+
+
+async def test_a_stream_name_that_rebinds_into_the_lan_mid_probe_is_refused(upstream, monkeypatch):
+    """Every fetch of the probe is in scope: the bitrate sample after ffprobe too."""
+    answers = {"rebind.example": [[CDN_IP], ["192.168.1.66"]]}
+
+    def rebinding(host, port):
+        if host in answers:
+            queue = answers[host]
+            return [ipaddress.ip_address(a) for a in (queue.pop(0) if len(queue) > 1 else queue[0])]
+        return _resolve(host, port)
+
+    monkeypatch.setattr(ssrf, "_resolve", rebinding)
+    prober, stream = _prober(PUBLIC_ACCOUNT, "http://rebind.example/live.ts")
+    del prober._measure_stream_bitrate  # the real bitrate sample
+    with patch.object(stream_prober.asyncio, "create_subprocess_exec",
+                      AsyncMock(return_value=_FakeFfprobe())):
+        await prober.probe_stream(42, stream["url"], "Channel", stream=stream)
+
+    assert "192.168.1.66" not in upstream.connected_to
+    assert upstream.connected_to[0] == CDN_IP
 
 
 async def test_probe_failure_breakdown_names_the_refusal(upstream):
@@ -418,6 +549,8 @@ def test_the_refusal_is_operator_safe_by_exact_type():
 
 
 def test_the_refusal_names_no_address_or_url():
-    for text in (REFUSED, REFUSED_DETAIL):
+    assert stream_outbound.PUBLIC_ACCOUNT_SERVER_UNCHECKED_REFUSED == UNCHECKED
+    assert operator_safe_detail(ssrf.PublicAccountLanStreamError(UNCHECKED)) == UNCHECKED
+    for text in (REFUSED, REFUSED_DETAIL, UNCHECKED, UNCHECKED_DETAIL):
         for value in ("192.168", "xteve", PROVIDER, "http"):
             assert value not in text

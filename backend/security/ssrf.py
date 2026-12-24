@@ -124,7 +124,7 @@ from __future__ import annotations
 import ipaddress
 import logging
 import socket
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import Callable, Optional, Union
 from urllib.parse import urlsplit
@@ -209,6 +209,9 @@ class ResolvedTarget:
     port: int
     ip: _IPAddress
     url: str
+    #: Every checked record of the lookup (unwrapped), ``ip`` first. Empty
+    #: for a target built elsewhere; then only ``ip`` is known.
+    records: tuple = field(default=(), compare=False, repr=False)
 
     @property
     def host_header(self) -> str:
@@ -422,7 +425,15 @@ class PublicAccountLanStreamError(PublicToLanRedirectError):
     previews and probes, before any socket, with one fixed message. A local
     cache that answers a public provider's name with a LAN address (split DNS)
     is refused too. Trade-off: that split-DNS setup breaks, by design.
+
+    ``server_checked`` is False when ECM could not check the account's server
+    (its lookup failed, the policy refused its address, or the account could
+    not be read) and so counted it as public; the operator text says so.
     """
+
+    def __init__(self, message: str, *, server_checked: bool = True):
+        super().__init__(message)
+        self.server_checked = server_checked
 
 
 class InvalidRedirectError(SSRFError):
@@ -493,6 +504,13 @@ def outbound_source_refusal_message(subject: str, exc: SSRFError) -> str:
         )
     if isinstance(exc, PublicAccountLanStreamError):
         # Bead cwa39. Checked before its base class, whose text is about a redirect.
+        if not exc.server_checked:
+            return (
+                f"{subject} is on a local network address, and ECM could not check "
+                "where its M3U account's server is, so it counts as on the internet, "
+                "which ECM refuses, and no connection was made. Check that ECM can "
+                "resolve the account's server address."
+            )
         return (
             f"{subject} is on a local network address, but its M3U account's "
             "server is on the internet, which ECM refuses, so no connection was "
@@ -634,8 +652,9 @@ def _validate_parsed(scheme: str, hostname: str, port: int, url: str,
     if literal is not None:
         if not _ip_allowed(literal, mode):
             raise SSRFError(f"Destination IP {hostname} is denied by SSRF policy ({mode.value})")
+        ip = _unwrap_mapped(literal)
         return ResolvedTarget(scheme=scheme, hostname=hostname, port=port,
-                              ip=_unwrap_mapped(literal), url=url)
+                              ip=ip, url=url, records=(ip,))
 
     # Hostname — resolve ONCE, fail closed on any error / empty result.
     try:
@@ -661,9 +680,9 @@ def _validate_parsed(scheme: str, hostname: str, port: int, url: str,
                 f"rejected (DNS-rebinding mitigation, {mode.value})"
             )
 
-    validated_ip = _unwrap_mapped(records[0])
+    checked = tuple(_unwrap_mapped(rec) for rec in records)
     return ResolvedTarget(scheme=scheme, hostname=hostname, port=port,
-                          ip=validated_ip, url=url)
+                          ip=checked[0], url=url, records=checked)
 
 
 def _split(url: str) -> tuple[str, str, int]:

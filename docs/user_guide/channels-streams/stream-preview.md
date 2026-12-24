@@ -68,6 +68,18 @@ What is not affected:
 If ECM cannot look up the account's server address, or cannot read the
 account from Dispatcharr, the account counts as being on the internet: its
 streams on your local network are refused and its internet streams still work.
+The messages then say so: a preview fails with `The stream is on a local
+network address, and ECM could not check where its M3U account's server is,
+so it counts as on the internet, which ECM refuses, and no connection was
+made. Check that ECM can resolve the account's server address.`, and a probe
+reports `Refusing a local network address for a stream whose M3U account's
+server ECM could not check; it counts as public until ECM can look it up`.
+This happens when the account's server address is a Docker service name only
+Dispatcharr's network knows (for example `http://threadfin:34400`): use an
+address ECM can resolve too, such as the server's LAN IP.
+
+An account's server counts as on the internet if any of the addresses its
+name resolves to is on the internet.
 
 **Split DNS is refused by design.** If you run a local cache that answers an
 internet provider's names with a local address, a stream, redirect or playlist

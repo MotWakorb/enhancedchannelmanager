@@ -112,6 +112,10 @@ PUBLIC_ACCOUNT_LAN_STREAM_REFUSED = (
     "Refusing a local network address for a stream whose M3U account's server is "
     "public; local caches of an internet provider (split DNS) are refused by design"
 )
+PUBLIC_ACCOUNT_SERVER_UNCHECKED_REFUSED = (
+    "Refusing a local network address for a stream whose M3U account's server ECM "
+    "could not check; it counts as public until ECM can look it up"
+)
 
 logger = logging.getLogger(__name__)
 
@@ -119,12 +123,14 @@ logger = logging.getLogger(__name__)
 class M3UAccountSource:
     """The M3U account a stream URL came from, for the public-to-LAN rule (bead cwa39).
 
-    :meth:`is_public` says whether the account's server is on the internet,
-    decided as beads nhwb1/7zp2t decide a hop's standing: the address ECM's
-    pinned lookup of ``server_url`` gives under the live mode
-    (:func:`validate_outbound_target`, the first checked record), outside
-    :func:`~security.ssrf.is_lan_band`. The lookup runs only when a stream hop
-    is in the LAN band, once per source.
+    :meth:`is_public` says whether the account's server is on the internet:
+    ECM looks ``server_url`` up as a pinned request would, under the live mode
+    (:func:`validate_outbound_target`), and the server is public when ANY
+    checked record is outside :func:`~security.ssrf.is_lan_band`. Judging by
+    the first record alone would let a provider add one LAN record, listed
+    first, and have its account taken for a LAN one while every other client
+    still reaches the public record. The lookup runs only when a stream hop is
+    in the LAN band, once per source, shared by concurrent hops.
 
     An account ECM cannot classify:
 
@@ -145,7 +151,7 @@ class M3UAccountSource:
         self._server_url = server_url if isinstance(server_url, str) else None
         self._readable = readable
         self._account_id = account_id
-        self._public: bool | None = None
+        self._classification: asyncio.Future | None = None
 
     @classmethod
     def for_account(cls, account: Mapping) -> "M3UAccountSource":
@@ -163,19 +169,29 @@ class M3UAccountSource:
         return cls(None, readable=False, account_id=account_id)
 
     async def is_public(self) -> bool:
-        if self._public is None:
-            self._public = await self._classify()
-        return self._public
+        """Whether the account's server counts as public (see the class docstring)."""
+        return (await self.classify())[0]
 
-    async def _classify(self) -> bool:
+    async def classify(self) -> tuple[bool, bool]:
+        """``(public, checked)``; ``checked`` is False when ECM could not check
+        the server and counts it as public for that reason.
+
+        One lookup per source: concurrent callers await the same one, and a
+        caller that is cancelled does not cancel it for the others.
+        """
+        if self._classification is None:
+            self._classification = asyncio.ensure_future(self._classify())
+        return await asyncio.shield(self._classification)
+
+    async def _classify(self) -> tuple[bool, bool]:
         if not self._readable:
             logger.warning(
                 "[STREAM-OUTBOUND] M3U account %s could not be read; its server counts as public",
                 self._account_id,
             )
-            return True
+            return True, False
         if not self._server_url or not self._server_url.strip():
-            return False
+            return False, True
         try:
             target = await validate_outbound_target(self._server_url)
         except SSRFError as exc:
@@ -185,8 +201,9 @@ class M3UAccountSource:
                 "it counts as public",
                 self._account_id, type(exc).__name__,
             )
-            return True
-        return not is_lan_band(target.ip)
+            return True, False
+        records = target.records or (target.ip,)
+        return not all(is_lan_band(record) for record in records), True
 
 
 _STREAM_SOURCE: contextvars.ContextVar[M3UAccountSource | None] = contextvars.ContextVar(
@@ -212,8 +229,14 @@ def stream_media_source(source: M3UAccountSource | None):
 
 
 async def _refuse_lan_stream_of_public_source(source, ip) -> None:
-    if source is not None and is_lan_band(ip) and await source.is_public():
-        raise PublicAccountLanStreamError(PUBLIC_ACCOUNT_LAN_STREAM_REFUSED)
+    if source is None or not is_lan_band(ip):
+        return
+    public, checked = await source.classify()
+    if public:
+        raise PublicAccountLanStreamError(
+            PUBLIC_ACCOUNT_LAN_STREAM_REFUSED if checked else PUBLIC_ACCOUNT_SERVER_UNCHECKED_REFUSED,
+            server_checked=checked,
+        )
 
 
 def is_retryable_stream_failure(exc: Exception) -> bool:
@@ -379,9 +402,13 @@ class SSRFPinnedTransport(httpx.AsyncBaseTransport):
             raise PublicToLanRedirectError(refusal)
         # A stream hop of a public M3U account (bead cwa39), set only by
         # stream_request inside stream_media_source. Also before any socket.
+        # The account's own lookup has its own bound (DEFAULT_LOOKUP_TIMEOUT),
+        # so it does not count against this hop's connect timeout.
+        account_check_started = time.monotonic()
         await _refuse_lan_stream_of_public_source(
             request.extensions.get("ssrf_stream_source"), target.ip,
         )
+        started += time.monotonic() - account_check_started
         extensions = {**request.extensions, "sni_hostname": target.hostname}
         if connect_timeout is not None:
             remaining = max(connect_timeout - (time.monotonic() - started), 0.001)
