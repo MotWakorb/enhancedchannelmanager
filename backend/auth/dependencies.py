@@ -1025,3 +1025,39 @@ def resolve_is_admin_if_enabled():
 
 
 ResolveIsAdminIfEnabled = Depends(resolve_is_admin_if_enabled())
+
+
+def resolve_is_human_admin_if_enabled():
+    """Factory: resolve whether the caller is a human admin, WITHOUT rejecting.
+
+    :func:`resolve_is_admin_if_enabled` with the MCP service principal counted
+    as NOT an admin, as ``routers.settings._resolve_settings_admin`` counts it
+    for the admin-only settings fields (kgz3k): the MCP key is an automation
+    credential, not an operator identity. For a read that shows a human admin
+    more than other callers (bead nqob0: the M3U account's server URL,
+    username and profile patterns).
+
+    Returns:
+        A dependency that yields ``True`` with auth disabled or setup
+        incomplete, or for an authenticated human admin, and ``False`` for an
+        authenticated non-admin or the MCP service principal. A missing or
+        invalid token in auth-enabled mode still raises via
+        :func:`get_current_user`.
+    """
+    async def check(
+        request: Request,
+        session: Session = Depends(get_session),
+    ) -> bool:
+        settings = get_auth_settings()
+        if not settings.require_auth or not settings.setup_complete:
+            return True
+
+        user = await get_current_user(request, session)
+        if is_mcp_service_principal(user):
+            return False
+        return bool(user.is_admin)
+
+    return check
+
+
+ResolveIsHumanAdminIfEnabled = Depends(resolve_is_human_admin_if_enabled())

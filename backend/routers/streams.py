@@ -13,10 +13,12 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
+from auth import ResolveIsHumanAdminIfEnabled
 from cache import get_cache
 from dispatcharr_client import get_client
 from log_utils import redact_exception, redact_exception_text
 from provider_stream_scan import scan_pages, scan_provider_streams
+from services.m3u_account_read import m3u_accounts_read_shape
 from stream_normalization import (
     enrich_stream,
     sort_streams_by_quality,
@@ -499,8 +501,8 @@ async def get_stale_stream_ids(bypass_cache: bool = False):
 
 
 @router.get("/api/providers", tags=["Providers"])
-async def get_providers():
-    """List M3U accounts (legacy endpoint)."""
+async def get_providers(sees_locators: bool = ResolveIsHumanAdminIfEnabled):
+    """List M3U accounts (legacy endpoint), without their passwords (bead nqob0)."""
     logger.debug("[STREAMS] GET /api/providers")
     client = get_client()
     try:
@@ -508,7 +510,7 @@ async def get_providers():
         result = await client.get_m3u_accounts()
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[STREAMS] Fetched M3U accounts in %.1fms", elapsed_ms)
-        return result
+        return m3u_accounts_read_shape(result, sees_locators=sees_locators)
     except Exception as e:
         raise HTTPException(status_code=500, detail="Internal server error")
 
