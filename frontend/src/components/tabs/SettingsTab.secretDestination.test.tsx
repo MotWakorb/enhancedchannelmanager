@@ -15,7 +15,7 @@
  * Scaffolding follows ./SettingsTab.publicBaseUrl.test.tsx.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 const notificationMocks = vi.hoisted(() => ({
@@ -576,5 +576,113 @@ describe('SettingsTab: SMTP security set to None needs the password again (bead 
 
     const section = screen.getByLabelText(smtp.secretLabel).closest('.form-group-vertical') as HTMLElement;
     expect(section.textContent).toMatch(/Security to None/);
+  });
+});
+
+// Bead sx6mj, PO decision: the SMTP port is part of where the password goes,
+// so a new port asks for the password again, as a new host does. Changing
+// only the security level among encrypted modes keeps it.
+describe('SettingsTab: a new SMTP port needs the password again (bead sx6mj)', () => {
+  const smtp = PAIRS[0];
+  const stored = { ...smtp.stored, smtp_port: 587, smtp_use_tls: true, smtp_use_ssl: false } as Partial<Settings>;
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    notificationMocks.notify.mockReturnValue('toast-id');
+    vi.mocked(api.saveSettings).mockResolvedValue({ status: 'ok', configured: true, server_changed: false });
+    vi.mocked(api.getChannelProfiles).mockResolvedValue([]);
+    vi.mocked(api.listAlertMethods).mockResolvedValue([]);
+    vi.mocked(api.getStreamGroups).mockResolvedValue([]);
+    vi.mocked(pipelineApi.getEventSyncTeamAliases).mockResolvedValue({ groups: [] });
+    vi.mocked(api.getM3UAccounts).mockResolvedValue([]);
+    vi.mocked(api.testSmtpConnection).mockResolvedValue({ success: true, message: 'sent' });
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  const port = () => screen.getByLabelText('SMTP Port') as HTMLInputElement;
+
+  it('a new port with the password blank shows the hint and does not save', async () => {
+    const user = userEvent.setup();
+    await renderLoaded(smtp, stored);
+    expect(screen.queryByTestId('smtp-password-port-hint')).not.toBeInTheDocument();
+
+    fireEvent.change(port(), { target: { value: '2525' } });
+
+    expect(screen.getByTestId('smtp-password-port-hint')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Save Settings/i }));
+    expect(api.saveSettings).not.toHaveBeenCalled();
+    expect(notificationMocks.error).toHaveBeenCalledWith(
+      expect.stringContaining('SMTP password is required when changing the SMTP port'), 'Save Failed',
+    );
+  });
+
+  it('sends the typed password with the new port', async () => {
+    const user = userEvent.setup();
+    await renderLoaded(smtp, stored);
+
+    fireEvent.change(port(), { target: { value: '2525' } });
+    await user.type(screen.getByLabelText(smtp.secretLabel), 'synthetic-new-secret');
+    expect(screen.queryByTestId('smtp-password-port-hint')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Save Settings/i }));
+
+    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledTimes(1));
+    expect(lastSaveBody()).toMatchObject({ smtp_port: 2525, smtp_password: 'synthetic-new-secret' });
+  });
+
+  it('changing only TLS to SSL on the same port keeps the password', async () => {
+    const user = userEvent.setup();
+    await renderLoaded(smtp, stored);
+
+    await user.selectOptions(screen.getByLabelText('Security', { selector: 'select' }), 'ssl');
+    expect(screen.queryByTestId('smtp-password-port-hint')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Save Settings/i }));
+
+    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledTimes(1));
+    expect(lastSaveBody()).not.toHaveProperty('smtp_password');
+  });
+
+  it('a port set back to the saved one asks for nothing', async () => {
+    await renderLoaded(smtp, stored);
+
+    fireEvent.change(port(), { target: { value: '2525' } });
+    fireEvent.change(port(), { target: { value: '587' } });
+
+    expect(screen.queryByTestId('smtp-password-port-hint')).not.toBeInTheDocument();
+  });
+
+  it('a new port and Security None together show one hint', async () => {
+    const user = userEvent.setup();
+    await renderLoaded(smtp, stored);
+
+    fireEvent.change(port(), { target: { value: '25' } });
+    await user.selectOptions(screen.getByLabelText('Security', { selector: 'select' }), 'none');
+
+    expect(screen.getByTestId('smtp-password-security-hint')).toBeInTheDocument();
+    expect(screen.queryByTestId('smtp-password-port-hint')).not.toBeInTheDocument();
+  });
+
+  it('with no stored password, a new port needs none', async () => {
+    const user = userEvent.setup();
+    await renderLoaded(smtp, { ...smtp.noSecretStored, smtp_port: 587 } as Partial<Settings>);
+
+    fireEvent.change(port(), { target: { value: '25' } });
+    expect(screen.queryByTestId('smtp-password-port-hint')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Save Settings/i }));
+
+    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledTimes(1));
+  });
+
+  it('asks for the password before testing another port', async () => {
+    const user = userEvent.setup();
+    await renderLoaded(smtp, stored);
+    fireEvent.change(port(), { target: { value: '2525' } });
+    await user.type(screen.getByLabelText('Test Recipient Email'), 'to@example.test');
+
+    await user.click(screen.getByRole('button', { name: /Send Test Email/i }));
+
+    expect(api.testSmtpConnection).not.toHaveBeenCalled();
+    expect(notificationMocks.error).toHaveBeenCalledWith(
+      expect.stringContaining('Enter the SMTP password to test a port other than the saved one'), 'SMTP Test',
+    );
   });
 });

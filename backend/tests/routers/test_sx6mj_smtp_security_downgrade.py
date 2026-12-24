@@ -249,7 +249,9 @@ async def test_refusal_and_log_carry_no_password(real_settings, caplog):
 def _test_body(mode: str, password: str = "") -> dict:
     return {
         "smtp_host": "smtp.stored.test",
-        "smtp_port": 25 if mode == "none" else 587,
+        # The stored port: a new port needs the password on its own
+        # (test_sx6mj_smtp_port_change.py).
+        "smtp_port": 587,
         "smtp_user": "relay@example.test",
         "smtp_password": password,
         "smtp_from_email": "ecm@example.test",

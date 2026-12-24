@@ -507,7 +507,14 @@ async def test_smtp_ssl_test_against_another_host_does_not_send_the_stored_passw
 async def test_smtp_ssl_test_against_the_stored_host_uses_the_stored_password(
     real_settings, async_client,
 ):
-    _smtp_install()
+    # Stored on the SSL port: since bead sx6mj a new port needs the password.
+    _store(
+        smtp_host="smtp.stored.test",
+        smtp_port=465,
+        smtp_user="relay@example.test",
+        smtp_password=_STORED_SECRET,
+        smtp_from_email="ecm@example.test",
+    )
     server = MagicMock()
 
     with patch("smtplib.SMTP_SSL", return_value=server) as smtp_ssl:
