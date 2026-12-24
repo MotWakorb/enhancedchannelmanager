@@ -260,6 +260,22 @@ async def _run_clear_logos(
                     else:
                         images_missing += 1
                 except EmbyClientError as exc:
+                    if isinstance(exc.__cause__, SSRFError):
+                        # The outbound policy refused Emby's address, or it
+                        # did not resolve (bead cl8z5). Every later request
+                        # would be refused the same way, so end the run here
+                        # instead of repeating the refusal per channel.
+                        if notif_id:
+                            await update_notification_internal(
+                                notification_id=notif_id,
+                                notification_type="error",
+                                message=_clear_logos_failure_detail(exc),
+                                metadata=_progress_meta(
+                                    idx - 1, total, images_deleted, images_missing,
+                                    errors, "failed", "",
+                                ),
+                            )
+                        raise
                     errors += 1
                     logger.warning(
                         "[EMBY] clear-logos delete failed channel=%s type=%s: %s",

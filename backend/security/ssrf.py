@@ -436,8 +436,11 @@ def _validate_parsed(scheme: str, hostname: str, port: int, url: str,
     try:
         records = _resolve(hostname, port)
     except (socket.gaierror, socket.herror, UnicodeError, OSError) as exc:
-        # FAIL CLOSED (unlike the media-server validator). An unresolvable or
-        # ambiguous host is rejected for the cloud-upload path.
+        # FAIL CLOSED. An unresolvable or ambiguous host is rejected. The
+        # Save-time base-URL check in routers/settings.py deliberately treats
+        # this as "not a denial" (so a powered-off LAN server stays saveable);
+        # the Emby, Plex and Jellyfin clients then fail closed here on every
+        # request through SSRFPinnedTransport (bead cl8z5).
         raise DNSResolutionError(transient=_dns_failure_is_transient(exc)) from exc
 
     if not records:

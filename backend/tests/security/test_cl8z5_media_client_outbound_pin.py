@@ -18,6 +18,7 @@ so "no socket to the private address" is read off what the recorder saw.
 """
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import logging
 import socket
@@ -87,7 +88,7 @@ def sockets(monkeypatch):
     """
     seen: list[httpx.Request] = []
     built: list[dict] = []
-    body = {"value": "[]"}
+    body = {"value": "[]", "status": 200, "headers": {}}
 
     class Recorder(httpx.AsyncBaseTransport):
         def __init__(self, *args, **kwargs):
@@ -95,7 +96,9 @@ def sockets(monkeypatch):
 
         async def handle_async_request(self, request):
             seen.append(request)
-            return httpx.Response(200, text=body["value"], request=request)
+            return httpx.Response(
+                body["status"], text=body["value"], headers=body["headers"], request=request,
+            )
 
         async def aclose(self):
             return None
@@ -232,6 +235,42 @@ async def test_a_refusal_logs_and_raises_without_credentials(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("client_type,error_type,server,payload", CLIENTS)
+async def test_a_mixed_answer_with_one_denied_record_is_refused(
+    monkeypatch, sockets, mode, client_type, error_type, server, payload,
+):
+    # The allowed record is not cherry-picked: one denied record refuses the request.
+    _resolver(monkeypatch, [PUBLIC_IP, "169.254.169.254"])
+    client = client_type(f"http://{HOST}:8096", SECRET)
+    try:
+        with pytest.raises(error_type) as caught:
+            await client.get_sessions()
+    finally:
+        await client.close()
+
+    assert str(caught.value) == _refused(server)
+    assert sockets.requests == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("client_type,error_type,server,payload", CLIENTS)
+async def test_a_redirect_to_a_denied_address_is_not_followed(
+    monkeypatch, sockets, mode, client_type, error_type, server, payload,
+):
+    sockets.body.update(
+        value=payload, status=302, headers={"Location": "http://169.254.169.254/"},
+    )
+    _resolver(monkeypatch, [PUBLIC_IP])
+    client = client_type(f"http://{HOST}:8096", SECRET)
+    try:
+        await client.get_sessions()
+    finally:
+        await client.close()
+
+    assert [r.url.host for r in sockets.requests] == [PUBLIC_IP]
+
+
+@pytest.mark.asyncio
 async def test_emby_logo_calls_are_pinned_too(monkeypatch, sockets, mode):
     _resolver(monkeypatch, [PUBLIC_IP], ["169.254.169.254"])
     client = EmbyClient(f"http://{HOST}:8096", SECRET)
@@ -288,3 +327,47 @@ def test_clear_logos_failure_names_the_refusal():
         detail = _clear_logos_failure_detail(exc)
 
     assert detail == f"Clear Emby logos failed: {_refused('Emby')}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("connect_answer,lookups,expected", [
+    (["169.254.169.254"], 2, _refused),
+    (socket.gaierror(socket.EAI_NONAME, "synthetic"), 2, _unresolved),
+    # A transient failure is retried twice on the first delete, then the run stops.
+    (socket.gaierror(socket.EAI_AGAIN, "synthetic"), 4, _unresolved),
+], ids=["rebound", "unresolved", "transient"])
+async def test_clear_logos_stops_at_the_first_refusal(
+    monkeypatch, async_client, sockets, mode, connect_answer, lookups, expected,
+):
+    from unittest.mock import AsyncMock, patch
+
+    sockets.body["value"] = (
+        '{"Items": [{"Id": "a", "Name": "A"}, {"Id": "b", "Name": "B"}, '
+        '{"Id": "c", "Name": "C"}]}'
+    )
+    resolver = _resolver(monkeypatch, [PUBLIC_IP], connect_answer)
+    settings = SimpleNamespace(
+        emby_enabled=True, emby_base_url=f"http://{HOST}:8096", emby_api_key=SECRET,
+    )
+    with patch("routers.emby.get_settings", return_value=settings), \
+         patch("routers.emby.create_notification_internal", new=AsyncMock(return_value={"id": 1})), \
+         patch("routers.emby.update_notification_internal", new=AsyncMock(return_value={"id": 1})) as update, \
+         patch("routers.emby.delete_notifications_by_source_internal", new=AsyncMock(return_value=0)):
+        response = await async_client.post(
+            "/api/emby/clear-logos", json={"logo_types": ["Primary", "LogoLight"]},
+        )
+        job_id = response.json()["job_id"]
+        for _ in range(200):
+            body = (await async_client.get(f"/api/emby/clear-logos/{job_id}")).json()
+            if body["status"] != "running":
+                break
+            await asyncio.sleep(0.01)
+
+    detail = f"Clear Emby logos failed: {expected('Emby')}"
+    assert body["status"] == "failed"
+    assert body["error"] == detail
+    # The listing, then the first delete; nothing after the refusal.
+    assert len(resolver.lookups) == lookups
+    assert [r.method for r in sockets.requests] == ["GET"]
+    final = update.await_args_list[-1].kwargs
+    assert (final["notification_type"], final["message"]) == ("error", detail)
