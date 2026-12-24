@@ -1038,7 +1038,7 @@
     {
       "executable": false,
       "path": "backend/emby_client.py",
-      "sha256": "4bd5236a1c77e6d6a283729036c9c6468fbbfdbb012d50e1c475b4f251db551d",
+      "sha256": "aa7fcc8412a03fdcbd359a0ee810b53d360d2f7ce840d80262ee026f5035e043",
       "type": "file"
     },
     {
@@ -1074,7 +1074,7 @@
     {
       "executable": false,
       "path": "backend/jellyfin_client.py",
-      "sha256": "18f478ba9fd0bdca01711b76c096191da4cad0b641e1fc72e923f672a967bb15",
+      "sha256": "fb042edc97f747f20b8623e8ed5c3a284e1535194033012c531125c80b1fa7be",
       "type": "file"
     },
     {
@@ -1122,7 +1122,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "ad476d9b42907315ea8205bbc0572cbe690c5ff046329f4c6076dcd0b6bdd9d3",
+      "sha256": "7bfb2b59c6209e8a27fc336a77d448edcaceaa67b1f123379d0ea4bf5b940f92",
       "type": "file"
     },
     {
@@ -1140,7 +1140,7 @@
     {
       "executable": false,
       "path": "backend/media_connection_errors.py",
-      "sha256": "7d09323b03322502eceb57a6d466c90309a3e1bb218426f541707d096505a1d1",
+      "sha256": "b98d664ba2aa66397557f69a35d7b136778167cce77bfe51bae1a45409faf932",
       "type": "file"
     },
     {
@@ -1206,7 +1206,7 @@
     {
       "executable": false,
       "path": "backend/plex_client.py",
-      "sha256": "d36bbe708b35f2fb2ccc1a12167631eb5893ef101142bb02523b0fcbebc6925f",
+      "sha256": "8e134001131137d1efdea687478b24687d04f56273df9f3ce0044b4c60f8c561",
       "type": "file"
     },
     {
@@ -1296,7 +1296,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "a5956cd0a1998e200ab73b8e6398ea2be6b6e19ca6eb23401893502424167577",
+      "sha256": "013a366cb2259cd6d5376176d4fc7f2526033f8443b16b0ac1ae1d5263bc9e4d",
       "type": "file"
     },
     {
@@ -1344,7 +1344,7 @@
     {
       "executable": false,
       "path": "backend/routers/emby.py",
-      "sha256": "95afb1c2ed94f1fa965218216e0b4e1395bb1492f1aa5c41f389811c10627a69",
+      "sha256": "ef3fc3ac2b822a44b19655556f68553af1167d90c1180e5134b8f46b84c879e2",
       "type": "file"
     },
     {
@@ -1428,7 +1428,7 @@
     {
       "executable": false,
       "path": "backend/routers/settings.py",
-      "sha256": "4bd0163128e6d5282c068e3598e68b1c9c86e087afaab391cf17d29ea5d9a35a",
+      "sha256": "7e8c3b36094d65b72919c58ca2e545b44b8f2be55a2bcb58bc9ea039289df8ea",
       "type": "file"
     },
     {
@@ -1512,7 +1512,7 @@
     {
       "executable": false,
       "path": "backend/security/ssrf.py",
-      "sha256": "3c4dc4d12d8713132d4b0b8e434bfc2ef7b521ad587f0c091ae4bc820fa677b3",
+      "sha256": "712b801bc216934dc0b57ed4d86971a092861a1919f15d75b72058326b02373f",
       "type": "file"
     },
     {
@@ -2022,7 +2022,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "12d79fcfbec0077dc4071ab313c160f4ea991bf66f24a4a2b6fa4acb14cdfd83",
+      "sha256": "a7a9869dfec71e3ce52f74a4bc01da5f7fdb4636a833d667ce95ae491ba2904e",
       "type": "file"
     },
     {
@@ -12131,5 +12131,27 @@
     "previous_manifest_sha256": "3180231e526ab0200d74d4c6c67a79cf5f04748187d1dbb2c28d9eaa397761e8",
     "scope": "backend/routers/settings.py: _host_denied_by_outbound_policy and _sanitize_base_url take an optional mode (None reads the persisted one, as before). _RESTORE_OUTBOUND_URLS derives, from _RESTORE_SECRET_DESTINATIONS, the url, emby_base_url, plex_base_url and jellyfin_base_url rows with their secret fields and labels. _restored_outbound_mode settles ssrf_outbound_mode in the restored values: an archived lan_friendly or public_only at least as strict as the live mode is taken; a less strict or unknown value keeps the live value with an operator note; an absent or placeholder value, or the live stored value itself, changes nothing. check_restored_outbound_settings(stored, restored, archived, is_dry_run) runs that, then, for each of those URLs that is present in the restored values: a non-empty string differing from the stored value goes through _sanitize_base_url under the mode in effect after the restore (accepted, the sanitized URL is written); any value that is not a string is refused as not text, so the model never converts it after the check; refused, the stored URL and the stored secret fields of that service are kept and a note names the service and the reason, never the URL. backend/routers/backup.py: _check_restored_outbound_settings calls it before _clear_secrets_for_moved_destinations in _merge_settings_preserving_redacted (notes to the ZIP notices) and in _restore_settings (warnings). backend/dbas/importers/ecm_settings.py: _restorable_values (the former value build of _secrets_for_moved_destinations, which is removed) returns the stored values, the restored values and the keys the model accepted; _check_outbound runs the check on them before secrets_a_restore_moves, its notes go to report.notes, and OUTBOUND_CHECKED_KEYS (ssrf_outbound_mode, the three media base URLs and their secrets) are written as the check left them when the model accepted the archived value. Both restores log counts only. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0262"
+  },
+  "media_client_outbound_pin": {
+    "added_files": [],
+    "base_commit": "e8267ea7fea6eed328eaf7efddd73e8339829001",
+    "beads": [
+      "enhancedchannelmanager-cl8z5"
+    ],
+    "changed_files": {
+      "backend/emby_client.py": "4bd5236a1c77e6d6a283729036c9c6468fbbfdbb012d50e1c475b4f251db551d",
+      "backend/jellyfin_client.py": "18f478ba9fd0bdca01711b76c096191da4cad0b641e1fc72e923f672a967bb15",
+      "backend/main.py": "ad476d9b42907315ea8205bbc0572cbe690c5ff046329f4c6076dcd0b6bdd9d3",
+      "backend/media_connection_errors.py": "7d09323b03322502eceb57a6d466c90309a3e1bb218426f541707d096505a1d1",
+      "backend/plex_client.py": "d36bbe708b35f2fb2ccc1a12167631eb5893ef101142bb02523b0fcbebc6925f",
+      "backend/routers/backup.py": "a5956cd0a1998e200ab73b8e6398ea2be6b6e19ca6eb23401893502424167577",
+      "backend/routers/emby.py": "95afb1c2ed94f1fa965218216e0b4e1395bb1492f1aa5c41f389811c10627a69",
+      "backend/routers/settings.py": "4bd0163128e6d5282c068e3598e68b1c9c86e087afaab391cf17d29ea5d9a35a",
+      "backend/security/ssrf.py": "3c4dc4d12d8713132d4b0b8e434bfc2ef7b521ad587f0c091ae4bc820fa677b3",
+      "frontend/package.json": "12d79fcfbec0077dc4071ab313c160f4ea991bf66f24a4a2b6fa4acb14cdfd83"
+    },
+    "previous_manifest_sha256": "c373b009ac4030b3eb94dd77a74c8efd0be0fe361c06922d2097565791b113cf",
+    "scope": "backend/emby_client.py, backend/plex_client.py, backend/jellyfin_client.py: each builds its httpx.AsyncClient on security.stream_outbound.SSRFPinnedTransport() with no fixed mode, so every request reads the live ssrf_outbound_mode, resolves the host once, checks every record, fails closed on a lookup error (after the transport's EAI_AGAIN retries) and connects to the checked IP with the hostname kept for SNI, certificate verification and Host; redirects stay unfollowed. Each request site catches SSRFError, logs the reason through redact_media_diagnostic ('refused before connecting') and raises the client's error with outbound_refusal_message text; JellyfinClient.get_user_item returns None instead. backend/media_connection_errors.py: outbound_refusal_message(server, exc) gives fixed text for a policy refusal or a DNSResolutionError; media_connection_error takes a server name and returns that text first when an SSRFError is in the cause chain. backend/routers/settings.py: the Emby, Plex and Jellyfin test-connection routes pass the server name; the _host_denied_by_outbound_policy docstring and its DNS log line no longer claim a runtime re-check for every client (the Dispatcharr client still relies on the Save check). backend/routers/emby.py: _clear_logos_failure_detail reports an SSRFError cause with the refusal text, and _run_clear_logos ends the run at the first delete whose cause is an SSRFError (error notification, job failed) instead of counting it per channel. backend/security/ssrf.py: comments only. Plus the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0263"
   }
 }
