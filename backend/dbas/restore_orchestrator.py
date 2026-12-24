@@ -199,6 +199,7 @@ from dbas.restore_contracts import (
     RollbackLedger,
 )
 from dispatcharr_client import DispatcharrClient
+from operator_names import name_phrase
 
 logger = logging.getLogger(__name__)
 
@@ -1276,22 +1277,24 @@ def _epg_step_with_download_wait(epg_importer: ImporterCallable) -> ImporterCall
         result = await epg_importer(ctx)
         if ctx.is_dry_run:
             return result
-        created_ids = [
-            entry.destination_id
+        created = {
+            entry.destination_id: entry.label
             for entry in ctx.ledger.entries
             if entry.entity_type == EntityType.EPG_SOURCE
-        ]
-        if not created_ids:
+        }
+        if not created:
             return result
         summaries = await wait_for_epg_downloads(
-            source_ids=created_ids, client=ctx.client
+            source_ids=list(created), client=ctx.client
         )
         for summary in summaries:
             if not summary.get("completed"):
+                # Bead kuul9: the summary shows every note, so name the source.
+                label = created.get(summary.get("epg_source_id"))
+                source = name_phrase(None if label is None else {"name": label}, "EPG source")
                 ctx.report.notes.append(
-                    "EPG source id=%s: EPG data download did not finish within the "
-                    "bounded wait; channel EPG matching may be incomplete."
-                    % summary.get("epg_source_id")
+                    "%s: EPG data download did not finish within the bounded wait; "
+                    "channel EPG matching may be incomplete." % source
                 )
         return result
 

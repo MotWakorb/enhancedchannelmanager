@@ -104,7 +104,9 @@ shape::
 
     deferred_auto_sync_settings: list[{"m3u_account_id": int, "settings": dict}]
 
-keyed by the DESTINATION (remapped) account id. The orchestrator (beads ``.14``
+keyed by the DESTINATION (remapped) account id. Each entry also carries the
+account's name as ``label``, additively, so the report notes the apply writes
+name the account rather than its id (bead kuul9). The orchestrator (beads ``.14``
 / ``.18``) applies them AFTER Channels + Logos finish, via
 :func:`apply_deferred_auto_sync` (the deferred-apply helper) — protecting the
 logo import from an auto-sync race. The importer's result
@@ -168,6 +170,7 @@ from dbas.restore_contracts import (
 )
 from dispatcharr_client import DispatcharrClient
 from log_utils import redact_exception_text, stored_exception_text
+from operator_names import name_phrase
 
 logger = logging.getLogger(__name__)
 
@@ -1038,6 +1041,7 @@ async def import_m3u_accounts(
                             "m3u_account_id": int(existing_id),
                             "settings": existing_settings,
                             "created": False,
+                            "label": label,
                         }
                     )
             logger.info(
@@ -1150,7 +1154,7 @@ async def import_m3u_accounts(
             settings = _extract_group_settings(archive_account)
             if settings is not None:
                 result.deferred_auto_sync_settings.append(
-                    {"m3u_account_id": dest_id, "settings": settings}
+                    {"m3u_account_id": dest_id, "settings": settings, "label": label}
                 )
         logger.info("[DBAS-M3U] Restored M3U account '%s' (id=%s).", label, dest_id)
         if redacted_fields:
@@ -1307,6 +1311,11 @@ def _remap_group_settings(
     return remapped, unresolved
 
 
+def _account_phrase(label: str | None) -> str:
+    """``M3U account 'Name'`` for a report note; never the id (bead kuul9)."""
+    return name_phrase(None if label is None else {"name": label}, "M3U account")
+
+
 async def _apply_one_group_selection(
     *,
     account_id: int,
@@ -1314,8 +1323,12 @@ async def _apply_one_group_selection(
     client: DispatcharrClient,
     remap: IdRemapTable | None,
     report: RestoreReport | None,
+    account_label: str | None = None,
 ) -> dict:
     """Write ONE account's archived per-group selection to the destination.
+
+    ``account_label`` is the account's name, for the report notes, which the
+    restore summary shows the operator; they never carry the id (bead kuul9).
 
     THE ONE implementation of the group-selection apply. Both callers use it:
     :func:`apply_deferred_auto_sync` (the restore path, as step 1 of four) and
@@ -1364,21 +1377,23 @@ async def _apply_one_group_selection(
             )
             if report is not None:
                 report.notes.append(
-                    "M3U account id=%s: the archived enabled-group selection could "
+                    "%s: the archived enabled-group selection could "
                     "not be applied; re-select its groups and use Save & Refresh "
-                    "before expecting streams." % account_id
+                    "before expecting streams." % _account_phrase(account_label)
                 )
     if unresolved and report is not None:
         report.notes.append(
-            "M3U account id=%s: %d archived group selection(s) referenced a "
+            "%s: %d archived group selection(s) referenced a "
             "channel group that is not on this destination and were skipped."
-            % (account_id, unresolved)
+            % (_account_phrase(account_label), unresolved)
         )
 
     # The operator-facing accounting (bead …-avrix). A selection the source had
     # and the destination did not receive is what decides whether the replica
     # ingests the same provider content — so it is counted and named, not left
-    # to a ``notes`` entry the UI only renders on rollback residue.
+    # to a ``notes`` entry alone. (The restore summary renders the notes on
+    # every restore since bead kuul9, but a scheduled sync's one-line message
+    # still never carries them.)
     #
     # The "nothing was lost, so record nothing" decision lives in the recorder
     # and ONLY there. Guarding it here as well produced a branch that no mutation
@@ -1466,6 +1481,7 @@ async def apply_group_selection(
                 client=client,
                 remap=remap,
                 report=report,
+                account_label=entry.get("label"),
             )
         )
     return summaries
@@ -1562,6 +1578,7 @@ async def apply_deferred_auto_sync(
                 client=client,
                 remap=remap,
                 report=report,
+                account_label=entry.get("label"),
             )
         )["groups_applied"]
 

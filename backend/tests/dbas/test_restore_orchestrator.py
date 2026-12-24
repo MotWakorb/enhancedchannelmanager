@@ -1327,7 +1327,10 @@ async def test_epg_apply_step_timeout_is_nonfatal_and_noted(tmp_path):
             ledger_dir=tmp_path,
         )
     assert out.outcome == RestoreOutcome.SUCCESS  # non-fatal
-    assert any("did not finish" in n and "702" in n for n in out.notes)
+    # Bead kuul9: the note is operator-facing, so it names the source, not its id.
+    note, = [n for n in out.notes if "did not finish" in n]
+    assert note.startswith("EPG source 'epg-2': EPG data download did not finish")
+    assert "702" not in note
 
 
 @pytest.mark.asyncio
