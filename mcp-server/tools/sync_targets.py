@@ -126,16 +126,29 @@ def register(mcp: FastMCP):
         insecure: bool | None = None,
         fuzzy_stream_matching: bool | None = None,
         sync_logos: bool | None = None,
+        schedules_direct_password: str | None = None,
     ) -> str:
         """Update a sync target — only provided fields change.
 
         Credentials, if provided, are re-encrypted wholesale (the new dict
         REPLACES the stored one). The backend bumps credential_version only
         when credentials are actually written — a rename or enable-toggle
-        does not.
+        does not. Send the real values: the masked values a read returns
+        ("***" and up to 4 characters) are refused.
+
+        Moving the target (bead ev1y8): a new base_url (another scheme, host,
+        port, user name or path; a trailing slash or letter case of the scheme
+        or host is not a move) needs, in the same call, ``credentials`` when the
+        target stores any, and ``schedules_direct_password`` when it stores a
+        Schedules Direct password. Otherwise ECM refuses with an error naming
+        each missing one and changes nothing, so stored secrets are never sent
+        to a new address.
 
         Args: same semantics as create_sync_target; omit any field you
             don't want to change.
+            schedules_direct_password: write-only. A value replaces the stored
+                Schedules Direct password, an empty string removes it, and
+                omitting it keeps it. Never echoed back.
         """
         try:
             client = get_ecm_client()
@@ -154,6 +167,8 @@ def register(mcp: FastMCP):
                 payload["fuzzy_stream_matching"] = fuzzy_stream_matching
             if sync_logos is not None:
                 payload["sync_logos"] = sync_logos
+            if schedules_direct_password is not None:
+                payload["schedules_direct_password"] = schedules_direct_password
 
             if not payload:
                 return "No changes specified."
