@@ -451,7 +451,7 @@ async def test_lcn_lookup_skips_a_refused_source_and_reads_the_next(
 
     assert response.status_code == 200
     assert response.json() == {"tvg_id": "ESPN.us", "lcn": "12345", "source": "Good"}
-    assert provider.connected_to == [PUBLIC_IP, PUBLIC_IP]  # HEAD and GET, both to Good
+    assert provider.connected_to == [PUBLIC_IP]  # one GET, to Good
 
 
 @pytest.mark.asyncio
@@ -595,3 +595,395 @@ async def test_migration_header_read_streams_and_stops_at_the_first_programme(
     # rest of the file is never pulled through the pinned transport.
     assert provider.chunks_sent < 10
     assert provider.connected_to == [PUBLIC_IP]
+
+
+# ---------------------------------------------------------------------------
+# Review fix-ups: size caps (bead eyjxn), encoded XC credentials (bead 40t4k),
+# public-to-LAN redirects, non-http redirects, cross-origin headers
+# ---------------------------------------------------------------------------
+
+import gzip  # noqa: E402 -- grouped with the fix-up tests that use it
+from urllib.parse import parse_qs, urlsplit  # noqa: E402
+
+MiB = 1024 * 1024
+# 100 MB of one byte compresses to about 100 KB: the reviewer's bomb.
+GZIP_BOMB = gzip.compress(b"A" * (100 * MiB))
+
+
+def _resolve_by_host(monkeypatch, answers: dict[str, str]):
+    def resolve(host, port):
+        return [ipaddress.ip_address(answers[host])]
+
+    monkeypatch.setattr(ssrf, "_resolve", resolve)
+
+
+def _guide_source(url=f"http://{EPG_HOST}/guide.xml", name="Guide"):
+    return {"id": 3, "name": name, "source_type": "xmltv", "url": url}
+
+
+async def _lcn(async_client, *sources):
+    with patch("routers.epg.get_client", return_value=_epg_sources(*sources)):
+        return await async_client.get("/api/epg/lcn", params={"tvg_id": "ESPN.us"})
+
+
+# -- S1: caps -----------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_lcn_content_encoding_gzip_bomb_stops_at_the_inflate_cap(
+    async_client, monkeypatch, provider, live_mode,
+):
+    install_resolver(monkeypatch, [PUBLIC_IP])
+    provider.answer(
+        EPG_HOST, "/guide.xml", headers={"content-encoding": "gzip"},
+        body=[GZIP_BOMB[i:i + 65536] for i in range(0, len(GZIP_BOMB), 65536)],
+    )
+
+    response = await _lcn(async_client, _guide_source())
+
+    assert response.status_code == 404
+    assert response.json()["detail"].endswith(
+        "The channel header of EPG source 'Guide' inflates to more than 30 MB, "
+        "so ECM stopped reading it."
+    )
+
+
+@pytest.mark.asyncio
+async def test_lcn_nested_gzip_is_read_and_a_nested_bomb_is_capped(
+    async_client, monkeypatch, provider, live_mode,
+):
+    install_resolver(monkeypatch, [PUBLIC_IP])
+    provider.answer(
+        EPG_HOST, "/guide.xml.gz", headers={"content-encoding": "gzip"},
+        body=gzip.compress(gzip.compress(GNID_XML)),
+    )
+    provider.answer(
+        EPG_HOST, "/bomb.xml.gz", headers={"content-encoding": "gzip"},
+        body=gzip.compress(GZIP_BOMB),
+    )
+
+    found = await _lcn(async_client, _guide_source(f"http://{EPG_HOST}/guide.xml.gz"))
+    bombed = await _lcn(async_client, _guide_source(f"http://{EPG_HOST}/bomb.xml.gz"))
+
+    assert found.status_code == 200
+    assert found.json()["lcn"] == "12345"
+    assert bombed.status_code == 404
+    assert "inflates to more than 30 MB" in bombed.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_lcn_reads_only_the_header_of_a_server_that_ignores_range(
+    async_client, monkeypatch, provider, live_mode,
+):
+    # No Content-Length, no Range honoured: the whole guide would follow.
+    install_resolver(monkeypatch, [PUBLIC_IP])
+    header = b"<?xml version='1.0'?><tv><channel id='ESPN.us'><gnid>12345</gnid></channel>"
+    programmes = [b"<programme start='1' channel='x'/>" * 2000 for _ in range(500)]
+    provider.answer(EPG_HOST, "/guide.xml", body=[header, *programmes])
+
+    response = await _lcn(async_client, _guide_source())
+
+    assert response.status_code == 200
+    assert response.json()["lcn"] == "12345"
+    assert provider.chunks_sent < 5
+    # One GET: no HEAD, no Range.
+    assert [(r.method, "range" in r.headers) for r in provider.requests] == [("GET", False)]
+
+
+@pytest.mark.asyncio
+async def test_lcn_header_past_the_download_cap_is_refused_by_name(
+    async_client, monkeypatch, provider, live_mode,
+):
+    import routers.epg as epg
+
+    monkeypatch.setattr(epg, "_XMLTV_HEADER_MAX_DOWNLOAD", MiB)
+    install_resolver(monkeypatch, [PUBLIC_IP])
+    provider.answer(EPG_HOST, "/guide.xml", body=[b"<tv>" + b" " * MiB, b" " * MiB])
+
+    response = await _lcn(async_client, _guide_source())
+
+    assert response.status_code == 404
+    assert response.json()["detail"].endswith(
+        "The channel header of EPG source 'Guide' is more than 1 MB, so ECM stopped reading it."
+    )
+    # The first chunk already passes the cap; the second is never read.
+    assert provider.chunks_sent == 1
+
+
+@pytest.mark.asyncio
+async def test_m3u_gzip_playlist_is_read(async_client, monkeypatch, provider, live_mode):
+    install_resolver(monkeypatch, [PUBLIC_IP])
+    provider.answer(
+        XC_HOST, "/get.php", headers={"content-encoding": "gzip"},
+        body=gzip.compress(M3U_BODY.encode()),
+    )
+
+    response = await _stream_metadata(async_client, _xc_account())
+
+    assert response.status_code == 200
+    assert response.json()["count"] == 1
+    assert provider.requests[0].headers["accept-encoding"] == "gzip"
+
+
+@pytest.mark.asyncio
+async def test_m3u_gzip_bomb_stops_at_the_cap_and_names_the_account(
+    async_client, monkeypatch, provider, live_mode,
+):
+    import routers.m3u as m3u
+
+    monkeypatch.setattr(m3u, "M3U_FETCH_MAX_BYTES", 10 * MiB)
+    install_resolver(monkeypatch, [PUBLIC_IP])
+    provider.answer(XC_HOST, "/get.php", headers={"content-encoding": "gzip"}, body=GZIP_BOMB)
+
+    response = await _stream_metadata(async_client, _xc_account())
+
+    assert response.status_code == 502
+    assert response.json()["detail"] == (
+        "Failed to fetch M3U file: M3U account 'Provider X' sent more than 10 MB, "
+        "so ECM stopped reading it."
+    )
+
+
+@pytest.mark.asyncio
+async def test_m3u_raw_download_past_the_cap_is_refused(
+    async_client, monkeypatch, provider, live_mode,
+):
+    import routers.m3u as m3u
+
+    monkeypatch.setattr(m3u, "M3U_FETCH_MAX_BYTES", MiB)
+    install_resolver(monkeypatch, [PUBLIC_IP])
+    provider.answer(XC_HOST, "/get.php", body=[b"#EXTM3U\n" * 100_000] * 4)
+
+    response = await _stream_metadata(async_client, _xc_account())
+
+    assert response.status_code == 502
+    assert "sent more than 1 MB" in response.json()["detail"]
+    assert provider.chunks_sent == 2
+
+
+# -- S2: encoded Xtream Codes credentials --------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("password", ["Ab&x=Zq9secret", "p#ss word", "line\r\nbreak&type=x"])
+async def test_xc_credentials_with_special_characters_reach_the_provider_intact(
+    async_client, monkeypatch, provider, live_mode, password,
+):
+    install_resolver(monkeypatch, [PUBLIC_IP])
+    provider.answer(XC_HOST, "/get.php", body=M3U_BODY.encode())
+    account = {**_xc_account(), "username": "user&1", "password": password}
+
+    response = await _stream_metadata(async_client, account)
+
+    assert response.status_code == 200
+    query = parse_qs(urlsplit(str(provider.requests[0].url)).query)
+    assert query == {
+        "username": ["user&1"], "password": [password],
+        "type": ["m3u_plus"], "output": ["ts"],
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [401, 403])
+async def test_xc_password_with_ampersand_leaves_no_fragment_in_the_log(
+    async_client, monkeypatch, provider, live_mode, logs, status,
+):
+    install_resolver(monkeypatch, [PUBLIC_IP])
+    provider.answer(XC_HOST, "/get.php", status=status)
+    account = {**_xc_account(), "password": "Ab&x=Zq9secret"}
+
+    response = await _stream_metadata(async_client, account)
+
+    assert response.status_code == 502
+    assert response.json()["detail"] == (
+        f"Failed to fetch M3U file: the provider answered HTTP {status}."
+    )
+    text = logs()
+    assert "[M3U] Failed to fetch M3U file for account 11" in text
+    for fragment in ("Zq9secret", "x=Zq9", "x%3DZq9", "Ab%26x"):
+        assert fragment not in text
+        assert fragment not in response.text
+
+
+# -- S3: a public address redirecting into the LAN band ------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lan_ip", ["192.168.1.20", "10.0.0.8", "127.0.0.1", "100.64.0.9"])
+async def test_m3u_public_to_lan_redirect_is_refused_under_lan_friendly(
+    async_client, monkeypatch, provider, live_mode, lan_ip,
+):
+    _resolve_by_host(monkeypatch, {XC_HOST: PUBLIC_IP, "router.lan": lan_ip})
+    provider.redirect(XC_HOST, "/get.php", "http://router.lan/admin")
+
+    response = await _stream_metadata(async_client, _xc_account())
+
+    assert response.status_code == 502
+    assert response.json()["detail"] == (
+        "Failed to fetch M3U file: M3U account 'Provider X' redirected to a local "
+        "network address from a public one, which ECM refuses, so no connection was made."
+    )
+    assert provider.connected_to == [PUBLIC_IP]
+
+
+@pytest.mark.asyncio
+async def test_lan_to_lan_and_lan_to_public_redirects_are_followed(
+    async_client, monkeypatch, provider, live_mode,
+):
+    _resolve_by_host(monkeypatch, {
+        "xteve.lan": "192.168.1.20", "tvh.lan": "10.0.0.8", "cdn.example.net": PUBLIC_IP,
+    })
+    provider.redirect("xteve.lan", "/m3u", "http://tvh.lan/m3u")
+    provider.redirect("tvh.lan", "/m3u", "http://cdn.example.net/m3u")
+    provider.answer("cdn.example.net", "/m3u", body=M3U_BODY.encode())
+    account = {"id": 11, "name": "xTeVe", "account_type": "M3U", "server_url": "http://xteve.lan/m3u"}
+
+    response = await _stream_metadata(async_client, account)
+
+    assert response.status_code == 200
+    assert provider.connected_to == ["192.168.1.20", "10.0.0.8", PUBLIC_IP]
+
+
+@pytest.mark.asyncio
+async def test_lan_public_lan_chain_is_refused_at_the_public_hop(
+    async_client, monkeypatch, provider, live_mode,
+):
+    _resolve_by_host(monkeypatch, {
+        "xteve.lan": "192.168.1.20", "cdn.example.net": PUBLIC_IP, "nas.lan": "192.168.1.30",
+    })
+    provider.redirect("xteve.lan", "/m3u", "http://cdn.example.net/m3u")
+    provider.redirect("cdn.example.net", "/m3u", "http://nas.lan/m3u")
+    account = {"id": 11, "name": "xTeVe", "account_type": "M3U", "server_url": "http://xteve.lan/m3u"}
+
+    response = await _stream_metadata(async_client, account)
+
+    assert response.status_code == 502
+    assert "redirected to a local network address" in response.json()["detail"]
+    assert provider.connected_to == ["192.168.1.20", PUBLIC_IP]
+
+
+@pytest.mark.asyncio
+async def test_lcn_and_migration_refuse_a_public_to_lan_redirect(
+    async_client, monkeypatch, provider, live_mode,
+):
+    from fastapi import HTTPException
+
+    from routers.epg import _load_xmltv_migration_index
+
+    _resolve_by_host(monkeypatch, {EPG_HOST: PUBLIC_IP, "nas.lan": "192.168.1.30"})
+    provider.redirect(EPG_HOST, "/guide.xml", "http://nas.lan/guide.xml")
+
+    lcn = await _lcn(async_client, _guide_source())
+    with pytest.raises(HTTPException) as migration:
+        await _load_xmltv_migration_index(_guide_source())
+
+    assert "EPG source 'Guide' redirected to a local network address" in lcn.json()["detail"]
+    assert migration.value.status_code == 400
+    assert "redirected to a local network address" in migration.value.detail
+    assert "192.168.1.30" not in provider.connected_to
+
+
+@pytest.mark.asyncio
+async def test_stream_requests_without_the_option_keep_following_public_to_lan(
+    monkeypatch, provider, live_mode,
+):
+    # Stream probes and previews do not set the option (see the docs).
+    _resolve_by_host(monkeypatch, {"cdn.example.net": PUBLIC_IP, "nas.lan": "192.168.1.30"})
+    provider.redirect("cdn.example.net", "/live.ts", "http://nas.lan/live.ts")
+    provider.answer("nas.lan", "/live.ts", body=b"media")
+
+    async with stream_outbound.stream_request("http://cdn.example.net/live.ts") as response:
+        assert await response.aread() == b"media"
+    assert provider.connected_to == [PUBLIC_IP, "192.168.1.30"]
+
+
+# -- S4: a redirect to something that is not http or https ---------------------
+
+NOT_HTTP = ["file:///etc/passwd", "data:text/plain,hello", "gopher://gopher.example/1", "http://[::1"]
+NOT_HTTP_IDS = ["file", "data", "gopher", "unparsable"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("location", NOT_HTTP, ids=NOT_HTTP_IDS)
+async def test_m3u_redirect_to_a_non_http_url_is_refused_by_name(
+    async_client, monkeypatch, provider, live_mode, location,
+):
+    install_resolver(monkeypatch, [PUBLIC_IP])
+    provider.redirect(XC_HOST, "/get.php", location)
+
+    response = await _stream_metadata(async_client, _xc_account())
+
+    assert response.status_code == 502
+    assert response.json()["detail"] == (
+        "Failed to fetch M3U file: M3U account 'Provider X' redirected to an address "
+        "that is not an http or https URL, so ECM did not follow it."
+    )
+    assert len(provider.requests) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("location", NOT_HTTP, ids=NOT_HTTP_IDS)
+async def test_lcn_redirect_to_a_non_http_url_is_a_named_warning(
+    async_client, monkeypatch, provider, live_mode, location,
+):
+    install_resolver(monkeypatch, [PUBLIC_IP])
+    provider.redirect(EPG_HOST, "/guide.xml", location)
+    with patch("routers.epg.get_client", return_value=_epg_sources(_guide_source())):
+        response = await async_client.post(
+            "/api/epg/lcn/batch", json={"items": [{"tvg_id": "ESPN.us"}]},
+        )
+
+    assert response.json()["warnings"] == [
+        "EPG source 'Guide' redirected to an address that is not an http or https "
+        "URL, so ECM did not follow it."
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("location", NOT_HTTP, ids=NOT_HTTP_IDS)
+async def test_migration_redirect_to_a_non_http_url_is_refused_by_name(
+    monkeypatch, provider, live_mode, location,
+):
+    from fastapi import HTTPException
+
+    from routers.epg import _load_xmltv_migration_index
+
+    install_resolver(monkeypatch, [PUBLIC_IP])
+    provider.redirect(EPG_HOST, "/guide.xml", location)
+    with pytest.raises(HTTPException) as caught:
+        await _load_xmltv_migration_index(_guide_source())
+
+    assert caught.value.status_code == 400
+    assert caught.value.detail == (
+        "XMLTV source 'Guide' redirected to an address that is not an http or https "
+        "URL, so ECM did not follow it."
+    )
+
+
+# -- N2: headers on a hop to another origin ------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_cross_origin_hop_keeps_only_the_allowlisted_headers(
+    monkeypatch, provider, live_mode,
+):
+    _resolve_by_host(monkeypatch, {"a.example": PUBLIC_IP, "b.example": OTHER_PUBLIC_IP})
+    provider.redirect("a.example", "/x", "/y")
+    provider.redirect("a.example", "/y", "http://b.example/z")
+    provider.answer("b.example", "/z", body=b"ok")
+    sent = {
+        "Authorization": "Bearer t", "Cookie": "s=1", "X-Api-Key": "k", "Referer": "r",
+        "Range": "bytes=0-9", "Accept": "*/*", "Accept-Encoding": "gzip",
+        "User-Agent": "ECM", "If-None-Match": '"e"', "If-Modified-Since": "x",
+    }
+
+    async with stream_outbound.stream_request("http://a.example/x", headers=sent) as response:
+        await response.aread()
+
+    same_origin, other_origin = provider.requests[1].headers, provider.requests[2].headers
+    for name in sent:
+        assert same_origin[name] == sent[name]
+    for name in ("Authorization", "Cookie", "X-Api-Key", "Referer"):
+        assert name not in other_origin
+    for name in ("Range", "Accept", "Accept-Encoding", "User-Agent", "If-None-Match", "If-Modified-Since"):
+        assert other_origin[name] == sent[name]

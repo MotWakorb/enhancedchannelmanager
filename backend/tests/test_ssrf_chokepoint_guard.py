@@ -22,6 +22,15 @@ How the guard is enforced
   This keeps the guard honest: the escape hatch is explicit and greppable, not
   a silent default.
 
+What this guard is, and is not (bead nhwb1, review N1): an accident lint. It
+catches the ordinary ways a raw client slips into a scanned module (an import,
+a client built without the pinned transport, a module-level httpx call). It
+is not a bypass-proof control: code written to evade it (``getattr`` on an
+imported name, ``importlib``, a helper in an unscanned module) can. The
+security property is the per-request check in
+``security.stream_outbound.SSRFPinnedTransport`` and the behaviour tests that
+drive each client through it; this guard keeps new code on that path.
+
 Why AST, not grep: a substring grep trips on strings, comments, and the word
 "requests" in prose. The AST scan keys on actual ``import`` statements and
 call expressions, so it has far fewer false positives while still being a hard

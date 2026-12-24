@@ -215,16 +215,28 @@ live-stats WebSocket too.
 
 The same check applies when ECM reads an M3U playlist or an EPG file itself:
 stream metadata for an M3U account, the LCN lookup, and the guide migration
-preview. Each redirect the provider answers with is checked too, up to five,
-and a redirect from `https` to `http` is refused. The error names the account
-or source:
+preview. Each redirect the provider answers with is checked too, up to five.
+ECM refuses a redirect from `https` to `http`, a redirect from a provider on
+the internet to an address on your local network (whichever choice is set),
+and a redirect to anything that is not an http or https address. ECM also
+stops reading a source past a size cap: 200 MB for an M3U playlist, and for
+an EPG file 25 MB of channel list (30 MB once unpacked; ECM reads only the
+channel list, not the programmes). The error names the account or source:
 
 ```
 Failed to fetch M3U file: The address of M3U account 'Provider', or an address it redirected to, is refused by the outbound address policy, so no connection was made.
 The address of EPG source 'Guide', or of an address it redirected to, could not be resolved, so no connection was made. Check the address and DNS.
 M3U account 'Provider' redirected more than 5 times, so ECM stopped following it.
 M3U account 'Provider' redirected from https to http, which the outbound address policy refuses, so no connection was made.
+M3U account 'Provider' redirected to a local network address from a public one, which ECM refuses, so no connection was made.
+M3U account 'Provider' sent more than 200 MB, so ECM stopped reading it.
+The channel header of EPG source 'Guide' inflates to more than 30 MB, so ECM stopped reading it.
 ```
+
+These reads connect to the address ECM checked, so the `HTTP_PROXY` and
+`HTTPS_PROXY` environment variables do not apply to them either. An Xtream
+Codes username or password with `&`, `#` or other special characters now
+works for stream metadata.
 
 Unlike Dispatcharr and the media servers, an M3U account or EPG source on your
 local network does not stop the switch to **Public internet only**. After the

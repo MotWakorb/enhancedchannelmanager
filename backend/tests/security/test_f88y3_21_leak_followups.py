@@ -81,18 +81,14 @@ class _EpgClient:
         return [{"id": 1, "name": "Guide", "source_type": "xmltv", "url": EPG_URL}]
 
 
-def _epg_reader(head_error=None, get_error=None):
-    """A ``routers.epg._read_epg_url`` stand-in: HEAD answers, then GET fails.
+def _epg_reader(get_error):
+    """A ``routers.epg._read_xmltv_header`` stand-in whose read fails.
 
-    The LCN lookups read through the pinned ``stream_request`` (bead nhwb1);
-    what is under test here is the log line, so the read itself is replaced.
+    The LCN lookups read through the pinned, bounded header reader (beads
+    nhwb1, eyjxn); what is under test here is the log line.
     """
 
-    async def read(url, *, method="GET", headers=None):
-        if method == "HEAD":
-            if head_error is not None:
-                raise head_error
-            return SimpleNamespace(headers={"content-length": "10"})
+    async def read(url, source_text):
         raise get_error
 
     return read
@@ -123,7 +119,7 @@ async def test_single_lcn_lookup_logs_no_source_credentials(caplog, get_error, f
     from routers import epg
 
     with patch("routers.epg.get_client", return_value=_EpgClient()), \
-            patch.object(epg, "_read_epg_url", _epg_reader(get_error=get_error)), \
+            patch.object(epg, "_read_xmltv_header", _epg_reader(get_error)), \
             caplog.at_level("DEBUG", logger="routers.epg"):
         with pytest.raises(HTTPException) as raised:
             await epg.get_epg_lcn_by_tvg_id("chan.f21")
@@ -148,7 +144,7 @@ async def test_batch_lcn_lookup_logs_no_source_credentials(caplog, get_error, fr
 
     request = epg.BatchLCNRequest(items=[{"tvg_id": "chan.f21", "epg_source_id": None}])
     with patch("routers.epg.get_client", return_value=_EpgClient()), \
-            patch.object(epg, "_read_epg_url", _epg_reader(get_error=get_error)), \
+            patch.object(epg, "_read_xmltv_header", _epg_reader(get_error)), \
             caplog.at_level("DEBUG", logger="routers.epg"):
         result = await epg.get_epg_lcn_batch(request)
 

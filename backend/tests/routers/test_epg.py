@@ -426,16 +426,25 @@ class TestGuideMigration:
         # The redirect was answered; the hop to the metadata address never left.
         assert [r.url.host for r in fake_http.requests] == [_FakeEPGHTTPClient.PUBLIC_IP]
 
-    def test_gzip_decompression_is_bounded_including_unconsumed_tail(self):
-        from routers import epg
+    @pytest.mark.asyncio
+    async def test_gzip_decompression_is_bounded_and_names_the_source(self):
+        from routers.epg import _load_xmltv_migration_index
 
-        payload = gzip.compress(b"A" * 4096)
-        output = bytearray()
-        decompressor = epg.zlib.decompressobj(epg.zlib.MAX_WBITS | 16)
-        with patch("routers.epg._XMLTV_HEADER_MAX_DECOMPRESSED", 64):
+        fake_http = _FakeEPGHTTPClient(
+            {"https://epg.test/big.xml.gz": gzip.compress(b"A" * (2 * 1024 * 1024))}
+        )
+        with fake_http.installed(), patch(
+            "routers.epg._XMLTV_HEADER_MAX_DECOMPRESSED", 1024 * 1024
+        ):
             with pytest.raises(HTTPException) as exc:
-                epg._append_gzip_bounded(decompressor, payload, output)
+                await _load_xmltv_migration_index(
+                    {"id": 1, "name": "Big", "url": "https://epg.test/big.xml.gz"}
+                )
         assert exc.value.status_code == 413
+        assert exc.value.detail == (
+            "The channel header of XMLTV source 'Big' inflates to more than 1 MB, "
+            "so ECM stopped reading it."
+        )
 
     @pytest.mark.asyncio
     async def test_large_xml_index_parse_does_not_block_event_loop(self):

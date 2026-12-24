@@ -4,14 +4,12 @@ EPG router — Electronic Program Guide sources, data, grid, and LCN lookup endp
 Extracted from main.py (Phase 2 of v0.13.0 backend refactor).
 """
 import asyncio
-import gzip
 import io
 import logging
 import re
 import secrets
 import time
 import xml.etree.ElementTree as ET
-import zlib
 from typing import Any, Optional
 
 import httpx  # ssrf-ok: EPG source fetches go through security.stream_outbound.stream_request
@@ -53,6 +51,7 @@ from services.epg_migration import (
 )
 from security.ssrf import SSRFError, outbound_source_refusal_message
 from security.stream_outbound import stream_request
+from services.bounded_body import BodyDecodeError, BodyTooLargeError, read_bounded
 
 logger = logging.getLogger(__name__)
 
@@ -66,25 +65,74 @@ router = APIRouter(prefix="/api/epg", tags=["EPG"])
 EPG_FETCH_TIMEOUT = httpx.Timeout(120.0, connect=10.0)
 
 
-async def _read_epg_url(
-    url: str, *, method: str = "GET", headers: Optional[dict] = None,
-) -> httpx.Response:
-    """Fetch ``url`` through the outbound chokepoint and read the body.
+# The XMLTV channel header (everything before the first <programme>) is all
+# the LCN lookups and the guide migration read (bead eyjxn). These caps hold
+# what a source can cost: raw bytes off the wire, and bytes any gzip layer may
+# inflate to (Content-Encoding, then a .gz file). A real header is a few MB.
+_XMLTV_HEADER_MAX_DOWNLOAD = 25 * 1024 * 1024
+_XMLTV_HEADER_MAX_DECOMPRESSED = 30 * 1024 * 1024
+_MiB = 1024 * 1024
 
-    Returns the final response of the redirect chain with its body read
-    (empty for ``HEAD``). The caller checks the status, as it did when it
-    called httpx itself.
+
+async def _read_xmltv_header(url: str, source_text: str) -> bytes:
+    """Read an XMLTV source's channel header through the outbound chokepoint.
+
+    The body is streamed raw and inflated within the caps
+    (``services.bounded_body.read_bounded``), and reading stops at the first
+    ``<programme>``, so the programme data is never downloaded. A redirect
+    from a public address into the LAN band is refused.
+
+    Args:
+        url: the source URL.
+        source_text: the source as an operator reads it, such as
+            ``EPG source 'Guide'``.
+
+    Returns:
+        The inflated bytes read, up to a little past the first ``<programme>``.
 
     Raises:
         SSRFError: the address of the request or of a redirect hop is refused,
-            the name did not resolve, or the chain is too long.
-        httpx.HTTPError: the request failed.
+            the name did not resolve, or the redirect chain cannot be followed.
+        httpx.HTTPError: the request failed or the source answered an error.
+        HTTPException: 413 when a cap is passed, 422 when the body does not
+            inflate; the detail names the source.
     """
     async with stream_request(
-        url, method=method, headers=headers, timeout=EPG_FETCH_TIMEOUT,
+        url,
+        headers={"Accept-Encoding": "gzip"},
+        timeout=EPG_FETCH_TIMEOUT,
+        refuse_public_to_lan_redirect=True,
     ) as response:
-        await response.aread()
-        return response
+        response.raise_for_status()
+        try:
+            return await read_bounded(
+                response,
+                max_download=_XMLTV_HEADER_MAX_DOWNLOAD,
+                max_output=_XMLTV_HEADER_MAX_DECOMPRESSED,
+                stop_at=b"<programme",
+            )
+        except BodyTooLargeError as exc:
+            what = "inflates to" if exc.inflated else "is"
+            raise HTTPException(
+                status_code=413,
+                detail=(
+                    f"The channel header of {source_text} {what} more than "
+                    f"{exc.limit // _MiB} MB, so ECM stopped reading it."
+                ),
+            ) from None
+        except BodyDecodeError:
+            raise HTTPException(
+                status_code=422,
+                detail=f"{source_text} sent a compressed file ECM could not read.",
+            ) from None
+
+
+def _closed_xmltv_header(header: bytes) -> bytes:
+    """The header cut at the first ``<programme>`` and closed, for iterparse."""
+    marker = header.find(b"<programme")
+    if marker >= 0:
+        header = header[:marker]
+    return header + b"</tv>"
 
 
 def _record_epg_refusal(source: dict, exc: SSRFError, log_url: str) -> str:
@@ -803,10 +851,9 @@ async def get_epg_lcn_by_tvg_id(tvg_id: str):
         if not xmltv_sources:
             raise HTTPException(status_code=404, detail="No XMLTV EPG sources found")
 
-        # Fetch and parse each XML source looking for the tvg_id
-        # For large files, use streaming decompression to only read channel metadata
-        MAX_SMALL_FILE = 50 * 1024 * 1024  # 50MB - download fully
-        MAX_STREAM_BYTES = 20 * 1024 * 1024  # 20MB - max to stream from large files
+        # Fetch and parse each XML source looking for the tvg_id. Only the
+        # channel header (everything before the first <programme>) is read,
+        # within the XMLTV header caps (bead eyjxn).
 
         async def parse_xml_for_lcn(content: bytes, source_name: str) -> dict | None:
             """Parse XML content looking for LCN matching tvg_id."""
@@ -844,7 +891,7 @@ async def get_epg_lcn_by_tvg_id(tvg_id: str):
                     break
             return None
 
-        refusals: list[str] = []
+        skipped: list[str] = []
         for source in xmltv_sources:
             url = source.get("url")
             if not url:
@@ -855,84 +902,19 @@ async def get_epg_lcn_by_tvg_id(tvg_id: str):
 
             try:
                 logger.debug("[EPG-LCN] Checking EPG XML from %s for LCN lookup...", log_url)
-
-                # Check file size first
-                head_response = await _read_epg_url(url, method="HEAD")
-                content_length = head_response.headers.get('content-length')
-                file_size = int(content_length) if content_length else 0
-
-                if file_size == 0 or file_size <= MAX_SMALL_FILE:
-                    # Small file - download fully
-                    response = await _read_epg_url(url)
-                    response.raise_for_status()
-                    content = response.content
-                    logger.debug("[EPG-LCN] Downloaded %s bytes from %s", len(content), log_url)
-
-                    # Decompress if gzipped
-                    if url.endswith('.gz') or response.headers.get('content-encoding') == 'gzip':
-                        try:
-                            content = gzip.decompress(content)
-                            logger.debug("[EPG-LCN] Decompressed to %s bytes", len(content))
-                        except gzip.BadGzipFile:
-                            pass  # Not actually gzipped despite extension/header; use raw content
-
-                    result = await parse_xml_for_lcn(content, source.get("name"))
-                    if result:
-                        return result
-                else:
-                    # Large file - stream download first portion and decompress incrementally
-                    logger.debug("[EPG-LCN] Large file (%s bytes) - streaming first %sMB...", file_size, MAX_STREAM_BYTES//1024//1024)
-
-                    if url.endswith('.gz'):
-                        # For gzipped files, download partial and try to decompress
-                        # Channel data is typically in first 1-2% of large EPG files
-                        download_size = min(file_size, MAX_STREAM_BYTES)
-                        headers = {"Range": f"bytes=0-{download_size}"}
-
-                        # Try range request
-                        response = await _read_epg_url(url, headers=headers)
-                        partial_content = response.content
-                        logger.debug("[EPG-LCN] Downloaded %s bytes (partial)", len(partial_content))
-
-                        # Decompress with decompobj to handle truncated data
-                        decompressor = zlib.decompressobj(zlib.MAX_WBITS | 16)
-                        try:
-                            decompressed = decompressor.decompress(partial_content)
-                            logger.debug("[EPG-LCN] Partially decompressed to %s bytes", len(decompressed))
-
-                            # Try to parse what we have - look for channel data
-                            # Add closing tag to make it parseable
-                            xml_partial = decompressed
-                            if b'<programme' in xml_partial:
-                                # Truncate at first programme to avoid XML parse errors
-                                idx = xml_partial.find(b'<programme')
-                                xml_partial = xml_partial[:idx] + b'</tv>'
-
-                            result = await parse_xml_for_lcn(xml_partial, source.get("name"))
-                            if result:
-                                return result
-                        except Exception as e:
-                            logger.warning(
-                                "[EPG-LCN] Failed to decompress partial %s: %s",
-                                log_url, redact_exception_text(e),
-                            )
-                    else:
-                        # Non-gzipped large file - just download first portion
-                        headers = {"Range": f"bytes=0-{MAX_STREAM_BYTES}"}
-                        response = await _read_epg_url(url, headers=headers)
-                        content = response.content
-                        logger.debug("[EPG-LCN] Downloaded %s bytes (partial)", len(content))
-
-                        if b'<programme' in content:
-                            idx = content.find(b'<programme')
-                            content = content[:idx] + b'</tv>'
-
-                        result = await parse_xml_for_lcn(content, source.get("name"))
-                        if result:
-                            return result
+                header = await _read_xmltv_header(url, name_phrase(source, "EPG source"))
+                logger.debug("[EPG-LCN] Read %s bytes of channel header from %s", len(header), log_url)
+                result = await parse_xml_for_lcn(_closed_xmltv_header(header), source.get("name"))
+                if result:
+                    return result
 
             except SSRFError as e:
-                refusals.append(_record_epg_refusal(source, e, log_url))
+                skipped.append(_record_epg_refusal(source, e, log_url))
+                continue
+            except HTTPException as e:
+                # A cap or a body that does not inflate; the detail names the source.
+                logger.warning("[EPG-LCN] Skipped EPG XML from %s: %s", log_url, e.detail)
+                skipped.append(e.detail)
                 continue
             except httpx.HTTPError as e:
                 logger.warning(
@@ -953,11 +935,11 @@ async def get_epg_lcn_by_tvg_id(tvg_id: str):
                 )
                 continue
 
-        # Not found in any source. A source the outbound policy refused was
+        # Not found in any source. A source that was refused or too large was
         # not read, so the answer says which (by name) and why.
         detail = f"No LCN found for TVG-ID '{tvg_id}' in any EPG source"
-        if refusals:
-            detail = f"{detail}. " + " ".join(refusals)
+        if skipped:
+            detail = f"{detail}. " + " ".join(skipped)
         raise HTTPException(status_code=404, detail=detail)
 
     except HTTPException:
@@ -1009,9 +991,7 @@ async def get_epg_lcn_batch(request: BatchLCNRequest):
             return {"results": {}}
 
         results: dict[str, dict] = {}
-        refusals: list[str] = []
-        MAX_SMALL_FILE = 50 * 1024 * 1024  # 50MB
-        MAX_STREAM_BYTES = 20 * 1024 * 1024  # 20MB
+        skipped: list[str] = []
 
         def parse_xml_for_lcns(content: bytes, source_name: str, tvg_ids: set[str]) -> dict[str, dict]:
             """Parse XML content and extract LCN for all matching tvg_ids."""
@@ -1081,76 +1061,23 @@ async def get_epg_lcn_batch(request: BatchLCNRequest):
                     break
 
                 try:
-                    # Check file size
-                    head_response = await _read_epg_url(url, method="HEAD")
-                    content_length = head_response.headers.get('content-length')
-                    file_size = int(content_length) if content_length else 0
-
-                    if file_size == 0 or file_size <= MAX_SMALL_FILE:
-                        # Small file - download fully
-                        response = await _read_epg_url(url)
-                        response.raise_for_status()
-                        content = response.content
-                        logger.info("[EPG-LCN] Batch: Downloaded %s bytes from %s", len(content), log_url)
-
-                        if url.endswith('.gz') or response.headers.get('content-encoding') == 'gzip':
-                            try:
-                                content = gzip.decompress(content)
-                            except gzip.BadGzipFile:
-                                pass  # Not actually gzipped despite extension/header; use raw content
-
-                        found = parse_xml_for_lcns(content, source.get("name"), remaining)
-                        results.update(found)
-                        remaining -= set(found.keys())
-                        if found:
-                            logger.info("[EPG-LCN] Batch: Found %s LCNs in %s", len(found), source.get('name'))
-                    else:
-                        # Large file - stream first portion
-                        logger.info("[EPG-LCN] Batch: Large file (%s bytes) - streaming...", file_size)
-
-                        if url.endswith('.gz'):
-                            download_size = min(file_size, MAX_STREAM_BYTES)
-                            headers = {"Range": f"bytes=0-{download_size}"}
-                            response = await _read_epg_url(url, headers=headers)
-                            partial_content = response.content
-
-                            decompressor = zlib.decompressobj(zlib.MAX_WBITS | 16)
-                            try:
-                                decompressed = decompressor.decompress(partial_content)
-                                xml_partial = decompressed
-                                if b'<programme' in xml_partial:
-                                    idx = xml_partial.find(b'<programme')
-                                    xml_partial = xml_partial[:idx] + b'</tv>'
-
-                                found = parse_xml_for_lcns(xml_partial, source.get("name"), remaining)
-                                results.update(found)
-                                remaining -= set(found.keys())
-                                if found:
-                                    logger.info("[EPG-LCN] Batch: Found %s LCNs in %s (partial)", len(found), source.get('name'))
-                            except Exception as e:
-                                logger.warning(
-                                    "[EPG-LCN] Batch: Failed to decompress partial %s: %s",
-                                    log_url, redact_exception_text(e),
-                                )
-                        else:
-                            headers = {"Range": f"bytes=0-{MAX_STREAM_BYTES}"}
-                            response = await _read_epg_url(url, headers=headers)
-                            content = response.content
-
-                            if b'<programme' in content:
-                                idx = content.find(b'<programme')
-                                content = content[:idx] + b'</tv>'
-
-                            found = parse_xml_for_lcns(content, source.get("name"), remaining)
-                            results.update(found)
-                            remaining -= set(found.keys())
-                            if found:
-                                logger.info("[EPG-LCN] Batch: Found %s LCNs in %s (partial)", len(found), source.get('name'))
+                    header = await _read_xmltv_header(url, name_phrase(source, "EPG source"))
+                    logger.info("[EPG-LCN] Batch: Read %s bytes of channel header from %s", len(header), log_url)
+                    found = parse_xml_for_lcns(_closed_xmltv_header(header), source.get("name"), remaining)
+                    results.update(found)
+                    remaining -= set(found.keys())
+                    if found:
+                        logger.info("[EPG-LCN] Batch: Found %s LCNs in %s", len(found), source.get('name'))
 
                 except SSRFError as e:
                     refusal = _record_epg_refusal(source, e, log_url)
-                    if refusal not in refusals:
-                        refusals.append(refusal)
+                    if refusal not in skipped:
+                        skipped.append(refusal)
+                    continue
+                except HTTPException as e:
+                    logger.warning("[EPG-LCN] Batch: Skipped %s: %s", log_url, e.detail)
+                    if e.detail not in skipped:
+                        skipped.append(e.detail)
                     continue
                 except httpx.HTTPError as e:
                     logger.warning(
@@ -1169,9 +1096,9 @@ async def get_epg_lcn_batch(request: BatchLCNRequest):
                     continue
 
         logger.info("[EPG-LCN] Batch LCN lookup complete: %s/%s found", len(results), len(request.items))
-        if refusals:
-            # The sources the outbound policy refused, by name (bead nhwb1).
-            return {"results": results, "warnings": refusals}
+        if skipped:
+            # The sources not read (refused or too large), by name (bead nhwb1).
+            return {"results": results, "warnings": skipped}
         return {"results": results}
 
     except Exception as e:
@@ -1247,8 +1174,6 @@ async def _fetch_all_channels(client) -> list[dict]:
 
 _GUIDE_MIGRATION_MAX_CHANNELS = 1000
 _GUIDE_MIGRATION_MAX_EPG_ROWS = 50000
-_XMLTV_HEADER_MAX_DOWNLOAD = 25 * 1024 * 1024
-_XMLTV_HEADER_MAX_DECOMPRESSED = 30 * 1024 * 1024
 _GUIDE_MIGRATION_APPLY_LOCK = asyncio.Lock()
 _GUIDE_MIGRATION_JOB_TTL_SECONDS = 1800
 _GUIDE_MIGRATION_JOBS: dict[str, "_GuideMigrationJob"] = {}
@@ -1294,25 +1219,6 @@ def _prune_guide_migration_jobs() -> None:
         and now - job.completed_at >= _GUIDE_MIGRATION_JOB_TTL_SECONDS
     ]:
         _GUIDE_MIGRATION_JOBS.pop(batch_id, None)
-
-
-def _append_gzip_bounded(
-    decompressor: Any,
-    chunk: bytes,
-    output: bytearray,
-) -> None:
-    pending = chunk
-    while pending:
-        remaining = _XMLTV_HEADER_MAX_DECOMPRESSED - len(output)
-        if remaining <= 0:
-            raise HTTPException(status_code=413, detail="XMLTV channel header is too large.")
-        piece = decompressor.decompress(pending, remaining + 1)
-        if len(piece) > remaining:
-            raise HTTPException(status_code=413, detail="XMLTV channel header is too large.")
-        output.extend(piece)
-        pending = decompressor.unconsumed_tail
-        if not pending:
-            break
 
 
 def _reject_unsafe_xml(content: bytes) -> None:
@@ -1441,58 +1347,8 @@ async def _load_xmltv_migration_index(source: dict):
             status_code=400,
             detail=f"{source_text} has no downloadable URL.",
         )
-    compressed = url.lower().endswith(".gz")
-    downloaded = 0
-    output = bytearray()
-    programme_found = False
-    decompressor = zlib.decompressobj(zlib.MAX_WBITS | 16) if compressed else None
     try:
-        # stream_request checks the address of the request and of every
-        # redirect hop against the live outbound mode and connects to the
-        # checked address (bead nhwb1). The body is streamed: reading stops at
-        # the first <programme>, so the rest of the file is never fetched.
-        async with stream_request(url, timeout=EPG_FETCH_TIMEOUT) as response:
-            response.raise_for_status()
-            if response.headers.get("content-encoding", "").lower() == "gzip":
-                compressed = True
-                decompressor = decompressor or zlib.decompressobj(
-                    zlib.MAX_WBITS | 16
-                )
-            async for chunk in response.aiter_raw():
-                downloaded += len(chunk)
-                if downloaded > _XMLTV_HEADER_MAX_DOWNLOAD:
-                    raise HTTPException(
-                        status_code=413,
-                        detail="XMLTV channel header download is too large.",
-                    )
-                previous_length = len(output)
-                if compressed and decompressor is not None:
-                    _append_gzip_bounded(decompressor, chunk, output)
-                else:
-                    if len(output) + len(chunk) > _XMLTV_HEADER_MAX_DECOMPRESSED:
-                        raise HTTPException(
-                            status_code=413,
-                            detail="XMLTV channel header is too large.",
-                        )
-                    output.extend(chunk)
-                if output.find(
-                    b"<programme", max(0, previous_length - len(b"<programme"))
-                ) >= 0:
-                    programme_found = True
-                    break
-            if (
-                compressed
-                and decompressor is not None
-                and not programme_found
-            ):
-                remaining = _XMLTV_HEADER_MAX_DECOMPRESSED - len(output)
-                tail = decompressor.flush(remaining + 1)
-                if len(tail) > remaining:
-                    raise HTTPException(
-                        status_code=413,
-                        detail="XMLTV channel header is too large.",
-                    )
-                output.extend(tail)
+        output = await _read_xmltv_header(url, source_text)
     except HTTPException:
         raise
     except SSRFError as exc:
@@ -1504,7 +1360,7 @@ async def _load_xmltv_migration_index(source: dict):
         raise HTTPException(
             status_code=400,
             detail=outbound_source_refusal_message(source_text, exc),
-        ) from exc
+        ) from None
     except httpx.HTTPError as exc:
         logger.warning(
             "[EPG-MIGRATION] XMLTV source id=%s could not be read: %s",
@@ -1514,10 +1370,10 @@ async def _load_xmltv_migration_index(source: dict):
         raise HTTPException(
             status_code=502,
             detail=f"Could not read {source_text}.",
-        ) from exc
+        ) from None
 
     return await run_cpu_bound(
-        _parse_bounded_xmltv_header, bytes(output), source_text
+        _parse_bounded_xmltv_header, output, source_text
     )
 
 

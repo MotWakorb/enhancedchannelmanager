@@ -9,6 +9,7 @@ import logging
 import re
 import time
 from typing import Optional
+from urllib.parse import urlencode
 
 import httpx  # ssrf-ok: provider fetches go through security.stream_outbound.stream_request
 from fastapi import APIRouter, HTTPException, Request
@@ -35,6 +36,7 @@ from log_utils import (
 from operator_names import name_phrase
 from security.ssrf import SSRFError, outbound_source_refusal_message
 from security.stream_outbound import stream_request
+from services.bounded_body import BodyDecodeError, BodyTooLargeError, read_bounded
 from alert_methods import send_alert
 from tasks.m3u_digest import send_immediate_digest
 from tasks.m3u_refresh import (
@@ -65,6 +67,12 @@ router = APIRouter(prefix="/api/m3u", tags=["M3U"])
 # connect timeout also bounds the pinned transport's lookup of the provider's
 # name (bead 2of26), so a dead resolver fails the read in seconds, not minutes.
 M3U_FETCH_TIMEOUT = httpx.Timeout(60.0, connect=10.0)
+# The most the stream-metadata read takes from a provider (bead eyjxn): raw
+# bytes off the wire, and bytes the playlist may inflate to when gzipped. The
+# whole playlist is parsed (every #EXTINF line's tvg-id), so it cannot stop
+# early; an Xtream Codes m3u_plus playlist with VOD and series runs to tens of
+# MB, and 200 MB leaves room for the largest while bounding memory.
+M3U_FETCH_MAX_BYTES = 200 * 1024 * 1024
 
 # The request-body keys a journal row may carry (enhancedchannelmanager-f88y3.20).
 # An allowlist, not a denylist: the account body also carries the password,
@@ -650,7 +658,13 @@ async def get_m3u_stream_metadata(account_id: int):
             password = account.get("password", "")
             # Remove trailing slash from server_url if present
             base_url = server_url.rstrip("/")
-            m3u_url = f"{base_url}/get.php?username={username}&password={password}&type=m3u_plus&output=ts"
+            # Encoded (bead 40t4k): a password with &, # or a line break stays
+            # one query value instead of splitting the URL.
+            query = urlencode({
+                "username": username, "password": password,
+                "type": "m3u_plus", "output": "ts",
+            })
+            m3u_url = f"{base_url}/get.php?{query}"
         else:
             # Standard M3U: server_url is the direct URL
             m3u_url = server_url
@@ -663,11 +677,39 @@ async def get_m3u_stream_metadata(account_id: int):
         # rebinds, or a redirect, cannot point ECM at the metadata address or,
         # under Public internet only, at the LAN. An https to http redirect is
         # refused, as for every outbound path but stream media.
+        subject = name_phrase(account, "M3U account")
         try:
-            async with stream_request(m3u_url, timeout=M3U_FETCH_TIMEOUT) as response:
+            async with stream_request(
+                m3u_url,
+                headers={"Accept-Encoding": "gzip"},
+                timeout=M3U_FETCH_TIMEOUT,
+                refuse_public_to_lan_redirect=True,
+            ) as response:
                 response.raise_for_status()
-                await response.aread()
-                m3u_content = response.text
+                body = await read_bounded(
+                    response,
+                    max_download=M3U_FETCH_MAX_BYTES,
+                    max_output=M3U_FETCH_MAX_BYTES,
+                )
+                try:
+                    m3u_content = body.decode(response.charset_encoding or "utf-8", errors="replace")
+                except LookupError:  # a charset Python does not know
+                    m3u_content = body.decode("utf-8", errors="replace")
+        except BodyTooLargeError:
+            logger.warning("[M3U] M3U file for account %s is over the size cap", account_id)
+            raise HTTPException(
+                status_code=502,
+                detail=(
+                    f"Failed to fetch M3U file: {subject} sent more than "
+                    f"{M3U_FETCH_MAX_BYTES // (1024 * 1024)} MB, so ECM stopped reading it."
+                ),
+            ) from None
+        except BodyDecodeError:
+            logger.warning("[M3U] M3U file for account %s did not decompress", account_id)
+            raise HTTPException(
+                status_code=502,
+                detail=f"Failed to fetch M3U file: {subject} sent a compressed file ECM could not read.",
+            ) from None
         except SSRFError as e:
             # The chokepoint's text names the host and address, never the
             # query; it is scrubbed anyway. The answer is the fixed text.
@@ -675,7 +717,7 @@ async def get_m3u_stream_metadata(account_id: int):
                 "[M3U] Fetch of the M3U file for account %s refused before connecting: %s",
                 account_id, redact_exception_text(e),
             )
-            reason = outbound_source_refusal_message(name_phrase(account, "M3U account"), e)
+            reason = outbound_source_refusal_message(subject, e)
             raise HTTPException(status_code=502, detail=f"Failed to fetch M3U file: {reason}") from None
         except httpx.HTTPError as e:
             logger.error(

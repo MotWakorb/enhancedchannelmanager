@@ -87,7 +87,9 @@ Dispatcharr, and reconcile their current assignments before retrying.
 
 XMLTV downloads use ECM's established outbound SSRF policy: HTTP(S) only,
 resolve-and-connect by validated IP, and every redirect is revalidated (at most
-five, and never from https to http). Link-local/cloud-metadata destinations are
+five, never from https to http, and never from a public address to one on your
+local network). ECM reads only the channel list, up to 25 MB (30 MB once
+unpacked), and `HTTP_PROXY`/`HTTPS_PROXY` do not apply. Link-local/cloud-metadata destinations are
 always blocked; RFC1918 and loopback follow the instance's global
 LAN-friendly/public-only outbound setting. A refused source is named in the
 error, for example "The address of XMLTV source 'Guide', or an address it

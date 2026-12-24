@@ -121,16 +121,48 @@ Each request and each redirect hop is checked and pinned by
 answer checked, and the connection made to the checked address with the name
 kept for `Host`, SNI and the certificate check. `stream_request` follows
 redirects itself, one hop at a time, so every hop gets its own lookup and
-check, and it stops after five (`MAX_REDIRECTS`). An `https` to `http`
-redirect is refused, as for every outbound path except stream media (see
-below). M3U playlist servers that need a redirect keep working as long as
-every hop is an allowed address; the LCN lookups and the migration read now
-follow redirects too, where before the lookups did not.
+check, and it stops after five (`MAX_REDIRECTS`). On these reads a redirect is
+also refused when:
 
-The body is streamed as before. The migration read iterates the raw stream and
-stops at the first `<programme>`, so a large guide is not downloaded; the LCN
-lookups read the body as they did with httpx (HEAD first, then a full or ranged
-GET, with the same gzip handling).
+- it goes from `https` to `http`, as on every outbound path except stream
+  media (see below);
+- it goes from a hop that connected to a public address to one in the LAN
+  band (RFC1918, `100.64.0.0/10`, loopback), whatever the mode. These reads
+  pass `refuse_public_to_lan_redirect=True`; a LAN source redirecting within
+  the LAN, or out to the internet, is unaffected;
+- its `Location` is not an http or https URL (`file:`, `data:`, `gopher:`) or
+  cannot be parsed. This holds for every `stream_request` caller.
+
+A hop to another origin keeps only `Range`, `Accept`, `Accept-Encoding`,
+`User-Agent` and `If-*`; every other request header (`Authorization`,
+`Cookie`, a caller's own) stays with its origin. This also holds for every
+`stream_request` caller.
+
+Stream probes and previews do not pass `refuse_public_to_lan_redirect`, so a
+public provider may still redirect them into the LAN under `lan_friendly`.
+A direct preview relays the body to the browser, so that redirect is a
+readable request into the LAN, not a blind one; whether to refuse it there
+too is open.
+
+Bodies are read raw and bounded (`services/bounded_body.py`, bead
+`enhancedchannelmanager-eyjxn`). ECM asks for `Accept-Encoding: gzip` and
+inflates at most two gzip layers (`Content-Encoding`, then a `.gz` file),
+each held to the cap, so a gzip bomb stops at the cap:
+
+| Read | Raw download cap | Inflated cap | Reads |
+|-|-|-|-|
+| XMLTV channel header (LCN lookups, guide migration) | 25 MB (`_XMLTV_HEADER_MAX_DOWNLOAD`) | 30 MB (`_XMLTV_HEADER_MAX_DECOMPRESSED`) | One GET, streamed, stopped at the first `<programme>`. No HEAD or `Range`, so `Content-Length` and a server that ignores `Range` change nothing. |
+| M3U playlist (stream metadata) | 200 MB (`M3U_FETCH_MAX_BYTES`) | 200 MB | The whole playlist, which is parsed line by line for `tvg-id`. |
+
+Past a cap the read stops and the source is named: `The channel header of EPG
+source 'Guide' inflates to more than 30 MB, so ECM stopped reading it.` or
+`M3U account 'Provider' sent more than 200 MB, so ECM stopped reading it.`
+The Xtream Codes playlist URL is built with `urlencode` (bead
+`enhancedchannelmanager-40t4k`), so a username or password with `&`, `#` or a
+line break reaches the provider as one value and is scrubbed from logs whole.
+
+Because the transport is explicit, `HTTP_PROXY` and `HTTPS_PROXY` do not apply
+to these reads.
 
 A refusal never quotes the URL, the address or a credential. The operator text
 names the account or source (`security.ssrf.outbound_source_refusal_message`):
@@ -140,12 +172,14 @@ The address of M3U account 'Provider', or an address it redirected to, is refuse
 The address of EPG source 'Guide', or of an address it redirected to, could not be resolved, so no connection was made. Check the address and DNS.
 M3U account 'Provider' redirected more than 5 times, so ECM stopped following it.
 M3U account 'Provider' redirected from https to http, which the outbound address policy refuses, so no connection was made.
+M3U account 'Provider' redirected to a local network address from a public one, which ECM refuses, so no connection was made.
+M3U account 'Provider' redirected to an address that is not an http or https URL, so ECM did not follow it.
 ```
 
 Stream metadata answers 502 with `Failed to fetch M3U file: ` and that text.
-The LCN lookup skips a refused source and goes on to the next; when nothing
-is found its 404 detail adds the refusal, and the batch answer lists refusals
-under `warnings`. The migration read answers 400. The log line
+The LCN lookup skips a refused or oversized source and goes on to the next;
+when nothing is found its 404 detail names the skipped sources, and the batch
+answer lists them under `warnings`. The migration read answers 400. The log line
 (`[M3U] ... refused before connecting:`, `[EPG-LCN]`, `[EPG-MIGRATION]`)
 carries the chokepoint's reason, scrubbed, and the source ID.
 
