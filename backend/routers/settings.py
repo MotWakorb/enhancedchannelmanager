@@ -1180,6 +1180,54 @@ def destination_changed(destination: str, new: Any, stored: Any) -> bool:
     return True
 
 
+# Bead sx6mj: the SMTP security mode decides whether the password travels
+# encrypted, so turning encryption off sends it somewhere less safe than it was
+# saved for. The mode is two flags, each with the model's default; every sender
+# encrypts when either is on (SSL first) and logs in in the clear when both are
+# off. The Settings page shows them as one select: TLS (STARTTLS), SSL, None.
+_SMTP_SECURITY_FLAGS: tuple[tuple[str, bool], ...] = (("smtp_use_tls", True), ("smtp_use_ssl", False))
+SMTP_SECURITY_LABEL = "SMTP security"
+# The text values pydantic's lax bool mode reads as True (case ignored). A raw
+# restore value is compared before the model coerces it.
+_TRUE_TEXT = frozenset({"1", "on", "t", "true", "y", "yes"})
+
+
+def _smtp_flag_on(value: Any) -> bool:
+    """Whether the settings model would read ``value`` as True.
+
+    Anything it would refuse, or read as False, is off: a value that is not
+    clearly encryption never counts as it.
+    """
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value == 1
+    if isinstance(value, str):
+        return value.strip().lower() in _TRUE_TEXT
+    return False
+
+
+def smtp_encrypted(values: Mapping[str, Any]) -> bool:
+    """Whether settings ``values`` send SMTP over TLS (STARTTLS or SSL).
+
+    A flag left out reads as the model default (STARTTLS on, SSL off).
+    """
+    return any(_smtp_flag_on(values.get(flag, default)) for flag, default in _SMTP_SECURITY_FLAGS)
+
+
+def smtp_security_downgraded(new: Mapping[str, Any], stored: Mapping[str, Any]) -> bool:
+    """Whether ``new`` turns off the SMTP encryption ``stored`` has (bead sx6mj).
+
+    TLS or SSL to None is a downgrade. A change between TLS and SSL, an
+    upgrade, and None kept as None are not.
+    """
+    return smtp_encrypted(stored) and not smtp_encrypted(new)
+
+
+def _smtp_security_of(model: BaseModel) -> dict[str, Any]:
+    return {flag: getattr(model, flag) for flag, _ in _SMTP_SECURITY_FLAGS}
+
+
 def secrets_a_restore_moves(
     stored: Mapping[str, Any], restored: Mapping[str, Any], archived: Mapping[str, Any],
 ) -> list[tuple[str, list[str], list[str]]]:
@@ -1197,14 +1245,16 @@ def secrets_a_restore_moves(
     value for in any field is not one (an archived legacy ``api_key`` becomes
     the key once the stale canonical field is cleared), though its stale
     fields are still cleared. Names only, never values.
+
+    Bead sx6mj: a restore that keeps a non-empty SMTP host but turns SMTP
+    encryption off (:func:`smtp_security_downgraded`) moves the SMTP password
+    too, reported under :data:`SMTP_SECURITY_LABEL` when the host itself did
+    not move.
     """
     def carried(field: str) -> bool:
         return field in archived and not is_redaction_sentinel(archived[field])
 
-    moved = []
-    for destination, groups, destination_label in _RESTORE_SECRET_DESTINATIONS:
-        if not destination_changed(destination, restored.get(destination), stored.get(destination)):
-            continue
+    def stale_secrets(groups) -> tuple[list[str], list[str]]:
         fields: list[str] = []
         labels: list[str] = []
         for label, members in groups:
@@ -1214,6 +1264,19 @@ def secrets_a_restore_moves(
             fields.extend(stale)
             if not any(carried(field) for field in members):
                 labels.append(label)
+        return fields, labels
+
+    moved = []
+    for destination, groups, destination_label in _RESTORE_SECRET_DESTINATIONS:
+        if not destination_changed(destination, restored.get(destination), stored.get(destination)):
+            if not (
+                destination == "smtp_host"
+                and restored.get("smtp_host")
+                and smtp_security_downgraded(restored, stored)
+            ):
+                continue
+            destination_label = SMTP_SECURITY_LABEL
+        fields, labels = stale_secrets(groups)
         if fields:
             moved.append((destination_label, fields, labels))
     return moved
@@ -1226,6 +1289,12 @@ def restore_cleared_secret_note(
     secrets = " and ".join(secret_labels)
     pronoun = "them" if len(secret_labels) > 1 else "it"
     verb = "would clear" if is_dry_run else "cleared"
+    if destination_label == SMTP_SECURITY_LABEL:
+        return (
+            f"This backup turns off SMTP encryption (Security: None) but does not carry the "
+            f"{secrets}, so the restore {verb} the saved {secrets} instead of sending {pronoun} "
+            f"unencrypted. Enter the {secrets} again in Settings."
+        )
     return (
         f"This backup changes the {destination_label} but does not carry the {secrets}, "
         f"so the restore {verb} the saved {secrets} instead of sending {pronoun} to the new "
@@ -1418,6 +1487,19 @@ def _require_secret_for_new_destination(
                 f"{secret_label} is required when changing the {destination_label}: "
                 f"send {secret} with the new {destination}"
             )
+    # Bead sx6mj: turning SMTP encryption off sends the stored password in the
+    # clear, so it needs the password too. One line when the host moved as well.
+    if (
+        request.smtp_host
+        and current.smtp_password
+        and not request.smtp_password
+        and not destination_changed("smtp_host", request.smtp_host, current.smtp_host)
+        and smtp_security_downgraded(_smtp_security_of(request), _smtp_security_of(current))
+    ):
+        missing.append(
+            f"SMTP password is required when changing the {SMTP_SECURITY_LABEL} to None: "
+            "send smtp_password with smtp_use_tls and smtp_use_ssl both false"
+        )
     if missing:
         # Field names only, never values.
         logger.warning(
@@ -2475,6 +2557,18 @@ You can now use email features like M3U Digest reports.
             smtp_password = request.smtp_password
         elif not stored_settings.smtp_password:
             smtp_password = ""
+        elif request.smtp_host == stored_settings.smtp_host and smtp_security_downgraded(
+            _smtp_security_of(request), _smtp_security_of(stored_settings),
+        ):
+            # Bead sx6mj: the saved password was saved for an encrypted login.
+            logger.info("[SETTINGS-TEST] SMTP test refused: password required to test with encryption off")
+            return {
+                "success": False,
+                "message": (
+                    "Enter the SMTP password to test with Security set to None. "
+                    "The saved password is only sent over an encrypted connection."
+                ),
+            }
         elif request.smtp_host == stored_settings.smtp_host:
             smtp_password = stored_settings.smtp_password
         else:

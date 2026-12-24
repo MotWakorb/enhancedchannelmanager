@@ -795,6 +795,8 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
   const [smtpPasswordConfigured, setSmtpPasswordConfigured] = useState(false);
   const [savedSecretDestinations, setSavedSecretDestinations] = useState({
     smtpHost: '', embyBaseUrl: '', plexBaseUrl: '', jellyfinBaseUrl: '',
+    // Bead sx6mj: whether the saved SMTP security mode is TLS or SSL.
+    smtpEncrypted: true,
   });
   const [smtpTestEmail, setSmtpTestEmail] = useState('');
   const [smtpTesting, setSmtpTesting] = useState(false);
@@ -1364,6 +1366,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
       setSmtpPasswordConfigured(settings.smtp_password_configured ?? false);
       setSavedSecretDestinations({
         smtpHost: settings.smtp_host ?? '',
+        smtpEncrypted: (settings.smtp_use_tls ?? true) || (settings.smtp_use_ssl ?? false),
         embyBaseUrl: settings.emby_base_url ?? '',
         plexBaseUrl: settings.plex_base_url ?? '',
         jellyfinBaseUrl: settings.jellyfin_base_url ?? '',
@@ -1709,6 +1712,12 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
   // typed, as the save compares it.
   const smtpPasswordRequired = smtpPasswordConfigured && !!smtpHost
     && smtpHost !== savedSecretDestinations.smtpHost && !smtpPassword;
+  // Bead sx6mj: Security set to None (from TLS or SSL) sends the password in
+  // the clear, so the save asks for it as it does for a new host. Only when the
+  // host is unchanged: a new host already asks, with its own hint.
+  const smtpPasswordRequiredForSecurity = smtpPasswordConfigured && !!smtpHost
+    && !smtpPasswordRequired && savedSecretDestinations.smtpEncrypted
+    && !smtpUseTls && !smtpUseSsl && !smtpPassword;
   const embyApiKeyRequired = embyApiKeyConfigured && !!embyBaseUrl
     && baseUrlChanged(embyBaseUrl, savedSecretDestinations.embyBaseUrl) && !embyApiKey;
   const plexTokenRequired = plexTokenConfigured && !!plexBaseUrl
@@ -1753,6 +1762,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
 
     const missingSecrets = [
       smtpPasswordRequired && 'SMTP password is required when changing the SMTP host',
+      smtpPasswordRequiredForSecurity && 'SMTP password is required when setting SMTP security to None',
       embyApiKeyRequired && 'Emby API key is required when changing the Emby base URL',
       plexTokenRequired && 'Plex token is required when changing the Plex base URL',
       jellyfinApiKeyRequired && 'Jellyfin API key is required when changing the Jellyfin base URL',
@@ -1902,6 +1912,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
       // Base URLs as the save stored them (normalized only when they changed).
       setSavedSecretDestinations((saved) => ({
         smtpHost,
+        smtpEncrypted: smtpUseTls || smtpUseSsl,
         embyBaseUrl: savedBaseUrl(embyBaseUrl, saved.embyBaseUrl),
         plexBaseUrl: savedBaseUrl(plexBaseUrl, saved.plexBaseUrl),
         jellyfinBaseUrl: savedBaseUrl(jellyfinBaseUrl, saved.jellyfinBaseUrl),
@@ -3854,6 +3865,11 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
       notifications.error('Enter the SMTP password to test a host other than the saved one.', 'SMTP Test');
       return;
     }
+    // Bead sx6mj: nor over an unencrypted connection when it was saved for one.
+    if (smtpPasswordRequiredForSecurity) {
+      notifications.error('Enter the SMTP password to test with Security set to None.', 'SMTP Test');
+      return;
+    }
 
     setSmtpTesting(true);
 
@@ -4221,11 +4237,16 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
             />
             <p className="field-hint">
               App password recommended for Gmail/OAuth providers.
-              {smtpPasswordConfigured && ' A password is stored. Leave blank to keep it, unless you change the SMTP host: a new host needs the password again.'}
+              {smtpPasswordConfigured && ' A password is stored. Leave blank to keep it, unless you change the SMTP host or set Security to None: either needs the password again.'}
             </p>
             {smtpPasswordRequired && (
               <p className="field-error" role="alert" data-testid="smtp-password-required-hint">
                 The SMTP host changed, so enter the password again. ECM only sends the saved password to the saved host.
+              </p>
+            )}
+            {smtpPasswordRequiredForSecurity && (
+              <p className="field-error" role="alert" data-testid="smtp-password-security-hint">
+                Security is set to None, so enter the password again. ECM only sends the saved password over an encrypted connection.
               </p>
             )}
           </div>
