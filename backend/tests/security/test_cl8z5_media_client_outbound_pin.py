@@ -14,24 +14,27 @@ SNI, certificate verification and ``Host:``.
 
 No test does real DNS: ``security.ssrf._resolve`` is replaced by a scripted
 resolver, and the socket layer (``httpx.AsyncHTTPTransport``) by a recorder,
-so "no socket to the private address" is read off what the recorder saw.
+so "no socket to the private address" is read off what the recorder saw. The
+stubs live in ``tests/_outbound_pin_harness.py``, shared with bead 8mpbh.
 """
 from __future__ import annotations
 
 import asyncio
-import ipaddress
 import logging
 import socket
 from types import SimpleNamespace
 
-import httpx
 import pytest
 
-import config
 from emby_client import EmbyClient, EmbyClientError
 from jellyfin_client import JellyfinClient, JellyfinClientError
 from plex_client import PlexClient, PlexClientError
-from security import stream_outbound
+from tests._outbound_pin_harness import (  # noqa: F401 -- sockets and mode are fixtures
+    Resolver,
+    install_resolver,
+    mode,
+    sockets,
+)
 
 SECRET = "synthetic-cl8z5-key+/=7Qx"
 PUBLIC_IP = "93.184.216.34"
@@ -58,71 +61,8 @@ def _unresolved(server: str) -> str:
     )
 
 
-class _Resolver:
-    """Scripted stand-in for ``security.ssrf._resolve``.
-
-    Each lookup takes the next answer; the last answer repeats. An answer is a
-    list of address strings or an exception to raise.
-    """
-
-    def __init__(self, *answers):
-        self.answers = list(answers)
-        self.lookups: list[str] = []
-
-    def __call__(self, host, port):
-        self.lookups.append(host)
-        answer = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
-        if isinstance(answer, BaseException):
-            raise answer
-        return [ipaddress.ip_address(a) for a in answer]
-
-
-@pytest.fixture
-def sockets(monkeypatch):
-    """Replace the socket layer with a recorder; return the list of requests it saw.
-
-    Both names are patched: ``httpx.AsyncHTTPTransport`` is what the pinned
-    transport builds, and ``httpx._client.AsyncHTTPTransport`` is what a plain
-    ``httpx.AsyncClient`` builds, so the red check against the old code never
-    leaves the host either.
-    """
-    seen: list[httpx.Request] = []
-    built: list[dict] = []
-    body = {"value": "[]", "status": 200, "headers": {}}
-
-    class Recorder(httpx.AsyncBaseTransport):
-        def __init__(self, *args, **kwargs):
-            built.append(kwargs)
-
-        async def handle_async_request(self, request):
-            seen.append(request)
-            return httpx.Response(
-                body["status"], text=body["value"], headers=body["headers"], request=request,
-            )
-
-        async def aclose(self):
-            return None
-
-    monkeypatch.setattr(httpx, "AsyncHTTPTransport", Recorder)
-    monkeypatch.setattr(httpx._client, "AsyncHTTPTransport", Recorder)
-    monkeypatch.setattr(stream_outbound, "DNS_RETRY_DELAYS", (0.0, 0.0))
-    return SimpleNamespace(requests=seen, built=built, body=body)
-
-
-@pytest.fixture
-def mode(monkeypatch):
-    """The live ``ssrf_outbound_mode`` setting; assign ``mode.value`` to change it."""
-    box = SimpleNamespace(value="lan_friendly")
-    monkeypatch.setattr(
-        config, "get_settings", lambda: SimpleNamespace(ssrf_outbound_mode=box.value),
-    )
-    return box
-
-
-def _resolver(monkeypatch, *answers) -> _Resolver:
-    resolver = _Resolver(*answers)
-    monkeypatch.setattr("security.ssrf._resolve", resolver)
-    return resolver
+def _resolver(monkeypatch, *answers) -> Resolver:
+    return install_resolver(monkeypatch, *answers)
 
 
 @pytest.mark.asyncio

@@ -48,7 +48,7 @@ import pytest
 # exempted in the scanner.
 _FORBIDDEN_IMPORT_ROOTS = {
     "httpx", "requests", "urllib", "aiohttp", "http", "boto3",
-    "dropbox", "google", "googleapiclient",
+    "dropbox", "google", "googleapiclient", "websockets",
 }
 _ALLOW_TAG = "ssrf-ok:"
 
@@ -75,6 +75,23 @@ _SYNC_GLOB = "dbas_sync*.py"
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 _MEDIA_CLIENTS = ("emby_client.py", "plex_client.py", "jellyfin_client.py")
 
+# Dispatcharr clients (bead enhancedchannelmanager-8mpbh). The REST client, the
+# login provider and the channel_stats WebSocket all reach the operator's
+# Dispatcharr URL with a credential. The two httpx clients pin through
+# SSRFPinnedTransport; the WebSocket connects to the address security.ssrf
+# checked. Each tags its import.
+_DISPATCHARR_CLIENTS = (
+    "dispatcharr_client.py",
+    "auth/providers/dispatcharr.py",
+    "channel_stats_subscriber.py",
+)
+
+# In the media and Dispatcharr clients a tagged httpx import is not enough on
+# its own: every httpx client they build must pass
+# ``transport=SSRFPinnedTransport(...)``: an AsyncClient built without it
+# resolves the name and connects by itself.
+_PINNED_CLIENT_MODULES = _MEDIA_CLIENTS + _DISPATCHARR_CLIENTS
+
 # Known pre-.8 baseline: modules that still make raw outbound calls today and
 # are scheduled to be migrated onto the chokepoint in bead .8. The guard
 # tolerates these specific modules so it does not falsely fail before .8, but
@@ -95,10 +112,39 @@ def _adapter_modules():
     cloud = [p for p in CLOUD_DIR.glob("*.py") if p.name != "__init__.py"]
     sync = list(SYNC_DIR.glob(_SYNC_GLOB))
     media = [BACKEND_DIR / name for name in _MEDIA_CLIENTS]
+    dispatcharr = [BACKEND_DIR / name for name in _DISPATCHARR_CLIENTS]
     assert cloud, f"no cloud adapter cases discovered in {CLOUD_DIR}"
     assert sync, f"no sync adapter cases discovered in {SYNC_DIR}"
     assert all(p.is_file() for p in media), f"media clients missing: {media}"
-    return sorted(set(cloud + sync + media))
+    assert all(p.is_file() for p in dispatcharr), f"Dispatcharr clients missing: {dispatcharr}"
+    return sorted(set(cloud + sync + media + dispatcharr))
+
+
+def _unpinned_http_clients(source: str):
+    """Yield (lineno, description) for httpx clients built without the pinned transport.
+
+    A call ``httpx.AsyncClient(...)`` / ``httpx.Client(...)`` passes only when
+    it has a ``transport=SSRFPinnedTransport(...)`` keyword.
+    """
+    findings = []
+    for node in ast.walk(ast.parse(source)):
+        if not (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in {"AsyncClient", "Client"}
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "httpx"
+        ):
+            continue
+        transport = next((k.value for k in node.keywords if k.arg == "transport"), None)
+        pinned = (
+            isinstance(transport, ast.Call)
+            and isinstance(transport.func, ast.Name)
+            and transport.func.id == "SSRFPinnedTransport"
+        )
+        if not pinned:
+            findings.append((node.lineno, f"httpx.{node.func.attr}(...) without SSRFPinnedTransport"))
+    return findings
 
 
 def _has_allow_tag(source: str, lineno: int) -> bool:
@@ -195,6 +241,26 @@ class TestCloudStorageChokepointGuard:
         """The Emby, Plex and Jellyfin clients are scanned (bead cl8z5)."""
         scanned = {p.name for p in _adapter_modules()}
         assert set(_MEDIA_CLIENTS) <= scanned
+
+    def test_dispatcharr_clients_are_in_scope(self):
+        """The Dispatcharr REST, login and WebSocket clients are scanned (bead 8mpbh)."""
+        scanned = set(_adapter_modules())
+        assert {BACKEND_DIR / name for name in _DISPATCHARR_CLIENTS} <= scanned
+
+    @pytest.mark.parametrize("name", _PINNED_CLIENT_MODULES)
+    def test_every_httpx_client_is_built_on_the_pinned_transport(self, name):
+        """A tagged import is not a pass for a client built without the transport (bead 8mpbh)."""
+        source = (BACKEND_DIR / name).read_text()
+        assert not _unpinned_http_clients(source)
+
+    def test_the_pinned_transport_check_fires(self):
+        """Red-before-green: dropping the transport keyword is a finding."""
+        source = (BACKEND_DIR / "dispatcharr_client.py").read_text()
+        assert "transport=SSRFPinnedTransport(" in source
+        unpinned = source.replace("transport=SSRFPinnedTransport(", "_unpinned=SSRFPinnedTransport(")
+        assert _unpinned_http_clients(unpinned)
+        plain = "import httpx\nhttpx.AsyncClient(transport=httpx.AsyncHTTPTransport())\n"
+        assert _unpinned_http_clients(plain)
 
     # THE PROVISIONING-WRITER TESTS WERE DELETED HERE (2026-08-22).
     #

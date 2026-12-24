@@ -64,7 +64,11 @@ from dispatcharr_client import (
 from emby_client import EmbyClient
 from jellyfin_client import JellyfinClient
 from plex_client import PlexClient
-from media_connection_errors import media_connection_error, redact_media_diagnostic
+from media_connection_errors import (
+    media_connection_error,
+    outbound_refusal_message,
+    redact_media_diagnostic,
+)
 from cache import get_cache
 from database import get_session
 from discord_markdown import discord_body_for_log, no_mentions
@@ -2124,6 +2128,9 @@ async def test_connection(
     """
     import httpx
 
+    from security.ssrf import SSRFError
+    from security.stream_outbound import SSRFPinnedTransport
+
     logger.debug("[SETTINGS-TEST] POST /api/settings/test")
     # Scheme allowlist + netloc-only reconstruction + mode-aware host policy —
     # the SAME chokepoint the save path uses, so test and save agree.
@@ -2281,7 +2288,12 @@ async def test_connection(
         return result
 
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        # Bead 8mpbh: the check above lets a name that does not resolve
+        # through, and the name is looked up again to connect, so this
+        # connection is pinned to an address checked under the live mode.
+        async with httpx.AsyncClient(
+            timeout=10.0, transport=SSRFPinnedTransport(),
+        ) as client:
             if request.auth_method == "api_key":
                 # API key auth: probe /api/accounts/users/me/ with X-API-Key.
                 # A 2xx means the key authenticates to an active user.
@@ -2339,6 +2351,12 @@ async def test_connection(
                 "success": False,
                 "message": f"Authentication failed: {response.status_code}",
             }
+    except SSRFError as e:
+        logger.warning(
+            "[SETTINGS-TEST] Connection test refused before connecting to %s: %s",
+            parsed.hostname, redact_exception_text(e),
+        )
+        return {"success": False, "message": outbound_refusal_message("Dispatcharr", e)}
     except httpx.ConnectError as e:
         logger.error(
             "[SETTINGS-TEST] Connection test failed - could not connect to %s: %s",
@@ -2683,8 +2701,9 @@ def _host_denied_by_outbound_policy(
     request resolves the name once under the live mode, checks every record,
     connects to the checked address and fails closed on a lookup error. That
     covers a name that did not resolve here and a name that resolves to a
-    denied address later (DNS rebinding). The Dispatcharr client is not
-    covered by that transport; it relies on this check alone.
+    denied address later (DNS rebinding). The Dispatcharr client, its Test
+    Connection, the Dispatcharr login provider and the ``channel_stats``
+    WebSocket re-check the same way (bead 8mpbh).
 
     Args:
         url: an already scheme-checked base URL (scheme + netloc).
@@ -2706,7 +2725,7 @@ def _host_denied_by_outbound_policy(
         if isinstance(exc, DNSResolutionError):
             logger.info(
                 "[SETTINGS] Outbound host did not resolve; not treating as a "
-                "policy denial (media clients re-check before each connect): %s",
+                "policy denial (the clients re-check before each connect): %s",
                 redact_media_diagnostic(message, credential),
             )
             return None

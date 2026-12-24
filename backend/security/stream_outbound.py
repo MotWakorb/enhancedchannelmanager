@@ -109,6 +109,23 @@ async def _validate_with_dns_retry(validator, *args, **kwargs):
             await asyncio.sleep(DNS_RETRY_DELAYS[attempt])
 
 
+async def validate_outbound_target(url: str, mode: SSRFMode | None = None) -> ResolvedTarget:
+    """Check ``url`` once and return the address to connect to.
+
+    For a caller that opens its own socket rather than going through
+    :class:`SSRFPinnedTransport` (the Dispatcharr ``channel_stats`` WebSocket,
+    bead 8mpbh). The lookup runs off the event loop with the same bounded
+    retries for a transient failure; ``mode`` defaults to the live one.
+
+    Raises:
+        SSRFError: the address is refused, or (``DNSResolutionError``) the
+            name did not resolve.
+    """
+    return await _validate_with_dns_retry(
+        validate_outbound_url, url, mode or get_ssrf_mode(),
+    )
+
+
 class SSRFPinnedTransport(httpx.AsyncBaseTransport):
     """Validate each request and connect to its validated IP address."""
 

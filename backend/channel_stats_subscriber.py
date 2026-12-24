@@ -35,8 +35,13 @@ import time
 from typing import Any, Callable, Optional
 from urllib.parse import urlsplit
 
-from websockets.asyncio.client import connect as _ws_connect
-from websockets.exceptions import ConnectionClosed, InvalidStatus
+from websockets.asyncio.client import connect as _ws_connect  # ssrf-ok: connects to the address security.ssrf checked, see _connect_and_read
+from websockets.exceptions import ConnectionClosed, InvalidStatus  # ssrf-ok: exception types only
+
+from log_utils import redact_exception_text
+from media_connection_errors import OutboundRefusedError
+from security.ssrf import SSRFError
+from security.stream_outbound import validate_outbound_target
 
 logger = logging.getLogger(__name__)
 
@@ -307,10 +312,25 @@ class ChannelStatsSubscriber:
         url = self._build_ws_url()
         # Log without the token query param (it is a credential).
         safe_url = url.split("?", 1)[0]
+        # Bead 8mpbh: the JWT rides in this URL, and the Dispatcharr name can
+        # resolve differently from when it was saved (DNS rebinding). Resolve
+        # once under the live outbound mode, check every address, and connect
+        # to the checked one. The URL keeps the name, so the Host header, SNI
+        # and certificate check use it. No proxy: it would do its own lookup.
+        # An explicit host also makes websockets refuse a cross-origin redirect.
+        try:
+            target = await validate_outbound_target(self.client.base_url)
+        except SSRFError as exc:
+            logger.warning(
+                "[WS] connection refused before connecting: %s", redact_exception_text(exc),
+            )
+            raise OutboundRefusedError("Dispatcharr", exc) from exc
         logger.info("[WS] connecting to %s", safe_url)
         watchdog_task: Optional[asyncio.Task] = None
         try:
-            async with self._connect_factory(url) as ws:
+            async with self._connect_factory(
+                url, host=str(target.ip), port=target.port, proxy=None,
+            ) as ws:
                 logger.info("[WS] connected to %s", safe_url)
                 # Anchor the watchdog at connect so a connection that never
                 # delivers an event still trips staleness.

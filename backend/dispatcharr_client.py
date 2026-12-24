@@ -11,12 +11,15 @@ from datetime import timezone
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
 import anyio
-import httpx
+import httpx  # ssrf-ok: every request goes through security.stream_outbound.SSRFPinnedTransport
 import logging
 from typing import Awaitable, Callable, Optional, TypeVar
 from config import get_settings, DispatcharrSettings
 from concurrency import run_cpu_bound
 from log_utils import redact_exception, redact_exception_text
+from media_connection_errors import OutboundRefusedError
+from security.ssrf import SSRFError
+from security.stream_outbound import SSRFPinnedTransport
 
 logger = logging.getLogger(__name__)
 
@@ -455,6 +458,10 @@ def upstream_http_exception(exc: Exception):
       the safe mapping from ``_format_upstream_detail``, never the raw body
       (enhancedchannelmanager-0tdde).
 
+    A request refused before connecting
+    (:class:`media_connection_errors.OutboundRefusedError`, bead 8mpbh)
+    becomes **502** with its fixed text.
+
     For anything else (5xx, connection errors, non-matching exceptions) it
     returns ``None`` so the caller falls through to its generic
     ``500 Internal server error`` handler. This keeps genuine server faults as
@@ -465,6 +472,9 @@ def upstream_http_exception(exc: Exception):
     dependency in the HTTP client.
     """
     from fastapi import HTTPException
+
+    if isinstance(exc, OutboundRefusedError):
+        return HTTPException(status_code=502, detail=str(exc))
 
     status_code, body = _upstream_status_and_body(exc)
     if status_code is None or not (400 <= status_code < 500):
@@ -837,6 +847,17 @@ def _spawn(coro) -> asyncio.Task:
     return task
 
 
+def _pool_of(http):
+    """The httpcore pool behind ``http``, through an SSRF-pinning transport.
+
+    The client's transport is ``SSRFPinnedTransport`` (bead 8mpbh) or, for a
+    DBAS sync destination, its own pinned transport; both keep the socket-layer
+    transport as ``_inner``. A plain transport is read directly.
+    """
+    transport = http._transport
+    return getattr(transport, "_inner", transport)._pool
+
+
 def _pool_occupancy(http) -> Optional[tuple[int, int]]:
     """``(active connections, queued requests)`` of a pool, or None.
 
@@ -844,7 +865,7 @@ def _pool_occupancy(http) -> Optional[tuple[int, int]]:
     None rather than failing the swap.
     """
     try:
-        pool = http._transport._pool
+        pool = _pool_of(http)
         active = sum(
             1 for connection in pool.connections
             if not connection.is_idle() and not connection.is_closed()
@@ -873,7 +894,7 @@ def _prune_orphaned_connections(http) -> int:
         The number of orphaned connections removed.
     """
     try:
-        pool = http._transport._pool
+        pool = _pool_of(http)
         with pool._optional_thread_lock:
             assigned = {
                 id(request.connection) for request in pool._requests
@@ -1039,6 +1060,20 @@ def _classify_logo_create_failure(response: httpx.Response) -> str:
     return "error"
 
 
+# The connection pool. httpx ignores ``AsyncClient(limits=...)`` once a
+# transport is passed, so these go to the socket-layer transport that
+# ``SSRFPinnedTransport`` builds (bead 8mpbh).
+_POOL_LIMITS = httpx.Limits(
+    max_connections=20,
+    max_keepalive_connections=5,
+    keepalive_expiry=5.0,
+)
+
+
+def _socket_transport() -> httpx.AsyncHTTPTransport:
+    return httpx.AsyncHTTPTransport(limits=_POOL_LIMITS)
+
+
 class _TimeoutDefault:
     """Distinguish an omitted timeout from explicitly unbounded None."""
 
@@ -1080,14 +1115,19 @@ class DispatcharrClient:
         self._auth_lock = asyncio.Lock()
 
     def _build_http_client(self) -> httpx.AsyncClient:
-        """Build the httpx client: the one constructor and self-heal both use."""
+        """Build the httpx client: the one constructor and self-heal both use.
+
+        Bead 8mpbh: the Dispatcharr URL is checked on Save, but a name can
+        resolve differently later (DNS rebinding), so every request resolves
+        once under the live outbound mode, checks every address, and connects
+        to the checked one with the hostname kept for SNI, certificate
+        verification and ``Host:``. Pooled keep-alive connections to that
+        address are reused. With a transport given, httpx no longer reads the
+        ``HTTP(S)_PROXY`` environment variables.
+        """
         return httpx.AsyncClient(
             timeout=30.0,
-            limits=httpx.Limits(
-                max_connections=20,
-                max_keepalive_connections=5,
-                keepalive_expiry=5.0,
-            ),
+            transport=SSRFPinnedTransport(inner_factory=_socket_transport),
         )
 
     async def _http_call(
@@ -1109,6 +1149,10 @@ class DispatcharrClient:
             # finishes after its caller was cancelled still counts.
             try:
                 result = await call(http)
+            except SSRFError:
+                # Refused before the pool was asked for a connection: this
+                # says nothing about the pool either way.
+                raise
             except httpx.PoolTimeout:
                 # A holder may have assigned this request a fresh connection
                 # in the same pass as its pool deadline fired.
@@ -1137,6 +1181,23 @@ class DispatcharrClient:
         except httpx.PoolTimeout:
             self._note_pool_timeout(http)
             raise
+        except OutboundRefusedError:
+            raise
+        except SSRFError as exc:
+            raise self._outbound_refusal(exc) from exc
+
+    def _outbound_refusal(self, exc: SSRFError) -> OutboundRefusedError:
+        """Log a connect-time outbound-policy refusal; return the error to raise.
+
+        The log keeps the chokepoint's reason (host and address) for the
+        operator, scrubbed of registered credentials; the raised message is
+        fixed text (bead 8mpbh).
+        """
+        logger.warning(
+            "[DISPATCHARR] Request refused before connecting: %s",
+            redact_exception_text(exc),
+        )
+        return OutboundRefusedError("Dispatcharr", exc)
 
     def _note_slot_granted(self, http: httpx.AsyncClient) -> None:
         if http is self._client:

@@ -15,6 +15,7 @@ import pytest
 import dispatcharr_client
 from config import DispatcharrSettings
 from dispatcharr_client import DispatcharrClient
+from security.stream_outbound import SSRFPinnedTransport
 
 
 _API_KEY = "synthetic-self-heal-key"
@@ -538,7 +539,10 @@ async def test_self_heal_rebuilds_with_the_configured_timeout_and_limits(clock):
     new = client._client
     assert new is not old
     assert new.timeout == old.timeout == httpx.Timeout(30.0)
-    pool = new._transport._pool
+    # The rebuilt client is pinned like the first one (bead 8mpbh), and the
+    # limits reach the pool behind the pinning transport.
+    assert isinstance(new._transport, SSRFPinnedTransport)
+    pool = dispatcharr_client._pool_of(new)
     assert (pool._max_connections, pool._max_keepalive_connections, pool._keepalive_expiry) == (20, 5, 5.0)
     assert client.access_token == "synthetic-kept-token"
     assert client.base_url == _URL

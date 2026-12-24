@@ -22,6 +22,7 @@ import pytest
 import dispatcharr_client
 from config import DispatcharrSettings
 from dispatcharr_client import DispatcharrClient
+from security.stream_outbound import SSRFPinnedTransport
 
 
 # How many event-loop steps apart the two cancellations land. The window in
@@ -104,9 +105,14 @@ async def _loopback_client(max_connections: int):
         dispatcharr_api_key="synthetic-pool-key",
     ))
     await client._client.aclose()
+    # Built on the pinned transport the client uses (bead 8mpbh), so the
+    # cancellation paths and the prune are exercised through it.
+    limits = httpx.Limits(max_connections=max_connections, max_keepalive_connections=1)
     client._client = httpx.AsyncClient(
         timeout=httpx.Timeout(5.0, pool=0.5),
-        limits=httpx.Limits(max_connections=max_connections, max_keepalive_connections=1),
+        transport=SSRFPinnedTransport(
+            inner_factory=lambda: httpx.AsyncHTTPTransport(limits=limits, trust_env=False),
+        ),
         trust_env=False,
         event_hooks={"response": [_on_response]},
     )
@@ -121,7 +127,7 @@ async def _loopback_client(max_connections: int):
 
 
 def _active_connections(client: DispatcharrClient) -> int:
-    pool = client._client._transport._pool
+    pool = dispatcharr_client._pool_of(client._client)
     return sum(1 for conn in pool.connections if not conn.is_idle() and not conn.is_closed())
 
 
@@ -277,7 +283,7 @@ async def test_cancelling_a_holder_and_a_queued_request_together_leaves_no_orpha
             results = await asyncio.gather(holder, queued, return_exceptions=True)
             assert all(isinstance(r, asyncio.CancelledError) for r in results)
             await _settle()
-        assert client._client._transport._pool.connections == []
+        assert dispatcharr_client._pool_of(client._client).connections == []
         await _assert_pool_serves(client)
 
 
@@ -332,7 +338,7 @@ async def test_random_cancellations_and_truncated_bodies_keep_server_connections
         limits=httpx.Limits(max_connections=max_connections, max_keepalive_connections=1),
         trust_env=False,
     )
-    pool = client._client._transport._pool
+    pool = dispatcharr_client._pool_of(client._client)
 
     async def one():
         path = "/api/truncated/" if rng.random() < 0.2 else "/api/core/version/"
@@ -372,7 +378,7 @@ async def test_prune_removes_only_never_used_connections_no_request_owns():
     """Pins the httpcore internals the prune relies on, so an upgrade that
     changes them fails here instead of silently disabling the prune."""
     async with _loopback_client(max_connections=2) as client:
-        pool = client._client._transport._pool
+        pool = dispatcharr_client._pool_of(client._client)
         import httpcore
 
         core_origin = httpcore.URL(client.base_url).origin

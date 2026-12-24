@@ -87,7 +87,7 @@ def outbound_refusal_message(server: str, exc: SSRFError) -> str:
     Returns:
         A one-sentence message for the operator.
     """
-    if isinstance(exc, DNSResolutionError):
+    if getattr(exc, "lookup_failed", isinstance(exc, DNSResolutionError)):
         return (
             f"{server} server address could not be resolved, so no connection "
             "was made. Check the address and DNS."
@@ -96,6 +96,44 @@ def outbound_refusal_message(server: str, exc: SSRFError) -> str:
         f"{server} server address is refused by the outbound address policy, "
         "so no connection was made."
     )
+
+
+class OutboundRefusedError(SSRFError):
+    """A request refused before any connection, with fixed operator text (bead 8mpbh).
+
+    The Dispatcharr client (REST, login provider and ``channel_stats``
+    WebSocket) checks its destination on every connection, through
+    ``security.stream_outbound.SSRFPinnedTransport`` or
+    ``validate_outbound_target``. When that check refuses the address, or the
+    lookup fails, it raises this instead of the chokepoint's own error, whose
+    text names the host and address. The message is
+    :func:`outbound_refusal_message`, so it is safe in an API response, a
+    notification and a log; the chokepoint's reason is the ``__cause__``.
+
+    It is an :class:`~security.ssrf.SSRFError`, which the DBAS sync and the
+    stream prober already treat as ECM's own policy, and not an httpx error,
+    so the retry rules for transient network faults do not repeat it. A
+    transient lookup failure has already had the transport's own bounded
+    retries (``stream_outbound.DNS_RETRY_DELAYS``).
+
+    Defined here, not in ``dispatcharr_client``, because the Dispatcharr
+    contract sweep refuses any class in that module with a base from
+    another module.
+
+    Args:
+        server: the display name the message names (``Dispatcharr``).
+        cause: the refusal raised by the ``security.ssrf`` chokepoint.
+
+    Attributes:
+        lookup_failed: True when the name did not resolve, False when the
+            outbound policy refused the address.
+    """
+
+    def __init__(self, server: str, cause: SSRFError):
+        self.lookup_failed = bool(
+            getattr(cause, "lookup_failed", isinstance(cause, DNSResolutionError))
+        )
+        super().__init__(outbound_refusal_message(server, cause))
 
 
 def media_connection_error(exc: Exception, api_key: str, server: str = "Media") -> str:
