@@ -358,13 +358,20 @@ def _redact_persistent_string(value: str, min_form_length: int = 0) -> str:
     JSON-escaped (:func:`_redact_reencoded_urls`) are masked next
     (enhancedchannelmanager-f88y3.26). A bare Telegram bot token
     (``<id>:<secret>``) is masked next (enhancedchannelmanager-f88y3.29).
-    Registered values are swept last.
+    Registered values are swept first, before any of those rules: a rule
+    that stops at ``&``, ``=`` or a space would otherwise mask only the head
+    of a value holding one, and the sweep would no longer find the whole
+    value (enhancedchannelmanager-bj3ns).
     """
     try:
         import obfuscate
         from cloud_storage.upload_security import redact_secrets
 
-        redacted = obfuscate.redact_text_url_credentials(redact_secrets(value))
+        redacted = value
+        for form in get_registered_sensitive_value_forms():
+            if len(form) >= min_form_length:
+                redacted = redacted.replace(form, "***REDACTED***")
+        redacted = obfuscate.redact_text_url_credentials(redact_secrets(redacted))
         redacted = _redact_xc_path_shapes(redacted)
         redacted = _redact_schemeless_userinfo(redacted)
         redacted = _redact_reencoded_urls(redacted, _redact_decoded_url_layer)
@@ -373,9 +380,6 @@ def _redact_persistent_string(value: str, min_form_length: int = 0) -> str:
         redacted = _TELEGRAM_BOT_TOKEN_RE.sub(
             lambda match: (match.group("prefix") or "") + REDACTION_SENTINEL, redacted
         )
-        for form in get_registered_sensitive_value_forms():
-            if len(form) >= min_form_length:
-                redacted = redacted.replace(form, "***REDACTED***")
         return redacted
     except Exception:  # noqa: BLE001 - preserve recovery without emitting the original value
         return "***REDACTED***"
