@@ -87,7 +87,8 @@ origin, keyed by the checked address, so consecutive requests that resolve to
 the same address reuse a connection. The pool limits (20 connections, 5
 keep-alive, 5 s expiry) are passed to that socket-layer transport, because
 httpx ignores `AsyncClient(limits=...)` once a transport is given. The cost is
-one lookup per request, run in a worker thread. Because the transport is
+one lookup per request, run in a worker thread and bounded by the request's
+connect timeout (see "DNS and preview startup"). Because the transport is
 explicit, the `HTTP_PROXY` and `HTTPS_PROXY` environment variables no longer
 apply to Dispatcharr requests; the WebSocket passes `proxy=None` for the same
 reason. Tests: `backend/tests/security/test_8mpbh_dispatcharr_client_outbound_pin.py`.
@@ -119,6 +120,25 @@ and denied addresses fail closed. The shared synchronous validator still perform
 one lookup per invocation. A successful lookup validates every answer and pins the
 connection without a second provider DNS lookup. `test_stream_dns_retry.py` covers
 the retry bounds, off-event-loop resolution, and mixed-answer refusal.
+
+The whole check, every attempt and the backoff between them, is bounded (bead
+`enhancedchannelmanager-2of26`). `SSRFPinnedTransport` gives it the request's
+connect timeout and passes what is left of it to the socket connect, so the
+lookup and the connect share one connect timeout, as they did when httpcore
+looked the name up itself; a request without a connect timeout, and
+`validate_outbound_target` (the Dispatcharr live-stats WebSocket), get
+`DEFAULT_LOOKUP_TIMEOUT` (10 s, the WebSocket's own open timeout). At the
+deadline the check fails closed as a name that could not be resolved (a
+transient `DNSResolutionError`), so a slow or dead resolver costs a request
+its connect timeout, not several resolver timeouts. getaddrinfo cannot be
+interrupted: a lookup abandoned at its deadline keeps its thread until the
+resolver gives up, and its answer is discarded. The lookups therefore run on
+their own pool of `LOOKUP_WORKERS` (16) threads, not the event loop's default
+executor, so a dead resolver holds at most 16 threads and cannot starve other
+`to_thread` work; a lookup still queued when its caller gives up is cancelled
+before it starts. `backend/tests/security/test_2of26_bounded_lookup.py` covers
+the bound, the retries within it, the remaining connect timeout and the thread
+cap.
 
 Previews open the same upstream response they will consume before sending browser
 headers. Policy refusal is HTTP 403, DNS/connect/UA configuration failure is 502,

@@ -126,7 +126,7 @@ The messages that button can return, verbatim:
 | `Dispatcharr is rate-limiting login (3/min per IP). Wait a minute or switch to API key auth.` | You have tested password auth too many times in a row. | Wait a minute, or switch the auth method to API key, which is not rate-limited this way. |
 | `Dispatcharr rejected this server by network policy` | Dispatcharr's own outbound policy refused. | This is a Dispatcharr-side setting, not an ECM one. |
 | `Dispatcharr server address is refused by the outbound address policy, so no connection was made.` | The URL passed the save-time check, but when ECM looked the hostname up to connect it resolved to an address ECM's outbound policy denies. | Check what the hostname resolves to from inside the container. See ["Invalid host" when saving a URL](#invalid-host-when-saving-a-url). |
-| `Dispatcharr server address could not be resolved, so no connection was made. Check the address and DNS.` | The hostname did not resolve when ECM tried to connect. | Check the hostname and the container's DNS. |
+| `Dispatcharr server address could not be resolved, so no connection was made. Check the address and DNS.` | The hostname did not resolve when ECM tried to connect, or the DNS server did not answer within the connection timeout. | Check the hostname and the container's DNS. |
 
 ## "Invalid host" when saving a URL
 
