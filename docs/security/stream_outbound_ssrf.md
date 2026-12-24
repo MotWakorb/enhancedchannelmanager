@@ -30,6 +30,58 @@ through the media redactor. The clients do not follow redirects. Because the
 transport is explicit, httpx's environment proxy settings do not apply to these
 clients. Tests: `backend/tests/security/test_cl8z5_media_client_outbound_pin.py`.
 
+## Dispatcharr clients
+
+Every connection ECM makes to the Dispatcharr URL is pinned the same way (bead
+`enhancedchannelmanager-8mpbh`). Before this, the Dispatcharr URL was checked
+only on Save and on restore, and a name that answered with a public address
+then (or did not resolve at all) and `169.254.169.254` later, or a loopback or
+LAN address under `public_only`, received the Dispatcharr password, API key or
+JWT. Four paths carry those credentials, and each one now resolves the name
+once per connection under the live `ssrf_outbound_mode`, checks every answer,
+and connects to the checked address with the hostname kept for `Host`, SNI and
+certificate verification:
+
+| Path | Module | How it is pinned |
+|-|-|-|
+| REST client (every API call, login and token refresh) | `dispatcharr_client.py` | `SSRFPinnedTransport` on the client's `httpx.AsyncClient`, also after a pool self-heal rebuild |
+| Test Connection (`POST /api/settings/test`) | `routers/settings.py` | `SSRFPinnedTransport` on the probe client |
+| Dispatcharr login provider | `auth/providers/dispatcharr.py` | `SSRFPinnedTransport` |
+| `channel_stats` WebSocket (JWT in the URL) | `channel_stats_subscriber.py` | `validate_outbound_target`, then `connect(host=<checked IP>, port=..., proxy=None)`; the URL keeps the name for `Host`, SNI and the certificate check |
+
+A Dispatcharr host on the LAN or a Docker network (for example a compose
+service `dispatcharr` resolving to `172.18.x.x`) keeps working under
+`lan_friendly`. Under `public_only` such a host is already refused on Save.
+
+A refusal raises `media_connection_errors.OutboundRefusedError` with fixed text
+naming Dispatcharr and no URL, address or credential:
+
+```
+Dispatcharr server address is refused by the outbound address policy, so no connection was made.
+Dispatcharr server address could not be resolved, so no connection was made. Check the address and DNS.
+```
+
+The reason goes to the server log (`[DISPATCHARR] Request refused before
+connecting:`, `[SETTINGS-TEST]`, `[AUTH-DISPATCHARR]` or `[WS]`), scrubbed of
+registered credentials. `OutboundRefusedError` is an `SSRFError`, so the DBAS
+sync and the stream prober classify it as ECM's own policy, and not an httpx
+error, so none of the retry rules for transient network faults repeat it: the
+client's 429 backoff, 401 refresh and debug-bundle retries all stop at the
+first refusal. A transient lookup failure gets the transport's own two short
+retries first. A router that maps Dispatcharr errors through
+`upstream_http_exception` answers 502 with the fixed text; the readiness
+endpoint reports `OutboundRefusedError`.
+
+Keep-alive pooling still works: the transport keeps one socket-layer pool per
+origin, keyed by the checked address, so consecutive requests that resolve to
+the same address reuse a connection. The pool limits (20 connections, 5
+keep-alive, 5 s expiry) are passed to that socket-layer transport, because
+httpx ignores `AsyncClient(limits=...)` once a transport is given. The cost is
+one lookup per request, run in a worker thread. Because the transport is
+explicit, the `HTTP_PROXY` and `HTTPS_PROXY` environment variables no longer
+apply to Dispatcharr requests; the WebSocket passes `proxy=None` for the same
+reason. Tests: `backend/tests/security/test_8mpbh_dispatcharr_client_outbound_pin.py`.
+
 ## Redirect scheme downgrades
 
 Redirect re-validation refuses an `https` → `http` downgrade by default.
