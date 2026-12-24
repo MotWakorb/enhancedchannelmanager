@@ -505,6 +505,61 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+STREAM_LAN_REDIRECT_METADATA_DENY_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/routers/stream_preview.py",
+        "backend/security/ssrf.py",
+        "backend/security/stream_outbound.py",
+        "backend/stream_prober.py",
+    }
+)
+
+
+def _before_stream_lan_redirect_metadata_deny(manifest):
+    key = "stream_lan_redirect_metadata_deny"
+    update = manifest[key]
+    assert update["base_commit"] == "913695373b9ca5209fc74daa775c2512008e8cd0"
+    assert update["beads"] == [
+        "enhancedchannelmanager-5bjhu",
+        "enhancedchannelmanager-6u5la",
+        "enhancedchannelmanager-7zp2t",
+        "enhancedchannelmanager-v4ed6",
+    ]
+    assert update["version"] == "0.18.2-0267"
+    assert update["previous_manifest_sha256"] == (
+        "92b3d3b337421985e3374acbc7a59a92b5a3365b2284aff2da67933d751ea560"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == STREAM_LAN_REDIRECT_METADATA_DENY_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1248
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_stream_lan_redirect_metadata_deny_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_stream_lan_redirect_metadata_deny(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["stream_lan_redirect_metadata_deny"]
+        == manifest["stream_lan_redirect_metadata_deny"]
+    )
+
+
 M3U_EPG_FETCH_OUTBOUND_PIN_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -519,6 +574,7 @@ M3U_EPG_FETCH_OUTBOUND_PIN_CHANGED_FILES = frozenset(
 
 
 def _before_m3u_epg_fetch_outbound_pin(manifest):
+    manifest = _before_stream_lan_redirect_metadata_deny(manifest)
     key = "m3u_epg_fetch_outbound_pin"
     update = manifest[key]
     assert update["base_commit"] == "352f65f75bdbd3680d6fff73cdfe0756681272a3"
