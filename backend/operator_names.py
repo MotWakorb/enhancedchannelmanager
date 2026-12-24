@@ -15,6 +15,8 @@ from typing import Any
 #: An M3U account Dispatcharr returns with no usable name.
 UNNAMED_M3U_ACCOUNT = "an M3U account with no name"
 UNREAD_M3U_ACCOUNT = "an M3U account whose name ECM could not read"
+#: An M3U account Dispatcharr no longer has, whose name ECM never recorded.
+REMOVED_M3U_ACCOUNT = "an account removed in Dispatcharr"
 #: Channels and streams with no usable name, and streams ECM has no record of.
 UNNAMED_CHANNEL = "a channel with no name"
 UNNAMED_STREAM = "a stream with no name"
