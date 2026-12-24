@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1247
+    assert len(manifest["files"]) == 1248
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -505,6 +505,61 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+M3U_EPG_FETCH_OUTBOUND_PIN_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/routers/epg.py",
+        "backend/routers/m3u.py",
+        "backend/security/ssrf.py",
+        "backend/security/stream_outbound.py",
+        "frontend/src/components/settings/OutboundPolicyCard.test.tsx",
+        "frontend/src/components/settings/OutboundPolicyCard.tsx",
+    }
+)
+
+
+def _before_m3u_epg_fetch_outbound_pin(manifest):
+    key = "m3u_epg_fetch_outbound_pin"
+    update = manifest[key]
+    assert update["base_commit"] == "352f65f75bdbd3680d6fff73cdfe0756681272a3"
+    assert update["beads"] == [
+        "enhancedchannelmanager-40t4k",
+        "enhancedchannelmanager-eyjxn",
+        "enhancedchannelmanager-nhwb1",
+    ]
+    assert update["version"] == "0.18.2-0266"
+    assert update["previous_manifest_sha256"] == (
+        "bc3517e9582fa16c64bc6b1fedcb2b682f2d2531a43f5922ef18a543cbd472e6"
+    )
+    assert update["added_files"] == ["backend/services/bounded_body.py"]
+    assert set(update["changed_files"]) == M3U_EPG_FETCH_OUTBOUND_PIN_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1247
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_m3u_epg_fetch_outbound_pin_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_m3u_epg_fetch_outbound_pin(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["m3u_epg_fetch_outbound_pin"] == manifest["m3u_epg_fetch_outbound_pin"]
+
+
 DISPATCHARR_CLIENT_OUTBOUND_PIN_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -525,6 +580,7 @@ DISPATCHARR_CLIENT_OUTBOUND_PIN_CHANGED_FILES = frozenset(
 
 
 def _before_dispatcharr_client_outbound_pin(manifest):
+    manifest = _before_m3u_epg_fetch_outbound_pin(manifest)
     key = "dispatcharr_client_outbound_pin"
     update = manifest[key]
     assert update["base_commit"] == "15bad384630d1cc1d927e17e18dceb3281d4d0df"
