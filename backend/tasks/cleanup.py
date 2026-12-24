@@ -154,8 +154,8 @@ def _removed_accounts_phrase(names: list[Optional[str]]) -> str:
 
 
 async def _remove_deleted_account_snapshots(session) -> dict:
-    """Delete the M3U snapshots, and baseline rows, of accounts that are no
-    longer in Dispatcharr (bead e75e9).
+    """Delete the M3U snapshots of accounts that are no longer in Dispatcharr
+    (bead e75e9).
 
     Acts only on a list ``_complete_account_ids`` accepts, and refuses one
     that shares no account with ECM's records: a Dispatcharr that answers
@@ -163,7 +163,10 @@ async def _remove_deleted_account_snapshots(session) -> dict:
     whose every provider was deleted. Only accounts ECM had recorded before
     the list was requested are candidates, so an account created and
     captured while the request was in flight is not mistaken for a deleted
-    one. Change-log rows are left alone.
+    one. Change-log rows are left alone, and so are the accounts'
+    ``m3u_account_baselines`` rows: if an account judged gone is in fact
+    still in Dispatcharr, its next capture is then a lost baseline, stored
+    quietly, rather than every group and stream logged as added.
 
     Returns ``{"deleted": int, "removed": [names], "not_checked": reason}``;
     ``reason`` is None when the list was used. The caller commits.
@@ -172,7 +175,7 @@ async def _remove_deleted_account_snapshots(session) -> dict:
     # Read before the request: see the docstring on accounts captured meanwhile.
     known = {
         row[0] for row in session.query(M3USnapshot.m3u_account_id).distinct()
-    } | {row[0] for row in session.query(M3UAccountBaseline.m3u_account_id)}
+    }
     if not known:
         return outcome
     # The read above opened a transaction; end it before the network wait.
@@ -221,9 +224,6 @@ async def _remove_deleted_account_snapshots(session) -> dict:
     )
     outcome["deleted"] = session.query(M3USnapshot).filter(
         M3USnapshot.m3u_account_id.in_(gone),
-    ).delete(synchronize_session=False)
-    session.query(M3UAccountBaseline).filter(
-        M3UAccountBaseline.m3u_account_id.in_(gone),
     ).delete(synchronize_session=False)
     removed = [account_id for account_id in gone if per_account.get(account_id)]
     outcome["removed"] = [usable_name(names.get(account_id)) for account_id in removed]

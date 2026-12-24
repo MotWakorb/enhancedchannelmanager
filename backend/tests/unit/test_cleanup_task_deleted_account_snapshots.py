@@ -7,8 +7,8 @@ Dispatcharr itself left its newest snapshot (up to ~650 KB) forever.
 
 The pass acts only on a complete account list. A fetch error, a non-list
 body, an empty list, an entry without a usable id, or a list that shares no
-account with ECM's records deletes nothing and says why. Change-log rows are
-left alone.
+account with ECM's records deletes nothing and says why. Change-log rows and
+baseline markers are left alone.
 """
 from __future__ import annotations
 
@@ -125,10 +125,26 @@ class TestRemovesDeletedAccounts:
         assert _snapshot_accounts(engine) == {1: 1, 2: 2}
 
     @pytest.mark.asyncio
-    async def test_the_baseline_markers_of_removed_accounts_go_too(self, engine):
+    async def test_the_baseline_markers_of_removed_accounts_are_kept(self, engine):
+        """Only snapshots go. If an account judged gone is still in Dispatcharr,
+        its kept marker makes the next capture a quiet baseline, not a flood."""
         await _run(engine, AsyncMock(return_value=[{"id": 1}]))
 
-        assert _marker_accounts(engine) == {1}
+        assert _marker_accounts(engine) == {1, 2, 3}
+
+    @pytest.mark.asyncio
+    async def test_an_account_with_only_a_marker_is_not_reported(self, engine):
+        session = sessionmaker(bind=engine)()
+        session.add(M3UAccountBaseline(
+            m3u_account_id=60, first_captured_at=datetime.utcnow(), account_name="Old TV",
+        ))
+        session.commit()
+        session.close()
+
+        result = await _run(engine, AsyncMock(return_value=[{"id": 1}, {"id": 2}, {"id": 3}]))
+
+        assert _marker_accounts(engine) == {1, 2, 3, 60}
+        assert result.details["m3u_deleted_accounts"] == {"removed": [], "not_checked": None}
 
     @pytest.mark.asyncio
     async def test_change_rows_of_removed_accounts_are_kept(self, engine):
@@ -169,7 +185,7 @@ class TestRemovesDeletedAccounts:
         session.close()
 
         assert _snapshot_accounts(engine) == {1: 1, 50: 1}
-        assert _marker_accounts(engine) == {1, 50}
+        assert _marker_accounts(engine) == {1, 2, 3, 50}
 
 
 class TestResultText:
