@@ -2628,9 +2628,17 @@ def _host_denied_by_outbound_policy(
     wrong here. A legitimate LAN media server that is simply powered off right
     now would become both un-testable and un-saveable, and an unrelated
     preference edit could be blocked by it. So a host that cannot be RESOLVED
-    is NOT a policy denial — the runtime client re-validates before it ever
-    connects. A host that positively resolves to (or literally is) a denied
-    address still fails here.
+    is NOT a policy denial here. A host that positively resolves to (or
+    literally is) a denied address still fails here.
+
+    This check is not the last gate, and a pass here is no promise about
+    later answers. The Emby, Plex and Jellyfin clients connect through
+    ``security.stream_outbound.SSRFPinnedTransport`` (bead cl8z5): every
+    request resolves the name once under the live mode, checks every record,
+    connects to the checked address and fails closed on a lookup error. That
+    covers a name that did not resolve here and a name that resolves to a
+    denied address later (DNS rebinding). The Dispatcharr client is not
+    covered by that transport; it relies on this check alone.
 
     Args:
         url: an already scheme-checked base URL (scheme + netloc).
@@ -2652,7 +2660,7 @@ def _host_denied_by_outbound_policy(
         if isinstance(exc, DNSResolutionError):
             logger.info(
                 "[SETTINGS] Outbound host did not resolve; not treating as a "
-                "policy denial (runtime re-validates before connect): %s",
+                "policy denial (media clients re-check before each connect): %s",
                 redact_media_diagnostic(message, credential),
             )
             return None
@@ -2786,7 +2794,7 @@ async def test_emby_connection(
         # Keep causes available for safe categories rather than a bare bool.
         await client.get_sessions()
     except Exception as exc:  # pylint: disable=broad-except
-        return {"ok": False, "error": media_connection_error(exc, request.api_key)}
+        return {"ok": False, "error": media_connection_error(exc, request.api_key, "Emby")}
     finally:
         # Release the underlying httpx connection pool so the per-request
         # client doesn't leak sockets.
@@ -2831,7 +2839,7 @@ async def test_plex_connection(
     try:
         await client.get_sessions()
     except Exception as exc:  # pylint: disable=broad-except
-        return {"ok": False, "error": media_connection_error(exc, request.token)}
+        return {"ok": False, "error": media_connection_error(exc, request.token, "Plex")}
     finally:
         await client.close()
     logger.info(
@@ -2872,7 +2880,7 @@ async def test_jellyfin_connection(
     try:
         await client.get_sessions()
     except Exception as exc:  # pylint: disable=broad-except
-        return {"ok": False, "error": media_connection_error(exc, request.api_key)}
+        return {"ok": False, "error": media_connection_error(exc, request.api_key, "Jellyfin")}
     finally:
         await client.close()
     logger.info(

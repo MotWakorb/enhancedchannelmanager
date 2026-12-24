@@ -10,6 +10,7 @@ import xml.etree.ElementTree as ET
 import httpx
 
 from obfuscate import REDACTED, obfuscate_text
+from security.ssrf import DNSResolutionError, SSRFError
 from tls.redaction import redact_secret_values
 
 logger = logging.getLogger(__name__)
@@ -71,8 +72,38 @@ def _sweep_registered_values(text: str) -> str:
         return REDACTED
 
 
-def media_connection_error(exc: Exception, api_key: str) -> str:
-    """Log sanitized cause detail; return only fixed operator-safe messages."""
+def outbound_refusal_message(server: str, exc: SSRFError) -> str:
+    """The operator-facing text for a connect-time outbound-policy refusal.
+
+    Bead cl8z5. The Emby, Plex and Jellyfin clients check their destination on
+    every request and refuse before any socket opens. The text is fixed: it
+    names the server and the kind of refusal, never the URL, the address or
+    the key, so it is safe in an API response, a notification and a log.
+
+    Args:
+        server: the media server's display name (``Emby``, ``Plex``, ``Jellyfin``).
+        exc: the refusal raised by the ``security.ssrf`` chokepoint.
+
+    Returns:
+        A one-sentence message for the operator.
+    """
+    if isinstance(exc, DNSResolutionError):
+        return (
+            f"{server} server address could not be resolved, so no connection "
+            "was made. Check the address and DNS."
+        )
+    return (
+        f"{server} server address is refused by the outbound address policy, "
+        "so no connection was made."
+    )
+
+
+def media_connection_error(exc: Exception, api_key: str, server: str = "Media") -> str:
+    """Log sanitized cause detail; return only fixed operator-safe messages.
+
+    ``server`` names the media server in a connect-time outbound-policy
+    refusal (bead cl8z5); the other categories keep their generic wording.
+    """
     logger.info(
         "[SETTINGS-TEST] Media connection failed: %s",
         redact_media_diagnostic("".join(traceback.format_exception(exc)), api_key),
@@ -82,6 +113,9 @@ def media_connection_error(exc: Exception, api_key: str) -> str:
     while current is not None and id(current) not in {id(c) for c in causes}:
         causes.append(current)
         current = current.__cause__ or current.__context__
+    for cause in causes:
+        if isinstance(cause, SSRFError):
+            return outbound_refusal_message(server, cause)
     # TLS is commonly nested below both httpx and httpcore ConnectError.
     if any(isinstance(c, ssl.SSLError) for c in causes):
         return "TLS connection failed. Check the media server certificate."

@@ -130,15 +130,24 @@ The messages that button can return, verbatim:
 
 ECM validates every outbound base URL it stores: the Dispatcharr URL and the
 Emby, Plex, and Jellyfin base URLs. If the host is refused, the save fails with
-a 400 and a message shaped like this:
+a 400 and this message:
 
 ```
-Invalid Dispatcharr URL: Invalid host — Destination IP 169.254.169.254 is denied by SSRF policy (lan_friendly)
+Invalid Dispatcharr URL: Invalid host — destination is not permitted by the outbound policy
 ```
 
 The field name at the front changes with the setting (`Invalid Emby base URL:`,
 `Invalid Plex base URL:`, `Invalid Jellyfin base URL:`). The **Test Connection**
-button returns the same explanation without the field prefix.
+button returns the same text without the field prefix:
+
+```
+Invalid host — destination is not permitted by the outbound policy
+```
+
+The message is the same for every refused host. It does not name the address
+or the mode. The reason and the mode in effect are in the server log, on a line
+starting `[SETTINGS] Outbound host denied:` (addresses in that line are masked
+as `[REDACTED_IP]`).
 
 Two things about this policy are worth knowing before you start changing
 settings:
@@ -167,8 +176,29 @@ internet only** is what makes a loopback, LAN, or `100.64.0.0/10` peer URL start
 
 One deliberate exception on the settings path: a host that cannot be **resolved**
 at all is not treated as a policy denial. A LAN media server that happens to be
-powered off stays saveable, and the connection is re-validated before ECM ever
-actually connects to it.
+powered off stays saveable.
+
+The save is not the only check. Every request ECM makes to Emby, Plex, or
+Jellyfin looks the hostname up again, checks every address it gets under the
+mode in effect at that moment, and connects to the address it checked. A name
+that later starts answering with a refused address (DNS rebinding), or that
+cannot be resolved when ECM connects, is refused before any connection is
+made. Test Connection and the logs then report one of these, naming the server:
+
+```
+Emby server address is refused by the outbound address policy, so no connection was made.
+Emby server address could not be resolved, so no connection was made. Check the address and DNS.
+```
+
+The log line carries the reason (prefix `[EMBY]`, `[PLEX]`, or `[JELLYFIN]`,
+text `refused before connecting`). Changing **Where backups can be sent**
+applies to the next request; no restart is needed. The Dispatcharr URL is
+checked on save only.
+
+Because ECM connects to the address it checked, the HTTP proxy environment
+variables (`HTTP_PROXY`, `HTTPS_PROXY`) do not apply to Emby, Plex, or
+Jellyfin requests. The Base URL has to be reachable from the container
+directly.
 
 ## Requests fail in bursts behind a reverse proxy
 

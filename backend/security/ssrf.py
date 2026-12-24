@@ -55,10 +55,11 @@ Design (per §9.4)
   validated IP so the caller connects by IP with the hostname preserved for
   TLS SNI / ``Host:``. There is no second DNS lookup between validate and
   connect.
-* **Fail-closed** — DNS failure, empty resolution, or any ambiguity REJECTS
-  (unlike the media-server validator in ``routers/settings.py`` which fails
-  open; migrating those callers onto this module is a deliberate follow-up, NOT
-  done here).
+* **Fail-closed** — DNS failure, empty resolution, or any ambiguity REJECTS.
+  The Save-time base-URL check in ``routers/settings.py`` deliberately lets an
+  unresolvable name through; the Emby, Plex and Jellyfin clients then fail
+  closed per request through ``security.stream_outbound.SSRFPinnedTransport``
+  (bead cl8z5).
 * **Redirect re-validation** — :func:`validate_redirect` re-runs the full check
   on a redirect target, rejects ``https → http`` downgrades, and
   :func:`check_redirect_depth` caps the chain at :data:`MAX_REDIRECTS`.
@@ -435,8 +436,11 @@ def _validate_parsed(scheme: str, hostname: str, port: int, url: str,
     try:
         records = _resolve(hostname, port)
     except (socket.gaierror, socket.herror, UnicodeError, OSError) as exc:
-        # FAIL CLOSED (unlike the media-server validator). An unresolvable or
-        # ambiguous host is rejected for the cloud-upload path.
+        # FAIL CLOSED. An unresolvable or ambiguous host is rejected. The
+        # Save-time base-URL check in routers/settings.py deliberately treats
+        # this as "not a denial" (so a powered-off LAN server stays saveable);
+        # the Emby, Plex and Jellyfin clients then fail closed here on every
+        # request through SSRFPinnedTransport (bead cl8z5).
         raise DNSResolutionError(transient=_dns_failure_is_transient(exc)) from exc
 
     if not records:

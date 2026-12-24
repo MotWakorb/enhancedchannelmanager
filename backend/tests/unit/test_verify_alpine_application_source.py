@@ -505,6 +505,56 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+MEDIA_CLIENT_OUTBOUND_PIN_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/emby_client.py",
+        "backend/jellyfin_client.py",
+        "backend/media_connection_errors.py",
+        "backend/plex_client.py",
+        "backend/routers/emby.py",
+        "backend/routers/settings.py",
+        "backend/security/ssrf.py",
+    }
+)
+
+
+def _before_media_client_outbound_pin(manifest):
+    key = "media_client_outbound_pin"
+    update = manifest[key]
+    assert update["base_commit"] == "e8267ea7fea6eed328eaf7efddd73e8339829001"
+    assert update["beads"] == ["enhancedchannelmanager-cl8z5"]
+    assert update["version"] == "0.18.2-0263"
+    assert update["previous_manifest_sha256"] == (
+        "c373b009ac4030b3eb94dd77a74c8efd0be0fe361c06922d2097565791b113cf"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == MEDIA_CLIENT_OUTBOUND_PIN_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1246
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_media_client_outbound_pin_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_media_client_outbound_pin(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["media_client_outbound_pin"] == manifest["media_client_outbound_pin"]
+
+
 RESTORE_OUTBOUND_URL_CHECK_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -515,6 +565,7 @@ RESTORE_OUTBOUND_URL_CHECK_CHANGED_FILES = frozenset(
 
 
 def _before_restore_outbound_url_check(manifest):
+    manifest = _before_media_client_outbound_pin(manifest)
     key = "restore_outbound_url_check"
     update = manifest[key]
     assert update["base_commit"] == "116a792ba991778869cc0dc8b205797eac236b3b"
