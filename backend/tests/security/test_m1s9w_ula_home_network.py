@@ -1,4 +1,4 @@
-"""IPv6 unique-local addresses count as the home network (bead m1s9w, decision B).
+"""IPv6 unique-local addresses count as the home network (bead m1s9w).
 
 Before: ``fc00::/7`` (ULA) was on the always-on deny list. A Docker network
 with ``enable_ipv6`` on an ``fd00::/8`` subnet answers a service name with an

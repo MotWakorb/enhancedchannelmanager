@@ -14,7 +14,7 @@ unique-local (`fc00::/7`) targets remain available only in `lan_friendly` mode
 so configured local IPTV and Dispatcharr installations continue to work.
 
 IPv6 unique-local addresses joined the LAN band in bead
-`enhancedchannelmanager-m1s9w` (PO decision B). Until then `fc00::/7` was
+`enhancedchannelmanager-m1s9w` (Policy: ULA is the home network). Until then `fc00::/7` was
 always denied, and a Docker network with IPv6 on an `fd00::/8` subnet, which
 answers a service name with an RFC1918 A record and a ULA AAAA record, had its
 whole answer refused, cutting ECM off from Dispatcharr and the media servers
@@ -308,7 +308,8 @@ A provider writes its own M3U, so a stream URL can itself be a LAN address,
 or a name that resolves into the LAN, with no redirect involved. Under
 `lan_friendly` ECM connected to it as to any LAN source, and a passthrough
 preview relayed the body raw to the browser. Bead
-`enhancedchannelmanager-cwa39` (PO decision A) applies the public-to-LAN rule
+`enhancedchannelmanager-cwa39` (Trade-off: split-DNS caches of a public
+provider break) applies the public-to-LAN rule
 to that first hop: a stream preview and every probe refuse a stream whose
 address is in the LAN band when its M3U account's server is public.
 

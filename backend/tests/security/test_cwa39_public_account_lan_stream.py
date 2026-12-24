@@ -1,4 +1,4 @@
-"""A public M3U account's stream may not point ECM into the LAN (bead cwa39, decision A).
+"""A public M3U account's stream may not point ECM into the LAN (bead cwa39).
 
 Beads nhwb1, 7zp2t and 5bjhu refuse a hop into the LAN band that a public
 address sent ECM to: a redirect, or a resource a public playlist lists. A
@@ -33,6 +33,7 @@ import asyncio
 import copy
 import ipaddress
 import json
+import re
 import socket
 from pathlib import Path
 from types import SimpleNamespace
@@ -255,7 +256,7 @@ async def test_unclassifiable_server_does_not_affect_public_streams(upstream, ac
     ["fd12:3456:789a::9", PUBLIC_IP], ["10.0.0.5", "2606:4700::1111"],
 ], ids=["lan-first", "public-first", "ula-first", "lan-v4-public-v6"])
 async def test_a_server_with_any_public_record_is_public(upstream, monkeypatch, answer):
-    """Security review S1: a provider adding a LAN record first must not make its account LAN."""
+    """A provider adding a LAN record, sorted first, must not make its account LAN."""
     HOSTS_MIXED = {**HOSTS, "mixed.example": answer}
     monkeypatch.setattr(ssrf, "_resolve", lambda host, port: [
         ipaddress.ip_address(a) for a in HOSTS_MIXED[host]
@@ -282,7 +283,7 @@ async def test_a_server_whose_records_are_all_lan_is_lan(upstream, monkeypatch):
 
 
 async def test_an_unchecked_server_says_so_instead_of_internet(upstream):
-    """Review N2: a server ECM cannot look up is not said to be on the internet."""
+    """A server ECM cannot look up is not said to be on the internet."""
     result, _popen = await _preview("http://xteve.lan/live.ts", "passthrough", UNRESOLVABLE_ACCOUNT)
 
     assert isinstance(result, HTTPException)
@@ -290,7 +291,7 @@ async def test_an_unchecked_server_says_so_instead_of_internet(upstream):
 
 
 async def test_concurrent_checks_share_one_server_lookup(monkeypatch):
-    """Review N3: parallel hops of one source look the server up once."""
+    """Parallel hops of one source look the server up once."""
     lookups = []
 
     def counting(host, port):
@@ -306,7 +307,7 @@ async def test_concurrent_checks_share_one_server_lookup(monkeypatch):
 
 
 async def test_the_server_lookup_does_not_eat_the_stream_connect_budget(monkeypatch):
-    """Review N4: a slow account lookup leaves the LAN stream its own connect timeout."""
+    """A slow account lookup leaves the LAN stream its own connect timeout."""
     seen = {}
     real = stream_outbound.M3UAccountSource._classify
     clock = {"now": 1000.0}
@@ -525,8 +526,9 @@ async def test_a_stream_name_that_rebinds_into_the_lan_mid_probe_is_refused(upst
                       AsyncMock(return_value=_FakeFfprobe())):
         await prober.probe_stream(42, stream["url"], "Channel", stream=stream)
 
-    assert "192.168.1.66" not in upstream.connected_to
-    assert upstream.connected_to[0] == CDN_IP
+    connected = [ipaddress.ip_address(host) for host in upstream.connected_to]
+    assert ipaddress.ip_address("192.168.1.66") not in connected
+    assert connected[0] == ipaddress.ip_address(CDN_IP)
 
 
 async def test_probe_failure_breakdown_names_the_refusal(upstream):
@@ -552,5 +554,14 @@ def test_the_refusal_names_no_address_or_url():
     assert stream_outbound.PUBLIC_ACCOUNT_SERVER_UNCHECKED_REFUSED == UNCHECKED
     assert operator_safe_detail(ssrf.PublicAccountLanStreamError(UNCHECKED)) == UNCHECKED
     for text in (REFUSED, REFUSED_DETAIL, UNCHECKED, UNCHECKED_DETAIL):
-        for value in ("192.168", "xteve", PROVIDER, "http"):
-            assert value not in text
+        # No URL, no address, no host name: parsed, not matched as substrings.
+        assert re.search(r"[a-z][a-z0-9+.-]*://", text) is None
+        for word in re.findall(r"[\w.:-]+", text):
+            token = word.strip(".:")
+            try:
+                ipaddress.ip_address(token)
+            except ValueError:
+                pass
+            else:
+                pytest.fail(f"address in refusal text: {token}")
+            assert token.lower() not in {name.lower() for name in HOSTS}

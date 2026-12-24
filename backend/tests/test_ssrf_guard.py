@@ -326,7 +326,7 @@ class TestWizardToggledBand:
                 validate_outbound_url("http://localhost:9191", SSRFMode.PUBLIC_ONLY)
 
     def test_ipv6_ula_follows_the_wizard_toggle(self):
-        """ULA is the home network (bead m1s9w, PO decision B), like RFC1918."""
+        """ULA is the home network (bead m1s9w), like RFC1918."""
         assert validate_outbound_url("http://[fd12:3456:789a::1]/", SSRFMode.LAN_FRIENDLY)
         with pytest.raises(SSRFError):
             validate_outbound_url("http://[fd12:3456:789a::1]/", SSRFMode.PUBLIC_ONLY)
