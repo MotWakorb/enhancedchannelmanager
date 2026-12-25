@@ -77,11 +77,18 @@ async def _wait_for(event: threading.Event) -> None:
 
 
 async def _start_job(async_client) -> tuple[str, asyncio.Task]:
+    """Start a bundle job and return its task.
+
+    A finished task leaves ``_BACKGROUND_TASKS`` at once, so the caller must
+    keep the job running until this returns: hold the patched build on an
+    ``asyncio.Event``, or the artifact write at its fsync (``_FsyncGate``).
+    """
     response = await async_client.post("/api/auto-creation/debug-bundle")
     assert response.status_code == 202, response.text
     job_id = response.json()["job_id"]
-    (task,) = [t for t in router_module._BACKGROUND_TASKS if t.get_name() == f"debug-bundle-{job_id}"]
-    return job_id, task
+    tasks = [t for t in router_module._BACKGROUND_TASKS if t.get_name() == f"debug-bundle-{job_id}"]
+    assert len(tasks) == 1, "the job finished before the test held it: %r" % tasks
+    return job_id, tasks[0]
 
 
 @pytest.mark.asyncio
@@ -128,11 +135,17 @@ async def test_a_job_discarded_while_its_artifact_is_written_leaves_no_file(
 
 @pytest.mark.asyncio
 async def test_a_downloaded_bundle_leaves_no_file(async_client, bundle_dir):
+    # Held until the task is found: an unheld build can finish, and leave
+    # _BACKGROUND_TASKS, before _start_job looks for it.
+    gate = asyncio.Event()
+
     async def build():
+        await gate.wait()
         return "ecm-debug-bundle.tar.gz", PAYLOAD
 
     with patch("routers.channel_pipeline._build_debug_bundle", side_effect=build):
         job_id, task = await _start_job(async_client)
+        gate.set()
         await asyncio.wait_for(task, timeout=10)
         assert len(_bundles(bundle_dir)) == 1
         response = await async_client.get(f"/api/auto-creation/debug-bundle/{job_id}")
