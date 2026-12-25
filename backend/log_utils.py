@@ -25,10 +25,8 @@ from pathlib import Path
 from urllib.parse import quote, quote_plus, unquote, urlsplit, urlunsplit
 
 from credential_sentinel import REDACTION_SENTINEL, collect_credential_values
-from obfuscate import (  # noqa: F401 - _PERCENT_ENCODED_URL_RE / _JSON_ESCAPED_URL_RE are read by tests here
+from obfuscate import (
     _ENCODED_ESCAPE,
-    _JSON_ESCAPED_URL_RE,
-    _PERCENT_ENCODED_URL_RE,
     _redact_reencoded_urls,
     _redact_schemeless_url_paths,
     _scheme_as_written,

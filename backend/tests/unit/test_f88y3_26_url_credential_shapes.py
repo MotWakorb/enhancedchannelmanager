@@ -24,7 +24,7 @@ from log_utils import (
     redact_log_diagnostic,
     redact_stored_credentials,
 )
-from obfuscate import _URL_RE
+from obfuscate import _JSON_ESCAPED_URL_RE, _PERCENT_ENCODED_URL_RE, _URL_RE
 
 USER = "aliceQ7k"
 PW = "pwZ9x2Lm"
@@ -451,8 +451,8 @@ def test_new_patterns_are_linear_on_adversarial_input(unit):
         sample = text + tail
         for pattern in (
             _URL_RE,
-            log_utils._PERCENT_ENCODED_URL_RE,
-            log_utils._JSON_ESCAPED_URL_RE,
+            _PERCENT_ENCODED_URL_RE,
+            _JSON_ESCAPED_URL_RE,
             log_utils._SCHEMELESS_USERINFO_RE,
         ):
             start = time.perf_counter()

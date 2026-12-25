@@ -579,7 +579,7 @@ def test_patterns_are_linear_on_adversarial_input(unit):
         sample = text + tail
         for pattern in (
             obfuscate._URL_RE,
-            log_utils._PERCENT_ENCODED_URL_RE,
+            obfuscate._PERCENT_ENCODED_URL_RE,
             log_utils._SCHEMELESS_USERINFO_RE,
         ):
             start = time.perf_counter()
