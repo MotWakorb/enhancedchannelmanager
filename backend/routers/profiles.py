@@ -42,6 +42,11 @@ async def create_stream_profile(request: Request):
     client = get_client()
     try:
         body = await request.json()
+        if isinstance(body, dict):
+            # Dispatcharr refuses to edit or delete a locked profile, so a
+            # forwarded ``locked`` let a caller create one nobody can remove.
+            # ECM never creates locked profiles (bead shx57).
+            body = {key: value for key, value in body.items() if key != "locked"}
         start = time.time()
         result = await client.create_stream_profile(body)
         elapsed_ms = (time.time() - start) * 1000
