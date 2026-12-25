@@ -1,7 +1,6 @@
 """88yso: real admission policy, recorded account + synthetic finite profiles."""
 
 import asyncio
-import time
 from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -155,13 +154,15 @@ async def test_status_cache_expires_at_thirty_seconds(finite_probe, monkeypatch)
 
 
 @pytest.mark.parametrize("lane", ["bulk", "all_parallel", "all_sequential", "quality", "queued"])
-async def test_full_provider_wait_does_not_block_another_provider(finite_probe, lane, monkeypatch):
+async def test_full_provider_wait_does_not_block_another_provider(finite_probe, lane, monkeypatch, capacity_polls):
     prober, account, stream = finite_probe
-    # Wall-clock-independent: the capacity deadline runs on a clock the test
-    # advances itself, so the full provider stays queued however slow the host is.
+    # Wall-clock-independent (bead wmmrm): the capacity deadline runs on a
+    # clock only the test advances, the full provider's re-polls park until
+    # the test opens the gate, and progress is awaited by loop turns, so the
+    # full provider stays queued however slow the host is.
     prober.probe_capacity_wait_timeout = 300
-    offset = [0.0]
-    monkeypatch.setattr(prober, "_capacity_now", lambda: time.monotonic() + offset[0])
+    clock = [0.0]
+    monkeypatch.setattr(prober, "_capacity_now", lambda: clock[0])
     other = deepcopy(account)
     other["id"] = 20
     other["profiles"][0]["id"] = 21
@@ -199,10 +200,14 @@ async def test_full_provider_wait_does_not_block_another_provider(finite_probe, 
                      else prober.probe_all_streams(skip_m3u_refresh=True))
     task = asyncio.create_task(operation)
     try:
-        await asyncio.wait_for(measured.wait(), 0.3)
+        await _until(lambda: measured.is_set() or task.done(), "the other provider measured")
+        assert measured.is_set(), "the other provider was not measured"
         assert not task.done(), "full provider should still be queued"
-        offset[0] += 301  # expire the queued probes' capacity deadline
-        result = await asyncio.wait_for(task, 4)
+        assert capacity_polls.waiting >= 1, "the full provider is not in its capacity wait"
+        clock[0] += 301  # expire the queued probes' capacity deadline
+        capacity_polls.gate.set()
+        await _until(task.done, "queued probes deferred after the deadline", turns=100_000)
+        result = task.result()
         if lane in ("quality", "queued"):
             assert "3 skipped" in str(results["execution_log"])
         else:
@@ -210,8 +215,8 @@ async def test_full_provider_wait_does_not_block_another_provider(finite_probe, 
             assert prober.get_probe_progress()["success_count"] == 1
             assert prober.get_probe_progress()["skipped_count"] == 3
     finally:
-        task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
+        capacity_polls.gate.set()
+        await _stop(task)
 
 
 async def test_global_media_limit_applies_across_single_callers(finite_probe, capacity_polls):
@@ -371,7 +376,7 @@ async def test_two_configured_probes_downshift_to_one_available_slot(finite_prob
     assert peak == 1
 
 
-async def test_scan_local_media_ceiling_is_not_held_by_capacity_waiters(finite_probe):
+async def test_scan_local_media_ceiling_is_not_held_by_capacity_waiters(finite_probe, capacity_polls):
     prober, account, stream = finite_probe
     prober.probe_capacity_wait_timeout = 300
     other = deepcopy(account)
@@ -382,15 +387,20 @@ async def test_scan_local_media_ceiling_is_not_held_by_capacity_waiters(finite_p
     prober.client.get_channel_stats.return_value = {"channels": [{"m3u_profile_id": 12}] * 2}
     semaphore = asyncio.Semaphore(1)
     first = asyncio.create_task(prober.probe_stream(7, URL, _media_semaphore=semaphore))
+    second = None
     try:
-        await asyncio.sleep(0.02)
+        # Bead wmmrm: the first probe is seen parked in its capacity wait
+        # (no real sleep), and the second is awaited by loop turns, not 0.3 s.
+        await _until(lambda: capacity_polls.waiting == 1 or first.done(), "first probe in its capacity wait")
+        assert not first.done(), first.result()
         assert not semaphore.locked()
-        second = await asyncio.wait_for(prober.probe_stream(8, URL, _media_semaphore=semaphore), 0.3)
-        assert second["probe_status"] == "success"
+        second = asyncio.create_task(prober.probe_stream(8, URL, _media_semaphore=semaphore))
+        await _until(second.done, "second probe measured while the first waits")
+        assert second.result()["probe_status"] == "success"
         assert not first.done()
     finally:
-        first.cancel()
-        await asyncio.gather(first, return_exceptions=True)
+        capacity_polls.gate.set()
+        await _stop(*(t for t in (first, second) if t is not None))
     assert not semaphore.locked()
 
 
@@ -415,12 +425,22 @@ async def test_scan_cancellation_flag_stops_capacity_wait(finite_probe, capacity
     prober._run_ffprobe.assert_not_awaited()
 
 
-async def test_unprovable_route_defers_immediately_not_after_five_minutes(finite_probe):
+async def test_unprovable_route_defers_immediately_not_after_five_minutes(finite_probe, capacity_polls):
     prober, _, _ = finite_probe
     prober.probe_capacity_wait_timeout = 300
     prober.client.get_stream.side_effect = None
     prober.client.get_stream.return_value = {"id": 7}  # Missing URL/account is not live-slot contention.
-    result = await asyncio.wait_for(prober.probe_stream(7, URL), 0.3)
+    # Bead wmmrm: "immediately" is checked as never entering a capacity
+    # re-poll (a parked re-poll would wait for the gate), not as 0.3 s.
+    runner = asyncio.create_task(prober.probe_stream(7, URL))
+    try:
+        await _until(lambda: runner.done() or capacity_polls.waiting > 0, "probe deferred or parked")
+        assert capacity_polls.waiting == 0, "the unprovable route entered a capacity wait"
+        assert runner.done()
+    finally:
+        capacity_polls.gate.set()
+        await _stop(runner)
+    result = runner.result()
     assert result["probe_status"] == "skipped"
     assert "route" in result["error_message"]
     prober.client.get_stream.assert_awaited_once()
