@@ -4480,8 +4480,8 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
           <div className="form-group-vertical">
             <label htmlFor="embyBaseUrl">Emby base URL</label>
             <span className="form-description">
-              Full URL to your Emby server (e.g. <code>http://emby.local:8096</code>). Sub-paths are
-              preserved for reverse-proxy setups.
+              Full URL to your Emby server (e.g. <code>http://emby.local:8096</code>). ECM keeps only
+              the scheme, host and port, so a reverse proxy must serve Emby at the root of its host or port.
             </span>
             <input
               id="embyBaseUrl"
@@ -4648,8 +4648,8 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
           <div className="form-group-vertical">
             <label htmlFor="plexBaseUrl">Plex base URL</label>
             <span className="form-description">
-              Full URL to your Plex Media Server (e.g. <code>http://plex.local:32400</code>). Sub-paths are
-              preserved for reverse-proxy setups.
+              Full URL to your Plex Media Server (e.g. <code>http://plex.local:32400</code>). ECM keeps only
+              the scheme, host and port, so a reverse proxy must serve Plex at the root of its host or port.
             </span>
             <input
               id="plexBaseUrl"
@@ -4764,8 +4764,8 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
           <div className="form-group-vertical">
             <label htmlFor="jellyfinBaseUrl">Jellyfin base URL</label>
             <span className="form-description">
-              Full URL to your Jellyfin server (e.g. <code>http://jellyfin.local:8096</code>). Sub-paths are
-              preserved for reverse-proxy setups.
+              Full URL to your Jellyfin server (e.g. <code>http://jellyfin.local:8096</code>). ECM keeps only
+              the scheme, host and port, so a reverse proxy must serve Jellyfin at the root of its host or port.
             </span>
             <input
               id="jellyfinBaseUrl"
