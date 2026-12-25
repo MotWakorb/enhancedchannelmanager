@@ -92,6 +92,10 @@ from dbas.importers.logos import (
 )
 from dbas.restore_contracts import ChannelReattachMode
 from dbas.importers.settings_agents import is_safe_setting_key
+from dbas.m3u_account_profiles import (
+    GENERIC_PROFILE_FAILURE,
+    restore_profiles_for_legacy_account,
+)
 from database import (
     close_db,
     get_engine,
@@ -104,7 +108,12 @@ from database import (
     volume_free_bytes,
 )
 from dispatcharr_client import get_client, reset_client, upstream_error_detail
-from log_utils import redact_exception, redact_exception_text
+from log_utils import (
+    redact_exception,
+    redact_exception_text,
+    register_sensitive_values_from_object,
+    stored_exception_text,
+)
 from m3u_pattern_credentials import (
     redact_account_profile_patterns,
     resolve_profile_pattern_placeholders,
@@ -9679,11 +9688,11 @@ async def _restore_m3u_accounts(items: list) -> dict:
         # became reachable for the IDENTITY half once the export redacted it.
         create_data, removed = strip_redaction_sentinels(create_data)
         # Nor a profile-pattern placeholder (bead vo5br). Dispatcharr ignores
-        # ``profiles`` on create (read-only), so a dropped pattern loses nothing
-        # this path restores and is not reported.
+        # ``profiles`` on create (read-only); the profiles are written below
+        # through their own endpoints, and reported there.
         create_data, _ = resolve_profile_pattern_placeholders(create_data)
         try:
-            await client.create_m3u_account(create_data)
+            created = await client.create_m3u_account(create_data)
         except Exception as e:
             warnings.append("Failed to create M3U account %s: %s" % (
                 item.get("name"), _restore_warning_reason("create M3U account", e)))
@@ -9691,7 +9700,20 @@ async def _restore_m3u_accounts(items: list) -> dict:
         warnings.extend(
             _warn_credential_reentry("M3U account", item.get("name"), removed)
         )
+        # The account's profiles (bead 56kbr), with the DBAS restore's plan.
+        # ``item`` still holds any placeholder; the plan fills it from the
+        # login ``create_data`` carries, or names the profile instead.
+        warnings.extend(await restore_profiles_for_legacy_account(
+            client=client, item=item, created=created, create_data=create_data,
+            failure_text=_legacy_profile_failure_text,
+            register_login=register_sensitive_values_from_object,
+        ))
     return {"warnings": warnings}
+
+
+def _legacy_profile_failure_text(exc: Exception) -> str:
+    """A refused profile write as warning text: upstream status and scrubbed fields (f88y3)."""
+    return stored_exception_text(exc, fallback=GENERIC_PROFILE_FAILURE)
 
 
 async def _restore_epg_sources(items: list) -> dict:
