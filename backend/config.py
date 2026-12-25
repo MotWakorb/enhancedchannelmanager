@@ -2007,6 +2007,16 @@ def load_settings() -> DispatcharrSettings:
         return _cached_settings
 
 
+def _is_live_settings_file(path: Path) -> bool:
+    """True when ``path`` names the live ``CONFIG_FILE``, however it is spelled."""
+    if path == CONFIG_FILE:
+        return True
+    try:
+        return Path(path).resolve() == Path(CONFIG_FILE).resolve()
+    except (OSError, RuntimeError):
+        return False
+
+
 def save_settings(
     settings: DispatcharrSettings,
     *,
@@ -2016,12 +2026,18 @@ def save_settings(
 
     The caller's ``mcp_api_key`` is ignored. Dedicated rotation and revocation
     functions are the only post-initialization authority writers.
+
+    The in-process cache is replaced only when ``settings_file`` is the live
+    ``CONFIG_FILE`` (or omitted). Saving to any other file leaves the cache,
+    and so every later ``get_settings()``, on the live settings (bead
+    enhancedchannelmanager-rd8id).
     """
     global _cached_settings, _cached_mcp_authority_signature
     global _cached_mcp_files_signature
     global _mcp_settings_mirror_dirty
 
     target_file = settings_file or CONFIG_FILE
+    is_live_file = _is_live_settings_file(target_file)
     target_file.parent.mkdir(parents=True, exist_ok=True)
     try:
         with _settings_write_lock, _durable_settings_write_lock(target_file):
@@ -2065,10 +2081,11 @@ def save_settings(
             stored = settings.model_copy(deep=True)
             stored.mcp_api_key = key
             stored = _write_settings_locked(stored, target_file)
-            _cached_settings = stored
-            _cached_mcp_authority_signature = signature
-            _cached_mcp_files_signature = _mcp_files_cache_signature()
-            _mcp_settings_mirror_dirty = False
+            if is_live_file:
+                _cached_settings = stored
+                _cached_mcp_authority_signature = signature
+                _cached_mcp_files_signature = _mcp_files_cache_signature()
+                _mcp_settings_mirror_dirty = False
             logger.info("[CONFIG] Settings saved successfully to %s", target_file)
     except Exception as error:
         # MCP storage failures can carry the MCP_SECRETS_DIR-derived path in
