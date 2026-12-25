@@ -374,6 +374,9 @@ class DbasSyncTask(TaskScheduler):
         # The credential_version a manual Apply confirmed for a moved target
         # (bead lpx5d). One-shot, like confirm_apply.
         self.confirm_destination_version: Optional[int] = None
+        # Names of the schedules this run's confirmed Apply re-authorized for a
+        # moved target (bead veo8w), for the result. Per run.
+        self._rebound_schedules: list[str] = []
         # A sync_target_id parameter that CONFLICTED with the bound target.
         # Recorded (not applied) by update_config; execute() fails fast on it.
         self._bound_target_conflict: Optional[int] = None
@@ -391,6 +394,7 @@ class DbasSyncTask(TaskScheduler):
         self.confirm_apply = False
         self.cloud_credential_version = None
         self.confirm_destination_version = None
+        self._rebound_schedules = []
 
     def prepare_invocation_parameters(
         self, triggered_by: str, schedule_id: Optional[int], parameters: Optional[dict]
@@ -487,6 +491,7 @@ class DbasSyncTask(TaskScheduler):
                 self.confirm_apply = False
                 self.cloud_credential_version = None
                 self.confirm_destination_version = None
+                self._rebound_schedules = []
                 self._bound_target_conflict = None
 
     async def _execute_once(self) -> TaskResult:
@@ -539,15 +544,20 @@ class DbasSyncTask(TaskScheduler):
             )
         except Exception as e:  # noqa: BLE001 - any sync error is a sanitized failure
             logger.error("[DBAS_SYNC] Sync run failed: %s", redact_exception(e))
-            return self._fail(
+            failed = self._fail(
                 started_at, "Sync failed during execution", error=stored_exception_text(e)
             )
+            if self._rebound_schedules:
+                self._describe_rebound_schedules(failed, self._rebound_schedules)
+            return failed
         finally:
             session.close()
 
         result = self._result_from_report(started_at, report)
         if pending is not None and report.is_dry_run and result.success:
             self._describe_pending_destination(result, report, pending)
+        if self._rebound_schedules:
+            self._describe_rebound_schedules(result, self._rebound_schedules)
         return result
 
     # ------------------------------------------------------------------
@@ -603,12 +613,19 @@ class DbasSyncTask(TaskScheduler):
                 .where(table.c.destination_unconfirmed.is_(True))
                 .values(destination_unconfirmed=False)
             )
+            if cleared.rowcount == 1:
+                # Bead veo8w: the same confirmation re-authorizes the target's
+                # apply schedules, in the same commit as the flag.
+                self._rebound_schedules = self._rebind_apply_schedules(
+                    session, target.id, self.confirm_destination_version,
+                )
             session.commit()
             if cleared.rowcount == 1:
                 session.expire(target)
                 logger.info(
                     "[DBAS_SYNC] Apply to the new destination of sync target %s "
-                    "confirmed", target.id,
+                    "confirmed; %d schedule(s) re-authorized",
+                    target.id, len(self._rebound_schedules),
                 )
                 return None, None
         message = (
@@ -628,6 +645,68 @@ class DbasSyncTask(TaskScheduler):
             total_items=1,
             skipped_count=1,
             details={"skipped": True, "reason": message, "pending_destination": pending},
+        )
+
+    @staticmethod
+    def _rebind_apply_schedules(session, target_id: int, confirmed_version: int) -> list[str]:
+        """Re-authorize a moved target's apply schedules for the confirmed host (bead veo8w).
+
+        A schedule runs an apply only while the ``cloud_credential_version`` it
+        captured when saved matches the target's; the move bumped the version,
+        so after the confirmation the schedules would stay refused until each
+        was re-saved. The admin's confirmed manual Apply names the host and the
+        providers whose credentials an apply sends there, and confirms exactly
+        ``confirmed_version`` (the conditional UPDATE above checked it), so it
+        covers the scheduled applies to that host too.
+
+        Only a schedule an admin saved with ``confirm_apply: true`` and a
+        captured version is rebound; one with no captured version still has to
+        be re-saved, as before. This runs only inside the confirmed manual
+        Apply (``_destination_move_gate`` checks the trigger), in the caller's
+        transaction, so a schedule can never rebind itself. Returns the
+        rebound schedules' names (or descriptions, for an unnamed one).
+        """
+        from models import TaskSchedule
+        from schedule_calculator import describe_schedule
+
+        rebound: list[str] = []
+        rows = (
+            session.query(TaskSchedule)
+            .filter(TaskSchedule.task_id == sync_task_id_for(target_id))
+            .order_by(TaskSchedule.id)
+            .all()
+        )
+        for schedule in rows:
+            parameters = schedule.get_parameters()
+            captured = parameters.get("cloud_credential_version")
+            if (
+                parameters.get("confirm_apply") is not True
+                or not isinstance(captured, int)
+                or isinstance(captured, bool)
+                or captured == confirmed_version
+            ):
+                continue
+            parameters["cloud_credential_version"] = int(confirmed_version)
+            schedule.set_parameters(parameters)
+            rebound.append(schedule.name or describe_schedule(
+                schedule_type=schedule.schedule_type,
+                interval_seconds=schedule.interval_seconds,
+                schedule_time=schedule.schedule_time,
+                timezone=schedule.timezone,
+                days_of_week=schedule.get_days_of_week_list(),
+                day_of_month=schedule.day_of_month,
+            ))
+        return rebound
+
+    @staticmethod
+    def _describe_rebound_schedules(result: TaskResult, names: list[str]) -> None:
+        """Name the schedules the confirmed Apply re-authorized (bead veo8w)."""
+        result.details["rebound_schedules"] = list(names)
+        shown = ", ".join("'%s'" % name for name in names)
+        result.message += (
+            ". Scheduled syncs apply to the new address again: %s" % shown
+            if len(names) > 1
+            else ". The scheduled sync %s applies to the new address again" % shown
         )
 
     @staticmethod

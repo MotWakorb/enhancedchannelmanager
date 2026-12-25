@@ -155,10 +155,12 @@ the scheduled ones, until you click **Sync now (preview)** and then confirm
 **Apply**. The preview names the providers whose credentials an apply would
 send, and the **Apply Sync** dialog repeats the host and those provider names
 before you type the target's name. A scheduled run before then is skipped with
-a notification that says why; nothing is sent. Once the Apply has been
-confirmed, re-save the target's schedule under **Settings → Scheduled Tasks**
-so scheduled runs apply again (the move also invalidated the schedule's saved
-authorization).
+a notification that says why; nothing is sent. Confirming the Apply also
+re-authorizes the target's apply schedules for the new address, so scheduled
+runs apply again without re-saving them; the Apply result names each schedule
+it re-authorized. A schedule saved before ECM recorded schedule authorizations
+is not covered: the scheduled run's notification says to re-save it under
+**Settings → Scheduled Tasks**.
 
 **Removing the Schedules Direct password.** Edit the target and tick **Remove the
 stored Schedules Direct password**, then **Save changes**. A blank password box
