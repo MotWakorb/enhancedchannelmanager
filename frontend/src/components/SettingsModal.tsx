@@ -5,6 +5,7 @@ import { useNotifications } from '../contexts/NotificationContext';
 import { invalidateServerData } from '../hooks/useServerDataInvalidation';
 import { ModalOverlay } from './ModalOverlay';
 import { useOwnedDialog } from '../hooks/useOwnedDialog';
+import { useResetWhenChanged } from '../hooks/useResetWhenChanged';
 import type { DispatcharrAuthMethod, Theme } from '../services/api';
 import { baseUrlChanged } from '../utils/outboundBaseUrl';
 import './ModalBase.css';
@@ -52,16 +53,31 @@ export const SettingsModal = memo(function SettingsModal({ isOpen, onClose, onSa
   // Store full settings so we can pass through fields this modal doesn't edit
   const [fullSettings, setFullSettings] = useState<Record<string, unknown> | null>(null);
 
+  // Bead 3an9o: the connection fields stay disabled until this open's
+  // settings load settles. The load writes every field, and the fields
+  // depend on each other (the auth method picks the credentials, and a passed
+  // test covers the whole set), so typing before it answered was either
+  // overwritten or left a mixed form. A failed load enables the defaults.
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  // Which open's load may apply: a late answer from an earlier open is dropped.
+  const loadGeneration = useRef(0);
+
+  useResetWhenChanged([isOpen], () => {
+    setSettingsLoaded(false);
+    setShowRestore(false);
+  });
+
   useEffect(() => {
     if (isOpen) {
-      loadSettings();
-      setShowRestore(false);
+      loadGeneration.current += 1;
+      loadSettings(loadGeneration.current);
     }
   }, [isOpen]);
 
-  const loadSettings = async () => {
+  const loadSettings = async (generation: number) => {
     try {
       const settings = await api.getSettings();
+      if (generation !== loadGeneration.current) return;
       setFullSettings(settings as unknown as Record<string, unknown>);
       setUrl(settings.url);
       setAuthMethod(settings.auth_method || 'password');
@@ -90,6 +106,8 @@ export const SettingsModal = memo(function SettingsModal({ isOpen, onClose, onSa
       setConnectionVerified(null);
     } catch (err) {
       logger.error('Failed to load settings:', err);
+    } finally {
+      if (generation === loadGeneration.current) setSettingsLoaded(true);
     }
   };
 
@@ -244,7 +262,7 @@ export const SettingsModal = memo(function SettingsModal({ isOpen, onClose, onSa
           </button>
         </div>
 
-        <div className="modal-body modal-body-compact">
+        <div className="modal-body modal-body-compact" aria-busy={!settingsLoaded}>
           {!showRestore ? (
             <>
               <div className="modal-form-group">
@@ -254,6 +272,7 @@ export const SettingsModal = memo(function SettingsModal({ isOpen, onClose, onSa
                   type="text"
                   placeholder="http://localhost:9191"
                   value={url}
+                  disabled={!settingsLoaded}
                   onChange={(e) => {
                     setUrl(e.target.value);
                     setConnectionVerified(null);
@@ -269,6 +288,7 @@ export const SettingsModal = memo(function SettingsModal({ isOpen, onClose, onSa
                     role="tab"
                     aria-selected={authMethod === 'password'}
                     className={`auth-method-option ${authMethod === 'password' ? 'is-active' : ''}`}
+                    disabled={!settingsLoaded}
                     onClick={() => {
                       setAuthMethod('password');
                       setConnectionVerified(null);
@@ -281,6 +301,7 @@ export const SettingsModal = memo(function SettingsModal({ isOpen, onClose, onSa
                     role="tab"
                     aria-selected={authMethod === 'api_key'}
                     className={`auth-method-option ${authMethod === 'api_key' ? 'is-active' : ''}`}
+                    disabled={!settingsLoaded}
                     onClick={() => {
                       setAuthMethod('api_key');
                       setConnectionVerified(null);
@@ -305,6 +326,7 @@ export const SettingsModal = memo(function SettingsModal({ isOpen, onClose, onSa
                       type="text"
                       placeholder="admin"
                       value={username}
+                      disabled={!settingsLoaded}
                       onChange={(e) => {
                         setUsername(e.target.value);
                         setConnectionVerified(null);
@@ -319,6 +341,7 @@ export const SettingsModal = memo(function SettingsModal({ isOpen, onClose, onSa
                       type="password"
                       placeholder="Enter password"
                       value={password}
+                      disabled={!settingsLoaded}
                       onChange={(e) => {
                         setPassword(e.target.value);
                         setConnectionVerified(null);
@@ -334,6 +357,7 @@ export const SettingsModal = memo(function SettingsModal({ isOpen, onClose, onSa
                     type="password"
                     placeholder={apiKeyStored ? 'Leave blank to keep the stored key' : 'Paste API key'}
                     value={apiKey}
+                    disabled={!settingsLoaded}
                     onChange={(e) => {
                       setApiKey(e.target.value);
                       setConnectionVerified(null);
@@ -371,7 +395,7 @@ export const SettingsModal = memo(function SettingsModal({ isOpen, onClose, onSa
               <button
                 className={`modal-btn btn-test ${connectionVerified === true ? 'btn-test-success' : connectionVerified === false ? 'btn-test-failed' : ''}`}
                 onClick={handleTest}
-                disabled={testing || loading}
+                disabled={testing || loading || !settingsLoaded}
               >
                 {testing ? 'Testing...' : connectionVerified === true ? 'Connected' : connectionVerified === false ? 'Failed' : 'Test Connection'}
               </button>

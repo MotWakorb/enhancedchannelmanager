@@ -111,7 +111,13 @@
   font-family: inherit;
 }
 
-.auth-method-option:hover:not(.is-active) {
+/* Disabled until the stored settings load (bead 3an9o), like `.modal-btn:disabled`. */
+.auth-method-option:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.auth-method-option:hover:not(.is-active):not(:disabled) {
   color: var(--text-primary, rgba(255, 255, 255, 0.95));
   background: var(--bg-tertiary, #2a2a4a);
 }
