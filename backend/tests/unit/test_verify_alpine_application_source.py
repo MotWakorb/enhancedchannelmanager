@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1279
+    assert len(manifest["files"]) == 1281
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -531,6 +531,115 @@ OUTBOUND_UPLOAD_HARDENING_CHANGED_FILES = frozenset(
 )
 
 
+CLOUD_LISTING_REDACTION_PARITY_AND_TIMING_GUARDS_ADDED_FILES = frozenset(
+    {
+        "frontend/src/components/settings/DigestPatternList.test.tsx",
+        "mcp-server/tests/test_f88y3_41_registered_store.py",
+    }
+)
+CLOUD_LISTING_REDACTION_PARITY_AND_TIMING_GUARDS_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/alert_methods_webhook.py",
+        "backend/auth/routes.py",
+        "backend/channel_pipeline_executor.py",
+        "backend/cloud_storage/dropbox_adapter.py",
+        "backend/cloud_storage/gdrive_adapter.py",
+        "backend/cloud_storage/onedrive_adapter.py",
+        "backend/credential_sentinel.py",
+        "backend/dbas/preflight.py",
+        "backend/dbas/retention.py",
+        "backend/log_utils.py",
+        "backend/obfuscate.py",
+        "backend/regex_lint.py",
+        "backend/routers/channel_pipeline.py",
+        "backend/routers/m3u_digest.py",
+        "backend/routers/tasks.py",
+        "backend/safe_regex.py",
+        "backend/task_engine.py",
+        "backend/tasks/channel_pipeline.py",
+        "backend/tasks/m3u_digest.py",
+        "backend/tls/acme_client.py",
+        "backend/tls/storage.py",
+        "frontend/src/components/StreamDedupModal.test.tsx",
+        "frontend/src/components/StreamDedupModal.tsx",
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx",
+        "frontend/src/components/settings/AlertMethodModal.test.tsx",
+        "frontend/src/components/settings/AlertMethodModal.tsx",
+        "frontend/src/components/settings/DigestPatternList.tsx",
+        "frontend/src/utils/regexEscape.ts",
+        "mcp-server/log_redaction.py",
+    }
+)
+
+
+def _before_cloud_listing_redaction_parity_and_timing_guards(manifest):
+    key = "cloud_listing_redaction_parity_and_timing_guards"
+    update = manifest[key]
+    assert update["base_commit"] == "1e64e56cb140327ce9b4669c057ce309f61a7341"
+    assert update["beads"] == [
+        "enhancedchannelmanager-0o3kq",
+        "enhancedchannelmanager-ine6c",
+        "enhancedchannelmanager-vqnrh",
+        "enhancedchannelmanager-bc8fz",
+        "enhancedchannelmanager-poaft",
+        "enhancedchannelmanager-f88y3.39",
+        "enhancedchannelmanager-f88y3.41",
+        "enhancedchannelmanager-f88y3.18",
+        "enhancedchannelmanager-f88y3.25",
+        "enhancedchannelmanager-0m06f.7.3",
+        "enhancedchannelmanager-wf6dq.16",
+        "enhancedchannelmanager-bov0q",
+        "enhancedchannelmanager-h6iu8.2",
+        "enhancedchannelmanager-i3pzd",
+        "enhancedchannelmanager-bkhf7",
+        "enhancedchannelmanager-ip0eg",
+        "enhancedchannelmanager-ka3qx",
+    ]
+    assert update["version"] == "0.18.2-0282"
+    assert update["previous_manifest_sha256"] == (
+        "6119ec638e813f343a87024aed3df298e7144433436e77d5b2aa2229ee2f6219"
+    )
+    assert (
+        set(update["added_files"])
+        == CLOUD_LISTING_REDACTION_PARITY_AND_TIMING_GUARDS_ADDED_FILES
+    )
+    assert (
+        set(update["changed_files"])
+        == CLOUD_LISTING_REDACTION_PARITY_AND_TIMING_GUARDS_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1279
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_cloud_listing_redaction_parity_and_timing_guards_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_cloud_listing_redaction_parity_and_timing_guards(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["cloud_listing_redaction_parity_and_timing_guards"]
+        == manifest["cloud_listing_redaction_parity_and_timing_guards"]
+    )
+
+
 CLOUD_RETENTION_LOG_MASKING_SETTINGS_GATE_AND_SMTP_EHLO_ADDED_FILES = frozenset(
     {
         "frontend/src/components/SettingsModal.loadRace.test.tsx",
@@ -570,6 +679,7 @@ CLOUD_RETENTION_LOG_MASKING_SETTINGS_GATE_AND_SMTP_EHLO_CHANGED_FILES = frozense
 
 
 def _before_cloud_retention_log_masking_settings_gate_and_smtp_ehlo(manifest):
+    manifest = _before_cloud_listing_redaction_parity_and_timing_guards(manifest)
     key = "cloud_retention_log_masking_settings_gate_and_smtp_ehlo"
     update = manifest[key]
     assert update["base_commit"] == "e945e3df44ee431c0a0f0cfe7109bddd1ee6eece"

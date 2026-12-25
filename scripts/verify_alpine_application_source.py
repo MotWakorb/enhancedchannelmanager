@@ -11,7 +11,7 @@ import stat
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFEST_SHA256 = "6119ec638e813f343a87024aed3df298e7144433436e77d5b2aa2229ee2f6219"
+MANIFEST_SHA256 = "dccd07b6b7a5074b0af80c1ec79bd21b9b77b48c334ada4794677b92b026e44c"
 IGNORED_DIRECTORIES = frozenset(
     {
         "node_modules",
@@ -390,6 +390,9 @@ def verify(root: Path, manifest: dict) -> dict:
         ),
         "cloud_retention_log_masking_settings_gate_and_smtp_ehlo": manifest.get(
             "cloud_retention_log_masking_settings_gate_and_smtp_ehlo"
+        ),
+        "cloud_listing_redaction_parity_and_timing_guards": manifest.get(
+            "cloud_listing_redaction_parity_and_timing_guards"
         ),
         "legacy_full_restore_round_trip": manifest.get(
             "legacy_full_restore_round_trip"
