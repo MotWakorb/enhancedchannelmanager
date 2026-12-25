@@ -32,6 +32,8 @@ from log_utils import (
     redact_stored_credentials,
 )
 
+from tests._cpu_cost import cpu_seconds
+
 USER = "aliceQ7k"
 PW = "s3cretPW"
 SENTINEL = "***REDACTED***"
@@ -609,14 +611,11 @@ def test_long_near_miss_runs_are_linear(sample):
 
 
 def test_encoded_label_chain_cost_grows_linearly():
+    # CPU time on this thread, not wall clock (bead ip0eg): the wall-clock
+    # ratio failed at 0.407 s against 8 x 0.049 s while Vitest shared the CPUs.
     def best(labels):
         text = "to%3A" * labels + f"{USER}%3A{PW}%40prov.example.com"
-        runs = []
-        for _ in range(3):
-            start = time.perf_counter()
-            log_utils._redact_schemeless_userinfo(text)
-            runs.append(time.perf_counter() - start)
-        return min(runs)
+        return cpu_seconds(lambda: log_utils._redact_schemeless_userinfo(text))
 
     small, large = best(50_000), best(200_000)
     assert large < 8 * small, (small, large)

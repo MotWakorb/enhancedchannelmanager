@@ -401,14 +401,15 @@ def test_nit_validators_refuse_a_trailing_newline():
 def test_codeql_validators_reject_long_adversarial_input_in_linear_time(value):
     """CodeQL py/polynomial-redos: the validator patterns are bounded, and an
     over-long value is refused before any regex runs."""
-    import time
-
     from notification_validation import is_valid_discord_webhook, is_valid_telegram_bot_token
 
-    start = time.perf_counter()
+    from tests._cpu_cost import cpu_seconds
+
     assert not is_valid_telegram_bot_token(value)
     assert not is_valid_discord_webhook(value)
-    assert time.perf_counter() - start < 0.5
+    # CPU time on this thread, not wall clock (bead ip0eg).
+    elapsed = cpu_seconds(lambda: (is_valid_telegram_bot_token(value), is_valid_discord_webhook(value)))
+    assert elapsed < 0.5, f"{elapsed:.3f}s CPU"
 
 
 def test_codeql_validator_bounds_keep_real_shapes_and_refuse_oversize():

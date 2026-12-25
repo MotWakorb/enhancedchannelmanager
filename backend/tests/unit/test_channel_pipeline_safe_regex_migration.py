@@ -45,6 +45,8 @@ from channel_pipeline_evaluator import ConditionEvaluator, StreamContext
 from channel_pipeline_executor import ActionExecutor
 from channel_pipeline_engine import _sort_key
 
+from tests._cpu_cost import cpu_seconds
+
 
 # =========================================================================
 # Shared test constants.
@@ -643,16 +645,37 @@ class TestSmokeChannelPipelineEngineSortKey:
         ceiling is a generous regression guard for CI jitter — the
         absolute cost remains imperceptible next to a real
         auto-creation run's API + DB work.
+
+        Bead ip0eg: the mitigation itself is asserted by count, and the
+        budget is CPU time on this thread, so a loaded host that
+        deschedules the test cannot fail it.
         """
         streams = []
         for i in range(1000):
             name = f"Race {i:05d} HD" if i % 2 == 0 else f"ESPN HD #{i:05d}"
             streams.append(_minimal_stream_context(name))
         compiled = safe_regex.compile(r"Race (\d+)")
-        start = time.perf_counter()
-        streams.sort(key=lambda s: _sort_key(s, "stream_name_regex", compiled))
-        elapsed = time.perf_counter() - start
+        dispatched = []
+        module_search, module_compile = safe_regex._regex.search, safe_regex._regex.compile
+
+        def counted(real):
+            def call(*args, **kwargs):
+                dispatched.append(real.__name__)
+                return real(*args, **kwargs)
+            return call
+
+        def sort_all():
+            streams.sort(key=lambda s: _sort_key(s, "stream_name_regex", compiled))
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(safe_regex._regex, "search", counted(module_search))
+            patch.setattr(safe_regex._regex, "compile", counted(module_compile))
+            sort_all()
+        # The compiled pattern goes straight to its bound method: no
+        # module-level dispatch or compile per stream.
+        assert dispatched == [], dispatched[:5]
+        elapsed = cpu_seconds(sort_all)
         assert elapsed < 0.050, (
-            f"1000-stream sort exceeded 50ms budget: {elapsed * 1000:.2f}ms — "
+            f"1000-stream sort exceeded 50ms CPU budget: {elapsed * 1000:.2f}ms — "
             f"the hot-path mitigation in channel_pipeline_engine may have regressed."
         )

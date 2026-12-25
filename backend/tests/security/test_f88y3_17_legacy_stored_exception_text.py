@@ -1010,15 +1010,15 @@ def test_codeql_redos_credential_only_scrub_is_linear(tail):
     """CodeQL py/polynomial-redos (PR #1130): the scheme-less Xtream Codes
     rule ran ``[^\\s"'<>]*/(?:live|...)/...`` unanchored, quadratic on a long
     run of non-delimiters such as ``!``. 50,000 of them took seconds."""
-    import time
-
     from log_utils import redact_stored_credentials
 
+    from tests._cpu_cost import cpu_seconds
+
     adversarial = "!" * 50_000 + tail
-    started = time.perf_counter()
     out = redact_stored_credentials(adversarial)
-    elapsed = time.perf_counter() - started
-    assert elapsed < 0.5, f"{elapsed:.2f}s"
+    # CPU time on this thread, not wall clock (bead ip0eg).
+    elapsed = cpu_seconds(lambda: redact_stored_credentials(adversarial))
+    assert elapsed < 0.5, f"{elapsed:.2f}s CPU"
     assert "Q9secretVAL" not in out
     assert out.startswith("!" * 1000)
 
