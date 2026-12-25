@@ -433,31 +433,39 @@ def _redact_persistent_string(value: str, min_form_length: int = 0) -> str:
     Registered values are swept first, before any of those rules: a rule
     that stops at ``&``, ``=`` or a space would otherwise mask only the head
     of a value holding one, and the sweep would no longer find the whole
-    value (enhancedchannelmanager-bj3ns).
+    value (enhancedchannelmanager-bj3ns). The rules then run on the text
+    through ``obfuscate._redact_wrapped_urls``, which also masks a URL split
+    across a line break (enhancedchannelmanager-poaft).
     """
     try:
         import obfuscate
-        from cloud_storage.upload_security import redact_secrets
 
         redacted = value
         for form in get_registered_sensitive_value_forms():
             if len(form) >= min_form_length:
                 redacted = redacted.replace(form, "***REDACTED***")
-        redacted = obfuscate.redact_text_url_credentials(redact_secrets(redacted))
-        # A webhook or bot token path with no scheme
-        # (``hooks.slack.com/services/...``) (enhancedchannelmanager-f88y3.40).
-        redacted = _redact_schemeless_url_paths(redacted)
-        redacted = _redact_xc_path_shapes(redacted)
-        redacted = _redact_schemeless_userinfo(redacted)
-        redacted = _redact_reencoded_urls(redacted, _redact_decoded_url_layer)
-        # A Telegram bot token quoted bare (``<id>:<secret>``), outside a Bot
-        # API URL (enhancedchannelmanager-f88y3.29).
-        redacted = _TELEGRAM_BOT_TOKEN_RE.sub(
-            lambda match: (match.group("prefix") or "") + REDACTION_SENTINEL, redacted
-        )
-        return redacted
+        return obfuscate._redact_wrapped_urls(redacted, _redact_persistent_rules)
     except Exception:  # noqa: BLE001 - preserve recovery without emitting the original value
         return "***REDACTED***"
+
+
+def _redact_persistent_rules(value: str) -> str:
+    """The structural rules of :func:`_redact_persistent_string`, for one text."""
+    import obfuscate
+    from cloud_storage.upload_security import redact_secrets
+
+    redacted = obfuscate.redact_text_url_credentials(redact_secrets(value))
+    # A webhook or bot token path with no scheme
+    # (``hooks.slack.com/services/...``) (enhancedchannelmanager-f88y3.40).
+    redacted = _redact_schemeless_url_paths(redacted)
+    redacted = _redact_xc_path_shapes(redacted)
+    redacted = _redact_schemeless_userinfo(redacted)
+    redacted = _redact_reencoded_urls(redacted, _redact_decoded_url_layer)
+    # A Telegram bot token quoted bare (``<id>:<secret>``), outside a Bot
+    # API URL (enhancedchannelmanager-f88y3.29).
+    return _TELEGRAM_BOT_TOKEN_RE.sub(
+        lambda match: (match.group("prefix") or "") + REDACTION_SENTINEL, redacted
+    )
 
 
 def redact_log_diagnostic(value: str) -> str:

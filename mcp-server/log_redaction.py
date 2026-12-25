@@ -254,6 +254,8 @@ _SLACK_BOT_ID_RE = re.compile(r"B[A-Z0-9]{6,20}")
 _SLACK_APP_ID_RE = re.compile(r"A[A-Z0-9]{6,20}")
 _HOOK_TOKEN_MIN_LENGTH = 16
 _HOOK_TOKEN_RE = re.compile(r"[A-Za-z0-9]{%d,}" % _HOOK_TOKEN_MIN_LENGTH)
+_HOOK_TOKEN_SHAPE_MIN_LENGTH = 8
+_HOOK_TOKEN_SHAPE_RE = re.compile(r"[-_A-Za-z0-9]{%d,}" % _HOOK_TOKEN_SHAPE_MIN_LENGTH)
 _N8N_WEBHOOK_ID_RE = re.compile(
     r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
 )
@@ -387,8 +389,7 @@ def _webhook_secret_segments(segments: list, idx: int) -> tuple:
         if after[0].lower() == "catch":
             return (idx + 3,) if after[1] and after[2] else ()
         return tuple(
-            idx + 1 + offset for offset in range(2)
-            if _HOOK_TOKEN_RE.fullmatch(after[offset])
+            idx + 1 + offset for offset in range(2) if _is_hook_token(after[offset])
         )
     elif name in ("webhook", "webhook-test"):
         if name == "webhook" and idx >= 1 and segments[idx - 1].lower() == "api" and after[0]:
@@ -399,6 +400,20 @@ def _webhook_secret_segments(segments: list, idx: int) -> tuple:
         if idx >= 1 and segments[idx - 1].lower() == "with" and after[0]:
             return (idx + 1,)
     return ()
+
+
+def _is_hook_token(segment: str) -> bool:
+    """Whether a segment after ``/hooks/`` looks generated (see the comment
+    above :data:`_HOOK_TOKEN_MIN_LENGTH`)."""
+    if _HOOK_TOKEN_RE.fullmatch(segment):
+        return True
+    if not _HOOK_TOKEN_SHAPE_RE.fullmatch(segment):
+        return False
+    has_upper = any(c.isupper() for c in segment)
+    has_lower = any(c.islower() for c in segment)
+    if not (has_upper or has_lower):
+        return False
+    return (has_upper and has_lower) or any(c.isdigit() for c in segment)
 
 
 def _blank_pair(segments: list, user_idx: int, pass_idx: int) -> str:
@@ -594,6 +609,61 @@ def _redact_schemeless_url_paths(text: str) -> str:
     return _PATH_RUN_RE.sub(_masked_schemeless_url_path, text)
 
 
+_LINE_BREAK_RE = re.compile(r"\r\n|\r|\n")
+_RUN_HEAD_RE = re.compile(r"[^\s\"'<>]*")
+_LINE_INDENT_RE = re.compile(r"[ \t]*")
+_WRAPPED_URL_MAX_JOINS = 64
+_WRAPPED_HEAD_HINTS = ("/", "%2f", "\\/")
+_WRAPPED_HEAD_DELIMITERS = "/?&=#"
+
+
+def _unfinished_head_part(head: str) -> int:
+    """Index where the unfinished last part of ``head`` starts."""
+    return max(head.rfind(c) for c in _WRAPPED_HEAD_DELIMITERS) + 1
+
+
+def _redact_wrapped_urls(text: str, redact) -> str:
+    """``redact(text)``, also masking a URL that a line break splits in two.
+
+    ``redact`` is a one-text scrubber; see the comment block above.
+    """
+    if not text or ("\n" not in text and "\r" not in text):
+        return redact(text)
+    pieces = []
+    pos = 0
+    line_start = 0
+    joins = 0
+    for brk in _LINE_BREAK_RE.finditer(text):
+        start = max(line_start, pos)
+        line_start = brk.end()
+        if joins >= _WRAPPED_URL_MAX_JOINS:
+            break
+        head_len = _RUN_HEAD_RE.match(text[start:brk.start()][::-1]).end()
+        head = text[brk.start() - head_len:brk.start()]
+        if not head or not any(hint in head.lower() for hint in _WRAPPED_HEAD_HINTS):
+            continue
+        indent_end = _LINE_INDENT_RE.match(text, brk.end()).end()
+        tail_end = _RUN_HEAD_RE.match(text, indent_end).end()
+        tail = text[indent_end:tail_end]
+        if not tail:
+            continue
+        joins += 1
+        if redact(head + tail) == redact(head) + redact(tail):
+            continue
+        kept = _unfinished_head_part(head)
+        head_start = brk.start() - head_len
+        pieces.append(text[pos:head_start + kept])
+        if kept < len(head):
+            pieces.append(REDACTED)
+        pieces.append(text[brk.start():indent_end])
+        pieces.append(REDACTED)
+        pos = tail_end
+    if not pieces:
+        return redact(text)
+    pieces.append(text[pos:])
+    return redact("".join(pieces))
+
+
 def redact_text_url_credentials(text: str, extra_query_keys: frozenset = _LOG_EXTRA_QUERY_KEYS) -> str:
     """Apply :func:`redact_url_credentials` to every URL in ``text``.
 
@@ -646,7 +716,9 @@ def _redact_persistent_string(value: str, min_form_length: int = 0) -> str:
     Registered values are swept first, before any of those rules: a rule
     that stops at ``&``, ``=`` or a space would otherwise mask only the head
     of a value holding one, and the sweep would no longer find the whole
-    value (enhancedchannelmanager-bj3ns).
+    value (enhancedchannelmanager-bj3ns). The rules then run on the text
+    through ``obfuscate._redact_wrapped_urls``, which also masks a URL split
+    across a line break (enhancedchannelmanager-poaft).
     """
     try:
 
@@ -654,19 +726,22 @@ def _redact_persistent_string(value: str, min_form_length: int = 0) -> str:
         for form in get_registered_sensitive_value_forms():
             if len(form) >= min_form_length:
                 redacted = redacted.replace(form, "***REDACTED***")
-        redacted = redact_text_url_credentials(redact_secrets(redacted))
-        redacted = _redact_schemeless_url_paths(redacted)
-        redacted = _redact_xc_path_shapes(redacted)
-        redacted = _redact_schemeless_userinfo(redacted)
-        redacted = _redact_reencoded_urls(redacted, _redact_decoded_url_layer)
-        # A Telegram bot token quoted bare (``<id>:<secret>``), outside a Bot
-        # API URL (enhancedchannelmanager-f88y3.29).
-        redacted = _TELEGRAM_BOT_TOKEN_RE.sub(
-            lambda match: (match.group("prefix") or "") + REDACTION_SENTINEL, redacted
-        )
-        return redacted
+        return _redact_wrapped_urls(redacted, _redact_persistent_rules)
     except Exception:  # noqa: BLE001 - preserve recovery without emitting the original value
         return "***REDACTED***"
+
+
+def _redact_persistent_rules(value: str) -> str:
+    """The structural rules of :func:`_redact_persistent_string`, for one text."""
+
+    redacted = redact_text_url_credentials(redact_secrets(value))
+    redacted = _redact_schemeless_url_paths(redacted)
+    redacted = _redact_xc_path_shapes(redacted)
+    redacted = _redact_schemeless_userinfo(redacted)
+    redacted = _redact_reencoded_urls(redacted, _redact_decoded_url_layer)
+    return _TELEGRAM_BOT_TOKEN_RE.sub(
+        lambda match: (match.group("prefix") or "") + REDACTION_SENTINEL, redacted
+    )
 
 
 _TELEGRAM_BOT_TOKEN_RE = re.compile(

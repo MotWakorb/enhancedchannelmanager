@@ -16,8 +16,9 @@ Three gaps from the 0.18.2-0254 security review:
 * **L3, scheme-less.** ``hooks.slack.com/services/...`` with no scheme, and
   the same with ``%2F`` path separators.
 
-Known limits, not covered: a URL split across a newline, Mattermost and
-Rocket.Chat tokens shorter than 16 characters or holding ``-``/``_``.
+A URL split across a newline, and Mattermost and Rocket.Chat tokens shorter
+than 16 characters or holding ``-``/``_``, are covered by
+test_poaft_wrapped_urls_and_short_hook_tokens.py.
 
 Every secret here is unregistered. Budgets are thread CPU seconds, as in
 tests/security/test_upstream_scrub_timing.py. The secrets are built from

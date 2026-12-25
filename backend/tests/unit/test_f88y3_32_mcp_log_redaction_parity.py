@@ -72,6 +72,7 @@ CORPUS_MODULES = (
     "unit/test_f88y3_34_webhook_secret_shapes.py",
     "unit/test_f88y3_38_scrubber_gaps.py",
     "unit/test_f88y3_40_nested_encoded_webhooks.py",
+    "unit/test_poaft_wrapped_urls_and_short_hook_tokens.py",
     "unit/test_jnxki_partial_encoding.py",
     "unit/test_log_diagnostic_redaction.py",
     "unit/test_webhook_path_token_redaction.py",
