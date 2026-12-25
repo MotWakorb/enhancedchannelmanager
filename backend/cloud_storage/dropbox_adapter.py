@@ -5,11 +5,24 @@ A failed upload or test returns fixed category text
 (:func:`cloud_storage.upload_security.provider_failure_text`, bead uhk8o); a
 failed delete or listing logs the category and the scrubbed detail
 (:func:`cloud_storage.upload_security.failure_log_text`).
+
+Every remote path is split with
+:func:`cloud_storage.remote_path.split_remote_path`, as the other adapters do
+(bead n8c5i): a ``..`` folder, a backslash, a drive prefix or a control
+character is refused before the SDK sees it, and repeated slashes and ``.``
+folders are dropped. Dropbox paths start with ``/``; its root is ``""``.
+
+The SDK opens its own connections, so this module is exempt from the SSRF
+chokepoint guard (bead jg3qf). Dropbox stays out of
+``cloud_storage.SUPPORTED_PROVIDERS`` and its SDK out of the image until its
+calls are pinned; see docs/security/stream_outbound_ssrf.md, "The Dropbox
+exemption".
 """
 import logging
 import time
 from pathlib import Path
 
+from cloud_storage.remote_path import RemotePathError, split_remote_path
 from cloud_storage.types import CloudStorageAdapter, UploadResult, ConnectionTestResult
 from cloud_storage.upload_security import failure_log_text, provider_failure_text
 from log_utils import redact_exception
@@ -19,6 +32,28 @@ logger = logging.getLogger(__name__)
 _PROVIDER = "Dropbox"
 # What a not-found failure names (bead uhk8o).
 _MISSING = "folder or file"
+
+
+def _dropbox_folder(remote_path: str | None) -> str:
+    """``remote_path`` as a Dropbox folder path: ``/a/b``, or ``""`` for the root.
+
+    Raises:
+        RemotePathError: as :func:`split_remote_path`.
+    """
+    segments = split_remote_path(remote_path)
+    return "/" + "/".join(segments) if segments else ""
+
+
+def _dropbox_file(remote_path: str | None) -> str:
+    """``remote_path`` as a Dropbox file path, ``/a/b/name``.
+
+    Raises:
+        RemotePathError: as :func:`split_remote_path`, or the path names no file.
+    """
+    path = _dropbox_folder(remote_path)
+    if not path:
+        raise RemotePathError("the path names no file")
+    return path
 
 
 class DropboxAdapter(CloudStorageAdapter):
@@ -50,14 +85,11 @@ class DropboxAdapter(CloudStorageAdapter):
     async def upload(self, local_path: Path, remote_path: str) -> UploadResult:
         start = time.time()
         try:
+            remote_path = _dropbox_file(remote_path)
             import dropbox as dbx_module
 
             dbx = self._get_client()
             file_size = local_path.stat().st_size
-
-            # Ensure remote_path starts with /
-            if not remote_path.startswith("/"):
-                remote_path = "/" + remote_path
 
             with open(local_path, "rb") as f:
                 dbx.files_upload(
@@ -70,6 +102,12 @@ class DropboxAdapter(CloudStorageAdapter):
             remote_url = f"dropbox://{remote_path}"
             logger.info("[DROPBOX] Uploaded %s (%s bytes, %sms)", remote_path, file_size, duration_ms)
             return UploadResult(success=True, remote_url=remote_url, file_size=file_size, duration_ms=duration_ms)
+        except RemotePathError as e:
+            duration_ms = int((time.time() - start) * 1000)
+            return UploadResult(
+                success=False, error=f"The Dropbox path is not valid: {e}",
+                duration_ms=duration_ms,
+            )
         except Exception as e:
             duration_ms = int((time.time() - start) * 1000)
             # The error is stored in the journal and the notification: fixed
@@ -101,12 +139,14 @@ class DropboxAdapter(CloudStorageAdapter):
 
     async def delete(self, remote_path: str) -> bool:
         try:
+            remote_path = _dropbox_file(remote_path)
             dbx = self._get_client()
-            if not remote_path.startswith("/"):
-                remote_path = "/" + remote_path
             dbx.files_delete_v2(remote_path)
             logger.info("[DROPBOX] Deleted %s", remote_path)
             return True
+        except RemotePathError as e:
+            logger.warning("[DROPBOX] Delete refused: %s", e)
+            return False
         except Exception as e:
             logger.warning(
                 "[DROPBOX] Delete of %s failed: %s", remote_path,
@@ -116,11 +156,13 @@ class DropboxAdapter(CloudStorageAdapter):
 
     async def list_files(self, remote_path: str = "") -> list[str]:
         try:
+            remote_path = _dropbox_folder(remote_path)
             dbx = self._get_client()
-            if not remote_path.startswith("/"):
-                remote_path = "/" + remote_path if remote_path else ""
             result = dbx.files_list_folder(remote_path)
             return [entry.name for entry in result.entries]
+        except RemotePathError as e:
+            logger.warning("[DROPBOX] List files refused: %s", e)
+            return []
         except Exception as e:
             logger.warning(
                 "[DROPBOX] List files under %s failed: %s", remote_path,

@@ -108,18 +108,30 @@ def stalling(monkeypatch):
         monkeypatch.setattr("smtplib.socket.create_connection", create_connection)
         return server
 
-    # smtplib.SMTP() names itself in EHLO with socket.getfqdn() when no
-    # local_hostname is given, between the greeting and EHLO. That is a real
-    # reverse lookup: where the host's own name is not in /etc/hosts and DNS
-    # is unreachable (Alpine under `docker run --network none`), musl waits
-    # out its 5 s resolver timeout, and the send never reached the stall in
-    # the 5 s the tests allow.
-    monkeypatch.setattr("smtplib.socket.getfqdn", lambda name="": "client.t68y7.example.test")
+    # smtplib.SMTP() given no local_hostname names itself in EHLO with
+    # socket.getfqdn(), a real lookup: where the host's own name is not in
+    # /etc/hosts and DNS is unreachable (Alpine under `docker run --network
+    # none`), musl waits out its 5 s resolver timeout, and the send never
+    # reached the stall in the 5 s the tests allow. open_smtp now passes its
+    # own name (bead ytst7), so these tests rely on that; the lookups are
+    # recorded, and answer at once, so a regression fails here, by name,
+    # instead of stalling (bead bfj0o).
+    lookups: list[str] = []
+
+    def record(name, answer):
+        def call(*args, **kwargs):
+            lookups.append(name)
+            return answer
+        return call
+
+    monkeypatch.setattr("smtplib.socket.getfqdn", record("getfqdn", "client.t68y7.example.test"))
+    monkeypatch.setattr("smtplib.socket.gethostbyname", record("gethostbyname", "127.0.0.1"))
 
     with patch_ssrf_dns(PUBLIC):
         yield start
     for server in servers:
         server.close()
+    assert lookups == [], "smtplib looked up its own name: %s" % lookups
 
 
 @pytest.fixture

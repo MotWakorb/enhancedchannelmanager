@@ -29,6 +29,7 @@ import logging
 import time
 from pathlib import Path
 
+from cloud_storage.remote_path import RemotePathError, split_remote_path
 from cloud_storage.types import CloudStorageAdapter, UploadResult, ConnectionTestResult
 from cloud_storage.upload_security import (
     SSRFError,
@@ -193,7 +194,19 @@ class S3Adapter(CloudStorageAdapter):
             return False
 
     async def list_files(self, remote_path: str = "") -> list[str]:
+        """The keys directly inside the folder ``remote_path``.
+
+        ``remote_path`` is an Upload Path in any stored form (``/ecm``,
+        ``ecm/``, ``/``). Uploads write ``ecm/<file>`` with no leading slash
+        (``remote_path.split_remote_path``), so the listing uses the same
+        normal form as its key prefix, with a trailing ``/`` so ``ecm-old/``
+        is not listed, and the ``/`` delimiter so ``ecm/nested/`` is not
+        either (bead txqxu). An invalid path lists nothing.
+        """
         try:
+            prefix = "/".join(split_remote_path(remote_path))
+            if prefix:
+                prefix += "/"
             self._validate_endpoint()
             client = self._get_client()
             # list_objects_v2 caps a single response at 1000 keys. Follow the
@@ -202,7 +215,7 @@ class S3Adapter(CloudStorageAdapter):
             keys: list[str] = []
             token = None
             while True:
-                kwargs = {"Bucket": self.bucket, "Prefix": remote_path}
+                kwargs = {"Bucket": self.bucket, "Prefix": prefix, "Delimiter": "/"}
                 if token:
                     kwargs["ContinuationToken"] = token
                 response = await asyncio.to_thread(client.list_objects_v2, **kwargs)
@@ -213,6 +226,9 @@ class S3Adapter(CloudStorageAdapter):
                 if not token:
                     break
             return keys
+        except RemotePathError as e:
+            logger.warning("[S3] List files in bucket %s refused: %s", self.bucket, e)
+            return []
         except SSRFError as e:
             # Logs the reason; a listing reports only names.
             refused_destination_text(_REFUSAL_SUBJECT, e)

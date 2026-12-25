@@ -1,4 +1,18 @@
-from fastapi import FastAPI, HTTPException, Request
+# First, before any heavy import: a crash while importing the rest of this
+# module would otherwise reach Python's default sys.excepthook and print the
+# raw traceback, exception text included, to the container log
+# (enhancedchannelmanager-f88y3.36). ``exit_diagnostics`` imports only the
+# standard library and imports the scrubber lazily, failing closed to the
+# exception type when it cannot. Installing it must never stop startup, so a
+# failure here is ignored; the call further down retries.
+import exit_diagnostics
+
+try:
+    exit_diagnostics.install()
+except Exception:  # noqa: BLE001 - never let the crash hook itself break startup
+    pass
+
+from fastapi import FastAPI, HTTPException, Request  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
@@ -103,11 +117,12 @@ logging.captureWarnings(True)
 
 # Exit-path diagnostics (bd-0gt2i / GH #546): make any silent process death
 # self-diagnosing from docker logs. atexit + sys.excepthook +
-# threading.excepthook are installed here at import time; the asyncio loop
+# threading.excepthook are installed at the top of this module (f88y3.36);
+# this call is a no-op unless that one failed. The line saying they are
+# installed is logged here, now that logging is configured. The asyncio loop
 # exception handler needs a running loop and is installed in startup_event.
-import exit_diagnostics  # noqa: E402
-
 exit_diagnostics.install()
+exit_diagnostics.log_installed()
 
 logger = logging.getLogger(__name__)
 
@@ -177,7 +192,7 @@ handle authentication automatically when accessed through the web UI.
 Login endpoints are rate-limited to 5 requests per minute per IP address.
     """,
 
-    version="0.18.2-0280",
+    version="0.18.2-0281",
     openapi_tags=tags_metadata,
     docs_url="/api/docs",
     redoc_url="/api/redoc",

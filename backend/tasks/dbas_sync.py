@@ -597,6 +597,13 @@ class DbasSyncTask(TaskScheduler):
         pending = {
             "host": _destination_host(target.base_url),
             "credential_version": target.credential_version,
+            # Bead uue87: the schedules confirming this version would rebind,
+            # by name, so the Apply confirmation can list them beforehand.
+            "schedules": [
+                name for _schedule, _parameters, name in self._apply_schedules_to_rebind(
+                    session, target.id, target.credential_version,
+                )
+            ],
         }
         if not self.confirm_apply:
             return pending, None
@@ -666,10 +673,29 @@ class DbasSyncTask(TaskScheduler):
         transaction, so a schedule can never rebind itself. Returns the
         rebound schedules' names (or descriptions, for an unnamed one).
         """
+        rebound: list[str] = []
+        for schedule, parameters, name in DbasSyncTask._apply_schedules_to_rebind(
+            session, target_id, confirmed_version,
+        ):
+            parameters["cloud_credential_version"] = int(confirmed_version)
+            schedule.set_parameters(parameters)
+            rebound.append(name)
+        return rebound
+
+    @staticmethod
+    def _apply_schedules_to_rebind(session, target_id: int, confirmed_version: int) -> list:
+        """The apply schedules a confirmation of ``confirmed_version`` would
+        rebind, as ``(schedule, parameters, name)``; changes nothing.
+
+        Shared by the rebind itself (bead veo8w) and the preview, which names
+        them in ``pending_destination`` so the Apply confirmation can list them
+        before the admin confirms (bead uue87). ``name`` is the schedule's name,
+        or its description when it has none.
+        """
         from models import TaskSchedule
         from schedule_calculator import describe_schedule
 
-        rebound: list[str] = []
+        selected = []
         rows = (
             session.query(TaskSchedule)
             .filter(TaskSchedule.task_id == sync_task_id_for(target_id))
@@ -686,17 +712,15 @@ class DbasSyncTask(TaskScheduler):
                 or captured == confirmed_version
             ):
                 continue
-            parameters["cloud_credential_version"] = int(confirmed_version)
-            schedule.set_parameters(parameters)
-            rebound.append(schedule.name or describe_schedule(
+            selected.append((schedule, parameters, schedule.name or describe_schedule(
                 schedule_type=schedule.schedule_type,
                 interval_seconds=schedule.interval_seconds,
                 schedule_time=schedule.schedule_time,
                 timezone=schedule.timezone,
                 days_of_week=schedule.get_days_of_week_list(),
                 day_of_month=schedule.day_of_month,
-            ))
-        return rebound
+            )))
+        return selected
 
     @staticmethod
     def _describe_rebound_schedules(result: TaskResult, names: list[str]) -> None:

@@ -232,6 +232,41 @@ async def test_cloud_retention_runs_per_successful_destination(_wire_db, _reset_
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stored, folder", [
+    ("/ecm//daily/", "ecm/daily"),
+    ("/ecm", "ecm"),
+    ("/", ""),
+])
+async def test_cloud_retention_prunes_the_folder_the_upload_went_to(
+    _wire_db, _reset_metrics, test_session, tmp_path, stored, folder,
+):
+    """Bead txqxu: retention gets the Upload Path's normal form, as the upload did."""
+    from tasks import dbas_backup
+    from tasks.dbas_backup import DbasBackupTask
+
+    target = _make_target(test_session, name="dest-a", upload_path=stored)
+    old = "ecm-backup-2020-01-01_000000.zip"
+    adapter = _adapter(_ok_upload, list_return=["ecm-backup-2026-06-18_120000.zip", old])
+
+    result, _ = await _run(
+        dbas_backup, DbasBackupTask, tmp_path / "backups",
+        {
+            "retention_enabled": True,
+            "retention_last_n": 1,
+            "retention_max_age_days": 30,
+            "cloud_targets": [{"cloud_target_id": target.id, "cloud_credential_version": 1}],
+        },
+        [adapter],
+    )
+
+    assert result.success is True
+    uploaded_folder = adapter.upload.await_args_list[0].args[1].rpartition("/")[0]
+    assert uploaded_folder == folder
+    adapter.list_files.assert_awaited_once_with(folder)
+    adapter.delete.assert_awaited_once_with(f"{folder}/{old}" if folder else old)
+
+
+@pytest.mark.asyncio
 async def test_cloud_retention_skipped_for_failed_destination(_wire_db, _reset_metrics, test_session, tmp_path):
     """Per-destination no-prune-on-failure: a target whose upload FAILS must NOT
     have its retention run (no list/delete), while a sibling SUCCESS target is

@@ -251,9 +251,17 @@ class TestNoJournalGrowsBesideTheCopy:
 
 
 class TestEstimateMatchesThePeak:
-    def test_the_up_front_need_is_the_copy_alone(self, tmp_path, temp_dir):
+    def test_the_up_front_need_is_the_live_pages_not_the_file(self, tmp_path, temp_dir):
+        """Bead fa44h: the copy holds permitted tables only, so the freelist never counts."""
         src = _make_db(tmp_path / "journal.db", pruned_rows=600)
         needs = backup_mod._journal_copy_needs(src, include_credentials=False)
+        live = backup_mod._sqlite_live_bytes(src)
+        assert live < src.stat().st_size
+        assert [(Path(p), n) for p, n, _ in needs] == [(temp_dir, live)]
+
+    def test_the_migration_copy_needs_the_whole_file(self, tmp_path, temp_dir):
+        src = _make_db(tmp_path / "journal.db", pruned_rows=600)
+        needs = backup_mod._journal_copy_needs(src, include_credentials=True)
         assert [(Path(p), n) for p, n, _ in needs] == [(temp_dir, src.stat().st_size)]
 
     @pytest.mark.parametrize("pruned_rows", [0, 1200], ids=["no-freelist", "freelist"])
@@ -270,14 +278,36 @@ class TestEstimateMatchesThePeak:
         out = backup_mod._scrub_journal_db_to_temp(src)
         backup_mod._unlink_sqlite_files(out)
 
-    def test_refused_after_the_drops_when_the_vacuum_would_not_fit(
+    def test_the_copy_holds_only_the_kept_pages_so_the_vacuum_fits_beside_it(
         self, tmp_path, temp_dir, monkeypatch
     ):
+        """Bead fa44h: with exactly the up-front need free, the copy (kept
+        tables only) and the VACUUM's kept pages fit together on that volume.
+        Before fa44h the copy was the whole file and this budget refused the
+        VACUUM."""
         src = _make_db(tmp_path / "journal.db")
-        scratch = tmp_path / "scratch"
-        scratch.mkdir()
-        budget = src.stat().st_size + _kept_bytes(src, scratch) + HEADROOM - 1
+        budget = backup_mod._sqlite_live_bytes(src) + HEADROOM
         _virtual_volume(monkeypatch, temp_dir, budget)
+        out = backup_mod._scrub_journal_db_to_temp(src)
+        try:
+            assert out.stat().st_size < src.stat().st_size // 4
+        finally:
+            backup_mod._unlink_sqlite_files(out)
+
+    def test_refused_after_the_copy_when_the_vacuum_would_not_fit(
+        self, tmp_path, temp_dir, monkeypatch
+    ):
+        """The VACUUM's own check still refuses when the volume is short of the kept pages."""
+        src = _make_db(tmp_path / "journal.db")
+        need = backup_mod._sqlite_live_bytes(src)
+        calls: list[int] = []
+
+        def _usage_after_copy(path):
+            calls.append(1)
+            # Room for the up-front check, then nothing beyond the headroom.
+            return _usage(need + HEADROOM if len(calls) == 1 else HEADROOM)
+
+        monkeypatch.setattr(database, "_disk_usage", _usage_after_copy)
         with pytest.raises(backup_mod.BackupInsufficientSpaceError) as info:
             backup_mod._scrub_journal_db_to_temp(src)
         assert "VACUUM" in str(info.value), str(info.value)
@@ -362,14 +392,29 @@ class TestFailsClosed:
             backup_mod._scrub_journal_db_to_temp(src)
         assert _leftovers(temp_dir) == []
 
-    def test_a_drop_that_fails_with_journalling_off_leaves_nothing(
+    def test_a_drop_that_fails_with_journalling_off_raises(
         self, tmp_path, temp_dir, monkeypatch
     ):
+        """The drop pass is the second line of defence since fa44h (the copy
+        holds permitted tables only), so it is pinned on a whole-file copy."""
         src = _make_db(tmp_path / "journal.db")
+        copy = _whole_file_copy(src, tmp_path)
         _hook_connect(
             monkeypatch,
             _raise_at('droptable"history_junk"', sqlite3.OperationalError("disk I/O error")),
         )
+        with pytest.raises(backup_mod.BackupScrubError):
+            backup_mod._scrub_journal_db_in_place(copy)
+
+    def test_a_failing_copy_leaves_nothing(self, tmp_path, temp_dir, monkeypatch):
+        src = _make_db(tmp_path / "journal.db")
+
+        def _fail_the_copy(sql, path):
+            if _norm(sql).startswith("insertintomain."):
+                raise sqlite3.OperationalError("disk I/O error")
+            return None
+
+        _hook_connect(monkeypatch, _fail_the_copy)
         with pytest.raises(backup_mod.BackupScrubError):
             backup_mod._scrub_journal_db_to_temp(src)
         assert _leftovers(temp_dir) == []
@@ -421,6 +466,9 @@ def test_dropped_rows_are_zeroed_before_the_vacuum_runs(tmp_path, temp_dir, monk
     """
     src = _make_db(tmp_path / "journal.db")
     assert MARKER in src.read_bytes()
+    # A whole-file copy: since fa44h the backup's own copy never holds the
+    # dropped rows, so the drop pass is pinned where it still has work.
+    copy = _whole_file_copy(src, tmp_path)
     scans: list[bool] = []
 
     def _scan(sql, path):
@@ -429,19 +477,24 @@ def test_dropped_rows_are_zeroed_before_the_vacuum_runs(tmp_path, temp_dir, monk
         return None
 
     _hook_connect(monkeypatch, _scan)
-    out = backup_mod._scrub_journal_db_to_temp(src)
-    backup_mod._unlink_sqlite_files(out)
+    backup_mod._scrub_journal_db_in_place(copy)
     assert scans == [False], scans
 
 
 def test_a_drop_that_silently_does_nothing_fails_the_scrub(tmp_path, temp_dir, monkeypatch):
     """A non-permitted table still present after the VACUUM must never ship."""
     src = _make_db(tmp_path / "journal.db")
+    copy = _whole_file_copy(src, tmp_path)
     _hook_connect(monkeypatch, _answer('droptable"history_junk"', "SELECT 1"))
     with pytest.raises(backup_mod.BackupScrubError) as info:
-        backup_mod._scrub_journal_db_to_temp(src)
+        backup_mod._scrub_journal_db_in_place(copy)
     assert not isinstance(info.value, backup_mod.BackupInsufficientSpaceError)
-    assert _leftovers(temp_dir) == []
+
+
+def _whole_file_copy(src: Path, tmp_path: Path) -> Path:
+    copy = tmp_path / "whole-copy.db"
+    shutil.copyfile(src, copy)
+    return copy
 
 
 # ---------------------------------------------------------------------------

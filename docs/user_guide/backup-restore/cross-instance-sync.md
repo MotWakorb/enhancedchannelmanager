@@ -157,8 +157,9 @@ send, and the **Apply Sync** dialog repeats the host and those provider names
 before you type the target's name. A scheduled run before then is skipped with
 a notification that says why; nothing is sent. Confirming the Apply also
 re-authorizes the target's apply schedules for the new address, so scheduled
-runs apply again without re-saving them; the Apply result names each schedule
-it re-authorized. A schedule saved before ECM recorded schedule authorizations
+runs apply again without re-saving them. The **Apply Sync** dialog names those
+schedules before you confirm, and the Apply result names each schedule it
+re-authorized. A schedule saved before ECM recorded schedule authorizations
 is not covered: the scheduled run's notification says to re-save it under
 **Settings → Scheduled Tasks**.
 

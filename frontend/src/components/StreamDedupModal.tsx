@@ -21,6 +21,7 @@
  */
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ModalOverlay } from './ModalOverlay';
+import { useResetWhenChanged } from '../hooks/useResetWhenChanged';
 import './ModalBase.css';
 import './StreamDedupModal.css';
 
@@ -153,7 +154,11 @@ export function StreamDedupModal({
   onCreateNew,
   onCancel,
 }: StreamDedupModalProps) {
-  const [submitting, setSubmitting] = useState(false);
+  // Requests still pending (bead tkqg0). `submitting` is derived from it, so
+  // the reset below cannot re-enable the buttons while a merge is in flight:
+  // only the request settling can.
+  const [inFlight, setInFlight] = useState(0);
+  const submitting = inFlight > 0;
   const [error, setError] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const mergeButtonRef = useRef<HTMLButtonElement>(null);
@@ -176,19 +181,15 @@ export function StreamDedupModal({
     return () => window.cancelAnimationFrame(id);
   }, [isOpen, isExactMatch]);
 
-  // Reset transient state whenever the modal re-opens or the candidate changes
-  // — a stale error from a previous candidate would otherwise mislead the
-  // operator on the next prompt.
-  useEffect(() => {
-    if (isOpen) {
-      setError(null);
-      setSubmitting(false);
-    }
-  }, [isOpen, candidate?.channel_id]);
+  // Clear a stale error whenever the modal re-opens or the candidate changes:
+  // an error from a previous candidate would otherwise mislead the operator
+  // on the next prompt. Done during render (useResetWhenChanged), and it
+  // leaves the in-flight count alone (bead tkqg0).
+  useResetWhenChanged([isOpen, candidate?.channel_id], () => setError(null));
 
   const handleMerge = useCallback(async () => {
     if (!candidate) return;
-    setSubmitting(true);
+    setInFlight((n) => n + 1);
     setError(null);
     try {
       await onMerge(candidate.channel_id);
@@ -200,12 +201,12 @@ export function StreamDedupModal({
       const detail = err instanceof Error ? err.message : 'Merge failed';
       setError(detail);
     } finally {
-      setSubmitting(false);
+      setInFlight((n) => n - 1);
     }
   }, [candidate, onMerge]);
 
   const handleCreateNew = useCallback(async () => {
-    setSubmitting(true);
+    setInFlight((n) => n + 1);
     setError(null);
     try {
       await onCreateNew();
@@ -213,7 +214,7 @@ export function StreamDedupModal({
       const detail = err instanceof Error ? err.message : 'Create new failed';
       setError(detail);
     } finally {
-      setSubmitting(false);
+      setInFlight((n) => n - 1);
     }
   }, [onCreateNew]);
 

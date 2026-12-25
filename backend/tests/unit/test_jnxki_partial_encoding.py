@@ -490,7 +490,12 @@ def test_known_limit_userinfo_mixing_encoding_levels():
     )
     assert redact_stored_credentials(text) == expected
     assert log_utils._redact_persistent_string(text) == expected
-    assert redact_log_diagnostic(text) == expected
+    # The diagnostic's obfuscate_text step decodes the span and replaces its
+    # whole authority, password included (enhancedchannelmanager-f88y3.40).
+    diagnostic = redact_log_diagnostic(text)
+    assert "S3CRETAAA" not in diagnostic
+    assert "bobQ9z" not in diagnostic
+    assert diagnostic.endswith("/live/***REDACTED***/***REDACTED***/1.ts")
 
 
 def test_encoded_country_code_user_keeps_the_known_limit():

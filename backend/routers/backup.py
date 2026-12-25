@@ -173,7 +173,7 @@ LEGACY_RESTORE_DIRS = ["uploads/logos", "tls", "m3u_uploads"]
 # scripts/check_version_consistency.py that used to fail the PR on divergence
 # were removed. Do NOT rename it, change its shape, or repurpose it. It is an INFORMATIONAL human-readable string ("which
 # ECM build produced this artifact") — it is NOT a compatibility gate.
-APP_VERSION = "0.18.2-0280"
+APP_VERSION = "0.18.2-0281"
 
 # DBAS backup-artifact schema version (ADR-008 D1 / ADR-012 D1). This is a
 # DEDICATED, MONOTONIC INTEGER that is DISTINCT from the human-readable
@@ -1205,11 +1205,13 @@ def _scrub_journal_db_to_temp(src: Path, include_credentials: bool = False) -> P
     Three things happen, and ALL of them happen or the copy is destroyed and the
     backup fails (:class:`BackupScrubError` — no fail-open path survives):
 
-    1. Every table that is not a key of :data:`_STANDARD_ARTIFACT_TABLES` is
-       DROPPED. That allowlist, not a list of tables to remove, is what decides
-       what ships: ECM's own account tables, third-party and viewer identity,
-       credential stores, history and telemetry are all absent by construction
-       rather than by having been enumerated. See that dict's comment.
+    1. Only the tables that are keys of :data:`_STANDARD_ARTIFACT_TABLES` are
+       COPIED (:func:`_copy_permitted_tables`, bead fa44h); every other table
+       is never written to the copy at all. That allowlist, not a list of
+       tables to remove, is what decides what ships: ECM's own account
+       tables, third-party and viewer identity, credential stores, history
+       and telemetry are all absent by construction rather than by having
+       been enumerated. See that dict's comment.
     2. Every string cell of every PERMITTED table goes through the JSON
        deep-redaction and URL-credential rules
        (:func:`_scrub_permitted_table_cells`), because the property applies to
@@ -1240,10 +1242,16 @@ def _scrub_journal_db_to_temp(src: Path, include_credentials: bool = False) -> P
     fd, tmp_path = _create_locked_temp(_JOURNAL_COPY_PREFIX, ".db", None)
     _hold_temp_lock(tmp_path, fd)
     try:
-        shutil.copyfile(src, tmp_path)
-        if not include_credentials:
-            # The approved cred-carrying migration path is NOT scrubbed.
-            _scrub_journal_db_in_place(tmp_path)
+        if include_credentials:
+            # The approved cred-carrying migration path is NOT scrubbed, and
+            # stays a byte-for-byte copy.
+            shutil.copyfile(src, tmp_path)
+        else:
+            # Bead fa44h: only the permitted tables are ever written to the
+            # copy, so a non-permitted table's rows never reach the temp
+            # volume and the copy needs only the kept data.
+            excluded = _copy_permitted_tables(src, tmp_path)
+            _scrub_journal_db_in_place(tmp_path, excluded_rows=excluded)
     except BaseException as exc:
         # This temp is an UNSCRUBBED (or partial) copy of the live database
         # sitting in the system temp dir. A failed copy or scrub must not leave
@@ -1262,6 +1270,131 @@ def _scrub_journal_db_to_temp(src: Path, include_credentials: bool = False) -> P
             raise _out_of_space_error([tmp_path.parent]) from exc
         raise
     return tmp_path
+
+
+def _quote_identifier(name: str) -> str:
+    """``name`` as a double-quoted SQLite identifier."""
+    return '"%s"' % name.replace('"', '""')
+
+
+def _copy_permitted_tables(src: Path, dst: Path) -> dict[str, int]:
+    """Build the empty SQLite file ``dst`` from ``src``'s permitted tables only.
+
+    Bead fa44h. The scrub used to copy the whole live file and then drop what
+    may not ship, so the temp volume first had to hold the full file
+    (freelist included), and the dropped rows sat in the copy until the DROP
+    and VACUUM removed them. Here ``src`` is attached read-only and, inside
+    one read transaction (so the copy is a consistent snapshot that includes
+    the live WAL, which a file copy of the main database did not), each table
+    of :data:`_STANDARD_ARTIFACT_TABLES` is created from its own ``CREATE``
+    statement and filled with ``INSERT ... SELECT``. Then the indexes and
+    triggers of those tables, every view (kept as the scrub always kept them;
+    see :func:`_scrub_journal_db_in_place`), the AUTOINCREMENT counters of the
+    kept tables, the page size, ``auto_vacuum``, ``user_version`` and
+    ``application_id``. A WAL-mode source gives a WAL-mode copy. No other
+    table's rows are ever read except to count them.
+
+    No schema change: the copy's tables, indexes, triggers and views are the
+    source's own statements.
+
+    Returns:
+        ``{table: row count}`` for every non-permitted table in ``src``, for
+        the scrub's security log line.
+
+    Raises:
+        BackupScrubError: on any SQLite failure, with fixed text; the error
+            rides on ``__cause__``. The caller removes ``dst``.
+    """
+    try:
+        conn = sqlite3.connect(str(dst), uri=True, isolation_level=None)
+    except sqlite3.Error as e:
+        raise BackupScrubError("could not open the journal.db copy to build it") from e
+    excluded: dict[str, int] = {}
+    try:
+        try:
+            conn.execute("ATTACH DATABASE ? AS src", (src.resolve().as_uri() + "?mode=ro",))
+            page_size = int(conn.execute("PRAGMA src.page_size").fetchone()[0])
+            auto_vacuum = int(conn.execute("PRAGMA src.auto_vacuum").fetchone()[0])
+            source_mode = str(conn.execute("PRAGMA src.journal_mode").fetchone()[0]).lower()
+            # Before the first table exists, so they take effect.
+            conn.execute("PRAGMA main.page_size = %d" % page_size)
+            conn.execute("PRAGMA main.auto_vacuum = %d" % auto_vacuum)
+            # A private throwaway: no journal while it is built (as bead
+            # 5wbii does for the scrub); any failure raises and the caller
+            # deletes it.
+            conn.execute("PRAGMA main.journal_mode = OFF")
+            conn.execute("BEGIN")
+            schema = conn.execute(
+                "SELECT type, name, tbl_name, sql FROM src.sqlite_master "
+                "WHERE sql IS NOT NULL ORDER BY rowid"
+            ).fetchall()
+            user_version = int(conn.execute("PRAGMA src.user_version").fetchone()[0])
+            application_id = int(conn.execute("PRAGMA src.application_id").fetchone()[0])
+        except sqlite3.DatabaseError as e:
+            raise BackupScrubError("could not read the live journal.db to copy it") from e
+
+        kept: list[str] = []
+        for kind, name, _table, sql in schema:
+            if kind != "table" or name.startswith("sqlite_"):
+                continue
+            quoted = _quote_identifier(name)
+            if name not in _STANDARD_ARTIFACT_TABLES:
+                try:
+                    # COUNT, never copy: the one record that says what left.
+                    excluded[name] = conn.execute(
+                        "SELECT COUNT(*) FROM src.%s" % quoted  # noqa: S608 — name read from sqlite_master
+                    ).fetchone()[0]
+                except sqlite3.DatabaseError as e:
+                    raise BackupScrubError(
+                        "could not count the rows of the non-permitted table %s "
+                        "in the live journal.db" % name
+                    ) from e
+                continue
+            try:
+                columns = ", ".join(
+                    _quote_identifier(row[1])
+                    for row in conn.execute("PRAGMA src.table_xinfo(%s)" % quoted)
+                    if row[6] == 0  # stored columns; generated ones recompute
+                )
+                conn.execute(sql)
+                conn.execute(
+                    "INSERT INTO main.%s (%s) SELECT %s FROM src.%s"  # noqa: S608 — names read from sqlite_master
+                    % (quoted, columns, columns, quoted)
+                )
+            except sqlite3.DatabaseError as e:
+                raise BackupScrubError(
+                    "could not copy the permitted table %s from the live journal.db" % name
+                ) from e
+            kept.append(name)
+
+        kept_set = set(kept)
+        try:
+            for kind, name, table, sql in schema:
+                if (kind in ("index", "trigger") and table in kept_set) or kind == "view":
+                    conn.execute(sql)
+            if kept and conn.execute(
+                "SELECT 1 FROM main.sqlite_master WHERE name = 'sqlite_sequence'"
+            ).fetchone():
+                placeholders = ", ".join("?" * len(kept))
+                conn.execute("DELETE FROM main.sqlite_sequence")
+                conn.execute(
+                    "INSERT INTO main.sqlite_sequence (name, seq) "
+                    "SELECT name, seq FROM src.sqlite_sequence WHERE name IN (%s)" % placeholders,
+                    kept,
+                )
+            conn.execute("PRAGMA main.user_version = %d" % user_version)
+            conn.execute("PRAGMA main.application_id = %d" % application_id)
+            conn.execute("COMMIT")
+            conn.execute("DETACH DATABASE src")
+            if source_mode == "wal":
+                conn.execute("PRAGMA main.journal_mode = WAL")
+        except sqlite3.DatabaseError as e:
+            raise BackupScrubError(
+                "could not finish building the journal.db copy"
+            ) from e
+    finally:
+        conn.close()
+    return excluded
 
 
 def _unlink_sqlite_files(path: Path) -> list[tuple[Path, OSError]]:
@@ -1702,10 +1835,11 @@ def sweep_stale_backup_temps() -> dict:
     _sweep_and_log(_DBAS_RESTORE_TMP_DIR, _RESTORE_POOL_KINDS, total)
     _sweep_and_log(BACKUPS_DIR, _BACKUPS_DIR_KINDS, total)
     # The age-floored pool sweep (_sweep_stale_restore_temps) still covers
-    # upload copies an older build named ecm-restore-XXXXXXXX.zip, and any
-    # copy on a filesystem without flock, which the locked sweep above never
-    # removes. It otherwise runs only when the next DBAS restore starts (bead
-    # 52tym).
+    # upload copies an older build named ecm-restore-XXXXXXXX.zip and saved
+    # backup copies, which are not locked for life. It too removes only a copy
+    # it can lock, so on a filesystem without flock neither sweep removes
+    # anything (bead n8c5i). It otherwise runs only when the next DBAS restore
+    # starts (bead 52tym).
     try:
         _sweep_stale_restore_temps(_DBAS_RESTORE_TMP_DIR)
     except Exception as exc:  # noqa: BLE001 - a sweep must never block startup
@@ -1845,8 +1979,16 @@ def _scrub_alert_method_config(method_type: Optional[str], cfg: dict) -> bool:
     return changed
 
 
-def _scrub_journal_db_in_place(tmp_path: Path) -> None:
+def _scrub_journal_db_in_place(
+    tmp_path: Path, excluded_rows: Optional[dict[str, int]] = None
+) -> None:
     """Scrub a temp COPY of journal.db in place, or raise :class:`BackupScrubError`.
+
+    ``excluded_rows`` names the non-permitted tables (with their row counts)
+    that :func:`_copy_permitted_tables` left out of the copy, so the security
+    log line below reports them as dropped. The copy then holds no
+    non-permitted table and the drop pass finds nothing; it stays as the
+    second line of defence and for a whole-file copy (bead fa44h).
 
     FAILS CLOSED at every step (bead …-gi4zn, review finding A-3). Each of the
     three ``return tmp_path`` fallbacks this replaced shipped the raw database:
@@ -1964,7 +2106,7 @@ def _scrub_journal_db_in_place(tmp_path: Path) -> None:
 
         # Everything not explicitly permitted leaves the copy entirely. Sorted so
         # the security log line below is stable and diffable between runs.
-        dropped: dict[str, int] = {}
+        dropped: dict[str, int] = dict(excluded_rows or {})
         for table in sorted(present):
             if table in _STANDARD_ARTIFACT_TABLES or table.startswith("sqlite_"):
                 continue
@@ -2708,21 +2850,28 @@ def _sqlite_live_bytes(path: Path) -> int:
 def _journal_copy_needs(src: Path, include_credentials: bool) -> list[tuple[Path, int, str]]:
     """What the temp copy of ``src`` writes before it is scrubbed, as ``(directory, bytes, what)``.
 
-    The copy is the whole file, in the system temp directory, and that is all
-    this checks up front (bead 5wbii). The scrub runs the copy with its
-    journal off, so the drops zero pages in place and add nothing; the
-    VACUUM's temporary database of the kept pages, in SQLite's temp
-    directory, is checked by :func:`_scrub_journal_db_in_place` after the
-    drops, when those pages are known. Measured on 0.26 to 3.1 GB databases
-    with 0 to 60 percent freelist and 1 or 40 percent of the live pages in kept
-    tables: the temp volume peaked 1.1 to 1.9 MB below the file's size plus
-    those kept pages, so the two checks together bound the peak and the
-    64 MiB headroom each keeps is the margin. When the copy kept the live
-    WAL mode the peak reached 2.0 times the file's size. The
-    credential-carrying migration copy is not scrubbed and needs only the copy
-    too.
+    The scrubbed copy holds only the permitted tables (bead fa44h,
+    :func:`_copy_permitted_tables`), which is usually a small part of the
+    database, but which part is not known until the copy is built. So the
+    up-front check takes the live pages of ``src`` (its size less the
+    freelist, read from the header) plus its WAL, which together hold every
+    row the copy could read: never the whole file's freelist, as the
+    copy-then-drop scrub (bead 5wbii) needed. A copy that still runs out of
+    space removes itself and reports it. The VACUUM's temporary database of
+    the kept pages, in SQLite's temp directory, is checked by
+    :func:`_scrub_journal_db_in_place` once those pages are known. The
+    credential-carrying migration copy is a byte-for-byte copy of the file
+    and needs the whole file.
     """
-    return [(Path(tempfile.gettempdir()), src.stat().st_size, "temporary copy of the database")]
+    temp_dir = Path(tempfile.gettempdir())
+    if include_credentials:
+        return [(temp_dir, src.stat().st_size, "temporary copy of the database")]
+    wal = Path(str(src) + "-wal")
+    try:
+        wal_bytes = wal.stat().st_size
+    except OSError:
+        wal_bytes = 0
+    return [(temp_dir, _sqlite_live_bytes(src) + wal_bytes, "temporary copy of the database")]
 
 
 def _require_free_space(
@@ -6888,6 +7037,45 @@ _DBAS_APPLY_MCP_DENIAL = (
 _DBAS_RESTORE_TMP_MAX_AGE_SECONDS = 6 * 60 * 60  # 6 hours
 
 
+def _remove_if_stale_and_unlocked(candidate: Path, cutoff: float) -> bool:
+    """Unlink ``candidate`` if it is older than ``cutoff`` and nobody holds its lock.
+
+    The glob in :func:`_sweep_stale_restore_temps` also matches the upload
+    and decrypted copies a running restore keeps an exclusive ``flock`` on
+    (beads uzoii and 52tym), so age alone is not enough (bead n8c5i). The
+    copy is kept when another holder has the lock, and also when its lock
+    state cannot be read (a filesystem that refuses ``flock``): the sweep
+    cannot prove nobody uses it. A symlink, or anything but a regular file,
+    is never opened through. The unlink happens under the lock and only if
+    the name still refers to the inode that was locked.
+
+    Raises:
+        FileNotFoundError: the candidate disappeared first.
+        OSError: the candidate could not be opened or removed.
+    """
+    fd = os.open(candidate, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        held = os.fstat(fd)
+        if not stat.S_ISREG(held.st_mode) or held.st_mtime >= cutoff:
+            return False
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        except OSError as exc:
+            logger.debug(
+                "[BACKUP] Kept restore temp %s: its lock state cannot be read (%s)",
+                candidate.name, type(exc).__name__,
+            )
+            return False
+        if not _same_inode(fd, candidate):
+            return False
+        candidate.unlink()
+        return True
+    finally:
+        os.close(fd)
+
+
 def _sweep_stale_restore_temps(dest_dir: Path) -> None:
     """Best-effort removal of abandoned restore temp artifacts (O8TBV-4).
 
@@ -6901,9 +7089,10 @@ def _sweep_stale_restore_temps(dest_dir: Path) -> None:
     :data:`_DBAS_RESTORE_TMP_MAX_AGE_SECONDS` so an orphan cannot accumulate.
 
     It never deletes a fresh temp (a live run still owns it — the age floor is far
-    longer than any realistic restore) and never double-deletes (a finished task
-    already unlinked its own). Any error is swallowed with a WARN — a sweep
-    failure must never block a legitimate restore.
+    longer than any realistic restore), never deletes one whose lock is held or
+    cannot be checked (:func:`_remove_if_stale_and_unlocked`, bead n8c5i), and
+    never double-deletes (a finished task already unlinked its own). Any error is
+    swallowed with a WARN — a sweep failure must never block a legitimate restore.
     """
     if not dest_dir.exists():
         return
@@ -6928,8 +7117,7 @@ def _sweep_stale_restore_temps(dest_dir: Path) -> None:
         return
     for candidate in candidates:
         try:
-            if candidate.stat().st_mtime < cutoff:
-                candidate.unlink()
+            if _remove_if_stale_and_unlocked(candidate, cutoff):
                 removed += 1
         except FileNotFoundError:
             # Already gone (raced with a task's own finally) — fine.
@@ -6980,6 +7168,8 @@ class _RestoreUploadLease:
             if _same_inode(self._fd, self.path):
                 self.path.unlink()
         except FileNotFoundError:
+            # Already gone (an earlier cleanup or the startup sweep removed
+            # it): the copy is absent, which is all cleanup has to achieve.
             pass
         except OSError as exc:
             logger.warning(
@@ -7112,6 +7302,10 @@ class _RestoreUploadCopy:
         try:
             self._out.close()
         except OSError:
+            # The partial copy is removed on the next line either way, and a
+            # close that fails flushing its last bytes (ENOSPC, bead 73cht)
+            # loses only data being discarded; ``exc`` is what the caller
+            # reports.
             pass
         self._remove()
         if not isinstance(exc, HTTPException) and _is_disk_full(exc):

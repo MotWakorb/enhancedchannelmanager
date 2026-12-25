@@ -37,6 +37,7 @@ from security.smtp_outbound import (
     current_smtp_scope,
     open_smtp,
     run_smtp_in_thread,
+    smtp_failure_log_text,
 )
 from security.ssrf import SSRFError
 from tls.settings import (
@@ -324,27 +325,28 @@ Enhanced Channel Manager
             "[AUTH] Password reset email not sent: SMTP host refused by the outbound address policy"
         )
         return False
-    # A server reply can quote the login it rejected, a relay password or a
-    # URL with credentials, so it is scrubbed before it is logged
-    # (enhancedchannelmanager-nv4c0).
+    # A server reply can quote the login it rejected, the recipient, a relay
+    # password or a URL with credentials, so a refusal is logged by its type
+    # and reply code only, as the other SMTP paths do (beads v6i92, uue87).
+    # An error without a reply keeps its scrubbed message (bead nv4c0).
     except smtplib.SMTPAuthenticationError as e:
         logger.error(
             "[AUTH] SMTP authentication failed: %s",
-            _smtp_failure_text(e, smtp_password, (smtp_user, to_email)),
+            smtp_failure_log_text(e)
+            or _smtp_failure_text(e, smtp_password, (smtp_user, to_email)),
         )
         return False
     except smtplib.SMTPRecipientsRefused as e:
         # Keyed by the subscriber's address, which this helper never logs.
-        codes = sorted({str(reply[0]) for reply in e.recipients.values()})
         logger.error(
-            "[AUTH] Password reset email not sent: the SMTP server refused the recipient (reply %s)",
-            ", ".join(codes) or "unknown",
+            "[AUTH] Password reset email not sent: %s", smtp_failure_log_text(e),
         )
         return False
     except smtplib.SMTPException as e:
         logger.error(
             "[AUTH] SMTP error sending password reset email: %s",
-            _smtp_failure_text(e, smtp_password, (smtp_user, to_email)),
+            smtp_failure_log_text(e)
+            or _smtp_failure_text(e, smtp_password, (smtp_user, to_email)),
         )
         return False
     except Exception as e:
@@ -959,8 +961,6 @@ async def initial_setup(
             detail=password_result.error,
         )
 
-    from models import UserIdentity
-
     # Create the first admin user
     user = User(
         username=setup_request.username,
@@ -1065,8 +1065,6 @@ async def login(
     # Before any credential is read: an instance that terminates TLS itself
     # has no legitimate plaintext client (bead 04c0u.9 remediation).
     _require_secure_session_transport(request)
-
-    from models import UserIdentity
 
     # First, try to find user via identity table
     identity = session.query(UserIdentity).filter(
@@ -2318,6 +2316,43 @@ def audit_legacy_dispatcharr_accounts(session: Session) -> dict:
     return {"waiting": waiting, "duplicates": duplicates}
 
 
+# Bead umbcx: how many numbered names (disp_<name>_2 .. disp_<name>_N) a
+# first Dispatcharr login tries after <name> and disp_<name>. Past it the
+# login answers 409 instead of guessing further.
+_DISPATCHARR_ACCOUNT_NAME_LIMIT = 50
+
+
+def _free_dispatcharr_account_name(session: Session, username: str) -> Optional[str]:
+    """The ECM account name for a Dispatcharr user's first login (bead umbcx).
+
+    The first free one of ``username``, ``disp_<username>``, then
+    ``disp_<username>_2`` up to ``_DISPATCHARR_ACCOUNT_NAME_LIMIT``; None when
+    all are taken. The name is a label only: later logins find the account by
+    its Dispatcharr user id, so a numbered name cannot take over another
+    Dispatcharr user's login, and that user walks the same chain from its own
+    name.
+    """
+    candidates = [username, f"disp_{username}"] + [
+        f"disp_{username}_{n}" for n in range(2, _DISPATCHARR_ACCOUNT_NAME_LIMIT + 1)
+    ]
+    taken = {
+        name for (name,) in session.query(User.username).filter(User.username.in_(candidates))
+    }
+    return next((name for name in candidates if name not in taken), None)
+
+
+def _no_free_dispatcharr_account_name(username: str) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=(
+            f"ECM could not create an account for Dispatcharr user '{username}': "
+            f"the account names '{username}', 'disp_{username}' and the numbered "
+            f"'disp_{username}_<n>' names are all taken. Ask an ECM admin to "
+            "rename or delete one of those accounts."
+        ),
+    )
+
+
 class DispatcharrLoginRequest(BaseModel):
     """Dispatcharr login request body."""
     username: str
@@ -2404,8 +2439,6 @@ async def dispatcharr_login(
             detail="Authentication error",
         )
 
-    from models import UserIdentity
-
     # First, try to find user via identity table
     identity = session.query(UserIdentity).filter(
         UserIdentity.provider == "dispatcharr",
@@ -2443,15 +2476,22 @@ async def dispatcharr_login(
             user.display_name = auth_result.display_name or user.display_name
             logger.info("[AUTH] Updated user info from Dispatcharr: %s", user.username)
         else:
-            # Create new user from Dispatcharr
-            # Check if username exists with different provider
-            existing = session.query(User).filter(User.username == auth_result.username).first()
-            if existing:
-                # Username taken by local user - create with modified username
-                username = f"disp_{auth_result.username}"
-                logger.info("[AUTH] Username '%s' taken, using '%s'", auth_result.username, username)
-            else:
-                username = auth_result.username
+            # Create new user from Dispatcharr, under the first free name
+            # (bead umbcx: two taken names used to break users.username).
+            username = _free_dispatcharr_account_name(session, auth_result.username)
+            if username is None:
+                logger.warning(
+                    "[AUTH] Dispatcharr user %s has no ECM account, and every account "
+                    "name a login may give it is taken; refused the login without "
+                    "creating an account",
+                    _log_safe_agent(auth_result.username),
+                )
+                raise _no_free_dispatcharr_account_name(auth_result.username)
+            if username != auth_result.username:
+                logger.info(
+                    "[AUTH] Username '%s' taken, using '%s'",
+                    _log_safe_agent(auth_result.username), _log_safe_agent(username),
+                )
 
             user = User(
                 username=username,
@@ -2463,7 +2503,27 @@ async def dispatcharr_login(
                 is_active=True,
             )
             session.add(user)
-            session.flush()  # Flush to get the user ID
+            try:
+                session.flush()  # Flush to get the user ID
+            except IntegrityError:
+                # users.username or users.email is unique: another account took
+                # the name since it was chosen, or already has this email.
+                session.rollback()
+                logger.warning(
+                    "[AUTH] Dispatcharr user %s has no ECM account, and creating "
+                    "account '%s' collided with another account's name or email; "
+                    "refused the login without creating an account",
+                    _log_safe_agent(auth_result.username), _log_safe_agent(username),
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=(
+                        f"ECM could not create an account for Dispatcharr user "
+                        f"'{auth_result.username}': another ECM account already uses "
+                        f"the name '{username}' or the same email address. Ask an ECM "
+                        "admin to resolve it."
+                    ),
+                )
 
             # Create identity for the new user
             new_identity = UserIdentity(
@@ -2882,13 +2942,11 @@ class UnlinkIdentityResponse(BaseModel):
 # Helper functions for identity management
 def get_user_identities(db: Session, user_id: int) -> list:
     """Get all identities linked to a user."""
-    from models import UserIdentity
     return db.query(UserIdentity).filter(UserIdentity.user_id == user_id).all()
 
 
 def find_user_by_identity(db: Session, provider: str, external_id: str) -> Optional[User]:
     """Find a user by their identity (provider + external_id)."""
-    from models import UserIdentity
     identity = db.query(UserIdentity).filter(
         UserIdentity.provider == provider,
         UserIdentity.external_id == external_id,
@@ -2898,7 +2956,6 @@ def find_user_by_identity(db: Session, provider: str, external_id: str) -> Optio
 
 def find_user_by_identifier(db: Session, provider: str, identifier: str) -> Optional[User]:
     """Find a user by their identifier (provider + username/email)."""
-    from models import UserIdentity
     identity = db.query(UserIdentity).filter(
         UserIdentity.provider == provider,
         UserIdentity.identifier == identifier,
@@ -2914,8 +2971,6 @@ def add_user_identity(
     external_id: Optional[str] = None,
 ) -> "UserIdentity":
     """Add a new identity to a user account."""
-    from models import UserIdentity
-
     identity = UserIdentity(
         user_id=user_id,
         provider=provider,
@@ -2929,7 +2984,6 @@ def add_user_identity(
 
 def update_identity_last_used(db: Session, identity_id: int) -> None:
     """Update the last_used_at timestamp for an identity."""
-    from models import UserIdentity
     identity = db.query(UserIdentity).filter(UserIdentity.id == identity_id).first()
     if identity:
         identity.last_used_at = datetime.utcnow()
@@ -2940,8 +2994,6 @@ def remove_user_identity(db: Session, identity_id: int, user_id: int) -> bool:
     Remove an identity from a user account.
     Returns False if this is the user's only identity (safety check).
     """
-    from models import UserIdentity
-
     # Check how many identities the user has
     identity_count = db.query(UserIdentity).filter(
         UserIdentity.user_id == user_id
@@ -2985,8 +3037,6 @@ async def link_identity(
 
     Requires valid credentials for the target provider.
     """
-    from models import UserIdentity
-
     provider = link_request.provider.lower()
 
     # Check if this provider is already linked
@@ -3127,8 +3177,6 @@ async def unlink_identity(
 
     Cannot unlink the last remaining identity (would lock out user).
     """
-    from models import UserIdentity
-
     # Get the identity
     identity = session.query(UserIdentity).filter(
         UserIdentity.id == identity_id,

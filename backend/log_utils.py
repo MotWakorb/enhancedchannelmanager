@@ -25,6 +25,13 @@ from pathlib import Path
 from urllib.parse import quote, quote_plus, unquote, urlsplit, urlunsplit
 
 from credential_sentinel import REDACTION_SENTINEL, collect_credential_values
+from obfuscate import (  # noqa: F401 - _PERCENT_ENCODED_URL_RE / _JSON_ESCAPED_URL_RE are read by tests here
+    _ENCODED_ESCAPE,
+    _JSON_ESCAPED_URL_RE,
+    _PERCENT_ENCODED_URL_RE,
+    _redact_reencoded_urls,
+    _redact_schemeless_url_paths,
+)
 
 _ORIGINAL_FACTORY = logging.getLogRecordFactory()
 
@@ -437,6 +444,9 @@ def _redact_persistent_string(value: str, min_form_length: int = 0) -> str:
             if len(form) >= min_form_length:
                 redacted = redacted.replace(form, "***REDACTED***")
         redacted = obfuscate.redact_text_url_credentials(redact_secrets(redacted))
+        # A webhook or bot token path with no scheme
+        # (``hooks.slack.com/services/...``) (enhancedchannelmanager-f88y3.40).
+        redacted = _redact_schemeless_url_paths(redacted)
         redacted = _redact_xc_path_shapes(redacted)
         redacted = _redact_schemeless_userinfo(redacted)
         redacted = _redact_reencoded_urls(redacted, _redact_decoded_url_layer)
@@ -1100,7 +1110,6 @@ def _redact_xc_path_shapes(text: str) -> str:
 # host alternative has bounded repetition except the dotted labels, which are
 # unambiguous (a label cannot contain ``.``).
 _USERINFO_DELIMITERS = r"\s\"'<>/\\,;()\[\]{}=|`"
-_ENCODED_ESCAPE = r"%(?:25){0,2}"
 # A host's port, its ``:`` raw or encoded (``host:8080``, ``host%3A8080``).
 _PORT = r"(?::|" + _ENCODED_ESCAPE + r"3[Aa])[0-9]{1,5}"
 _SCHEMELESS_USERINFO_RE = re.compile(
@@ -1200,60 +1209,11 @@ def _redact_schemeless_userinfo(text: str) -> str:
     return _SCHEMELESS_USERINFO_RE.sub(_mask_schemeless_userinfo, text)
 
 
-# A URL quoted percent-encoded (``http%3A%2F%2Fu%3Ap%40host%2F``, typically
-# inside another URL's query) or JSON-escaped (``http:\/\/u:p@host\/``, as a
-# PHP provider writes it in a JSON body) is invisible to the URL rules, which
-# look for a literal ``://`` (enhancedchannelmanager-f88y3.26).
-#
-# DECODE, SCAN, RE-ENCODE (trade-off): the span is decoded, the ordinary rules
-# run on the decoded text, and only when they changed something is the result
-# encoded again, so a clean span is returned byte-identical. Matching the
-# encoded forms directly would need a second copy of every URL rule. The
-# re-encoding follows the span's style rather than reproducing it exactly:
-# characters the original left raw stay raw, every other character is
-# percent-encoded (so a character the original happened to leave raw in one
-# place and encode in another comes back raw everywhere), and the sentinel's
-# ``*`` stays readable (``*`` is legal unencoded in a URL). A JSON-escaped span gets
-# its ``\/`` back. A double-encoded URL (``%253A%252F%252F``) is decoded one
-# level at a time, up to :data:`_REENCODED_URL_MAX_DEPTH` levels, and comes
-# back at its own level.
-#
-# The span is the scheme (bounded, as in ``obfuscate._URL_RE``), the ``://``
-# with at least one of its characters encoded, and the rest of the token; a
-# percent-encoded span also ends at a raw ``&``, which separates it from the
-# next parameter of the URL around it. The encoded separator may be the colon
-# (``http%3A//``, ``http%3A%2F%2F``) or only a slash (``http:%2F%2F``,
-# ``http:/%2F``), and the scheme's own letters and digits may be encoded too
-# (``%68%74%74%70%3A%2F%2F``) (enhancedchannelmanager-jnxki). A raw ``://``
-# is left to the URL rules, whatever the scheme: matching it here would let
-# the span swallow an encoded URL in its query. ``_URL_RE`` reads the raw
-# letters right before ``://`` as the scheme (``%68ttp://`` as ``ttp://``),
-# so only a scheme with every character encoded AND a raw ``://``
-# (``%68%74%74%70://u:p@name/``) is left to the scheme-less rule, which needs
-# a dotted host, an IP address or a port. No standard encoder writes that
-# shape (known limit). Linear: one bounded scheme check per start position (at most 32
-# scheme characters, each a raw character or one fixed-length escape, the two
-# starting with different characters), then a greedy class with nothing after
-# it; spans do not overlap, and the depth is bounded.
-_REENCODED_URL_MAX_DEPTH = 2
-_ENCODED_SCHEME = r"[A-Za-z][A-Za-z0-9+.\-]{0,31}"
-_ENCODED_SCHEME_CHAR = (
-    _ENCODED_ESCAPE + r"(?:[46][1-9A-Fa-f]|[57][0-9Aa]|3[0-9]|2[BbDdEe])"
-)
-_SCHEME_CHAR = r"(?:[A-Za-z0-9+.\-]|" + _ENCODED_SCHEME_CHAR + r")"
-_ANY_SCHEME = (
-    r"(?:[A-Za-z]|" + _ENCODED_ESCAPE + r"(?:[46][1-9A-Fa-f]|[57][0-9Aa]))"
-    + _SCHEME_CHAR + r"{0,31}"
-)
-_ENCODED_SLASH = _ENCODED_ESCAPE + r"2[Ff]"
-_ANY_SLASH = r"(?:/|" + _ENCODED_SLASH + r")"
-_PERCENT_ENCODED_URL_RE = re.compile(
-    r"(?:" + _ANY_SCHEME + r"(?:"
-    + _ENCODED_ESCAPE + r"3[Aa]" + _ANY_SLASH + r"{2}"
-    + r"|:(?:" + _ENCODED_SLASH + _ANY_SLASH + r"|/" + _ENCODED_SLASH + r")))"
-    + r"[^\s\"'<>&]*"
-)
-_JSON_ESCAPED_URL_RE = re.compile(_ENCODED_SCHEME + r":\\/\\/[^\s\"'<>]*")
+# A URL quoted percent-encoded or JSON-escaped is decoded, scanned and
+# re-encoded by ``obfuscate._redact_reencoded_urls`` (moved there by
+# enhancedchannelmanager-f88y3.40 so ``obfuscate_text`` can use it without an
+# import cycle); the policy is documented with it. These are the decoded-span
+# rules this module passes to it.
 
 
 def _redact_decoded_url_layer(text: str) -> str:
@@ -1268,44 +1228,6 @@ def _redact_decoded_url_layer(text: str) -> str:
 def _redact_stored_decoded_layer(text: str) -> str:
     """The stored-text URL rules, for a decoded span."""
     return _redact_stored_xc_pairs(_redact_decoded_url_layer(text))
-
-
-def _reencode_percent_span(span: str, redact, depth: int) -> str:
-    decoded = unquote(span, errors="surrogateescape")
-    if decoded == span:
-        return span
-    redacted = _redact_reencoded_urls(redact(decoded), redact, depth + 1)
-    if redacted == decoded:
-        return span
-    raw = "".join(sorted({c for c in span if c.isascii() and not c.isalnum() and c != "%"}))
-    return quote(redacted, safe="*" + raw, errors="surrogateescape")
-
-
-def _reencode_json_span(span: str, redact, depth: int) -> str:
-    decoded = span.replace("\\/", "/")
-    redacted = _redact_reencoded_urls(redact(decoded), redact, depth + 1)
-    if redacted == decoded:
-        return span
-    return redacted.replace("/", "\\/")
-
-
-def _redact_reencoded_urls(text: str, redact, depth: int = 0) -> str:
-    """Run ``redact`` on every percent-encoded or JSON-escaped URL in ``text``.
-
-    ``redact`` maps decoded text to scrubbed text. See the comment block
-    above for the decode-scan-re-encode policy. Idempotent when ``redact`` is.
-    """
-    if depth > _REENCODED_URL_MAX_DEPTH:
-        return text
-    if "%" in text:
-        text = _PERCENT_ENCODED_URL_RE.sub(
-            lambda match: _reencode_percent_span(match.group(0), redact, depth), text
-        )
-    if ":\\/\\/" in text:
-        text = _JSON_ESCAPED_URL_RE.sub(
-            lambda match: _reencode_json_span(match.group(0), redact, depth), text
-        )
-    return text
 
 
 def redact_exception(error: BaseException) -> str:

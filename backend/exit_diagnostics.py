@@ -43,7 +43,9 @@ printing the raw traceback.
 Crash visibility therefore depends on logging: a log level above ERROR hides
 unraisable-exception lines, and above CRITICAL hides crashes too.
 
-Wiring: ``install()`` is called at import time from ``main.py``;
+Wiring: ``install()`` is called first thing at import time from ``main.py``,
+before its heavy imports, so a crash while importing them is scrubbed too
+(enhancedchannelmanager-f88y3.36);
 ``install_loop_handler()`` is called from the FastAPI startup event once
 the event loop is running.
 """
@@ -283,11 +285,20 @@ def install() -> None:
     _prev_unraisablehook = sys.unraisablehook
     sys.unraisablehook = _unraisablehook
 
-    logger.info(
-        "%s Exit-path diagnostics installed (atexit, sys.excepthook, "
-        "threading.excepthook, sys.unraisablehook)",
-        _PREFIX,
-    )
+
+def log_installed() -> None:
+    """Log whether the hooks are installed.
+
+    Separate from :func:`install` because ``main.py`` installs the hooks
+    before logging is configured (enhancedchannelmanager-f88y3.36), when an
+    INFO line would be dropped.
+    """
+    if _installed:
+        logger.info(
+            "%s Exit-path diagnostics installed (atexit, sys.excepthook, "
+            "threading.excepthook, sys.unraisablehook)",
+            _PREFIX,
+        )
 
 
 def install_loop_handler(loop) -> None:

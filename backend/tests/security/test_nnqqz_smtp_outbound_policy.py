@@ -184,9 +184,25 @@ def scripted(monkeypatch):
         monkeypatch.setattr("smtplib.socket.create_connection", create_connection)
         return server
 
+    # These tests drive a real smtplib client, which looks up its own EHLO
+    # name unless given one. open_smtp gives one (bead ytst7), so they rely
+    # on that: the lookups are recorded and answer at once, and a regression
+    # fails here by name instead of waiting on the resolver (bead bfj0o).
+    lookups: list[str] = []
+
+    def record(name, answer):
+        def call(*args, **kwargs):
+            lookups.append(name)
+            return answer
+        return call
+
+    monkeypatch.setattr("smtplib.socket.getfqdn", record("getfqdn", "client.nnqqz.example.test"))
+    monkeypatch.setattr("smtplib.socket.gethostbyname", record("gethostbyname", "127.0.0.1"))
+
     yield start, dialled
     for server in servers:
         server.close()
+    assert lookups == [], "smtplib looked up its own name: %s" % lookups
 
 
 def test_open_smtp_dials_the_checked_address_and_keeps_the_name_for_starttls(lan_friendly, scripted):
@@ -343,7 +359,9 @@ async def test_test_smtp_connects_a_public_host_at_its_checked_address(real_sett
         response = await _post(_test_body(HOST), path="/api/settings/test-smtp")
 
     assert response.json()["success"] is True, response.text
-    smtp.assert_called_once_with(PUBLIC, 587, timeout=10)
+    smtp.assert_called_once_with(
+        PUBLIC, 587, timeout=10, local_hostname=smtp_outbound.FALLBACK_EHLO_NAME,
+    )
     assert server._host == HOST
 
 

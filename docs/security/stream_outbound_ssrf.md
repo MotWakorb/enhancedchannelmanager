@@ -46,13 +46,16 @@ The other well-known addresses were already denied, and stay so:
 | `169.254.42.42` | Scaleway metadata | `169.254.0.0/16` |
 | `fd00:ec2::254`, `fd00:ec2::253`, `fd00:ec2::123`, `fd00:ec2::23` | AWS IMDS, Route 53 Resolver, Time Sync and EKS Pod Identity over IPv6 | `fd00:ec2::/32` (exact /128s for IMDS and Pod Identity from bead m1s9w; the whole /32 since bead ws3fa) |
 | `64:ff9b::/96`, `64:ff9b:1::/48` | NAT64 (RFC 6052, RFC 8215): an IPv4 address reached through a NAT64 gateway, such as `64:ff9b::a9fe:a9fe` | The prefixes themselves (bead ptzqs), whatever IPv4 address they carry |
-| `2001::/32` | Teredo (RFC 4380) | The prefix itself (bead ptzqs) || `fd20:ce::254` | GCP metadata over IPv6 | Exact /128 (`fc00::/7` until m1s9w) |
+| `2001::/32` | Teredo (RFC 4380) | The prefix itself (bead ptzqs) |
+| `::/96` except `::1` | IPv4-compatible IPv6 (RFC 4291, deprecated), such as `::a9fe:a9fe` | The block itself (bead wntmc), whatever IPv4 address it carries |
+| `fd20:ce::254` | GCP metadata over IPv6 | Exact /128 (`fc00::/7` until m1s9w) |
 | `fd00:42::42` | Scaleway metadata over IPv6 | Exact /128 (`fc00::/7` until m1s9w) |
 | `fd00:c1::a9fe:a9fe` | Oracle Cloud (OCI) IMDS over IPv6, as cloud-init's Oracle datasource uses it | Exact /128 (`fc00::/7` until m1s9w) |
 | `fe80::a9fe:a9fe` | OpenStack metadata over IPv6 | `fe80::/10` |
 
 An IPv4-mapped (`::ffff:100.100.100.200`) or 6to4 (`2002:6464:64c8::`) form
-is unwrapped and checked as the IPv4 address it carries.
+is unwrapped and checked as the IPv4 address it carries. The IPv4-compatible
+form (`::100.100.100.200`) is not unwrapped; it is denied whole.
 
 The rest of `100.64.0.0/10` still follows the toggle. Tailscale gives peers
 addresses there and runs its MagicDNS resolver on `100.100.100.100`, so a
@@ -142,6 +145,62 @@ connect timeout (see "DNS and preview startup"). Because the transport is
 explicit, the `HTTP_PROXY` and `HTTPS_PROXY` environment variables no longer
 apply to Dispatcharr requests; the WebSocket passes `proxy=None` for the same
 reason. Tests: `backend/tests/security/test_8mpbh_dispatcharr_client_outbound_pin.py`.
+
+## Cloud backup adapters
+
+`backend/tests/test_ssrf_chokepoint_guard.py` holds every module in
+`backend/cloud_storage/` to the chokepoint. WebDAV connects to the address
+`preresolve_endpoint` checked. OneDrive sends every request through
+`SSRFPinnedTransport` to its two fixed Microsoft hosts (bead
+`enhancedchannelmanager-73dgw`). S3 and Google Drive check the endpoint host
+before the SDK call, and the SDK then resolves it again.
+
+### The Dropbox exemption
+
+`dropbox_adapter.py` is the one module the guard still exempts (bead
+`enhancedchannelmanager-jg3qf`). The Dropbox SDK opens its own connections
+through a `requests` session, so its requests do not pass through
+`security.ssrf`.
+
+**Why the adapter is not pinned yet.** The SDK's constructor does accept a
+`requests.Session` (`session=`; checked against dropbox 12.2.5). A session
+whose adapter resolves once, checks every answer and connects to the checked
+address, keeping the hostname for SNI and the certificate check, would
+therefore be possible. It was not built because:
+
+- neither `dropbox` nor `requests` is in `backend/requirements.txt`, so the
+  image has no Dropbox SDK. Pinning would add two runtime dependencies for a
+  provider ECM does not offer;
+- CI could not run the pinned session against the real SDK without those
+  dependencies. An untested transport would hold credentials on a security
+  boundary.
+
+**Residual risk.** No path can reach the adapter today:
+
+- `dropbox` is not in `cloud_storage.SUPPORTED_PROVIDERS`. Both
+  Test Connection routes return the "not supported in this release" result
+  before `get_adapter` runs, and the DBAS backup task refuses the upload.
+  No other code calls `get_adapter`;
+- even when called, `import dropbox` raises `ImportError` in the shipped
+  image.
+
+If the SDK were installed and the provider enabled, the remaining risk would
+be narrow. The operator supplies only a token and an app key and secret, never
+a URL. The SDK reaches fixed hosts (`api.dropboxapi.com`,
+`content.dropboxapi.com`, `notify.dropboxapi.com`). It reads host overrides
+only from the process environment (`DROPBOX_API_HOST`, `DROPBOX_DOMAIN` and
+similar), never from a target's settings. It always verifies TLS
+(`CERT_REQUIRED`) against the real hostname. A poisoned resolver could make it
+open a TCP connection to a metadata or LAN address. The TLS handshake would
+then fail before the bearer token is sent, unless that address presents a
+certificate valid for a Dropbox host. The `HTTP_PROXY` and `HTTPS_PROXY`
+variables would apply to it.
+
+**Before Dropbox is enabled**, its outbound calls must be pinned and the
+exemption removed from `_PRE_8_BASELINE` in the guard. There are two ways:
+give the SDK the pinned `requests` session described above, or replace the
+SDK with `httpx` calls on `SSRFPinnedTransport`, as OneDrive does. The second
+adds no dependency.
 
 ## M3U and EPG source fetches
 

@@ -46,8 +46,12 @@ Flat restore uploads hold a lease of their own since bead
 with an exclusive `flock` that the request (legacy routes) or the scheduled
 DBAS run keeps until the copy is removed, and the startup sweep removes an
 unlocked one with no age floor. The six-hour age policy still applies to
-uploads an older build named `ecm-restore-XXXXXXXX.zip`, and to any upload on a
-filesystem without `flock`.
+uploads an older build named `ecm-restore-XXXXXXXX.zip`. Since bead
+`enhancedchannelmanager-n8c5i` the age sweep also takes each copy's lock
+before removing it: a copy whose lock is held, or whose lock state cannot be
+read because the filesystem refuses `flock`, is kept. On a filesystem without
+`flock`, abandoned copies are therefore never removed automatically; remove
+them by hand while no restore is running.
 
 Each snapshot copies up to the 2 GiB restore cap, and the MCP service principal
 may request previews, so the saved route refuses before copying when it cannot

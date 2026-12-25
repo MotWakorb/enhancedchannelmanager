@@ -46,6 +46,11 @@ _REFUSAL_SUBJECT = "The OneDrive endpoint"
 _PROVIDER = "OneDrive"
 # What a not-found failure names (bead uhk8o).
 _MISSING = "folder or file"
+# The most pages of a folder's children one listing reads (bead 3nwcs). Graph
+# returns up to 200 items a page, so this is about 20,000 items. A listing
+# that stops here returns a subset; retention over a subset prunes only files
+# it would also prune over the whole folder.
+_MAX_LIST_PAGES = 100
 
 
 def _checked_url(url: str) -> str:
@@ -336,6 +341,15 @@ class OneDriveAdapter(CloudStorageAdapter):
             return False
 
     async def list_files(self, remote_path: str = "") -> list[str]:
+        """The names of the items directly inside ``remote_path``, every page.
+
+        Graph pages a folder's children and names the next page in
+        ``@odata.nextLink`` (bead 3nwcs). Graph writes that URL, so each hop
+        goes through :func:`_checked_url` and the pinned transport exactly
+        like the first request. A refused or failed page lists nothing.
+        Paging stops after :data:`_MAX_LIST_PAGES` pages with what it has; a
+        name repeated across pages is kept once.
+        """
         try:
             segments = self._segments(remote_path)
             token = await self._get_token()
@@ -344,11 +358,24 @@ class OneDriveAdapter(CloudStorageAdapter):
             else:
                 url = f"{self._drive_prefix()}/root/children"
             headers = {"Authorization": f"Bearer {token}"}
+            names: dict[str, None] = {}
             async with _client(10.0) as client:
-                resp = await client.get(url, headers=headers)
-                resp.raise_for_status()
-                data = resp.json()
-            return [item["name"] for item in data.get("value", [])]
+                for _page in range(_MAX_LIST_PAGES):
+                    resp = await client.get(_checked_url(url), headers=headers)
+                    resp.raise_for_status()
+                    data = resp.json()
+                    names.update((item["name"], None) for item in data.get("value", []))
+                    next_link = data.get("@odata.nextLink")
+                    if next_link is None:
+                        return list(names)
+                    if not isinstance(next_link, str):
+                        raise SSRFError("OneDrive next page link is not a URL")
+                    url = next_link
+            logger.warning(
+                "[ONEDRIVE] Listing %s stopped after %d pages; %d names listed",
+                remote_path or self.folder_path or "/", _MAX_LIST_PAGES, len(names),
+            )
+            return list(names)
         except RemotePathError as e:
             logger.warning("[ONEDRIVE] List files refused: %s", e)
             return []

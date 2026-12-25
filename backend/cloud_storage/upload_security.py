@@ -117,9 +117,15 @@ _AWS_AKID_RE = re.compile(r"\b((?:AKIA|ASIA)[A-Z0-9]{8,})\b")
 # Accepted cost: a key with no value on its line masks the first word of the
 # next line (``password:\nChannel 100 moved`` loses ``Channel``); the value
 # branches still stop at ``\n``, so the rest of that line survives.
+#
+# Any ``X-...-Key`` header name is a key too (enhancedchannelmanager-f88y3.38):
+# ``X-Gotify-Key``, Azure Functions' ``x-functions-key`` and the like carry the
+# whole credential. Each name part is a bounded run without ``-``, so the
+# alternative cannot backtrack more than four parts deep.
 _KV_KEYS = (
     r"secret_access_key|aws_secret_access_key|access_key_id|client_secret|"
-    r"access_token|secret|password|passwd|api_key|x-api-key|api-key|apikey|token"
+    r"access_token|secret|password|passwd|api_key|x(?:-[a-z0-9]{1,32}){1,4}-key|"
+    r"x-api-key|api-key|apikey|token"
 )
 _KV_DQ = r"\"(?:[^\"\\\n]|\\[^\n])*\"?"
 _KV_SQ = r"'(?:[^'\\\n]|\\[^\n])*'?"
@@ -160,29 +166,6 @@ _MASK_RULES = (
 )
 
 
-def provider_error_text(provider: str, error: BaseException) -> str:
-    """Operator-safe text for a failed cloud-provider call, never raising.
-
-    For an ``UploadResult.error`` or ``ConnectionTestResult.message``, which
-    the DBAS backup task stores in its journal row and notification
-    (enhancedchannelmanager-f88y3.14, review item S8-3). An SDK or HTTP error
-    can quote the access token, the request URL or the response body, so only
-    the provider, the HTTP status (for an ``httpx.HTTPStatusError``) or the
-    exception's type name is kept. The caller logs
-    ``log_utils.redact_exception(error)`` for the scrubbed detail.
-    """
-    try:
-        # Recognised by shape, not by importing httpx here: this module is the
-        # SSRF chokepoint, whose guard forbids an outbound-client import.
-        name = type(error).__name__
-        status = getattr(getattr(error, "response", None), "status_code", None)
-        if name == "HTTPStatusError" and isinstance(status, int):
-            return "%s returned HTTP %d; see the server log for details" % (provider, status)
-    except Exception:  # noqa: BLE001 - fail closed to fixed text
-        name = "Exception"
-    return "%s request failed (%s); see the server log for details" % (provider, name)
-
-
 # Bead 313r6: the fixed text for each failure category. ``{provider}`` is the
 # provider's display name and ``{missing}`` what it stores ("bucket or object").
 _FAILURE_TEXT = {
@@ -197,8 +180,8 @@ _FAILURE_TEXT = {
 }
 
 # Exception class names, matched anywhere in the class's MRO. Recognised by
-# name, not by import: this module must not import an outbound client (see
-# provider_error_text), and the Google libraries are optional.
+# name, not by import: this module is the SSRF chokepoint, whose guard forbids
+# an outbound-client import, and the Google libraries are optional.
 _TIMEOUT_NAME_PARTS = ("Timeout", "timeout")
 _AUTH_ERROR_NAMES = frozenset({
     "NoCredentialsError", "PartialCredentialsError", "CredentialRetrievalError",
@@ -227,6 +210,22 @@ _S3_PERMISSION_CODES = frozenset({"AccessDenied", "AllAccessDisabled", "AccountP
 _S3_NOT_FOUND_CODES = frozenset({"NoSuchBucket", "NoSuchKey", "NotFound", "404"})
 
 
+# OAuth 2.0 token-endpoint error codes (RFC 6749 section 5.2) that mean the
+# client ID, secret or grant was refused. The endpoint answers them with HTTP
+# 400, not 401, so the status alone reads as a generic failure (bead 3nwcs).
+_OAUTH_REFUSED_CLIENT_ERRORS = frozenset({"invalid_client", "invalid_grant", "unauthorized_client"})
+
+
+def _oauth_error_code(response) -> str | None:
+    """The ``error`` string of an OAuth error body, or None. Never raises."""
+    try:
+        body = response.json()
+    except Exception:  # noqa: BLE001 - any unreadable body is simply not an OAuth error
+        return None
+    code = body.get("error") if isinstance(body, dict) else None
+    return code if isinstance(code, str) else None
+
+
 def _failure_category(error: BaseException) -> str:
     """One of the :data:`_FAILURE_TEXT` keys for ``error`` (may raise)."""
     names = {cls.__name__ for cls in type(error).__mro__}
@@ -246,6 +245,8 @@ def _failure_category(error: BaseException) -> str:
         status = (response.get("ResponseMetadata") or {}).get("HTTPStatusCode")
     elif "HTTPStatusError" in names:  # httpx
         status = getattr(response, "status_code", None)
+        if status == 400 and _oauth_error_code(response) in _OAUTH_REFUSED_CLIENT_ERRORS:
+            return "auth"
     elif "HttpError" in names:
         # googleapiclient keeps the status on ``resp``; dropbox on the error.
         status = getattr(getattr(error, "resp", None), "status", None)

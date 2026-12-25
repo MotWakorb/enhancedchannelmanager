@@ -100,4 +100,10 @@ describe('MCP tool grid backup wording', () => {
     const tool = MCP_TOOL_CATEGORIES.flatMap(c => c.tools).find(t => t.name === name);
     expect(tool?.desc).toMatch(/not usable over MCP \((add|edit|delete) it in Backup & Restore > Cross-Instance Sync\)/);
   });
+
+  // Bead vphun: ECM refuses the three cloud-target writes to the MCP key.
+  it.each(['create_cloud_target', 'update_cloud_target', 'delete_cloud_target'])('says %s is not usable over MCP', (name) => {
+    const tool = MCP_TOOL_CATEGORIES.flatMap(c => c.tools).find(t => t.name === name);
+    expect(tool?.desc).toMatch(/not usable over MCP \((add|edit|delete) it in Backup & Restore > Cloud Storage Targets\)/);
+  });
 });

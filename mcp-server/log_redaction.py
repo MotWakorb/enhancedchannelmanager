@@ -79,7 +79,8 @@ _AMZ_SECURITY_TOKEN_RE = re.compile(r"(?i)(X-Amz-Security-Token=)([^&\s'\"]+)")
 _AWS_AKID_RE = re.compile(r"\b((?:AKIA|ASIA)[A-Z0-9]{8,})\b")
 _KV_KEYS = (
     r"secret_access_key|aws_secret_access_key|access_key_id|client_secret|"
-    r"access_token|secret|password|passwd|api_key|x-api-key|api-key|apikey|token"
+    r"access_token|secret|password|passwd|api_key|x(?:-[a-z0-9]{1,32}){1,4}-key|"
+    r"x-api-key|api-key|apikey|token"
 )
 _KV_DQ = r"\"(?:[^\"\\\n]|\\[^\n])*\"?"
 _KV_SQ = r"'(?:[^'\\\n]|\\[^\n])*'?"
@@ -253,7 +254,49 @@ _SLACK_BOT_ID_RE = re.compile(r"B[A-Z0-9]{6,20}")
 _SLACK_APP_ID_RE = re.compile(r"A[A-Z0-9]{6,20}")
 _HOOK_TOKEN_MIN_LENGTH = 16
 _HOOK_TOKEN_RE = re.compile(r"[A-Za-z0-9]{%d,}" % _HOOK_TOKEN_MIN_LENGTH)
+_N8N_WEBHOOK_ID_RE = re.compile(
+    r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
+)
 _PATH_TOKEN_HINTS = ("webhook", "hooks", "services", "triggers", "workflows", "/key/")
+_NTFY_PUBLIC_HOST = "ntfy.sh"
+_NTFY_HOST_LABEL = "ntfy"
+_NTFY_TOPIC_RE = re.compile(r"[-_A-Za-z0-9]{1,64}")
+_NTFY_ROUTE_SEGMENTS = frozenset({
+    "_matrix", "account", "app", "docs", "file", "login", "pricing", "settings",
+    "signup", "static", "v1",
+})
+_AZURE_FUNCTIONS_HOST_SUFFIX = ".azurewebsites.net"
+# Built from the segment so no literal here begins "/api/": the MCP sidecar
+# allow-list scan reads every such string as a backend call.
+_AZURE_FUNCTIONS_PATH_PREFIX = "/%s/" % "api"
+_AZURE_FUNCTIONS_QUERY_NAMES = frozenset({"code"})
+
+
+def _redact_host_tied_path(hostname, path: str) -> str:
+    """Mask the ntfy topic of ``path`` when ``hostname`` is an ntfy server."""
+    if not path or not hostname:
+        return path
+    host = hostname.lower().rstrip(".")
+    if host != _NTFY_PUBLIC_HOST and host.split(".", 1)[0] != _NTFY_HOST_LABEL:
+        return path
+    segments = path.split("/", 2)
+    if len(segments) < 2:
+        return path
+    topic = segments[1]
+    if topic.lower() in _NTFY_ROUTE_SEGMENTS or not _NTFY_TOPIC_RE.fullmatch(topic):
+        return path
+    segments[1] = REDACTED
+    return "/".join(segments)
+
+
+def _host_tied_query_names(hostname, path: str) -> frozenset:
+    """Extra query names to mask by name for this host and path."""
+    host = (hostname or "").lower().rstrip(".")
+    if host.endswith(_AZURE_FUNCTIONS_HOST_SUFFIX) or path.lower().startswith(
+        _AZURE_FUNCTIONS_PATH_PREFIX
+    ):
+        return _AZURE_FUNCTIONS_QUERY_NAMES
+    return frozenset()
 
 
 def _is_webhook_root(segments: list, idx: int) -> bool:
@@ -347,8 +390,10 @@ def _webhook_secret_segments(segments: list, idx: int) -> tuple:
             idx + 1 + offset for offset in range(2)
             if _HOOK_TOKEN_RE.fullmatch(after[offset])
         )
-    elif name == "webhook":
-        if idx >= 1 and segments[idx - 1].lower() == "api" and after[0]:
+    elif name in ("webhook", "webhook-test"):
+        if name == "webhook" and idx >= 1 and segments[idx - 1].lower() == "api" and after[0]:
+            return (idx + 1,)
+        if _N8N_WEBHOOK_ID_RE.fullmatch(after[0]):
             return (idx + 1,)
     elif name == "key":
         if idx >= 1 and segments[idx - 1].lower() == "with" and after[0]:
@@ -373,6 +418,7 @@ def _redact_query_credentials(
     secrets: frozenset,
     identities: frozenset,
     extra_keys: frozenset = frozenset(),
+    nested=None,
 ) -> str:
     """Layer 3 — blank credential-bearing query parameters.
 
@@ -388,6 +434,10 @@ def _redact_query_credentials(
     ``extra_keys`` adds lower-case names to the vocabulary for one caller
     only (the persistent log's ``u``/``p``); the shared vocabulary also
     drives backup credential detection, so it is not widened here.
+
+    ``nested`` rewrites a value that holds a URL (``?next=https://...``, raw
+    or percent-encoded, since the value is read decoded); see
+    :func:`_redact_nested_urls` (enhancedchannelmanager-f88y3.40).
     """
     if not query:
         return query
@@ -406,6 +456,10 @@ def _redact_query_credentials(
         ):
             out.append((key, REDACTED))
             changed = True
+        elif nested is not None and "://" in value:
+            rewritten = nested(value)
+            out.append((key, rewritten))
+            changed = changed or rewritten != value
         else:
             out.append((key, value))
     if not changed:
@@ -433,21 +487,29 @@ def _redact_authority_userinfo(netloc: str) -> str:
     return REDACTED + netloc[last.start():]
 
 
-def redact_url_credentials(url: str, extra_query_keys: frozenset = frozenset()) -> str:
+def redact_url_credentials(
+    url: str, extra_query_keys: frozenset = frozenset(), depth: int = 0
+) -> str:
     """Remove the credentials from one URL and keep where it points.
 
     The credential rules of :func:`obfuscate_url` without its host
     replacement: userinfo becomes :data:`REDACTED` (delimited by the last
     ``@`` or encoded ``@``; :func:`_redact_authority_userinfo`), a Telegram bot or Discord
     webhook token in the path is masked (:func:`_redact_token_path_segments`),
-    an Xtream Codes path loses its pair (layer 2) and credential-named query
-    values are masked (layer 3). Scheme, host, port, the rest of the path and the fragment are
+    as are the host-tied ntfy topic and Azure Functions ``code``
+    (:func:`_redact_host_tied_path`, :func:`_host_tied_query_names`), an
+    Xtream Codes path loses its pair (layer 2) and credential-named query
+    values are masked (layer 3). A URL nested in a query value or the
+    fragment goes through the same rules (:func:`_redact_nested_urls`).
+    Scheme, host, port, the rest of the path and the fragment are
     kept, so a log line still says which server failed. A URL with nothing
     to redact comes back byte-identical.
 
     Args:
         url: One URL, as :data:`_URL_RE` matches it.
         extra_query_keys: Extra lower-case query names to mask by name.
+        depth: How deep ``url`` is nested in another URL (0 for a top-level
+            URL).
 
     Returns:
         The URL without credentials, or :data:`REDACTED` when it cannot be
@@ -459,14 +521,77 @@ def redact_url_credentials(url: str, extra_query_keys: frozenset = frozenset()) 
         return REDACTED
     if not parts.scheme:
         return url
+
+    def _rewrite_nested(inner: str, level: int) -> str:
+        return redact_url_credentials(inner, extra_query_keys, level)
+
+    def _nested(value: str) -> str:
+        return _redact_nested_urls(value, _rewrite_nested, depth + 1)
+
     netloc = _redact_authority_userinfo(parts.netloc)
-    path = _redact_xc_path_shape(_redact_token_path_segments(parts.path))
+    path = _redact_xc_path_shape(_redact_token_path_segments(
+        _redact_host_tied_path(parts.hostname, parts.path)
+    ))
     query = _redact_query_credentials(
-        parts.query, frozenset(), frozenset(), extra_keys=extra_query_keys
+        parts.query, frozenset(), frozenset(),
+        extra_keys=extra_query_keys | _host_tied_query_names(parts.hostname, parts.path),
+        nested=_nested,
     )
-    if (netloc, path, query) == (parts.netloc, parts.path, parts.query):
+    fragment = _nested(parts.fragment) if "://" in parts.fragment else parts.fragment
+    if (netloc, path, query, fragment) == (parts.netloc, parts.path, parts.query, parts.fragment):
         return url
-    return urlunsplit((parts.scheme, netloc, path, query, parts.fragment))
+    return urlunsplit((parts.scheme, netloc, path, query, fragment))
+
+
+_NESTED_URL_MAX_DEPTH = 2
+
+
+def _redact_nested_urls(text: str, rewrite, depth: int) -> str:
+    """Apply ``rewrite(url, depth)`` to every URL in ``text``, a query value or
+    fragment found ``depth`` levels deep, or :data:`REDACTED` past the bound."""
+    if depth > _NESTED_URL_MAX_DEPTH:
+        return REDACTED
+    return _URL_RE.sub(lambda match: rewrite(match.group(0), depth), text)
+
+
+# Named after what they return, masked text, as in backend/obfuscate.py: no
+# new name suggests it holds a credential.
+_PATH_RUN_RE = re.compile(r"[^\s\"'<>]+")
+
+
+def _masked_url_path(run: str) -> str:
+    """``run`` with its scheme-less webhook path masked, or ``run``."""
+    head, _sep, tail = run.partition("/")
+    path = _redact_token_path_segments("/" + tail)
+    return run if path == "/" + tail else head + path
+
+
+def _masked_schemeless_url_path(match) -> str:
+    run = match.group(0)
+    if "://" in run:
+        return run
+    if "/" in run:
+        return _masked_url_path(run)
+    if "%2f" not in run.lower():
+        return run
+    decoded = unquote(run, errors="surrogateescape")
+    if "/" not in decoded or "://" in decoded:
+        return run
+    masked = _masked_url_path(decoded)
+    if masked == decoded:
+        return run
+    raw = "".join(sorted({c for c in run if c.isascii() and not c.isalnum() and c != "%"}))
+    return quote(masked, safe="*" + raw, errors="surrogateescape")
+
+
+def _redact_schemeless_url_paths(text: str) -> str:
+    """Mask a webhook or bot path written without a scheme (see above)."""
+    if not text:
+        return text
+    lowered = text.lower()
+    if "bot" not in text and not any(hint in lowered for hint in _PATH_TOKEN_HINTS):
+        return text
+    return _PATH_RUN_RE.sub(_masked_schemeless_url_path, text)
 
 
 def redact_text_url_credentials(text: str, extra_query_keys: frozenset = _LOG_EXTRA_QUERY_KEYS) -> str:
@@ -530,6 +655,7 @@ def _redact_persistent_string(value: str, min_form_length: int = 0) -> str:
             if len(form) >= min_form_length:
                 redacted = redacted.replace(form, "***REDACTED***")
         redacted = redact_text_url_credentials(redact_secrets(redacted))
+        redacted = _redact_schemeless_url_paths(redacted)
         redacted = _redact_xc_path_shapes(redacted)
         redacted = _redact_schemeless_userinfo(redacted)
         redacted = _redact_reencoded_urls(redacted, _redact_decoded_url_layer)

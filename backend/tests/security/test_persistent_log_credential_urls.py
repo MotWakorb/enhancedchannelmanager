@@ -106,7 +106,7 @@ def test_file_log_runs_the_obfuscate_rules_not_a_copy(monkeypatch):
     monkeypatch.setattr(obfuscate, "_redact_xc_path_shape", lambda path: "/xc-rule-ran")
     monkeypatch.setattr(
         obfuscate, "_redact_query_credentials",
-        lambda query, secrets, identities, extra_keys=frozenset(): "query-rule-ran",
+        lambda query, secrets, identities, extra_keys=frozenset(), nested=None: "query-rule-ran",
     )
 
     written = _file_log_value("http://prov.invalid/a/b?c=d")

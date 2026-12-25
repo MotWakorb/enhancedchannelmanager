@@ -17,21 +17,20 @@ backend's already-masked response contains.
 enhancedchannelmanager-9kwzp.10 item 4 closed a real gap on this router:
 all four CRUD endpoints carried NO route dependency at all, so any
 authenticated non-admin could create, change or delete a cloud target.
-They are now admin-gated (``RequireAdminIfEnabled``). All four keep the
-PLAIN admin tier, which ADMITS the static MCP service principal, so
-``list_cloud_targets``, ``create_cloud_target``, ``update_cloud_target``
-and ``delete_cloud_target`` all continue to work over MCP.
+They are now admin-gated (``RequireAdminIfEnabled``), a tier that on its own
+admits the static MCP service principal.
 
-That was a deliberate policy decision against a human-admin gate for the three
-writes, which 9kwzp.10 initially shipped and which returned 403 to all
-three tools. The residual it accepts, so a caller knows what these tools
-can do: writing a cloud target names the host ``tasks/dbas_backup.py``
-PUTs the operator's archive to, supplies the credentials it authenticates
-with, and carries the ``insecure`` flag that turns off TLS verification
-for that upload — so an update can silently repoint a destination the
-operator already configured. The caller must still be an admin, and the
-outbound-policy write (``PATCH /api/settings/security``) is still refused
-to this principal.
+THE WRITES ARE REFUSED TO THE MCP KEY (beads 04c0u.4, vphun). ``POST``,
+``PATCH`` and ``DELETE /api/cloud-targets[/{id}]`` are on the backend's
+``MCP_REFUSED_TOOL_ROUTES``, the sidecar allow-list in front of that gate:
+writing a cloud target names the host ``tasks/dbas_backup.py`` PUTs the
+operator's archive to, supplies the credentials it authenticates with, and
+carries the ``insecure`` flag that turns off TLS verification for that
+upload, so it is a human admin's decision. ``create_cloud_target``,
+``update_cloud_target`` and ``delete_cloud_target`` therefore always get 403.
+They exist to say so in words, naming the target, saying nothing was changed
+and pointing to Settings > Backup & Restore > Cloud Storage Targets.
+``list_cloud_targets`` works, and its reads mask every credential.
 
 enhancedchannelmanager-9kwzp.6 had already moved BOTH connection-test endpoints
 (``POST /api/cloud-targets/{target_id}/test`` and
@@ -41,8 +40,7 @@ enhancedchannelmanager-2u4e0 additionally makes that gate enforce while
 authentication is disabled, on any instance that holds an operator identity.
 ``test_cloud_target`` therefore cannot succeed over MCP on any install that has
 ever created a user; its
-docstring records the refusal and the human path. The list/create/update/delete
-tools are unaffected.
+docstring records the refusal and the human path.
 """
 import logging
 
@@ -51,8 +49,41 @@ from mcp.server.fastmcp import FastMCP
 from _endpoint_contracts import ENDPOINTS
 from ecm_client import get_ecm_client
 from tools._journal_residue import unwritten_note
+from tools._mcp_refusal import is_mcp_refusal
 
 logger = logging.getLogger(__name__)
+
+#: Where an admin manages cloud storage targets.
+_HUMAN_PATH = "Settings > Backup & Restore > Cloud Storage Targets"
+
+
+async def _target_label(client, target_id: int) -> str:
+    """``cloud target '<name>'``, or the ID when the name cannot be read.
+
+    There is no single-target read contract here, so the name comes from the
+    masked list read.
+    """
+    try:
+        targets = await client.call_endpoint(ENDPOINTS["cloud_list_targets"])
+    except Exception:  # noqa: BLE001 - the name is display only
+        targets = None
+    match = next(
+        (t for t in (targets or []) if isinstance(t, dict) and t.get("id") == target_id),
+        None,
+    )
+    name = match.get("name") if match else None
+    if isinstance(name, str) and name:
+        return f"cloud target '{name}'"
+    return f"cloud target {target_id}"
+
+
+def _refusal_text(action: str, label: str, how: str) -> str:
+    return (
+        f"ECM refused to {action} {label}: the MCP key cannot {action} cloud storage "
+        "targets, because a cloud target decides where this instance's backups and "
+        f"the credentials for them are sent. Nothing was changed. An ECM admin can "
+        f"{how} in {_HUMAN_PATH}."
+    )
 
 
 def register(mcp: FastMCP):
@@ -86,15 +117,17 @@ def register(mcp: FastMCP):
         upload_path: str = "/",
         enabled: bool = True,
     ) -> str:
-        """Create a cloud storage target (a DBAS backup upload destination).
+        """Create a cloud storage target. REFUSED FOR THE MCP KEY.
 
-        Credentials are encrypted at rest and NEVER echoed back in full —
-        only a masked (last-4-chars) preview is shown, per the backend's
-        response shape. Credentials CANNOT be pre-validated over MCP:
-        test_cloud_target is refused for the MCP service principal
-        (bead enhancedchannelmanager-9kwzp.6), so a wrong credential only
-        surfaces when an admin runs the test from the ECM UI, or when a
-        backup upload to this target fails.
+        ECM refuses ``POST /api/cloud-targets`` to the MCP service key with
+        HTTP 403 (beads 04c0u.4, vphun): a cloud target decides where this
+        instance's DBAS backups and the credentials for that upload are sent,
+        so adding one is a human admin's decision. Calling this tool returns
+        that refusal in words, naming the target, and nothing is changed.
+        HUMAN PATH: an ECM admin adds the target in Settings > Backup &
+        Restore > Cloud Storage Targets. The arguments follow the backend's
+        body, so a key that is ever allowed sends a well-formed request;
+        credentials are never echoed back.
 
         Args:
             name: Target name (must be unique).
@@ -122,6 +155,9 @@ def register(mcp: FastMCP):
             rname = result.get("name", name) if isinstance(result, dict) else name
             return f"Cloud target created: '{rname}' (id={tid}, provider={provider_type})"
         except Exception as e:
+            if is_mcp_refusal(e):
+                logger.info("[MCP] create_cloud_target refused to the MCP key (403)")
+                return _refusal_text("add", f"cloud target '{name}'", "add it")
             logger.error("[MCP] create_cloud_target failed: %s", e)
             return f"Error creating cloud target: {e}"
 
@@ -134,7 +170,16 @@ def register(mcp: FastMCP):
         upload_path: str | None = None,
         enabled: bool | None = None,
     ) -> str:
-        """Update a cloud storage target — only provided fields change.
+        """Update a cloud storage target. REFUSED FOR THE MCP KEY.
+
+        ECM refuses ``PATCH /api/cloud-targets/{id}`` to the MCP service key
+        with HTTP 403 (beads 04c0u.4, vphun): changing a cloud target can
+        repoint where this instance's backups are uploaded, so it is a human
+        admin's decision. Calling this tool returns that refusal in words,
+        naming the target, and nothing is changed. HUMAN PATH: an ECM admin
+        edits the target in Settings > Backup & Restore > Cloud Storage
+        Targets. The arguments follow the backend's body: only provided
+        fields change.
 
         Credentials, if provided, are re-encrypted wholesale (the new dict
         REPLACES the stored one; it is not merged field-by-field).
@@ -155,8 +200,8 @@ def register(mcp: FastMCP):
             upload_path: New upload path/prefix.
             enabled: Whether this target is available for use.
         """
+        client = get_ecm_client()
         try:
-            client = get_ecm_client()
             payload = {}
             if name is not None:
                 payload["name"] = name
@@ -178,25 +223,36 @@ def register(mcp: FastMCP):
             rname = result.get("name", "?") if isinstance(result, dict) else "?"
             return f"Cloud target {target_id} updated: name='{rname}'."
         except Exception as e:
+            if is_mcp_refusal(e):
+                logger.info("[MCP] update_cloud_target refused to the MCP key (403)")
+                label = await _target_label(client, target_id)
+                return _refusal_text("change", label, "edit it")
             logger.error("[MCP] update_cloud_target failed: %s", e)
             return f"Error updating cloud target {target_id}: {e}"
 
     @mcp.tool()
     async def delete_cloud_target(target_id: int, confirm: bool = False) -> str:
-        """Delete a cloud storage target.
+        """Delete a cloud storage target. NOT USABLE OVER MCP.
+
+        ECM refuses ``DELETE /api/cloud-targets/{id}`` to the MCP service key
+        with HTTP 403 (beads 04c0u.4, vphun): a target in use for DBAS backup
+        uploads makes those backups fail once it is gone, which is a human
+        admin's decision. With ``confirm=True`` this tool says so, names the
+        target, and confirms nothing was changed. HUMAN PATH: an ECM admin
+        deletes the target in Settings > Backup & Restore > Cloud Storage
+        Targets.
 
         CONFIRM GATING (bd-onazy convention): the first call (confirm=False,
-        the default) looks up the target by name/provider and returns a
-        preview — deletes NOTHING. Re-invoke with confirm=True to actually
-        delete. A target in active use for DBAS backup uploads will make
-        those backups fail until reconfigured.
+        the default) looks up the target and returns a preview naming it,
+        deleting NOTHING. ``confirm=True`` sends the delete, which ECM refuses
+        as described above.
 
         Args:
             target_id: The cloud target ID to delete.
             confirm: Set True on the second call to perform the deletion.
         """
+        client = get_ecm_client()
         try:
-            client = get_ecm_client()
             if not confirm:
                 targets = await client.call_endpoint(ENDPOINTS["cloud_list_targets"])
                 match = next((t for t in (targets or []) if t.get("id") == target_id), None)
@@ -205,8 +261,9 @@ def register(mcp: FastMCP):
                 name = match.get("name", "?")
                 provider = match.get("provider_type", match.get("type", "?"))
                 return (
-                    f"Cloud target {target_id} '{name}' ({provider}) will be deleted. "
-                    f"Re-invoke with confirm=True to delete."
+                    f"Cloud target '{name}' ({provider}) would be deleted with confirm=True, "
+                    "but ECM refuses this delete to the MCP key, so nothing would change. "
+                    f"An ECM admin can delete it in {_HUMAN_PATH}."
                 )
             # Bead hjtln.7: 200 with journalRowsUnwritten (was a 204).
             result = await client.call_endpoint(
@@ -214,6 +271,10 @@ def register(mcp: FastMCP):
             )
             return f"Cloud target {target_id} deleted." + unwritten_note(result)
         except Exception as e:
+            if confirm and is_mcp_refusal(e):
+                logger.info("[MCP] delete_cloud_target refused to the MCP key (403)")
+                label = await _target_label(client, target_id)
+                return _refusal_text("delete", label, "delete it")
             logger.error("[MCP] delete_cloud_target failed: %s", e)
             return f"Error deleting cloud target {target_id}: {e}"
 
