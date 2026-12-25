@@ -3040,10 +3040,19 @@ class DispatcharrClient:
     # -------------------------------------------------------------------------
 
     async def get_users(self) -> list:
-        """Get all Dispatcharr user accounts."""
+        """Get all Dispatcharr user accounts.
+
+        Each row's ``custom_properties.xc_password`` (and ``api_key``) is
+        registered with the log scrubber (bead gb50p). Usernames are not: they
+        name accounts on this instance, and restore notes name users by them.
+        """
         response = await self._request("GET", "/api/accounts/users/")
         response.raise_for_status()
-        return response.json()
+        users = response.json()
+        from log_utils import register_secret_values_from_object
+
+        register_secret_values_from_object(users)
+        return users
 
     async def get_current_user(self) -> dict:
         """Return the AUTH SUBJECT of the credentials in use.
