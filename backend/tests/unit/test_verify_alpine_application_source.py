@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1265
+    assert len(manifest["files"]) == 1268
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -531,6 +531,128 @@ OUTBOUND_UPLOAD_HARDENING_CHANGED_FILES = frozenset(
 )
 
 
+OUTBOUND_RANGES_LOG_SCRUB_SYNC_MOVE_AND_RESTORE_REPORT_ADDED_FILES = frozenset(
+    {
+        "backend/alembic/versions/20261225_1200_0069_sync_target_destination_unconfirmed.py",
+        "mcp-server/tests/test_lpx5d_sync_target_move_confirmation.py",
+        "mcp-server/tests/test_naqpa_m3u_create_delete_refusal.py",
+    }
+)
+OUTBOUND_RANGES_LOG_SCRUB_SYNC_MOVE_AND_RESTORE_REPORT_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/alert_methods_smtp.py",
+        "backend/auth/routes.py",
+        "backend/channel_stats_subscriber.py",
+        "backend/cloud_storage/dropbox_adapter.py",
+        "backend/cloud_storage/gdrive_adapter.py",
+        "backend/cloud_storage/onedrive_adapter.py",
+        "backend/cloud_storage/s3_adapter.py",
+        "backend/cloud_storage/upload_security.py",
+        "backend/cloud_storage/webdav_adapter.py",
+        "backend/credential_sentinel.py",
+        "backend/dbas/destination_read.py",
+        "backend/dbas/importers/channels.py",
+        "backend/dbas/importers/ecm_settings.py",
+        "backend/dbas/importers/m3u_accounts.py",
+        "backend/dbas/placeholder_rebind.py",
+        "backend/dbas/restore_contracts.py",
+        "backend/dbas/restore_orchestrator.py",
+        "backend/dispatcharr_client.py",
+        "backend/emby_client.py",
+        "backend/export_models.py",
+        "backend/jellyfin_client.py",
+        "backend/media_connection_errors.py",
+        "backend/obfuscate.py",
+        "backend/plex_client.py",
+        "backend/routers/settings.py",
+        "backend/routers/sync_targets.py",
+        "backend/security/ssrf.py",
+        "backend/tasks/dbas_backup.py",
+        "backend/tasks/dbas_restore.py",
+        "backend/tasks/dbas_sync.py",
+        "frontend/src/components/DbasRestoreModal.test.tsx",
+        "frontend/src/components/DbasRestoreSavedModal.test.tsx",
+        "frontend/src/components/RestoreCompleteSummary.kuul9.test.tsx",
+        "frontend/src/components/RestoreCompleteSummary.test.tsx",
+        "frontend/src/components/RestoreCompleteSummary.tsx",
+        "frontend/src/components/settings/SyncTargetsCard.css",
+        "frontend/src/components/settings/SyncTargetsCard.test.tsx",
+        "frontend/src/components/settings/SyncTargetsCard.tsx",
+        "frontend/src/components/settings/mcpToolCategories.test.ts",
+        "frontend/src/components/settings/mcpToolCategories.ts",
+        "frontend/src/services/api.ts",
+        "frontend/src/utils/restorePreview.test.ts",
+        "frontend/src/utils/restorePreview.ts",
+        "mcp-server/tools/m3u.py",
+        "mcp-server/tools/sync_targets.py",
+    }
+)
+
+
+def _before_outbound_ranges_log_scrub_sync_move_and_restore_report(manifest):
+    key = "outbound_ranges_log_scrub_sync_move_and_restore_report"
+    update = manifest[key]
+    assert update["base_commit"] == "2c8878e35d51cf2e8b4a6213509b6477aab8780e"
+    assert update["beads"] == [
+        "enhancedchannelmanager-xvtb4",
+        "enhancedchannelmanager-ws3fa",
+        "enhancedchannelmanager-ptzqs",
+        "enhancedchannelmanager-73dgw",
+        "enhancedchannelmanager-uhk8o",
+        "enhancedchannelmanager-ezpzc",
+        "enhancedchannelmanager-nv4c0",
+        "enhancedchannelmanager-mqxyj",
+        "enhancedchannelmanager-wgxmj",
+        "enhancedchannelmanager-iuq84",
+        "enhancedchannelmanager-lpx5d",
+        "enhancedchannelmanager-naqpa",
+        "enhancedchannelmanager-9bspb",
+    ]
+    assert update["version"] == "0.18.2-0279"
+    assert update["previous_manifest_sha256"] == (
+        "f334a2f966d590fc0eb1e1326ee0f7c1a636a83116d1868ca182e6657106eb4f"
+    )
+    assert (
+        set(update["added_files"])
+        == OUTBOUND_RANGES_LOG_SCRUB_SYNC_MOVE_AND_RESTORE_REPORT_ADDED_FILES
+    )
+    assert (
+        set(update["changed_files"])
+        == OUTBOUND_RANGES_LOG_SCRUB_SYNC_MOVE_AND_RESTORE_REPORT_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1265
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_outbound_ranges_log_scrub_sync_move_and_restore_report_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_outbound_ranges_log_scrub_sync_move_and_restore_report(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["outbound_ranges_log_scrub_sync_move_and_restore_report"]
+        == manifest["outbound_ranges_log_scrub_sync_move_and_restore_report"]
+    )
+
+
 M3U_URL_MASK_MCP_SHAPE_AND_GUIDES_ADDED_FILES = frozenset(
     {
         "frontend/src/components/M3UAccountModal.serverUrlHint.test.tsx",
@@ -552,6 +674,7 @@ M3U_URL_MASK_MCP_SHAPE_AND_GUIDES_CHANGED_FILES = frozenset(
 
 
 def _before_m3u_url_mask_mcp_shape_and_guides(manifest):
+    manifest = _before_outbound_ranges_log_scrub_sync_move_and_restore_report(manifest)
     key = "m3u_url_mask_mcp_shape_and_guides"
     update = manifest[key]
     assert update["base_commit"] == "c94c2e98e2169f76fd237531a250d28a0959c669"

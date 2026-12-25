@@ -542,6 +542,12 @@
     },
     {
       "executable": false,
+      "path": "backend/alembic/versions/20261225_1200_0069_sync_target_destination_unconfirmed.py",
+      "sha256": "3db761d8b6ab9b123cac03fca5d8e672e41f829576a1205869150798ade0d493",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "backend/alert_methods.py",
       "sha256": "e274db679e2eb1a64a8a5ddaa84231bfb35cd53813a667d8aec67f774a2c7f6b",
       "type": "file"
@@ -561,7 +567,7 @@
     {
       "executable": false,
       "path": "backend/alert_methods_smtp.py",
-      "sha256": "42ff37e8abc22081b7ecc7828fc83c9e46872de69f6e67b6aefa4bbae2e9677f",
+      "sha256": "6f809074476c0837e2c0793f3caf00693bf1ffcf43f41c483d77768f6f0a1ff6",
       "type": "file"
     },
     {
@@ -639,7 +645,7 @@
     {
       "executable": false,
       "path": "backend/auth/routes.py",
-      "sha256": "5299965ed9f44db7310e74fe4c8488fca03fa93420764eb1a73ab8b2b6d2998e",
+      "sha256": "816563e5ad8163d0b07b885fb69f94c1c8a1946630cfd5ed633f6baa7394aed4",
       "type": "file"
     },
     {
@@ -747,7 +753,7 @@
     {
       "executable": false,
       "path": "backend/channel_stats_subscriber.py",
-      "sha256": "f8a9a76fb2d4a89e23fe1daad45be5d02699683d983e80162585006469f373dc",
+      "sha256": "43e9d61764e7da953a5db5fe84aecc33e6c0bbd13ed410c55236906854166d84",
       "type": "file"
     },
     {
@@ -771,7 +777,7 @@
     {
       "executable": false,
       "path": "backend/cloud_storage/dropbox_adapter.py",
-      "sha256": "b2f9b9fe9ecf522797650dd26be57984f2aabd979b7dfbef511f0f3edb4d00b1",
+      "sha256": "b2cbd0808d1ad4a9309dde314341addcc4e1bc3e90cced572b65e1624dde7752",
       "type": "file"
     },
     {
@@ -783,19 +789,19 @@
     {
       "executable": false,
       "path": "backend/cloud_storage/gdrive_adapter.py",
-      "sha256": "d86cb16d4750d3d8d6d916a48ed6b97b7e00f45f42142cb7dc1b7fabfd88989a",
+      "sha256": "d68036f58c4251a6be1e9ba697cbbe91d2b37da040c7fbad9722f270f4d7c874",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/cloud_storage/onedrive_adapter.py",
-      "sha256": "2be9035eccdbea6d3e5a695dbdb6de390dfaa491f6c11619672c1ba44c53cfdc",
+      "sha256": "c8eccd2daaf1f381b892ec4c65019dddf2bacffb3ec163111bcb9f4b246b768d",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/cloud_storage/s3_adapter.py",
-      "sha256": "f92a1334d47a74755b41a4a3e1ec2856a73841fb0c2135d6946493f375230b1f",
+      "sha256": "b138e7bc4cc0831627c5b78655683172e2414e8494e7b0be0c6e3570a22078b7",
       "type": "file"
     },
     {
@@ -807,13 +813,13 @@
     {
       "executable": false,
       "path": "backend/cloud_storage/upload_security.py",
-      "sha256": "62b897cf321cf5756ae2c974b57e883c178ccc34bfabb34b98a42089c4ec1f7d",
+      "sha256": "d9233759033667d80277fa75ee75f526b04b4dce250d45fbda94566ea61095e6",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/cloud_storage/webdav_adapter.py",
-      "sha256": "b9ef8a6456c61805fef5d9158c9bb679749bb7ce5a07232be213565f2cd303ac",
+      "sha256": "957802091a178d1f02295da23953f9787fcd6b0657dbce3aa5e60f3e4e6ea7a5",
       "type": "file"
     },
     {
@@ -849,7 +855,7 @@
     {
       "executable": false,
       "path": "backend/credential_sentinel.py",
-      "sha256": "5301c181b7381e9ceb765c43782656346fcc09969ba64b53076def16921b7f1b",
+      "sha256": "33575866a0f337c0c21cf9b2f24e7fdaaf741541dd990375cf0b85c39c32d9b2",
       "type": "file"
     },
     {
@@ -918,7 +924,7 @@
     {
       "executable": false,
       "path": "backend/dbas/destination_read.py",
-      "sha256": "b40ca6f7ccb5e0818b3531bfa2971bc15d3aaee095db5178840c6699a30a607a",
+      "sha256": "cd8db2642e720a3752cf5b1655e8f0c9c5589f20ac1534216c3c489786cf9ae9",
       "type": "file"
     },
     {
@@ -936,13 +942,13 @@
     {
       "executable": false,
       "path": "backend/dbas/importers/channels.py",
-      "sha256": "e630aba1984882cb8f9db2ee915a9e7065695b99edcb8403e2550c679714c1fa",
+      "sha256": "2aff287b6b53937092d83577d2baecc7fb94c31df5026773e40e31499960a168",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/dbas/importers/ecm_settings.py",
-      "sha256": "dc17296b6f90c841f728bfd0223eaa3568434f0be58ec135dc7114c4c8d814fc",
+      "sha256": "5eb074b7894159b04ed73268b70c81fd40b7c233f6cdbfa795e820ef2f66de29",
       "type": "file"
     },
     {
@@ -966,7 +972,7 @@
     {
       "executable": false,
       "path": "backend/dbas/importers/m3u_accounts.py",
-      "sha256": "990d06bb9ca8ad5c237a78b73bca619d120be38fbad8b58b5b060b1e2764fe1e",
+      "sha256": "c55d0fb04a391141210e8b298fce92b0c075f690f9f1c2bb086037be28a88ba9",
       "type": "file"
     },
     {
@@ -984,7 +990,7 @@
     {
       "executable": false,
       "path": "backend/dbas/placeholder_rebind.py",
-      "sha256": "960e539028751876aac4aa20b1cfd11f1bc6ea01a57c678951619850cf310bd1",
+      "sha256": "c18f5679867deb8bac89a47601590119bdb4fbf622e502e9e1d15692d9439344",
       "type": "file"
     },
     {
@@ -1002,13 +1008,13 @@
     {
       "executable": false,
       "path": "backend/dbas/restore_contracts.py",
-      "sha256": "f0ee5cc7502f2aeedb14b8d59085d66ae25565398fc295c5865662dab827c61b",
+      "sha256": "8b72f8d17740e943133cb24e10e6dfab0c4b6f044b0d8de73efefd0cbded0ddb",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/dbas/restore_orchestrator.py",
-      "sha256": "e70b1b8790765beb0e66a78ec0863c7ab842bd0ffa6123d900aadc3096f2c761",
+      "sha256": "bad487d614d4fc205c53baf22d46589ca9ae7f344e9eec2e53e488f55e3b1024",
       "type": "file"
     },
     {
@@ -1032,7 +1038,7 @@
     {
       "executable": false,
       "path": "backend/dispatcharr_client.py",
-      "sha256": "b482af89dfcba5beff1873302bb67e912425400182652e43159b04668dfe0af4",
+      "sha256": "475b44c0a90407633600907178573111c3bc2b6a277abcf2ee23f0f1296da247",
       "type": "file"
     },
     {
@@ -1050,7 +1056,7 @@
     {
       "executable": false,
       "path": "backend/emby_client.py",
-      "sha256": "aa7fcc8412a03fdcbd359a0ee810b53d360d2f7ce840d80262ee026f5035e043",
+      "sha256": "e66c6ca29be04e0660c6617b712ecfe11079dd97e7bd80d6b30b4b6ae61a7f9a",
       "type": "file"
     },
     {
@@ -1074,7 +1080,7 @@
     {
       "executable": false,
       "path": "backend/export_models.py",
-      "sha256": "1b71bc065b10e9162b3ef1d95791d46fde0699e71307e5827676065887de4cca",
+      "sha256": "67b2e0ae1faa6d465e0b83ba066e5a82f7b40e4e519bf01e12d64a9f3aad94d5",
       "type": "file"
     },
     {
@@ -1086,7 +1092,7 @@
     {
       "executable": false,
       "path": "backend/jellyfin_client.py",
-      "sha256": "fb042edc97f747f20b8623e8ed5c3a284e1535194033012c531125c80b1fa7be",
+      "sha256": "5b13e7f01129aaae4f99f49049a8b52f7cb91d22ef3ea1e7c0424505f88be865",
       "type": "file"
     },
     {
@@ -1134,7 +1140,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "ffee0f53675694ee3f560545ceb4ea10cf471ce88461dc1047e1542f32930fcc",
+      "sha256": "688b5c3c52f2defe4892fb291a9d78a89ae6726cbaf39d906d14532863e994ed",
       "type": "file"
     },
     {
@@ -1152,7 +1158,7 @@
     {
       "executable": false,
       "path": "backend/media_connection_errors.py",
-      "sha256": "626cb8ade391176c487ea6ecc8535b48a0a21cbf34b20896c2cf17dc7352978c",
+      "sha256": "70cbb077211cb9c5d74af4c0c1921dc8ec7a633628739f74428694d0aab0bdf0",
       "type": "file"
     },
     {
@@ -1188,7 +1194,7 @@
     {
       "executable": false,
       "path": "backend/obfuscate.py",
-      "sha256": "40a8953e255e3e55a3624ad68b5b13c8b4d27c149640759539d1dcce75d95a13",
+      "sha256": "d721dff611e5248f20a0f585fec5db4b6561f8f0dbb5432ba281d61259d6037a",
       "type": "file"
     },
     {
@@ -1218,7 +1224,7 @@
     {
       "executable": false,
       "path": "backend/plex_client.py",
-      "sha256": "8e134001131137d1efdea687478b24687d04f56273df9f3ce0044b4c60f8c561",
+      "sha256": "b43b26dfcb02859fbe45b686cd47e89477115a670cea997972a2aff95dc9dc23",
       "type": "file"
     },
     {
@@ -1308,7 +1314,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "d2aa78f9e1c599f8c5eeb5f3aa100cc0084399589e256ec69a503f5b904cef67",
+      "sha256": "caa276c3d44bd685eaa195097ba21c86f81a93be4d2cb016801dedd987f02b17",
       "type": "file"
     },
     {
@@ -1440,7 +1446,7 @@
     {
       "executable": false,
       "path": "backend/routers/settings.py",
-      "sha256": "f08f5b73daa4c5083c72dd06e369c3e8c55438c2cc2cd01157581fde439f836b",
+      "sha256": "ce27da0edd019047077f1fd28fee1d2de1f89af726d751e77882aa24098f623e",
       "type": "file"
     },
     {
@@ -1470,7 +1476,7 @@
     {
       "executable": false,
       "path": "backend/routers/sync_targets.py",
-      "sha256": "4dfaa07c721ef8ccf895599af70c529cbc27d115592d0adb2c111743ce4b68bb",
+      "sha256": "458ac525cb648b98bb2be725e2d7ae92a6526f5d310111e59e896c8c2b817598",
       "type": "file"
     },
     {
@@ -1536,7 +1542,7 @@
     {
       "executable": false,
       "path": "backend/security/ssrf.py",
-      "sha256": "752620da5836811dee1b11a8a0464434eb57323d1eda000632c6579a1d6056e5",
+      "sha256": "c8477bcc099358ae655579f00a8d2b33cc8e6d8c33d4fb24a6d3ceb79a27b984",
       "type": "file"
     },
     {
@@ -1800,19 +1806,19 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_backup.py",
-      "sha256": "c083109d1e0ed5ac792a6e747bac48088328daf05415f29d97bf1c0977d01622",
+      "sha256": "1bbe8273182519e3c8501227261659a9ec68560f0818f6dfe7bfa972857ef393",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/tasks/dbas_restore.py",
-      "sha256": "1a6db96652f6371c8d99c316a348988ed2a0990e9073ebb1a8c16ae755be55e1",
+      "sha256": "ac922a619e55a6a191a8766c7a4982ffd97a5703a5f1cf1f4e6acf0e1735c0c2",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/tasks/dbas_sync.py",
-      "sha256": "2f6b7c6a765cde1c8aaf6dc8da0257cba3f0ed48bced4a7b0bbef1d9f6c1f7e1",
+      "sha256": "fa9f6cf5203a69fb971c2cbb9bddcee682d4a8f853c6ce86d5697ab9ecf4095b",
       "type": "file"
     },
     {
@@ -2058,7 +2064,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "d01bd476b7271d83307f5649bb0db399e52a3523b59bb74bcbbd6781e71a103d",
+      "sha256": "15081d555cc43f35120da5faa747789c5d6d0faf44e93aa1cc1594aefb68a187",
       "type": "file"
     },
     {
@@ -2586,7 +2592,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/DbasRestoreModal.test.tsx",
-      "sha256": "9316840940ecc0ae04baac664096925d91db321e11aa0c6b0a1b9f905fd42a4e",
+      "sha256": "ba532bdb3a4d47619fcb64afa14643b6f98df09e7abe8186d4638af88ddc3d03",
       "type": "file"
     },
     {
@@ -2604,7 +2610,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/DbasRestoreSavedModal.test.tsx",
-      "sha256": "01e95edeb8976c1731a8f54459ab4b2ef2a8fe5a1231ddde6c805864dab7b367",
+      "sha256": "70b88efc5200c889e798a38577e3b502cd98bd449d30bbf37a874d94824e6be9",
       "type": "file"
     },
     {
@@ -3372,19 +3378,19 @@
     {
       "executable": false,
       "path": "frontend/src/components/RestoreCompleteSummary.kuul9.test.tsx",
-      "sha256": "2fedf239588454f4c33a919615b1496043596c1877615c9a67255255d453bde2",
+      "sha256": "826d8ed97c65923fa969bbc88c0fccd13a1e50787829c32860cbd17b68c86f33",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/RestoreCompleteSummary.test.tsx",
-      "sha256": "c35d9928c46a7835151f0e3f96291ba8378cfa8312bec4436c057f06800a6c88",
+      "sha256": "95d08abebe0aa53a7d2319817367f9e8806bbfdb4581246f86b5f19ee19c4e3c",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/RestoreCompleteSummary.tsx",
-      "sha256": "25a4beaf10e8d51da1460459d76cf6caa42ea804857b3e1c7576649f7d5973bf",
+      "sha256": "88386c20040e9b4f65a7e04eb96754dabcfabcae93d625d737850e7ce7f796f9",
       "type": "file"
     },
     {
@@ -4938,19 +4944,19 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/SyncTargetsCard.css",
-      "sha256": "eeebfb38f164f1254898602b259af055081cb8db91bde8f09f593d9a37671346",
+      "sha256": "babebbfa267a9be9663545acaa6d2944fd705425040b5defdbdbe157e39e58ba",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/SyncTargetsCard.test.tsx",
-      "sha256": "3e4055c352132b38cc2aafafc443dbccedd569f3c77837e48917f45fead7ba8d",
+      "sha256": "a11a8366a77ff1cbeb83375d6308c34d0882babae47ede263f3fc257198e9736",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/SyncTargetsCard.tsx",
-      "sha256": "19c092e07e17e70547eb7eceb3d6d52034633893e336fe638999c85dd2c1444c",
+      "sha256": "16867f121a242e964597790ad9a8e29130fa4eba50d8bdd2b518dd8989d94027",
       "type": "file"
     },
     {
@@ -5016,13 +5022,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/mcpToolCategories.test.ts",
-      "sha256": "b85117dddfa054ba22a6de20ffeefadfdd326965944abaac11128f1a743e3598",
+      "sha256": "f1b18134760879b3b3e21897e66fe65def53f9822e22d8622def1d0d60b42fef",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/mcpToolCategories.ts",
-      "sha256": "d0512738fbfd9a6c2777eb3c43a98fdf7a20007bf4641d884ccac8bbf5674d9d",
+      "sha256": "18452acae57cddf4405ba68b7cc11c55dc661a86c7245c4853e509dafc4d0bb4",
       "type": "file"
     },
     {
@@ -6090,7 +6096,7 @@
     {
       "executable": false,
       "path": "frontend/src/services/api.ts",
-      "sha256": "25502a40fafcafa50e6e3009dd4ab6382713601f034a72516d5d044c8b386987",
+      "sha256": "8db0a7afe1aea834f32fd845238b1b86acf6531c176e1346a56e9eeed8a16580",
       "type": "file"
     },
     {
@@ -6690,13 +6696,13 @@
     {
       "executable": false,
       "path": "frontend/src/utils/restorePreview.test.ts",
-      "sha256": "914b063580e5e136176f6650412fab4fed91fde7c9e7858b1181ce1132b2d280",
+      "sha256": "7891b0a4a30ee08fe408ce74e2f7533894a8e75ebdafc811c00fcb018b8c27e2",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/utils/restorePreview.ts",
-      "sha256": "6cbcc45d8db67b9c4ef1e2e5bf8c1687cfeb70840aeddeab164543dde5de3252",
+      "sha256": "047b19b998339d92ecbd4c0c7c28983ba5e2c2a9dcf5687b72aa58b4c7a70ed7",
       "type": "file"
     },
     {
@@ -7327,6 +7333,12 @@
     },
     {
       "executable": false,
+      "path": "mcp-server/tests/test_lpx5d_sync_target_move_confirmation.py",
+      "sha256": "03c0379f3a8cf57647ec2f551aabee118d47ef5d325ba85270eed227b9d7df4a",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "mcp-server/tests/test_lq38l8_count_url_fields.py",
       "sha256": "6f8a5c21e5a584ab62babf9fd49cddb978eac739c5230c679460316234396168",
       "type": "file"
@@ -7359,6 +7371,12 @@
       "executable": false,
       "path": "mcp-server/tests/test_m3u_change_exclusions.py",
       "sha256": "d0a2e911b1783a6838d1545d2808d79162af2fc8cc67aa0b683322dca7277a78",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "mcp-server/tests/test_naqpa_m3u_create_delete_refusal.py",
+      "sha256": "cb28d19ffcf0bbaa36a5393a8df1d43fcf6a528b8366d893e8b7d23af2f185ff",
       "type": "file"
     },
     {
@@ -7634,7 +7652,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/m3u.py",
-      "sha256": "e68177447d8277c68d0649d7abbe0e1b6332d4ab5895a92816a68fefc87555d5",
+      "sha256": "26323c9e957da0a8ab34e5710b6c1c37451511932ad97aea50152c707a18cea0",
       "type": "file"
     },
     {
@@ -7670,7 +7688,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/sync_targets.py",
-      "sha256": "efafae0a3c552a1c0f3e01d94192c94ebe9cb6ac8d7b91847cd224e651fc58ca",
+      "sha256": "c21dfa3d17978ab3ae52f2693409a1875e7e3e3944c7bc239a1de04d1604bb16",
       "type": "file"
     },
     {
@@ -12700,5 +12718,81 @@
     "previous_manifest_sha256": "484c01b0b03622db490e0f8bb5b84a581b549026ddfc45b7e15367805214aa67",
     "scope": "M3U URL mask, MCP account update shape and media server hints (beads nlea5, 5ke10, lp8jp, 4uyrg). backend/services/m3u_account_read.py adds shown_server_url, which shows an M3U account's server_url with its credential parts (userinfo, credential query values and the Xtream Codes path pair) as ***REDACTED***, the server_url_redacted flag, and server_url_as_sent and server_url_holds_mask for a write. backend/routers/m3u.py keeps the stored server_url when a create, PUT or PATCH sends exactly the shown URL, refuses with a 400 before Dispatcharr is called a URL that still holds the mask, and answers a group-settings save with M3UGroupSettingsSaveResponse (message, ecm_profile_apply, journalRowsUnwritten) instead of Dispatcharr's reply. frontend/src/types/index.ts adds server_url_redacted; frontend/src/components/M3UAccountModal.tsx shows a hint when the URL is masked and warns when an edited URL still holds the mask. mcp-server/tools/m3u.py has update_m3u_account send server_url, take a write-only password, name the account, print no URL and report the MCP refusal as a sentence; mcp-server/_endpoint_contracts.py records the PATCH fields. frontend/src/components/tabs/SettingsTab.tsx changes the Emby, Plex and Jellyfin base URL hint text. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). Two inventoried test files are added. Changed and added files are listed explicitly; backend/tests, tests/native_image, docs, mkdocs.yml and the changelog are not inventoried.",
     "version": "0.18.2-0278"
+  },
+  "outbound_ranges_log_scrub_sync_move_and_restore_report": {
+    "added_files": [
+      "backend/alembic/versions/20261225_1200_0069_sync_target_destination_unconfirmed.py",
+      "mcp-server/tests/test_lpx5d_sync_target_move_confirmation.py",
+      "mcp-server/tests/test_naqpa_m3u_create_delete_refusal.py"
+    ],
+    "base_commit": "2c8878e35d51cf2e8b4a6213509b6477aab8780e",
+    "beads": [
+      "enhancedchannelmanager-xvtb4",
+      "enhancedchannelmanager-ws3fa",
+      "enhancedchannelmanager-ptzqs",
+      "enhancedchannelmanager-73dgw",
+      "enhancedchannelmanager-uhk8o",
+      "enhancedchannelmanager-ezpzc",
+      "enhancedchannelmanager-nv4c0",
+      "enhancedchannelmanager-mqxyj",
+      "enhancedchannelmanager-wgxmj",
+      "enhancedchannelmanager-iuq84",
+      "enhancedchannelmanager-lpx5d",
+      "enhancedchannelmanager-naqpa",
+      "enhancedchannelmanager-9bspb"
+    ],
+    "changed_files": {
+      "backend/alert_methods_smtp.py": "42ff37e8abc22081b7ecc7828fc83c9e46872de69f6e67b6aefa4bbae2e9677f",
+      "backend/auth/routes.py": "5299965ed9f44db7310e74fe4c8488fca03fa93420764eb1a73ab8b2b6d2998e",
+      "backend/channel_stats_subscriber.py": "f8a9a76fb2d4a89e23fe1daad45be5d02699683d983e80162585006469f373dc",
+      "backend/cloud_storage/dropbox_adapter.py": "b2f9b9fe9ecf522797650dd26be57984f2aabd979b7dfbef511f0f3edb4d00b1",
+      "backend/cloud_storage/gdrive_adapter.py": "d86cb16d4750d3d8d6d916a48ed6b97b7e00f45f42142cb7dc1b7fabfd88989a",
+      "backend/cloud_storage/onedrive_adapter.py": "2be9035eccdbea6d3e5a695dbdb6de390dfaa491f6c11619672c1ba44c53cfdc",
+      "backend/cloud_storage/s3_adapter.py": "f92a1334d47a74755b41a4a3e1ec2856a73841fb0c2135d6946493f375230b1f",
+      "backend/cloud_storage/upload_security.py": "62b897cf321cf5756ae2c974b57e883c178ccc34bfabb34b98a42089c4ec1f7d",
+      "backend/cloud_storage/webdav_adapter.py": "b9ef8a6456c61805fef5d9158c9bb679749bb7ce5a07232be213565f2cd303ac",
+      "backend/credential_sentinel.py": "5301c181b7381e9ceb765c43782656346fcc09969ba64b53076def16921b7f1b",
+      "backend/dbas/destination_read.py": "b40ca6f7ccb5e0818b3531bfa2971bc15d3aaee095db5178840c6699a30a607a",
+      "backend/dbas/importers/channels.py": "e630aba1984882cb8f9db2ee915a9e7065695b99edcb8403e2550c679714c1fa",
+      "backend/dbas/importers/ecm_settings.py": "dc17296b6f90c841f728bfd0223eaa3568434f0be58ec135dc7114c4c8d814fc",
+      "backend/dbas/importers/m3u_accounts.py": "990d06bb9ca8ad5c237a78b73bca619d120be38fbad8b58b5b060b1e2764fe1e",
+      "backend/dbas/placeholder_rebind.py": "960e539028751876aac4aa20b1cfd11f1bc6ea01a57c678951619850cf310bd1",
+      "backend/dbas/restore_contracts.py": "f0ee5cc7502f2aeedb14b8d59085d66ae25565398fc295c5865662dab827c61b",
+      "backend/dbas/restore_orchestrator.py": "e70b1b8790765beb0e66a78ec0863c7ab842bd0ffa6123d900aadc3096f2c761",
+      "backend/dispatcharr_client.py": "b482af89dfcba5beff1873302bb67e912425400182652e43159b04668dfe0af4",
+      "backend/emby_client.py": "aa7fcc8412a03fdcbd359a0ee810b53d360d2f7ce840d80262ee026f5035e043",
+      "backend/export_models.py": "1b71bc065b10e9162b3ef1d95791d46fde0699e71307e5827676065887de4cca",
+      "backend/jellyfin_client.py": "fb042edc97f747f20b8623e8ed5c3a284e1535194033012c531125c80b1fa7be",
+      "backend/main.py": "ffee0f53675694ee3f560545ceb4ea10cf471ce88461dc1047e1542f32930fcc",
+      "backend/media_connection_errors.py": "626cb8ade391176c487ea6ecc8535b48a0a21cbf34b20896c2cf17dc7352978c",
+      "backend/obfuscate.py": "40a8953e255e3e55a3624ad68b5b13c8b4d27c149640759539d1dcce75d95a13",
+      "backend/plex_client.py": "8e134001131137d1efdea687478b24687d04f56273df9f3ce0044b4c60f8c561",
+      "backend/routers/backup.py": "d2aa78f9e1c599f8c5eeb5f3aa100cc0084399589e256ec69a503f5b904cef67",
+      "backend/routers/settings.py": "f08f5b73daa4c5083c72dd06e369c3e8c55438c2cc2cd01157581fde439f836b",
+      "backend/routers/sync_targets.py": "4dfaa07c721ef8ccf895599af70c529cbc27d115592d0adb2c111743ce4b68bb",
+      "backend/security/ssrf.py": "752620da5836811dee1b11a8a0464434eb57323d1eda000632c6579a1d6056e5",
+      "backend/tasks/dbas_backup.py": "c083109d1e0ed5ac792a6e747bac48088328daf05415f29d97bf1c0977d01622",
+      "backend/tasks/dbas_restore.py": "1a6db96652f6371c8d99c316a348988ed2a0990e9073ebb1a8c16ae755be55e1",
+      "backend/tasks/dbas_sync.py": "2f6b7c6a765cde1c8aaf6dc8da0257cba3f0ed48bced4a7b0bbef1d9f6c1f7e1",
+      "frontend/package.json": "d01bd476b7271d83307f5649bb0db399e52a3523b59bb74bcbbd6781e71a103d",
+      "frontend/src/components/DbasRestoreModal.test.tsx": "9316840940ecc0ae04baac664096925d91db321e11aa0c6b0a1b9f905fd42a4e",
+      "frontend/src/components/DbasRestoreSavedModal.test.tsx": "01e95edeb8976c1731a8f54459ab4b2ef2a8fe5a1231ddde6c805864dab7b367",
+      "frontend/src/components/RestoreCompleteSummary.kuul9.test.tsx": "2fedf239588454f4c33a919615b1496043596c1877615c9a67255255d453bde2",
+      "frontend/src/components/RestoreCompleteSummary.test.tsx": "c35d9928c46a7835151f0e3f96291ba8378cfa8312bec4436c057f06800a6c88",
+      "frontend/src/components/RestoreCompleteSummary.tsx": "25a4beaf10e8d51da1460459d76cf6caa42ea804857b3e1c7576649f7d5973bf",
+      "frontend/src/components/settings/SyncTargetsCard.css": "eeebfb38f164f1254898602b259af055081cb8db91bde8f09f593d9a37671346",
+      "frontend/src/components/settings/SyncTargetsCard.test.tsx": "3e4055c352132b38cc2aafafc443dbccedd569f3c77837e48917f45fead7ba8d",
+      "frontend/src/components/settings/SyncTargetsCard.tsx": "19c092e07e17e70547eb7eceb3d6d52034633893e336fe638999c85dd2c1444c",
+      "frontend/src/components/settings/mcpToolCategories.test.ts": "b85117dddfa054ba22a6de20ffeefadfdd326965944abaac11128f1a743e3598",
+      "frontend/src/components/settings/mcpToolCategories.ts": "d0512738fbfd9a6c2777eb3c43a98fdf7a20007bf4641d884ccac8bbf5674d9d",
+      "frontend/src/services/api.ts": "25502a40fafcafa50e6e3009dd4ab6382713601f034a72516d5d044c8b386987",
+      "frontend/src/utils/restorePreview.test.ts": "914b063580e5e136176f6650412fab4fed91fde7c9e7858b1181ce1132b2d280",
+      "frontend/src/utils/restorePreview.ts": "6cbcc45d8db67b9c4ef1e2e5bf8c1687cfeb70840aeddeab164543dde5de3252",
+      "mcp-server/tools/m3u.py": "e68177447d8277c68d0649d7abbe0e1b6332d4ab5895a92816a68fefc87555d5",
+      "mcp-server/tools/sync_targets.py": "efafae0a3c552a1c0f3e01d94192c94ebe9cb6ac8d7b91847cd224e651fc58ca"
+    },
+    "previous_manifest_sha256": "f334a2f966d590fc0eb1e1326ee0f7c1a636a83116d1868ca182e6657106eb4f",
+    "scope": "Outbound address ranges, cloud adapter pinning, log scrubbing, SMTP off the event loop, sync target moves, MCP account refusals and the restore report (beads xvtb4, ws3fa, ptzqs, 73dgw, uhk8o, ezpzc, nv4c0, mqxyj, wgxmj, iuq84, lpx5d, naqpa, 9bspb). backend/security/ssrf.py denies fd00:ec2::/32, 64:ff9b::/96, 64:ff9b:1::/48 and 2001::/32 by its own list and words a failed lookup as DNS resolution failed (no connection made). backend/cloud_storage/onedrive_adapter.py sends every request through SSRFPinnedTransport to the two fixed Microsoft hosts over https without redirects; upload_security.py, dropbox_adapter.py, gdrive_adapter.py, s3_adapter.py and webdav_adapter.py return the fixed failure categories and log delete and list failures with scrubbed detail; backend/tasks/dbas_backup.py changes two comments. backend/obfuscate.py and backend/media_connection_errors.py sweep known values before the URL rules; media_connection_errors.py adds media_server_origin, which takes no key and returns only a URL's scheme, host and port (log_utils.journal_url_origin), used by backend/emby_client.py, plex_client.py, jellyfin_client.py and backend/routers/settings.py for request and test-connection debug lines with the endpoint path as a constant; redact_media_diagnostic keeps its key sweep inline. backend/auth/routes.py scrubs password-reset SMTP failures and sends that email from a worker thread; backend/alert_methods_smtp.py and the routers/settings.py SMTP test run smtplib in a worker thread. backend/dispatcharr_client.py and backend/channel_stats_subscriber.py log an outbound refusal at WARNING once per refused state. backend/export_models.py adds SyncTarget.destination_unconfirmed (added Alembic revision 0069); backend/routers/sync_targets.py sets it on a base URL move, backend/tasks/dbas_sync.py refuses an apply while it is set, and mcp-server/tools/sync_targets.py and frontend/src/components/settings/SyncTargetsCard.tsx, SyncTargetsCard.css and frontend/src/services/api.ts show and confirm the new host. mcp-server/tools/m3u.py explains the MCP refusal of create_m3u_account and delete_m3u_account through the shared _is_mcp_refusal check; frontend/src/components/settings/mcpToolCategories.ts records it. backend/dbas/*, backend/credential_sentinel.py and backend/tasks/dbas_restore.py carry pre-flight refusals and failed destination reads as report fields and name ECM-settings skip rows; frontend/src/components/RestoreCompleteSummary.tsx and frontend/src/utils/restorePreview.ts show them with singular and plural counts. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). Three inventoried files are added: one Alembic revision and two MCP test files. Changed and added files are listed explicitly; backend/tests, docs, README.md and the changelog are not inventoried.",
+    "version": "0.18.2-0279"
   }
 }
