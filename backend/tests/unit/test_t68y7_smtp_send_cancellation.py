@@ -209,7 +209,8 @@ async def _cancel_while_stalled(path: str, server: _StallingServer) -> None:
         p.start()
     try:
         task = asyncio.create_task(factory())
-        assert await asyncio.to_thread(server.stalled.wait, 5), "the send never reached the stall"
+        stalled = await asyncio.to_thread(server.stalled.wait, 5)
+        assert stalled, "the send never reached the stall"
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
@@ -227,10 +228,10 @@ async def test_cancelling_a_send_blocked_in_login_stops_its_worker_promptly(
 
     await _cancel_while_stalled(path, server)
 
-    assert await asyncio.to_thread(worker_finished.wait, PROMPT), (
-        "the SMTP worker thread kept running after the send was cancelled"
-    )
-    assert await asyncio.to_thread(server.client_gone.wait, PROMPT)
+    finished = await asyncio.to_thread(worker_finished.wait, PROMPT)
+    assert finished, "the SMTP worker thread kept running after the send was cancelled"
+    client_gone = await asyncio.to_thread(server.client_gone.wait, PROMPT)
+    assert client_gone
     assert "MAIL" not in server.commands and "DATA" not in server.commands
 
 
@@ -243,7 +244,8 @@ async def test_cancelling_a_send_blocked_in_mail_from_delivers_nothing(
 
     await _cancel_while_stalled(path, server)
 
-    assert await asyncio.to_thread(worker_finished.wait, PROMPT)
+    finished = await asyncio.to_thread(worker_finished.wait, PROMPT)
+    assert finished
     assert "DATA" not in server.commands and "RCPT" not in server.commands
 
 
@@ -254,7 +256,8 @@ async def test_an_uncancelled_send_still_delivers(stalling):
     for p in patches:
         p.start()
     try:
-        assert await factory() is True
+        sent = await factory()
+        assert sent is True
     finally:
         for p in patches:
             p.stop()
@@ -315,5 +318,6 @@ async def test_run_smtp_in_thread_returns_the_worker_result_and_exposes_its_scop
     def work(scope):
         return smtp_outbound.current_smtp_scope() is scope and not scope.cancelled
 
-    assert await smtp_outbound.run_smtp_in_thread(work) is True
+    result = await smtp_outbound.run_smtp_in_thread(work)
+    assert result is True
     assert smtp_outbound.current_smtp_scope() is None
