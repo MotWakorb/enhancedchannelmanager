@@ -16,6 +16,7 @@ The most common operator question this section answers: *"I enabled email alerts
 | [What ECM Posts to Discord, and What You Can Change](discord-webhook-customization.md) | Embed formatting, mentioning roles in alerts, splitting alerts across several Discord destinations. |
 | [Set Up the Telegram Bot](telegram-bot-setup.md) | Step-by-step BotFather walk-through, locating chat IDs in groups vs. channels vs. supergroups, bot privacy mode caveats. |
 | [Send Alerts to Any Tool with a Generic Webhook](generic-webhook.md) | The `ecm.alert.v1` JSON payload contract with examples, digests, which URLs are allowed, how header secrets are kept. |
+| [Send Alerts to ntfy](ntfy.md) | Adding an ntfy target, which server addresses ECM will publish to in each outbound mode, and what a refusal looks like. |
 | [Route Alerts to the Right Channel](alert-routing-patterns.md) | Worked examples: "errors only to one Discord channel, everything to Telegram," "stop EPG refresh noise on one destination," "info alerts for one task only," etc. |
 
 ## How alerts get delivered (the short version)
@@ -230,6 +231,8 @@ Click the send icon on the new ntfy row to publish a real test notification to
 its stored server URL and topic. A success toast confirms delivery was accepted;
 a failure tells you to check the URL, topic, token, and server availability.
 The list and API mask both the ntfy topic and access token after saving them.
+
+The server URL is held to ECM's outbound address policy, like a webhook URL. See [Send Alerts to ntfy](ntfy.md#which-server-addresses-are-allowed) for which addresses are refused.
 
 ## Upgrading from the shared Discord webhook and Telegram bot
 
