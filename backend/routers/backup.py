@@ -1702,10 +1702,11 @@ def sweep_stale_backup_temps() -> dict:
     _sweep_and_log(_DBAS_RESTORE_TMP_DIR, _RESTORE_POOL_KINDS, total)
     _sweep_and_log(BACKUPS_DIR, _BACKUPS_DIR_KINDS, total)
     # The age-floored pool sweep (_sweep_stale_restore_temps) still covers
-    # upload copies an older build named ecm-restore-XXXXXXXX.zip, and any
-    # copy on a filesystem without flock, which the locked sweep above never
-    # removes. It otherwise runs only when the next DBAS restore starts (bead
-    # 52tym).
+    # upload copies an older build named ecm-restore-XXXXXXXX.zip and saved
+    # backup copies, which are not locked for life. It too removes only a copy
+    # it can lock, so on a filesystem without flock neither sweep removes
+    # anything (bead n8c5i). It otherwise runs only when the next DBAS restore
+    # starts (bead 52tym).
     try:
         _sweep_stale_restore_temps(_DBAS_RESTORE_TMP_DIR)
     except Exception as exc:  # noqa: BLE001 - a sweep must never block startup
@@ -6888,6 +6889,45 @@ _DBAS_APPLY_MCP_DENIAL = (
 _DBAS_RESTORE_TMP_MAX_AGE_SECONDS = 6 * 60 * 60  # 6 hours
 
 
+def _remove_if_stale_and_unlocked(candidate: Path, cutoff: float) -> bool:
+    """Unlink ``candidate`` if it is older than ``cutoff`` and nobody holds its lock.
+
+    The glob in :func:`_sweep_stale_restore_temps` also matches the upload
+    and decrypted copies a running restore keeps an exclusive ``flock`` on
+    (beads uzoii and 52tym), so age alone is not enough (bead n8c5i). The
+    copy is kept when another holder has the lock, and also when its lock
+    state cannot be read (a filesystem that refuses ``flock``): the sweep
+    cannot prove nobody uses it. A symlink, or anything but a regular file,
+    is never opened through. The unlink happens under the lock and only if
+    the name still refers to the inode that was locked.
+
+    Raises:
+        FileNotFoundError: the candidate disappeared first.
+        OSError: the candidate could not be opened or removed.
+    """
+    fd = os.open(candidate, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        held = os.fstat(fd)
+        if not stat.S_ISREG(held.st_mode) or held.st_mtime >= cutoff:
+            return False
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        except OSError as exc:
+            logger.debug(
+                "[BACKUP] Kept restore temp %s: its lock state cannot be read (%s)",
+                candidate.name, type(exc).__name__,
+            )
+            return False
+        if not _same_inode(fd, candidate):
+            return False
+        candidate.unlink()
+        return True
+    finally:
+        os.close(fd)
+
+
 def _sweep_stale_restore_temps(dest_dir: Path) -> None:
     """Best-effort removal of abandoned restore temp artifacts (O8TBV-4).
 
@@ -6901,9 +6941,10 @@ def _sweep_stale_restore_temps(dest_dir: Path) -> None:
     :data:`_DBAS_RESTORE_TMP_MAX_AGE_SECONDS` so an orphan cannot accumulate.
 
     It never deletes a fresh temp (a live run still owns it — the age floor is far
-    longer than any realistic restore) and never double-deletes (a finished task
-    already unlinked its own). Any error is swallowed with a WARN — a sweep
-    failure must never block a legitimate restore.
+    longer than any realistic restore), never deletes one whose lock is held or
+    cannot be checked (:func:`_remove_if_stale_and_unlocked`, bead n8c5i), and
+    never double-deletes (a finished task already unlinked its own). Any error is
+    swallowed with a WARN — a sweep failure must never block a legitimate restore.
     """
     if not dest_dir.exists():
         return
@@ -6928,8 +6969,7 @@ def _sweep_stale_restore_temps(dest_dir: Path) -> None:
         return
     for candidate in candidates:
         try:
-            if candidate.stat().st_mtime < cutoff:
-                candidate.unlink()
+            if _remove_if_stale_and_unlocked(candidate, cutoff):
                 removed += 1
         except FileNotFoundError:
             # Already gone (raced with a task's own finally) — fine.
