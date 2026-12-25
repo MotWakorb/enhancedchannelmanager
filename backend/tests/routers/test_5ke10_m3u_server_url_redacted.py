@@ -26,7 +26,7 @@ from __future__ import annotations
 from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlsplit, urlunsplit
 
 import pytest
 
@@ -291,4 +291,72 @@ async def test_a_stored_url_that_already_holds_the_mask_can_be_sent_back(async_c
     assert response.status_code == 200, response.text
     client.patch_m3u_account.assert_awaited_once_with(
         7, {"server_url": stored, "is_active": False},
+    )
+
+
+# ---------------------------------------------------------------------------
+# An Xtream Codes path pair (/live/<user>/<pass>/<id>.<ext>)
+# ---------------------------------------------------------------------------
+# The log redaction writes the pair as the words ``user`` and ``pass``. Shown
+# that way in the edit form, an edit of another part keeps literal "user" and
+# "pass" as the credentials, and nothing marks the URL as masked. The read
+# shows the pair with the mask instead, so the refusal rule sees it.
+_XC_PATH_URL = f"http://xcpath.5ke10.test:8080/live/{_USER}/{_SECRET}/1234.ts"
+_SHOWN_XC_PATH_URL = "http://xcpath.5ke10.test:8080/live/***REDACTED***/***REDACTED***/1234.ts"
+
+
+@pytest.mark.asyncio
+async def test_an_xc_path_pair_is_shown_with_the_mask(async_client):
+    client = _client(_account(8, _XC_PATH_URL))
+    with _patches(client):
+        response = await async_client.get("/api/m3u/accounts/8")
+
+    assert response.status_code == 200, response.text
+    assert _SECRET not in response.text
+    assert _USER not in response.text
+    assert response.json()["server_url"] == _SHOWN_XC_PATH_URL
+    assert response.json()["server_url_redacted"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("method", "client_method"), _WRITES, ids=_WRITE_IDS)
+async def test_an_edited_host_with_the_masked_xc_path_is_refused(
+    async_client, method, client_method,
+):
+    """The edit form's round trip: take the URL the read shows, change the host."""
+    client = _client(_account(8, _XC_PATH_URL))
+    with _patches(client):
+        shown = (await async_client.get("/api/m3u/accounts/8")).json()["server_url"]
+        edited = urlunsplit(urlsplit(shown)._replace(netloc="moved.5ke10.test:8080"))
+        response = await async_client.request(
+            method, "/api/m3u/accounts/8", json={"server_url": edited},
+        )
+
+    assert response.status_code == 400, response.text
+    assert "***REDACTED***" in response.json()["detail"]
+    getattr(client, client_method).assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("method", "client_method"), _WRITES, ids=_WRITE_IDS)
+async def test_the_masked_xc_path_sent_back_keeps_the_stored_url(
+    async_client, method, client_method,
+):
+    client = _client(_account(8, _XC_PATH_URL))
+    with _patches(client):
+        response = await async_client.request(
+            method, "/api/m3u/accounts/8", json={"server_url": _SHOWN_XC_PATH_URL},
+        )
+
+    assert response.status_code == 200, response.text
+    getattr(client, client_method).assert_awaited_once_with(8, {"server_url": _XC_PATH_URL})
+
+
+def test_the_log_redaction_still_writes_the_words():
+    """The read's mask is its own: log and settings output are unchanged."""
+    from obfuscate import redact_text_url_credentials, redact_url_credentials
+
+    assert redact_url_credentials(_XC_PATH_URL).endswith("/live/user/pass/1234.ts")
+    assert redact_text_url_credentials(f"GET {_XC_PATH_URL} failed").endswith(
+        "/live/user/pass/1234.ts failed"
     )

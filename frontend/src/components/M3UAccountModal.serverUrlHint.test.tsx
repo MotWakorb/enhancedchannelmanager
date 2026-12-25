@@ -107,6 +107,18 @@ describe('M3UAccountModal — a URL with hidden credentials (bead 5ke10)', () =>
     expect(screen.queryByText(KEEP_HINT)).not.toBeInTheDocument();
   });
 
+  it('warns when an Xtream Codes path pair is still masked after the host was edited', () => {
+    const shownPath = 'http://xc.example:8080/live/***REDACTED***/***REDACTED***/1234.ts';
+    render(<M3UAccountModal {...BASE_PROPS} account={stdAccount(shownPath, true)} />);
+    expect(screen.getByText(KEEP_HINT)).toBeInTheDocument();
+
+    fireEvent.change(urlField(), {
+      target: { value: shownPath.replace('xc.example', 'moved.example') },
+    });
+
+    expect(screen.getByRole('alert')).toHaveTextContent(MASK_LEFT_HINT);
+  });
+
   it('says nothing once a whole new URL is typed', () => {
     render(<M3UAccountModal {...BASE_PROPS} account={stdAccount(SHOWN_URL, true)} />);
 

@@ -38,6 +38,8 @@ see the stored password.
 """
 from __future__ import annotations
 
+from urllib.parse import urlsplit, urlunsplit
+
 from credential_sentinel import (
     CREDENTIAL_SECRET_KEYS,
     PROVIDER_IDENTITY_KEYS,
@@ -64,9 +66,17 @@ def shown_server_url(server_url):
 
     The credential parts are masked by :func:`obfuscate.redact_url_credentials`
     (userinfo, credential-named query values, an Xtream Codes path pair) and
-    the short ``u``/``p`` pair; the scheme, host, port, the rest of the path
+    the short ``u``/``p`` pair. The scheme, host, port, the rest of the path
     and the other query values stay. A URL with nothing to mask comes back as
     stored.
+
+    That rule writes a path pair as the words ``user`` and ``pass``, which is
+    right for a log line but not for an edit form: an admin who edits the host
+    and keeps the path would save "user" and "pass" as the credentials, and
+    nothing would mark the URL as masked. So every path segment the rule
+    rewrote is shown as ``***REDACTED***`` instead, the mask the write side
+    refuses in an edited URL (:func:`server_url_holds_mask`). The shared rule
+    itself is unchanged, so log output stays as it is.
 
     Args:
         server_url: The stored URL. Anything that is not a non-empty string
@@ -77,7 +87,28 @@ def shown_server_url(server_url):
     """
     if not isinstance(server_url, str) or not server_url:
         return server_url
-    return redact_url_credentials(server_url, _PLAYLIST_PAIR_QUERY_KEYS)
+    shown = redact_url_credentials(server_url, _PLAYLIST_PAIR_QUERY_KEYS)
+    if shown == server_url:
+        return shown
+    return _mask_rewritten_path_segments(server_url, shown)
+
+
+def _mask_rewritten_path_segments(stored: str, shown: str) -> str:
+    """``shown`` with each path segment that differs from ``stored`` masked."""
+    try:
+        before, after = urlsplit(stored), urlsplit(shown)
+    except ValueError:
+        return shown
+    old, new = before.path.split("/"), after.path.split("/")
+    if len(old) != len(new):
+        return shown
+    path = "/".join(
+        segment if segment == original else REDACTION_SENTINEL
+        for original, segment in zip(old, new)
+    )
+    if path == after.path:
+        return shown
+    return urlunsplit(after._replace(path=path))
 
 
 def server_url_as_sent(sent, stored):
