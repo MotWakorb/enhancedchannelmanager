@@ -1146,8 +1146,8 @@ _POOL_LIMITS = httpx.Limits(
 )
 
 
-def _socket_transport() -> httpx.AsyncHTTPTransport:
-    return httpx.AsyncHTTPTransport(limits=_POOL_LIMITS)
+def _socket_transport(verify: bool = True) -> httpx.AsyncHTTPTransport:
+    return httpx.AsyncHTTPTransport(limits=_POOL_LIMITS, verify=verify)
 
 
 class _TimeoutDefault:
@@ -1160,8 +1160,16 @@ _CLIENT_TIMEOUT_DEFAULT = _TimeoutDefault()
 class DispatcharrClient:
     """API client for Dispatcharr with JWT authentication."""
 
-    def __init__(self, settings: DispatcharrSettings):
+    def __init__(self, settings: DispatcharrSettings, *, verify: bool = True):
+        """Build a client for ``settings.url``.
+
+        ``verify=False`` skips TLS certificate verification: only for a
+        cross-instance sync target marked insecure, whose caller writes the
+        per-cycle audit row (``tasks.dbas_sync_client``). Self-heal rebuilds
+        with the same setting.
+        """
         self.settings = settings
+        self._tls_verify = verify
         from log_utils import register_sensitive_values_from_object
 
         register_sensitive_values_from_object(settings.model_dump())
@@ -1186,8 +1194,8 @@ class DispatcharrClient:
         self._client = http
         # The client and transport this object built. Self-heal only rebuilds a
         # client it can reproduce faithfully: once a caller swaps in its own
-        # client or transport (the DBAS sync client pins an SSRF transport,
-        # tests inject mock transports), a rebuild would silently drop it.
+        # client or transport (tests inject mock transports), a rebuild would
+        # silently drop it.
         self._owned_client = http
         self._owned_transport = getattr(http, "_transport", None)
         # Lock to prevent multiple concurrent authentication attempts
@@ -1203,11 +1211,13 @@ class DispatcharrClient:
         to the checked one with the hostname kept for SNI, certificate
         verification and ``Host:``. Pooled keep-alive connections to that
         address are reused. With a transport given, httpx no longer reads the
-        ``HTTP(S)_PROXY`` environment variables.
+        ``HTTP(S)_PROXY`` environment variables. The socket layer carries the
+        pool limits and this client's TLS verification setting.
         """
+        verify = getattr(self, "_tls_verify", True)
         return httpx.AsyncClient(
             timeout=30.0,
-            transport=SSRFPinnedTransport(inner_factory=_socket_transport),
+            transport=SSRFPinnedTransport(inner_factory=lambda: _socket_transport(verify)),
         )
 
     async def _http_call(

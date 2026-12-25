@@ -70,9 +70,10 @@ CLOUD_DIR = Path(__file__).resolve().parent.parent / "cloud_storage"
 # is subject to the SAME SSRF chokepoint. Without this extension the guard would
 # scan ONLY cloud_storage/ and SSRF enforcement would be theatre for the new
 # outbound path: a raw httpx/requests call in the sync module would slip through.
-# The sync factory (tasks/dbas_sync_client.py) imports httpx ONLY to build the
-# pinned SSRF transport and tags that import `# ssrf-ok:`, so it passes the guard
-# while a NEW untagged raw outbound call in any tasks/dbas_sync*.py turns it red.
+# The sync factory (tasks/dbas_sync_client.py) imports no HTTP library: its
+# remote client is a DispatcharrClient on the shared SSRFPinnedTransport (bead
+# xgp4y). A NEW untagged raw outbound call in any tasks/dbas_sync*.py turns the
+# guard red.
 SYNC_DIR = Path(__file__).resolve().parent.parent / "tasks"
 # Only the sync-client modules in tasks/ are in scope (the rest of tasks/ is the
 # local scheduler surface, not operator-configurable outbound destinations).
@@ -602,31 +603,28 @@ class TestCloudStorageChokepointGuard:
     # ``test_sync_module_is_in_scope`` above and by the module sweep. There is no
     # longer a second outbound path to guard.
 
-    def test_sync_factory_passes_only_via_tagged_import(self):
-        """The real sync factory passes BECAUSE its httpx import is # ssrf-ok:.
+    def test_sync_factory_has_no_outbound_primitive_and_the_guard_bites_on_it(self):
+        """The sync factory imports no HTTP library at all (bead xgp4y).
 
-        Proves the guard actually works: strip the allow-tag and the same module
-        becomes a FAILING finding; with the tag it is clean. This is the
-        red-before-green proof that the chokepoint guard catches a raw outbound
-        call in the sync module rather than rubber-stamping it.
+        Its remote client is an ordinary DispatcharrClient on the shared
+        SSRFPinnedTransport, so the module needs no ``# ssrf-ok:`` tag. Proves
+        the guard still enforces on this module: add one untagged raw httpx
+        import to its real source and the guard fires.
         """
         path = SYNC_DIR / "dbas_sync_client.py"
         assert path.exists(), f"sync factory not found at {path}"
         source = path.read_text()
 
-        # As-shipped: the httpx import carries the # ssrf-ok: tag -> clean.
+        assert _ALLOW_TAG not in source, "the sync factory should need no SSRF allow-tag"
         assert not _forbidden_outbound_nodes(source), (
             "sync factory has an UNTAGGED raw outbound primitive — it must route "
             "through security.ssrf or tag the validated path '# ssrf-ok:'"
         )
 
-        # Strip the allow-tag from the httpx import line -> the guard fires.
-        untagged = source.replace("# ssrf-ok:", "# (tag removed for test):")
-        findings = _forbidden_outbound_nodes(untagged)
-        assert findings, (
-            "guard FAILED to flag a raw httpx import once the # ssrf-ok: tag was "
-            "removed — the chokepoint guard is not actually enforcing on the sync "
-            "module"
+        injected = "import httpx\n" + source
+        assert _forbidden_outbound_nodes(injected), (
+            "guard FAILED to flag a raw httpx import in the sync module — the "
+            "chokepoint guard is not actually enforcing on it"
         )
 
     def test_baseline_does_not_grow_silently(self):

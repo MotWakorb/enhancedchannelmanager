@@ -21,9 +21,8 @@ later beads ``tjaey``/``5gzg5``):
    TIME (never logged), build a :class:`DispatcharrSettings`, and return a
    :class:`DispatcharrClient` whose outbound HTTP is routed through the
    :mod:`security.ssrf` chokepoint (resolve-then-connect-by-IP) on EVERY request
-   via a custom httpx transport — not just once at config-save time (D1,
-   DNS-rebinding). Redirect re-validation + ``https→http`` downgrade refusal come
-   from the ssrf primitives.
+   — not just once at config-save time (D1, DNS-rebinding). The client does not
+   follow redirects.
 
 2. :func:`sync_freshness_reason` — re-read the ``SyncTarget`` FRESH given the
    ``credential_version`` captured at enqueue, and return an abort reason if the
@@ -35,42 +34,28 @@ later beads ``tjaey``/``5gzg5``):
    journal row (``tls_verified=false``) an ``insecure=true`` target requires (D6).
    Mirrors ``dbas_backup`` ``_audit_insecure``.
 
-SSRF integration approach (the genuinely fiddly part)
------------------------------------------------------
-``DispatcharrClient`` builds every request URL as ``f"{base_url}{path}"`` against
-a single shared ``httpx.AsyncClient``. Rather than touch each of its ~80 methods,
-this module installs a **custom httpx transport** (:class:`_PinnedSSRFTransport`)
-on that client. The transport intercepts EVERY outbound request, runs
-``validate_outbound_url`` (resolve-then-connect-by-IP) at execute time, rewrites
-the request to connect to the validated IP (closing the DNS-rebinding window),
-preserves the original hostname for TLS SNI (``sni_hostname`` request extension)
-and the ``Host:`` header, and re-validates any redirect hop (refusing
-``https→http`` downgrades). This is the same resolve-then-connect-by-IP posture
-the cloud-upload WebDAV adapter uses via ``pinned_async_client`` /
-``pinned_request_url``, applied uniformly to the whole Dispatcharr surface.
+SSRF integration
+----------------
+The remote client is an ordinary :class:`DispatcharrClient`, built with the
+target's TLS setting, so it uses the transport the local client uses
+(``security.stream_outbound.SSRFPinnedTransport``, bead xgp4y). Every request
+resolves the name once under the live outbound mode, off the event loop and
+with bounded retries for a transient lookup failure, checks every address, and
+connects to the checked one with the hostname kept for TLS SNI, certificate
+verification and ``Host:``. The client's pool limits and pool self-heal apply.
+This module makes no outbound request of its own and imports no HTTP library.
 """
 from __future__ import annotations
 
 import logging
 from typing import Optional
 
-# This module's ONLY outbound path is the SSRF-chokepointed transport below:
-# every request is routed through security.ssrf.validate_outbound_url
-# (resolve-then-connect-by-IP) before a socket opens. httpx is imported solely to
-# build that pinned transport; there is no raw/un-validated outbound call here.
-import httpx  # ssrf-ok: only used to build the security.ssrf pinned transport (see _PinnedSSRFTransport)
-
 import journal
 import journal_residue
 from cloud_storage.crypto import decrypt_credentials
 from config import DispatcharrSettings
 from dispatcharr_client import DispatcharrClient
-from security.ssrf import (
-    SSRFError,
-    get_ssrf_mode,
-    validate_outbound_url,
-    validate_redirect,
-)
+from security.ssrf import get_ssrf_mode, validate_outbound_url
 
 logger = logging.getLogger(__name__)
 
@@ -82,84 +67,6 @@ class SyncCredentialError(Exception):
     The message is safe to surface to the admin operator and NEVER carries the
     plaintext credential material.
     """
-
-
-# ---------------------------------------------------------------------------
-# Pinned SSRF transport — the chokepoint for EVERY outbound request (D1).
-# ---------------------------------------------------------------------------
-class _PinnedSSRFTransport(httpx.AsyncBaseTransport):
-    """An httpx transport that routes every request through the SSRF chokepoint.
-
-    On each request it:
-
-    * runs :func:`validate_outbound_url` on the request URL at EXECUTE time
-      (resolve-then-connect-by-IP, fail-closed) — so a host that rebinds to a
-      denied address between config-save and fire-time is rejected per request,
-      not trusted from a one-time check;
-    * rewrites the request authority to the validated IP (the socket goes to the
-      IP, no second DNS lookup) while preserving the original hostname for TLS
-      SNI (the ``sni_hostname`` request extension, honoured by httpcore) and the
-      ``Host:`` header (so vhost routing still works);
-    * re-validates redirect hops via :func:`validate_redirect` (refusing
-      ``https→http`` downgrades).
-
-    ``verify`` is threaded down to the inner transport's TLS context. The
-    per-target ``insecure=true`` flag wires ``verify=False`` here; the caller is
-    responsible for the per-cycle insecure audit row (:func:`audit_insecure_cycle`).
-    """
-
-    def __init__(self, *, verify: bool = True, timeout: float = 30.0):
-        self._verify = verify
-        # The real network transport. Built once; redirects are NOT followed at
-        # this layer (the AsyncClient drives redirects and each hop re-enters
-        # handle_async_request, so every hop is independently re-validated).
-        self._inner = httpx.AsyncHTTPTransport(verify=verify)
-
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        original_url = str(request.url)
-        mode = get_ssrf_mode()
-
-        # Re-validate the (possibly redirected) target on EVERY request. httpx
-        # stores the originating URL in the ``from_url`` extension on a redirect
-        # follow-up; when present we run the redirect validator so a 3xx to an
-        # internal address / an https→http downgrade is refused.
-        from_url = request.extensions.get("from_url") if request.extensions else None
-        try:
-            if from_url:
-                target = validate_redirect(str(from_url), original_url, mode)
-            else:
-                target = validate_outbound_url(original_url, mode)
-        except SSRFError:
-            # Re-raise unchanged (safe message, no credential material) so the
-            # caller's sync loop aborts + audits this cycle.
-            raise
-
-        # Rewrite the authority to the validated IP. Preserve scheme/path/query
-        # from the original request; the socket now goes to the IP (no second
-        # DNS lookup — closes the rebinding window).
-        host = f"[{target.ip}]" if target.ip.version == 6 else str(target.ip)
-        pinned_url = request.url.copy_with(host=host, port=target.port)
-
-        pinned_request = httpx.Request(
-            method=request.method,
-            url=pinned_url,
-            headers=request.headers,
-            stream=request.stream,
-            extensions={
-                **(request.extensions or {}),
-                # Preserve TLS SNI for the original hostname despite connecting
-                # by IP (honoured by httpcore).
-                "sni_hostname": target.hostname,
-            },
-        )
-        # Present the original hostname as the Host header so vhost routing /
-        # TLS cert matching still work.
-        pinned_request.headers["Host"] = target.host_header
-
-        return await self._inner.handle_async_request(pinned_request)
-
-    async def aclose(self) -> None:
-        await self._inner.aclose()
 
 
 # ---------------------------------------------------------------------------
@@ -197,8 +104,10 @@ def make_remote_client(sync_target) -> DispatcharrClient:
     Decrypts ``sync_target.credentials`` via Fernet AT CALL TIME (never logged),
     builds a :class:`DispatcharrSettings` pointed at ``sync_target.base_url``, and
     returns a client whose every outbound request is routed through the
-    :mod:`security.ssrf` chokepoint (resolve-then-connect-by-IP) via
-    :class:`_PinnedSSRFTransport`.
+    :mod:`security.ssrf` chokepoint (resolve-then-connect-by-IP) by the shared
+    ``SSRFPinnedTransport`` every :class:`DispatcharrClient` uses. An
+    ``insecure`` target's client skips TLS verification (the caller writes the
+    per-cycle audit row, :func:`audit_insecure_cycle`).
 
     The ``base_url`` is validated once at construct time (fail-fast on an
     obviously denied host like IMDS) AND again on every request by the transport
@@ -241,14 +150,7 @@ def make_remote_client(sync_target) -> DispatcharrClient:
 
     settings = _settings_from_credentials(base_url, creds, verify=verify)
 
-    client = DispatcharrClient(settings)
-    # Swap the client's transport for the pinned SSRF transport so every request
-    # the existing DispatcharrClient methods make is chokepointed. The default
-    # transport is freshly constructed and has NOT opened any socket / connection
-    # pool yet (httpx is lazy — the pool opens on first request), so replacing it
-    # in place leaks nothing. From here on, ``client``'s sole outbound path is the
-    # pinned SSRF transport.
-    client._client._transport = _PinnedSSRFTransport(verify=verify)
+    client = DispatcharrClient(settings, verify=verify)
 
     logger.info(
         "[SYNC] Built SSRF-guarded remote client for sync target id=%s "
