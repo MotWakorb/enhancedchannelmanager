@@ -29,7 +29,8 @@ Design (per §9.4)
   ``fd00:42::42``, Oracle Cloud ``fd00:c1::a9fe:a9fe``, exact /128s; bead
   m1s9w), NAT64 ``64:ff9b::/96`` and ``64:ff9b:1::/48`` and Teredo
   ``2001::/32`` (bead ptzqs), ``fe80::/10`` (link-local), ``fec0::/10`` (site-local), IPv4-mapped IPv6
-  ``::ffff:0:0/96`` (unwrapped + re-checked against the v4 rules), multicast
+  ``::ffff:0:0/96`` (unwrapped + re-checked against the v4 rules),
+  IPv4-compatible ``::/96`` other than ``::1`` (denied whole, bead wntmc), multicast
   (``224.0.0.0/4`` / ``ff00::/8``), and three cloud host-service addresses
   outside ``169.254/16`` (bead v4ed6): ``100.100.100.200/32`` (Alibaba Cloud
   ECS metadata, inside the ``100.64/10`` LAN band), ``168.63.129.16/32``
@@ -263,6 +264,12 @@ _ALWAYS_ON_V6 = tuple(ipaddress.ip_network(c) for c in (
     "fec0::/10",           # site-local (deprecated, still denied)
     "ff00::/8",            # multicast
 ))
+# IPv4-compatible IPv6, ``::a.b.c.d`` (RFC 4291 section 2.5.5.1, deprecated;
+# bead wntmc). Denied whole in both modes, not unwrapped or judged by the IPv4
+# address it carries: nothing ECM talks to is addressed that way. It cannot sit
+# on _ALWAYS_ON_V6 because it contains ``::1``, the loopback band, so
+# _is_always_on_denied checks it after the toggled band.
+_IPV4_COMPATIBLE_V6 = ipaddress.ip_network("::/96")
 
 # ---------------------------------------------------------------------------
 # Wizard-toggled band — ALLOWED in LAN-friendly, DENIED in public-only.
@@ -323,6 +330,8 @@ def _is_always_on_denied(ip: _IPAddress) -> bool:
         # 127.0.0.0/8 is not is_reserved). The metadata /128s inside ULA are
         # checked above, before this.
         return False
+    if ip in _IPV4_COMPATIBLE_V6:
+        return True
     # Backstop — NOT is_loopback: ``::1`` is the toggled band (see docstring).
     if ip.is_link_local or ip.is_multicast or ip.is_unspecified:
         return True
@@ -356,16 +365,17 @@ def _unwrap_mapped(ip: _IPAddress) -> _IPAddress:
     """Unwrap an IPv4-mapped IPv6 address (``::ffff:a.b.c.d``) to the v4 form.
 
     §9.4 item 2: ``::ffff:0:0/96`` must be unwrapped and re-checked against the
-    IPv4 rules so ``::ffff:169.254.169.254`` is caught. Also unwraps the rarer
-    IPv4-compatible (deprecated) ``::a.b.c.d`` and 6to4 ``2002::/16`` mappings.
+    IPv4 rules so ``::ffff:169.254.169.254`` is caught. A 6to4 ``2002::/16``
+    address is unwrapped to the IPv4 address it embeds too.
+
+    The deprecated IPv4-compatible form ``::a.b.c.d`` is NOT unwrapped: it is
+    denied whole, in both modes, by :data:`_IPV4_COMPATIBLE_V6` (bead wntmc).
     """
     if ip.version != 6:
         return ip
     mapped = getattr(ip, "ipv4_mapped", None)
     if mapped is not None:
         return mapped
-    # IPv4-compatible (deprecated) ::a.b.c.d — ipaddress exposes ipv4_mapped only
-    # for the ::ffff:0:0/96 block, so handle the compat block defensively.
     sixto4 = getattr(ip, "sixtofour", None)
     if sixto4 is not None:
         return sixto4

@@ -46,13 +46,16 @@ The other well-known addresses were already denied, and stay so:
 | `169.254.42.42` | Scaleway metadata | `169.254.0.0/16` |
 | `fd00:ec2::254`, `fd00:ec2::253`, `fd00:ec2::123`, `fd00:ec2::23` | AWS IMDS, Route 53 Resolver, Time Sync and EKS Pod Identity over IPv6 | `fd00:ec2::/32` (exact /128s for IMDS and Pod Identity from bead m1s9w; the whole /32 since bead ws3fa) |
 | `64:ff9b::/96`, `64:ff9b:1::/48` | NAT64 (RFC 6052, RFC 8215): an IPv4 address reached through a NAT64 gateway, such as `64:ff9b::a9fe:a9fe` | The prefixes themselves (bead ptzqs), whatever IPv4 address they carry |
-| `2001::/32` | Teredo (RFC 4380) | The prefix itself (bead ptzqs) || `fd20:ce::254` | GCP metadata over IPv6 | Exact /128 (`fc00::/7` until m1s9w) |
+| `2001::/32` | Teredo (RFC 4380) | The prefix itself (bead ptzqs) |
+| `::/96` except `::1` | IPv4-compatible IPv6 (RFC 4291, deprecated), such as `::a9fe:a9fe` | The block itself (bead wntmc), whatever IPv4 address it carries |
+| `fd20:ce::254` | GCP metadata over IPv6 | Exact /128 (`fc00::/7` until m1s9w) |
 | `fd00:42::42` | Scaleway metadata over IPv6 | Exact /128 (`fc00::/7` until m1s9w) |
 | `fd00:c1::a9fe:a9fe` | Oracle Cloud (OCI) IMDS over IPv6, as cloud-init's Oracle datasource uses it | Exact /128 (`fc00::/7` until m1s9w) |
 | `fe80::a9fe:a9fe` | OpenStack metadata over IPv6 | `fe80::/10` |
 
 An IPv4-mapped (`::ffff:100.100.100.200`) or 6to4 (`2002:6464:64c8::`) form
-is unwrapped and checked as the IPv4 address it carries.
+is unwrapped and checked as the IPv4 address it carries. The IPv4-compatible
+form (`::100.100.100.200`) is not unwrapped; it is denied whole.
 
 The rest of `100.64.0.0/10` still follows the toggle. Tailscale gives peers
 addresses there and runs its MagicDNS resolver on `100.100.100.100`, so a
