@@ -170,7 +170,8 @@ async def test_the_response_read_consumes_at_most_the_cap_plus_one_source_chunk(
     )
     method = WebhookMethod(1, "hook", {"webhook_url": URL})
     with patch_ssrf_dns(PUBLIC_IP):
-        assert await method.send(_message(title="t", message="m")) is True
+        sent = await method.send(_message(title="t", message="m"))
+    assert sent is True
     assert MAX_RESPONSE_BYTES <= sum(pulled) < MAX_RESPONSE_BYTES + 100
 
 
