@@ -138,6 +138,7 @@ nav:
       - What ECM Posts to Discord, and What You Can Change: user_guide/notifications/discord-webhook-customization.md
       - Set Up the Telegram Bot: user_guide/notifications/telegram-bot-setup.md
       - Send Alerts to Any Tool with a Generic Webhook: user_guide/notifications/generic-webhook.md
+      - Send Alerts to ntfy: user_guide/notifications/ntfy.md
       - Route Alerts to the Right Channel: user_guide/notifications/alert-routing-patterns.md
   - Stats:
       - user_guide/stats/index.md
@@ -154,6 +155,8 @@ nav:
   - Integrations:
       - user_guide/integrations/index.md
       - Emby: user_guide/integrations/emby.md
+      - Plex: user_guide/integrations/plex.md
+      - Jellyfin: user_guide/integrations/jellyfin.md
       - MCP — Claude AI: user_guide/integrations/mcp.md
   - Backup & Restore:
       - user_guide/backup-restore/index.md

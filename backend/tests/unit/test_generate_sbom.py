@@ -1024,7 +1024,7 @@ _PINNED = f"busybox@sha256:{UV_DIGEST}"
     pytest.param(_STAGE + f"RUN --mount=type=bind,from={_FLOATING}\\\n,target=/m true\n", "RUN --mount from=",
                  id="mount-from-split-by-continuation"),
     pytest.param(_STAGE + "WORKDIR --x /app\n", "WORKDIR flag", id="flag-on-flagless-instruction"),
-    pytest.param(f"FROM ${{BASE}}\n", "variable", id="from-variable"),
+    pytest.param("FROM ${BASE}\n", "variable", id="from-variable"),
     pytest.param(f'FROM "{_PINNED}"\n', "quote", id="from-quoted"),
 ])
 def test_unsupported_buildkit_forms_fail_closed_with_a_named_error(sbom, text, named):

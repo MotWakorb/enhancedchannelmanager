@@ -53,8 +53,11 @@ Dashboard screen. ECM's attribution simply stops; nothing else breaks.
    - `http://emby:8096` (Docker service name on the same network)
    - `http://192.168.1.50:8096` (LAN IP)
    - `https://emby.example.com` (reverse-proxy with TLS)
-   - `http://proxy.example.com/emby` (reverse proxy with a sub-path: the
-     sub-path is preserved)
+
+   ECM keeps only the scheme, host and port. When you save or test, any path,
+   query string or fragment is dropped: `http://proxy.example.com/emby` is
+   stored as `http://proxy.example.com`. A reverse proxy must therefore serve
+   Emby at the root of its host or port.
 4. **API Key**: paste the key from the Emby Dashboard.
 5. Click **Test Connection**. A green result means ECM reached Emby and the
    key authenticated. See [Troubleshooting](#troubleshooting) for failure
@@ -141,12 +144,15 @@ risk to your Emby server from this integration.
   means it cannot (firewall, wrong hostname, Emby not on the container's
   network). An `HTTPError` means something *did* answer, so the network is fine
   and the port or path is wrong.
-- **Loopback and link-local addresses are rejected** by Test Connection as a
-  safety measure: `localhost`, `127.0.0.1`, `::1`, and the cloud
-  instance-metadata address `169.254.169.254` are blocked. Point ECM at
-  Emby's LAN IP, Docker service name, or public hostname instead. Private
-  LAN ranges (`10.x`, `172.16–31.x`, `192.168.x`) are intentionally allowed
-  because that's where home media servers live.
+- **Link-local addresses are always rejected**, as a safety measure:
+  `169.254.x.x` (including the cloud instance-metadata address
+  `169.254.169.254`) and `fe80::`, along with `0.0.0.0/8` and multicast, are
+  refused in every mode. Under the default **Allow your home network
+  (recommended)** mode, loopback (`localhost`, `127.0.0.1`, `::1`) and private
+  LAN ranges (`10.x`, `172.16–31.x`, `192.168.x`) are allowed, because that is
+  where home media servers live. Only **Public internet only** mode refuses
+  them. The mode is the **Where backups can be sent** card on **Settings →
+  Backup & Restore**.
 - Connect/read timeouts are 5 s / 10 s: a misconfigured URL fails Test
   Connection promptly rather than hanging the UI.
 
@@ -175,13 +181,18 @@ rather than a generic error. Common results:
 
 | What you see | Likely cause | Fix |
 |---|---|---|
-| **"401 unauthorized — check API key"** | Wrong, revoked, or mistyped API key | Recreate the key in the Emby Dashboard and paste it again. |
-| **"Emby request failed: …" / connection refused / timeout** | ECM container can't reach the Base URL | Verify reach with the `docker exec … python3` command above; check hostname/port and the container network. |
+| **"Authentication failed. Check the media server credentials."** | The API key was rejected (HTTP 401 or 403): wrong, revoked, or mistyped | Recreate the key in the Emby Dashboard and paste it again. |
+| **"Media server is unreachable. Check the address and network."** | ECM container can't reach the Base URL | Verify reach with the `docker exec … python3` command above; check hostname/port and the container network. |
+| **"Connection timed out. Check the media server and try again."** | No answer in time | Check that Emby is running and not overloaded. |
+| **"TLS connection failed. Check the media server certificate."** | A TLS failure on an `https://` URL | Check the Emby server's certificate. |
 | **"Invalid URL scheme — must be http or https"** | Base URL used `file://`, `ftp://`, etc. | Use an `http://` or `https://` URL. |
+| **"Invalid base URL — no hostname provided"** | The URL has no host | Enter a full URL. |
 | **"Invalid host — destination is not permitted by the outbound policy"** | The Base URL is, or resolved to, an address your outbound policy denies. Link-local (`169.254.x.x`) is denied in every mode. Loopback (`localhost`, `127.0.0.1`, `::1`) and private LAN ranges are denied *only* in "Public internet only" mode; the default LAN-friendly mode permits them. | Find the `[SETTINGS] Outbound host denied:` line in the server log; it gives the reason and the mode in effect (the address itself is masked in the log). If the mode is `public_only` and you meant to reach a LAN or loopback address, switch **Where backups can be sent** back to LAN-friendly under **Settings → Backup & Restore**. If it is `lan_friendly`, the address is link-local and is never permitted: use Emby's LAN IP, Docker service name, or public hostname. |
 | **"Emby server address is refused by the outbound address policy, so no connection was made."** | The Base URL passed when it was saved, but when ECM looked it up to connect it resolved to an address the outbound policy denies. ECM checks every request, so a DNS answer that changes after the save is caught. | Check what the hostname resolves to from inside the container. The `[EMBY] ... refused before connecting` log line names the reason. See ["Invalid host" when saving a URL](../troubleshooting/common-issues.md) for the policy. |
 | **"Emby server address could not be resolved, so no connection was made. Check the address and DNS."** | The hostname did not resolve when ECM tried to connect. A name that does not resolve can still be saved, but ECM never connects without a checked address. | Check the hostname and the container's DNS. |
-| **"Emby /Sessions returned 5xx"** | Emby server-side error | Check the Emby server logs; confirm Emby is healthy. |
+| **"Media server returned an upstream error status."** | Emby answered with an error other than 401 or 403 | Check the Emby server logs; confirm Emby is healthy. |
+| **"Media server returned a malformed response."** | The address answered, but not with a session list ECM can read | Check that the Base URL is your Emby server. |
+| **"Connection test failed. Check server logs for details."** | Anything else | Look for `[SETTINGS-TEST]` and `[EMBY]` lines in the log. See [Read the Logs](../troubleshooting/read-the-logs.md). |
 | Test passes, but **no usernames appear in Connected Clients** | Integration enabled but no Emby-mediated playback yet, or the channel names don't line up | Start playback through Emby; confirm the ECM channel name matches the Emby channel display name. Connected Clients updates within ~5 s (the session-cache TTL). |
 
 If usernames still don't appear after successful playback, ECM emits a

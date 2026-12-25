@@ -1056,7 +1056,7 @@ def timeout_checks():
 def alpine_metadata_adapter():
     """Read-only platform metadata adapter; behavioral/source gates stay shared."""
     path = Path(__file__).with_name('alpine_runtime_metadata.py')
-    assert hashlib.sha256(path.read_bytes()).hexdigest() == 'fd00403952386debca51b2a52e4024236ff894d00de69acd2085f801221d0d71', 'Alpine metadata adapter identity differs'
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == '9dbc5d2abd3a1f5b06ce3b775230b2e8ff3d97f6ec91c9befb574fee9dcecde6', 'Alpine metadata adapter identity differs'
     spec = importlib.util.spec_from_file_location('alpine_runtime_metadata',path)
     assert spec is not None and spec.loader is not None, 'Alpine metadata adapter unavailable'
     module = importlib.util.module_from_spec(spec)

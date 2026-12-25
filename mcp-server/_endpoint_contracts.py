@@ -815,8 +815,10 @@ ENDPOINTS: dict[str, Endpoint] = {
         name="m3u_update_account",
         method="PATCH",
         path="/api/m3u/accounts/{account_id}",
-        # Backend body is ``M3UAccountBody`` (see m3u_create_account).
-        request_fields=frozenset({"name", "url", "server_url", "is_active"}),
+        # Backend body is ``M3UAccountBody`` (see m3u_create_account). The
+        # PATCH route forwards ``url`` as it is (only create promotes it), so
+        # the tool sends ``server_url`` (bead lp8jp).
+        request_fields=frozenset({"name", "server_url", "password", "is_active"}),
     ),
     "m3u_delete_account": Endpoint(
         name="m3u_delete_account",

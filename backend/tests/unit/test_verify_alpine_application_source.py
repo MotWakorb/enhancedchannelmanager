@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1263
+    assert len(manifest["files"]) == 1265
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -531,7 +531,76 @@ OUTBOUND_UPLOAD_HARDENING_CHANGED_FILES = frozenset(
 )
 
 
+M3U_URL_MASK_MCP_SHAPE_AND_GUIDES_ADDED_FILES = frozenset(
+    {
+        "frontend/src/components/M3UAccountModal.serverUrlHint.test.tsx",
+        "mcp-server/tests/test_lp8jp_update_m3u_account_contract.py",
+    }
+)
+M3U_URL_MASK_MCP_SHAPE_AND_GUIDES_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/routers/m3u.py",
+        "backend/services/m3u_account_read.py",
+        "frontend/src/components/M3UAccountModal.tsx",
+        "frontend/src/components/tabs/SettingsTab.tsx",
+        "frontend/src/types/index.ts",
+        "mcp-server/_endpoint_contracts.py",
+        "mcp-server/tools/m3u.py",
+    }
+)
+
+
+def _before_m3u_url_mask_mcp_shape_and_guides(manifest):
+    key = "m3u_url_mask_mcp_shape_and_guides"
+    update = manifest[key]
+    assert update["base_commit"] == "c94c2e98e2169f76fd237531a250d28a0959c669"
+    assert update["beads"] == [
+        "enhancedchannelmanager-nlea5",
+        "enhancedchannelmanager-5ke10",
+        "enhancedchannelmanager-lp8jp",
+        "enhancedchannelmanager-4uyrg",
+    ]
+    assert update["version"] == "0.18.2-0278"
+    assert update["previous_manifest_sha256"] == (
+        "484c01b0b03622db490e0f8bb5b84a581b549026ddfc45b7e15367805214aa67"
+    )
+    assert set(update["added_files"]) == M3U_URL_MASK_MCP_SHAPE_AND_GUIDES_ADDED_FILES
+    assert (
+        set(update["changed_files"]) == M3U_URL_MASK_MCP_SHAPE_AND_GUIDES_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1263
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_m3u_url_mask_mcp_shape_and_guides_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_m3u_url_mask_mcp_shape_and_guides(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["m3u_url_mask_mcp_shape_and_guides"]
+        == manifest["m3u_url_mask_mcp_shape_and_guides"]
+    )
+
+
 def _before_outbound_upload_hardening(manifest):
+    manifest = _before_m3u_url_mask_mcp_shape_and_guides(manifest)
     key = "outbound_upload_hardening"
     update = manifest[key]
     assert update["base_commit"] == "12af28e9513848e86cca83c62b3c8b647f15ca41"

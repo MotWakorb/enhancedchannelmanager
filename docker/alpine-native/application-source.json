@@ -1134,7 +1134,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "0d9431762253685e653e336bdc5f654d2b72f088b9c3fa1e98885c2592fe4fcb",
+      "sha256": "ffee0f53675694ee3f560545ceb4ea10cf471ce88461dc1047e1542f32930fcc",
       "type": "file"
     },
     {
@@ -1308,7 +1308,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "4e8782733bb852ba8b68b582df431d726f74989747d2914535b56483782e26ed",
+      "sha256": "d2aa78f9e1c599f8c5eeb5f3aa100cc0084399589e256ec69a503f5b904cef67",
       "type": "file"
     },
     {
@@ -1398,7 +1398,7 @@
     {
       "executable": false,
       "path": "backend/routers/m3u.py",
-      "sha256": "505eac7d290be5b94575a2c69954cc4db4d0b20c3b09a29b9eec668c091ebfb4",
+      "sha256": "8ebac94d6ceae272f9f8a3b59afd5e4dc4937c47bdff3bd495845d2a575f2d87",
       "type": "file"
     },
     {
@@ -1662,7 +1662,7 @@
     {
       "executable": false,
       "path": "backend/services/m3u_account_read.py",
-      "sha256": "4ebffa2d5c985393fd23d2ef99c95fa24ca074f2ebeeabd90218fa56b61ba4db",
+      "sha256": "d6f8aa053f2e6be522bc8eb0e6edd56ea697600d626df17daa4be0d32453b786",
       "type": "file"
     },
     {
@@ -2058,7 +2058,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "158f6529c59001b4e4ac41df4125cd1a0063108aadfc8f630a0c80a87681f21e",
+      "sha256": "d01bd476b7271d83307f5649bb0db399e52a3523b59bb74bcbbd6781e71a103d",
       "type": "file"
     },
     {
@@ -3047,6 +3047,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/M3UAccountModal.serverUrlHint.test.tsx",
+      "sha256": "b85cc5c749ae79996b17a24764eef34c95f746a5513affda34f72ba76a554e06",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/M3UAccountModal.test.tsx",
       "sha256": "9f2c52a56a18f1af914df6b0134a867b54365fc23e5b1a7d4aa2e03b29ed3c5d",
       "type": "file"
@@ -3054,7 +3060,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/M3UAccountModal.tsx",
-      "sha256": "06e92596b06119e0ce9b60e31efaa235764028cdca7ac0dedf34f817d2b365fc",
+      "sha256": "69d04e16be28168f9e54894f2b31c699d28d8580510a28b3faf5cf9392887e6e",
       "type": "file"
     },
     {
@@ -5430,7 +5436,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.tsx",
-      "sha256": "12e12b75a6ccbad39971bdb3aae217fd20781ac49c6c5f7bc4652b7260a95858",
+      "sha256": "94f8d9c83b6ed9cfa23257879141b58b921f1ab10f1e72ac91578dbfc132e3d0",
       "type": "file"
     },
     {
@@ -6324,7 +6330,7 @@
     {
       "executable": false,
       "path": "frontend/src/types/index.ts",
-      "sha256": "435f9ac862ed7ac9df148d2187131678f0ac24b7d1d0d4cf3897f9294fa51093",
+      "sha256": "4205426f774d25dddf280b1f6dd2fb9c15997b7edd91d4fc892219d16e9a295d",
       "type": "file"
     },
     {
@@ -6890,7 +6896,7 @@
     {
       "executable": false,
       "path": "mcp-server/_endpoint_contracts.py",
-      "sha256": "6d6612f8b97a729014943e61f36fd45eab3fa997116a1e29d19a64385e637078",
+      "sha256": "72c8c01b26ddc7e4aedc82c5361491aa978e9d9db3cabcba940e983fa4f137f7",
       "type": "file"
     },
     {
@@ -7315,6 +7321,12 @@
     },
     {
       "executable": false,
+      "path": "mcp-server/tests/test_lp8jp_update_m3u_account_contract.py",
+      "sha256": "c0052398b8946b12ea056b101e2024414dfa043bca39d9c806dfe7177dc87bfe",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "mcp-server/tests/test_lq38l8_count_url_fields.py",
       "sha256": "6f8a5c21e5a584ab62babf9fd49cddb978eac739c5230c679460316234396168",
       "type": "file"
@@ -7622,7 +7634,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/m3u.py",
-      "sha256": "66e28ec2ef73da3fce98e14b658f2328e6f758b18ebaaf18ead59131b8c3e0ca",
+      "sha256": "e68177447d8277c68d0649d7abbe0e1b6332d4ab5895a92816a68fefc87555d5",
       "type": "file"
     },
     {
@@ -12660,5 +12672,33 @@
     "previous_manifest_sha256": "0d59ffba094be6f65c3a615f4910f186f45e47ef4e978a7f8d1017e8223132de",
     "scope": "Outbound and upload hardening (beads nnqqz, 313r6, w6nrx, hdhms). backend/security/ssrf.py splits the host check out of _validate_parsed into _validate_host and adds validate_outbound_host, which applies the outbound policy to a host and port, with InvalidOutboundHostError and InvalidOutboundPortError for a value that is not a host or a TCP port; backend/safe_detail.py lists both as operator-safe. backend/security/stream_outbound.py adds validate_outbound_host_target, the off-loop bounded lookup. backend/security/smtp_outbound.py (added) imports only the standard library, safe_detail and security.ssrf; open_smtp checks the host under the live mode, connects smtplib to the checked address and keeps the host name for STARTTLS and SMTP_SSL certificate and SNI checks. backend/alert_methods_smtp.py, backend/auth/routes.py and backend/tasks/m3u_digest.py open SMTP through it; backend/routers/settings.py refuses a changed smtp_host on save, uses it in test-smtp, holds a refused smtp_host on restore with the live host and password, and counts a configured SMTP server in the outbound mode lockout check. backend/cloud_storage/upload_security.py adds provider_failure_text, six fixed failure categories, and exception_log_text; backend/cloud_storage/s3_adapter.py, webdav_adapter.py and gdrive_adapter.py return that text and log the detail; backend/tasks/dbas_backup.py changes a comment. backend/routers/channel_pipeline.py gates rules/analyze/from-bundle with RequireAdminIfEnabled. backend/services/bounded_body.py adds fetch_deadline and fetch_deadline_seconds; backend/routers/epg.py and backend/routers/m3u.py put a wall-clock deadline over each source fetch. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). One inventoried file is added. Changed and added files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0277"
+  },
+  "m3u_url_mask_mcp_shape_and_guides": {
+    "added_files": [
+      "frontend/src/components/M3UAccountModal.serverUrlHint.test.tsx",
+      "mcp-server/tests/test_lp8jp_update_m3u_account_contract.py"
+    ],
+    "base_commit": "c94c2e98e2169f76fd237531a250d28a0959c669",
+    "beads": [
+      "enhancedchannelmanager-nlea5",
+      "enhancedchannelmanager-5ke10",
+      "enhancedchannelmanager-lp8jp",
+      "enhancedchannelmanager-4uyrg"
+    ],
+    "changed_files": {
+      "backend/main.py": "0d9431762253685e653e336bdc5f654d2b72f088b9c3fa1e98885c2592fe4fcb",
+      "backend/routers/backup.py": "4e8782733bb852ba8b68b582df431d726f74989747d2914535b56483782e26ed",
+      "backend/routers/m3u.py": "505eac7d290be5b94575a2c69954cc4db4d0b20c3b09a29b9eec668c091ebfb4",
+      "backend/services/m3u_account_read.py": "4ebffa2d5c985393fd23d2ef99c95fa24ca074f2ebeeabd90218fa56b61ba4db",
+      "frontend/package.json": "158f6529c59001b4e4ac41df4125cd1a0063108aadfc8f630a0c80a87681f21e",
+      "frontend/src/components/M3UAccountModal.tsx": "06e92596b06119e0ce9b60e31efaa235764028cdca7ac0dedf34f817d2b365fc",
+      "frontend/src/components/tabs/SettingsTab.tsx": "12e12b75a6ccbad39971bdb3aae217fd20781ac49c6c5f7bc4652b7260a95858",
+      "frontend/src/types/index.ts": "435f9ac862ed7ac9df148d2187131678f0ac24b7d1d0d4cf3897f9294fa51093",
+      "mcp-server/_endpoint_contracts.py": "6d6612f8b97a729014943e61f36fd45eab3fa997116a1e29d19a64385e637078",
+      "mcp-server/tools/m3u.py": "66e28ec2ef73da3fce98e14b658f2328e6f758b18ebaaf18ead59131b8c3e0ca"
+    },
+    "previous_manifest_sha256": "484c01b0b03622db490e0f8bb5b84a581b549026ddfc45b7e15367805214aa67",
+    "scope": "M3U URL mask, MCP account update shape and media server hints (beads nlea5, 5ke10, lp8jp, 4uyrg). backend/services/m3u_account_read.py adds shown_server_url, which shows an M3U account's server_url with its credential parts (userinfo, credential query values and the Xtream Codes path pair) as ***REDACTED***, the server_url_redacted flag, and server_url_as_sent and server_url_holds_mask for a write. backend/routers/m3u.py keeps the stored server_url when a create, PUT or PATCH sends exactly the shown URL, refuses with a 400 before Dispatcharr is called a URL that still holds the mask, and answers a group-settings save with M3UGroupSettingsSaveResponse (message, ecm_profile_apply, journalRowsUnwritten) instead of Dispatcharr's reply. frontend/src/types/index.ts adds server_url_redacted; frontend/src/components/M3UAccountModal.tsx shows a hint when the URL is masked and warns when an edited URL still holds the mask. mcp-server/tools/m3u.py has update_m3u_account send server_url, take a write-only password, name the account, print no URL and report the MCP refusal as a sentence; mcp-server/_endpoint_contracts.py records the PATCH fields. frontend/src/components/tabs/SettingsTab.tsx changes the Emby, Plex and Jellyfin base URL hint text. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). Two inventoried test files are added. Changed and added files are listed explicitly; backend/tests, tests/native_image, docs, mkdocs.yml and the changelog are not inventoried.",
+    "version": "0.18.2-0278"
   }
 }

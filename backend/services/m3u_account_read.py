@@ -18,19 +18,27 @@ Every caller:
 * ``last_message`` is scrubbed: Dispatcharr copies upstream errors into it,
   and an error can quote the request URL with its credentials.
 
+* ``server_url`` loses its credential parts (bead 5ke10): a playlist URL
+  often carries the subscription's username and password in its query, path
+  or userinfo. ``server_url_redacted`` says whether what is shown differs
+  from what is stored. The edit form shows that URL and sends it back on
+  Save, so a write whose ``server_url`` is exactly the shown URL keeps the
+  stored one (:func:`server_url_as_sent`), the sync-target rule of bead g1aw4.
+
 A caller that is not a human admin (``sees_locators=False``: a signed-in
 non-admin, or the MCP service principal) also gets no value that locates or
-names the subscription. ``server_url`` is cut to ``scheme://host[:port]``
-(a playlist URL often carries the credentials in its path or query), and the
-username and each profile's search and replace patterns (which exist to swap
-one set of credentials in a stream URL for another) are withheld. Names,
-types, status and counts stay, which is what the non-admin pages list.
+names the subscription. ``server_url`` is cut to ``scheme://host[:port]``,
+and the username and each profile's search and replace patterns (which exist
+to swap one set of credentials in a stream URL for another) are withheld.
+Names, types, status and counts stay, which is what the non-admin pages list.
 
 The helpers copy what they change and never mutate their input: the write
 routes check the account object Dispatcharr returned (bead ekmum) and must
 see the stored password.
 """
 from __future__ import annotations
+
+from urllib.parse import urlsplit, urlunsplit
 
 from credential_sentinel import (
     CREDENTIAL_SECRET_KEYS,
@@ -39,12 +47,107 @@ from credential_sentinel import (
     credential_is_present,
 )
 from log_utils import journal_url_origin, redact_stored_credentials
+from obfuscate import redact_url_credentials
 
 # The most characters a mask (``***`` plus the last four) has; see
 # :func:`is_password_placeholder`.
 _MASK_PREFIX = "***"
 _MASK_MAX_LENGTH = len(_MASK_PREFIX) + 4
 _PROFILE_PATTERN_KEYS = ("search_pattern", "replace_pattern")
+# The short credential pair a provider playlist URL can use (``?u=…&p=…``),
+# masked by name on top of the shared vocabulary, as the persistent log
+# does. Masking a ``p`` that is a page number costs only the display: the
+# shown URL sent back still keeps the stored one.
+_PLAYLIST_PAIR_QUERY_KEYS = frozenset({"u", "p"})
+
+
+def shown_server_url(server_url):
+    """``server_url`` as a human admin's read shows it (bead 5ke10).
+
+    The credential parts are masked by :func:`obfuscate.redact_url_credentials`
+    (userinfo, credential-named query values, an Xtream Codes path pair) and
+    the short ``u``/``p`` pair. The scheme, host, port, the rest of the path
+    and the other query values stay. A URL with nothing to mask comes back as
+    stored.
+
+    That rule writes a path pair as the words ``user`` and ``pass``, which is
+    right for a log line but not for an edit form: an admin who edits the host
+    and keeps the path would save "user" and "pass" as the credentials, and
+    nothing would mark the URL as masked. So every path segment the rule
+    rewrote is shown as ``***REDACTED***`` instead, the mask the write side
+    refuses in an edited URL (:func:`server_url_holds_mask`). The shared rule
+    itself is unchanged, so log output stays as it is.
+
+    Args:
+        server_url: The stored URL. Anything that is not a non-empty string
+            comes back as it is.
+
+    Returns:
+        The URL to show.
+    """
+    if not isinstance(server_url, str) or not server_url:
+        return server_url
+    shown = redact_url_credentials(server_url, _PLAYLIST_PAIR_QUERY_KEYS)
+    if shown == server_url:
+        return shown
+    return _mask_rewritten_path_segments(server_url, shown)
+
+
+def _mask_rewritten_path_segments(stored: str, shown: str) -> str:
+    """``shown`` with each path segment that differs from ``stored`` masked."""
+    try:
+        before, after = urlsplit(stored), urlsplit(shown)
+    except ValueError:
+        return shown
+    old, new = before.path.split("/"), after.path.split("/")
+    if len(old) != len(new):
+        return shown
+    path = "/".join(
+        segment if segment == original else REDACTION_SENTINEL
+        for original, segment in zip(old, new)
+    )
+    if path == after.path:
+        return shown
+    return urlunsplit(after._replace(path=path))
+
+
+def server_url_as_sent(sent, stored):
+    """The stored URL when a write sent back the shown one, else what was sent.
+
+    The edit form shows :func:`shown_server_url` and sends it back on Save;
+    that means "keep the URL", not "replace the credentials with the mask".
+
+    Args:
+        sent: The ``server_url`` the write body carries.
+        stored: The account's ``server_url`` as Dispatcharr returned it.
+
+    Returns:
+        ``stored`` when ``sent`` is exactly its shown form, else ``sent``.
+    """
+    if (
+        isinstance(sent, str) and isinstance(stored, str)
+        and sent != stored and sent == shown_server_url(stored)
+    ):
+        return stored
+    return sent
+
+
+def server_url_holds_mask(sent, stored) -> bool:
+    """True when a written ``server_url`` still holds the mask a read shows.
+
+    Called after :func:`server_url_as_sent`: a URL that is neither the stored
+    one nor its shown form but still contains ``***REDACTED***`` is the shown
+    URL with another part edited. Saved, the mask would replace the real
+    credentials and the account would fail at the provider.
+
+    Args:
+        sent: The ``server_url`` the write body carries, after the keep rule.
+        stored: The account's stored ``server_url``; None on create.
+
+    Returns:
+        True when the write must be refused.
+    """
+    return isinstance(sent, str) and sent != stored and REDACTION_SENTINEL in sent
 
 
 def is_password_placeholder(value: object) -> bool:
@@ -110,10 +213,11 @@ def m3u_account_read_shape(account, *, sees_locators: bool):
         sees_locators: True for a human admin, or with auth off.
 
     Returns:
-        A copy with ``password`` replaced by ``password_configured`` and the
-        profiles shaped by :func:`m3u_profile_read_shape`; without the
-        username, and with the server URL cut to its origin, when
-        ``sees_locators`` is false.
+        A copy with ``password`` replaced by ``password_configured``, the
+        server URL shown by :func:`shown_server_url` with
+        ``server_url_redacted`` beside it, and the profiles shaped by
+        :func:`m3u_profile_read_shape`; without the username, and with the
+        server URL cut to its origin, when ``sees_locators`` is false.
     """
     if not isinstance(account, dict):
         return account
@@ -121,11 +225,16 @@ def m3u_account_read_shape(account, *, sees_locators: bool):
     shaped["password_configured"] = credential_is_present(account.get("password"))
     if "last_message" in shaped:
         shaped["last_message"] = redact_stored_credentials(shaped["last_message"])
-    if not sees_locators:
-        if "server_url" in shaped:
-            shaped["server_url"] = journal_url_origin(shaped["server_url"])
-        if "username" in shaped:
-            shaped["username"] = None
+    stored_url = shaped.get("server_url")
+    if "server_url" in shaped:
+        shaped["server_url"] = (
+            shown_server_url(stored_url) if sees_locators else journal_url_origin(stored_url)
+        )
+    shaped["server_url_redacted"] = (
+        isinstance(stored_url, str) and shaped.get("server_url") != stored_url
+    )
+    if not sees_locators and "username" in shaped:
+        shaped["username"] = None
     if isinstance(shaped.get("profiles"), list):
         shaped["profiles"] = [
             m3u_profile_read_shape(profile, sees_locators=sees_locators)

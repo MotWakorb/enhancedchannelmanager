@@ -50,6 +50,8 @@ from services.m3u_account_read import (
     m3u_account_read_shape,
     m3u_profile_read_shape,
     m3u_profiles_read_shape,
+    server_url_as_sent,
+    server_url_holds_mask,
 )
 from alert_methods import send_alert
 from tasks.m3u_digest import send_immediate_digest
@@ -195,6 +197,33 @@ def _account_write_data(body: "M3UAccountBody") -> dict:
     return data
 
 
+def _keep_shown_server_url(data: dict, current: dict | None) -> dict:
+    """``data`` with the server URL rules of bead 5ke10 applied.
+
+    A read shows ``server_url`` without its credentials
+    (:func:`services.m3u_account_read.shown_server_url`) and the edit form
+    sends that text back on Save: exactly the shown URL keeps the stored one.
+    A URL that still holds the mask but is not the shown URL is a 400 before
+    Dispatcharr is called. ``current`` is the account as Dispatcharr returned
+    it just now, or None on create. Names the field, never the value.
+    """
+    if "server_url" not in data:
+        return data
+    stored = current.get("server_url") if isinstance(current, dict) else None
+    sent = server_url_as_sent(data["server_url"], stored)
+    if server_url_holds_mask(sent, stored):
+        logger.warning("[M3U] Account save refused: server_url holds the read mask")
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "server_url still holds ***REDACTED***, the mask ECM shows in place of "
+                "the credentials in the URL. Enter the whole URL with the real values, "
+                "or send the URL back exactly as shown to keep the stored one."
+            ),
+        )
+    return {**data, "server_url": sent}
+
+
 class M3UFilterBody(_DispatcharrPassThroughBody):
     filter_type: str | None = None
     regex_pattern: str | None = None
@@ -264,6 +293,32 @@ class M3UGroupSettingsRow(_DispatcharrPassThroughBody):
 
 class M3UGroupSettingsBody(_DispatcharrPassThroughBody):
     group_settings: list[M3UGroupSettingsRow] | None = None
+
+
+class M3UGroupSettingsSaveResponse(BaseModel):
+    """The 200 body of a group-settings save (bead nlea5).
+
+    Built by ECM, not passed through from Dispatcharr: its view answers
+    ``{"message": ...}``, and a reply that embedded the account would
+    otherwise reach the caller with the stored password and playlist URL
+    (the leak bead nqob0 closed on every other M3U account response).
+    ``message`` is Dispatcharr's text when it sent a string, else null.
+    ``ecm_profile_apply`` is the per-group channel-profile outcome the modal
+    warns on; ``journalRowsUnwritten`` is the ftidn count.
+    """
+
+    message: str | None = None
+    ecm_profile_apply: list[dict] = []
+    journalRowsUnwritten: int = 0
+
+
+def _group_settings_save_response(upstream, profile_apply_summary: list[dict]) -> dict:
+    """The fields of :class:`M3UGroupSettingsSaveResponse`, from Dispatcharr's reply."""
+    message = upstream.get("message") if isinstance(upstream, dict) else None
+    return {
+        "message": message if isinstance(message, str) else None,
+        "ecm_profile_apply": profile_apply_summary,
+    }
 
 
 # Polling configuration for manual refresh endpoints. The completion rule and
@@ -907,6 +962,7 @@ async def create_m3u_account(
             url_val = data["url"]
             data = {k: v for k, v in data.items() if k != "url"}
             data["server_url"] = url_val
+        data = _keep_shown_server_url(data, None)
         if data.get("server_url"):
             validate_url_scheme(data["server_url"], "server URL")
         result = await client.create_m3u_account(data)
@@ -1033,7 +1089,7 @@ async def update_m3u_account(
     start = time.time()
     try:
         before_account = await client.get_m3u_account(account_id)
-        data = _account_write_data(body)
+        data = _keep_shown_server_url(_account_write_data(body), before_account)
         if data.get("server_url"):
             validate_url_scheme(data["server_url"], "server URL")
         _require_password_for_new_xc_destination(data, before_account)
@@ -1082,7 +1138,7 @@ async def patch_m3u_account(
     try:
         start = time.time()
         before_account = await client.get_m3u_account(account_id)
-        data = _account_write_data(body)
+        data = _keep_shown_server_url(_account_write_data(body), before_account)
         if data.get("server_url"):
             validate_url_scheme(data["server_url"], "server URL")
         _require_password_for_new_xc_destination(data, before_account)
@@ -2037,7 +2093,9 @@ def _primary_clear_rejected_response(
     return HTTPException(status_code=status_code, detail=detail, headers=headers)
 
 
-@router.patch("/accounts/{account_id}/group-settings")
+@router.patch(
+    "/accounts/{account_id}/group-settings", response_model=M3UGroupSettingsSaveResponse,
+)
 async def update_m3u_group_settings(
     account_id: int, body: M3UGroupSettingsBody, _admin=RequireAdminIfEnabled,
 ):
@@ -2399,13 +2457,9 @@ async def update_m3u_group_settings(
         # #9: surface the per-group profile-apply outcome in the 200 body so the
         # modal can warn on an incomplete apply (partial_failure/degraded or a
         # cross-account conflict) instead of a plain success. Additive — never
-        # fails the PATCH; absent when no group carried a selection.
-        if isinstance(result, dict):
-            result = {**result, "ecm_profile_apply": profile_apply_summary}
-        else:
-            result = {"result": result, "ecm_profile_apply": profile_apply_summary}
+        # fails the PATCH; empty when no group carried a selection.
         return journal_residue.respond(
-            result, settings_journaled,
+            _group_settings_save_response(result, profile_apply_summary), settings_journaled,
             context=f"update group settings account {account_id}", log_tag="M3U",
         )
     except HTTPException:

@@ -4,7 +4,6 @@ import ast
 import hashlib
 import importlib.util
 import json
-import platform
 from pathlib import Path
 from types import SimpleNamespace
 

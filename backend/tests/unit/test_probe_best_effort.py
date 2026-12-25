@@ -16,6 +16,52 @@ from tests.unit.test_stream_probe_capacity import (
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("vlc_stream_user_agent")]
 
+_real_sleep = asyncio.sleep
+
+
+async def _until(predicate, what, turns=10_000):
+    """Step the event loop until ``predicate()`` holds; fail if it never does.
+
+    The bound counts loop turns, not seconds. Every await on these paths is a
+    mock or a gated capacity re-poll, so progress needs no real time, and a
+    slow or loaded host cannot make a correct prober miss the bound.
+    """
+    for _ in range(turns):
+        if predicate():
+            return
+        await _real_sleep(0)
+    pytest.fail(f"never reached: {what}")
+
+
+@pytest.fixture
+def capacity_polls(monkeypatch):
+    """Park each capacity re-poll (a non-zero sleep) until the test opens ``gate``.
+
+    ``waiting`` counts probes parked in a re-poll: a probe there was refused
+    admission and is waiting, which the test can assert instead of guessing
+    from a short real-time sleep.
+    """
+    polls = SimpleNamespace(waiting=0, gate=asyncio.Event())
+
+    async def parked(delay, result=None):
+        if delay <= 0:
+            return await _real_sleep(0, result)
+        polls.waiting += 1
+        try:
+            await polls.gate.wait()
+        finally:
+            polls.waiting -= 1
+        return await _real_sleep(0, result)
+
+    monkeypatch.setattr(asyncio, "sleep", parked)
+    return polls
+
+
+async def _stop(*tasks):
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+
 
 @pytest.fixture
 def finite_probe(unlimited_probe):
@@ -168,11 +214,11 @@ async def test_full_provider_wait_does_not_block_another_provider(finite_probe, 
         await asyncio.gather(task, return_exceptions=True)
 
 
-async def test_global_media_limit_applies_across_single_callers(finite_probe):
+async def test_global_media_limit_applies_across_single_callers(finite_probe, capacity_polls):
     prober, _, stream = finite_probe
     prober.max_concurrent_probes = 1
     prober.probe_capacity_wait_timeout = 300
-    started, release = asyncio.Event(), asyncio.Event()
+    release = asyncio.Event()
     active = 0
     peak = 0
 
@@ -180,21 +226,32 @@ async def test_global_media_limit_applies_across_single_callers(finite_probe):
         nonlocal active, peak
         active += 1
         peak = max(peak, active)
-        started.set()
         await release.wait()
         active -= 1
         return {"streams": []}
 
     prober._run_ffprobe.side_effect = media
     first = asyncio.create_task(prober.probe_stream(7, URL))
-    await asyncio.wait_for(started.wait(), 1)
-    second = asyncio.create_task(prober.probe_stream(8, URL, stream={**stream, "id": 8}))
+    second = None
     try:
-        await asyncio.sleep(0.02)
+        await _until(lambda: active == 1 or first.done(), "first probe in media")
+        assert active == 1, first.result()
+        second = asyncio.create_task(prober.probe_stream(8, URL, stream={**stream, "id": 8}))
+        # The second caller is refused on the global limit and parks in its
+        # capacity wait; a regression admits it to media instead.
+        await _until(lambda: capacity_polls.waiting == 1 or prober._run_ffprobe.await_count > 1,
+                     "second probe refused or admitted")
         assert prober._run_ffprobe.await_count == 1
+        release.set()
+        await _until(first.done, "first probe finished")
+        capacity_polls.gate.set()
+        await _until(second.done, "second probe admitted after the first released")
+        assert [first.result()["probe_status"], second.result()["probe_status"]] == ["success"] * 2
     finally:
         release.set()
-        await asyncio.wait_for(asyncio.gather(first, second), 2)
+        capacity_polls.gate.set()
+        await _stop(*(t for t in (first, second) if t is not None))
+    assert prober._run_ffprobe.await_count == 2
     assert peak == 1
 
 
@@ -274,7 +331,7 @@ async def test_unusable_counts_cannot_authorize_media(finite_probe, fault):
     assert prober._run_ffprobe.await_count == before
 
 
-async def test_two_configured_probes_downshift_to_one_available_slot(finite_probe):
+async def test_two_configured_probes_downshift_to_one_available_slot(finite_probe, capacity_polls):
     prober, _, stream = finite_probe
     prober.probe_capacity_wait_timeout = 300
     prober.client.get_channel_stats.return_value = {"channels": [{"m3u_profile_id": 12}]}
@@ -290,15 +347,27 @@ async def test_two_configured_probes_downshift_to_one_available_slot(finite_prob
 
     prober._run_ffprobe.side_effect = media
     first = asyncio.create_task(prober.probe_stream(7, URL))
-    await asyncio.wait_for(started.wait(), 1)
-    second = asyncio.create_task(prober.probe_stream(8, URL, stream={**stream, "id": 8}))
+    second = None
     try:
-        await asyncio.sleep(0.02)
+        await _until(lambda: started.is_set() or first.done(), "first probe in media")
+        assert started.is_set(), first.result()
+        second = asyncio.create_task(prober.probe_stream(8, URL, stream={**stream, "id": 8}))
+        # One viewer plus the first probe fill the 2-connection profile, so the
+        # second probe parks in its capacity wait; a regression admits it.
+        await _until(lambda: capacity_polls.waiting == 1 or prober._run_ffprobe.await_count > 1,
+                     "second probe refused or admitted")
         assert prober._run_ffprobe.await_count == 1
+        release.set()
+        await _until(first.done, "first probe finished")
+        capacity_polls.gate.set()
+        await _until(second.done, "second probe admitted after the first released")
+        results = [first.result(), second.result()]
     finally:
         release.set()
-        results = await asyncio.wait_for(asyncio.gather(first, second), 2)
+        capacity_polls.gate.set()
+        await _stop(*(t for t in (first, second) if t is not None))
     assert all(r["probe_status"] == "success" for r in results)
+    assert prober._run_ffprobe.await_count == 2
     assert peak == 1
 
 
@@ -325,15 +394,22 @@ async def test_scan_local_media_ceiling_is_not_held_by_capacity_waiters(finite_p
     assert not semaphore.locked()
 
 
-async def test_scan_cancellation_flag_stops_capacity_wait(finite_probe):
+async def test_scan_cancellation_flag_stops_capacity_wait(finite_probe, capacity_polls):
     prober, _, _ = finite_probe
     prober.probe_capacity_wait_timeout = 300
     prober.client.get_channel_stats.return_value = {"channels": [{"m3u_profile_id": 12}] * 2}
     cancelled = False
     runner = asyncio.create_task(prober.probe_stream(7, URL, _cancel_check=lambda: cancelled))
-    await asyncio.sleep(0.01)
-    cancelled = True
-    result = await asyncio.wait_for(runner, 1)
+    try:
+        await _until(lambda: capacity_polls.waiting == 1 or runner.done(), "probe parked in its capacity wait")
+        assert not runner.done(), runner.result()
+        cancelled = True
+        capacity_polls.gate.set()
+        await _until(runner.done, "cancelled probe left its capacity wait")
+    finally:
+        capacity_polls.gate.set()
+        await _stop(runner)
+    result = runner.result()
     assert result["probe_status"] == "skipped"
     assert "cancelled" in result["error_message"]
     prober._run_ffprobe.assert_not_awaited()

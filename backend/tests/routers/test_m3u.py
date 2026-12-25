@@ -715,11 +715,13 @@ class TestUpdateGroupSettings:
 
     @pytest.mark.asyncio
     async def test_updates_group_settings(self, async_client):
-        """Updates M3U group settings and returns the result from update_m3u_group_settings."""
+        """Updates M3U group settings and answers in ECM's own shape."""
         mock_client = AsyncMock()
         mock_client.get_m3u_account.return_value = {"id": 1, "name": "IPTV", "channel_groups": []}
         mock_client.get_channel_groups.return_value = []
-        mock_client.update_m3u_group_settings.return_value = {"id": 1, "server_groups": []}
+        mock_client.update_m3u_group_settings.return_value = {
+            "message": "Group settings updated successfully", "id": 1, "server_groups": [],
+        }
 
         with patch("routers.m3u.get_client", return_value=mock_client), \
              patch("routers.m3u.journal"):
@@ -728,11 +730,11 @@ class TestUpdateGroupSettings:
             })
 
         assert response.status_code == 200
-        # GH #720 Part B (#9): the Dispatcharr result is passed through with an
-        # additive per-group profile-apply summary (empty here — no
-        # group_settings with a selection were edited).
+        # Bead nlea5: only Dispatcharr's message is kept; its other keys are
+        # dropped. GH #720 Part B (#9) adds the per-group profile-apply
+        # summary (empty here: no group_settings with a selection were edited).
         assert response.json() == {
-            "id": 1, "server_groups": [], "ecm_profile_apply": [],
+            "message": "Group settings updated successfully", "ecm_profile_apply": [],
             "journalRowsUnwritten": 0,  # always present since bead ftidn
         }
         mock_client.update_m3u_group_settings.assert_called_once_with(1, {"auto_channel_sync": True})
