@@ -959,8 +959,6 @@ async def initial_setup(
             detail=password_result.error,
         )
 
-    from models import UserIdentity
-
     # Create the first admin user
     user = User(
         username=setup_request.username,
@@ -1065,8 +1063,6 @@ async def login(
     # Before any credential is read: an instance that terminates TLS itself
     # has no legitimate plaintext client (bead 04c0u.9 remediation).
     _require_secure_session_transport(request)
-
-    from models import UserIdentity
 
     # First, try to find user via identity table
     identity = session.query(UserIdentity).filter(
@@ -2441,8 +2437,6 @@ async def dispatcharr_login(
             detail="Authentication error",
         )
 
-    from models import UserIdentity
-
     # First, try to find user via identity table
     identity = session.query(UserIdentity).filter(
         UserIdentity.provider == "dispatcharr",
@@ -2946,13 +2940,11 @@ class UnlinkIdentityResponse(BaseModel):
 # Helper functions for identity management
 def get_user_identities(db: Session, user_id: int) -> list:
     """Get all identities linked to a user."""
-    from models import UserIdentity
     return db.query(UserIdentity).filter(UserIdentity.user_id == user_id).all()
 
 
 def find_user_by_identity(db: Session, provider: str, external_id: str) -> Optional[User]:
     """Find a user by their identity (provider + external_id)."""
-    from models import UserIdentity
     identity = db.query(UserIdentity).filter(
         UserIdentity.provider == provider,
         UserIdentity.external_id == external_id,
@@ -2962,7 +2954,6 @@ def find_user_by_identity(db: Session, provider: str, external_id: str) -> Optio
 
 def find_user_by_identifier(db: Session, provider: str, identifier: str) -> Optional[User]:
     """Find a user by their identifier (provider + username/email)."""
-    from models import UserIdentity
     identity = db.query(UserIdentity).filter(
         UserIdentity.provider == provider,
         UserIdentity.identifier == identifier,
@@ -2978,8 +2969,6 @@ def add_user_identity(
     external_id: Optional[str] = None,
 ) -> "UserIdentity":
     """Add a new identity to a user account."""
-    from models import UserIdentity
-
     identity = UserIdentity(
         user_id=user_id,
         provider=provider,
@@ -2993,7 +2982,6 @@ def add_user_identity(
 
 def update_identity_last_used(db: Session, identity_id: int) -> None:
     """Update the last_used_at timestamp for an identity."""
-    from models import UserIdentity
     identity = db.query(UserIdentity).filter(UserIdentity.id == identity_id).first()
     if identity:
         identity.last_used_at = datetime.utcnow()
@@ -3004,8 +2992,6 @@ def remove_user_identity(db: Session, identity_id: int, user_id: int) -> bool:
     Remove an identity from a user account.
     Returns False if this is the user's only identity (safety check).
     """
-    from models import UserIdentity
-
     # Check how many identities the user has
     identity_count = db.query(UserIdentity).filter(
         UserIdentity.user_id == user_id
@@ -3049,8 +3035,6 @@ async def link_identity(
 
     Requires valid credentials for the target provider.
     """
-    from models import UserIdentity
-
     provider = link_request.provider.lower()
 
     # Check if this provider is already linked
@@ -3191,8 +3175,6 @@ async def unlink_identity(
 
     Cannot unlink the last remaining identity (would lock out user).
     """
-    from models import UserIdentity
-
     # Get the identity
     identity = session.query(UserIdentity).filter(
         UserIdentity.id == identity_id,
