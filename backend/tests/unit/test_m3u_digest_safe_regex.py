@@ -13,7 +13,6 @@ below), so a regression in the production code path fails here rather than
 hiding behind a reimplemented helper.
 """
 import logging
-import time
 
 import pytest
 
@@ -78,37 +77,66 @@ class TestHappyPathAfterMigration:
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture
+def engine_calls(monkeypatch):
+    """Record the budget each regex engine call ran under, and each timeout.
+
+    The filter's bound is a property of the calls it makes, not of how long
+    the host took: every match must carry safe_regex's default budget, and
+    the catastrophic one must end on the engine's timeout. Wall time is not
+    asserted, so a loaded xdist worker cannot fail a correct filter.
+    """
+    calls = {"budgets_s": [], "timeouts": 0}
+    to_seconds, log_timeout = safe_regex._timeout_seconds, safe_regex._log_timeout
+
+    def recorded_budget(timeout_ms):
+        seconds = to_seconds(timeout_ms)
+        calls["budgets_s"].append(seconds)
+        return seconds
+
+    def recorded_timeout(*args, **kwargs):
+        calls["timeouts"] += 1
+        return log_timeout(*args, **kwargs)
+
+    monkeypatch.setattr(safe_regex, "_timeout_seconds", recorded_budget)
+    monkeypatch.setattr(safe_regex, "_log_timeout", recorded_timeout)
+    return calls
+
+
+def _assert_bounded_by_timeout(calls):
+    default_s = safe_regex.DEFAULT_TIMEOUT_MS / 1000
+    assert calls["budgets_s"], "the filter must match through safe_regex"
+    assert all(b <= default_s for b in calls["budgets_s"]), (
+        f"engine budgets {calls['budgets_s']} exceed the {default_s}s default"
+    )
+    assert calls["timeouts"] == 1, "the catastrophic match must end on the engine timeout"
+
+
 class TestAdversarialPatterns:
     # Aligned with safe_regex's own empirical timeout fixture.
     REAL_REDOS_PATTERN = r"(a|aa)+b"
-    WALL_CLOCK_BUDGET_MS = 500  # 5x the 100ms timeout_ms default
 
-    def test_redos_group_pattern_row_passes_through(self, test_session, caplog):
+    def test_redos_group_pattern_row_passes_through(self, test_session, caplog, engine_calls):
         """
         ReDoS group pattern → safe_regex.search returns None on timeout → no
         match → row is NOT excluded. Row survives, WARN is logged, and the
-        filter completes well within the wall-clock budget.
+        match ran under the default per-call budget and ended on its timeout.
         """
         group_name = "a" * 30 + "!"  # triggers catastrophic backtracking
         change = _make_change(test_session, "group_added", group_name)
 
         with caplog.at_level(logging.WARNING, logger="safe_regex"):
-            start = time.monotonic()
             result = _apply_exclude_filters([change], [self.REAL_REDOS_PATTERN], [])
-            elapsed_ms = (time.monotonic() - start) * 1000
 
         assert len(result) == 1, "on ReDoS timeout, row must pass through"
         assert result[0].group_name == group_name
-        assert elapsed_ms < self.WALL_CLOCK_BUDGET_MS, (
-            f"digest filter elapsed {elapsed_ms:.1f}ms exceeded "
-            f"budget {self.WALL_CLOCK_BUDGET_MS}ms"
-        )
+        _assert_bounded_by_timeout(engine_calls)
         assert any(
             "[SAFE_REGEX]" in rec.getMessage() and rec.levelno == logging.WARNING
             for rec in caplog.records
         ), "expected [SAFE_REGEX] WARN on timeout"
 
-    def test_redos_stream_pattern_row_passes_through(self, test_session, caplog):
+    def test_redos_stream_pattern_row_passes_through(self, test_session, caplog, engine_calls):
         """ReDoS stream pattern → all stream names survive the filter."""
         stream_name = "a" * 30 + "!"
         change = _make_change(
@@ -117,13 +145,11 @@ class TestAdversarialPatterns:
         )
 
         with caplog.at_level(logging.WARNING, logger="safe_regex"):
-            start = time.monotonic()
             result = _apply_exclude_filters([change], [], [self.REAL_REDOS_PATTERN])
-            elapsed_ms = (time.monotonic() - start) * 1000
 
         assert len(result) == 1, "row must pass through on stream-pattern timeout"
         assert result[0].get_stream_names() == [stream_name]
-        assert elapsed_ms < self.WALL_CLOCK_BUDGET_MS
+        _assert_bounded_by_timeout(engine_calls)
 
     def test_oversize_pattern_is_skipped(self, test_session, caplog):
         """Oversize pattern → compile raises PatternTooLongError → skipped, row not excluded."""
