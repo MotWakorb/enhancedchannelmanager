@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1260
+    assert len(manifest["files"]) == 1262
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -505,6 +505,87 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+RESTORE_WORDING_AND_REFUSAL_TEXT_ADDED_FILES = frozenset(
+    {
+        "backend/safe_detail.py",
+        "frontend/src/components/RestoreCompleteSummary.0276.test.tsx",
+    }
+)
+RESTORE_WORDING_AND_REFUSAL_TEXT_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/alert_methods_ntfy.py",
+        "backend/alert_methods_webhook.py",
+        "backend/cloud_storage/gdrive_adapter.py",
+        "backend/cloud_storage/s3_adapter.py",
+        "backend/cloud_storage/upload_security.py",
+        "backend/cloud_storage/webdav_adapter.py",
+        "backend/credential_sentinel.py",
+        "backend/dbas/importers/alert_methods.py",
+        "backend/dbas/importers/channels.py",
+        "backend/dbas/placeholder_rebind.py",
+        "backend/dbas/preflight.py",
+        "backend/dbas/restore_contracts.py",
+        "backend/dbas/restore_orchestrator.py",
+        "backend/routers/settings.py",
+        "backend/security/ssrf.py",
+        "backend/stream_prober.py",
+        "backend/stream_user_agent.py",
+        "backend/tasks/black_screen_scan.py",
+        "backend/tasks/playback_probe.py",
+        "frontend/src/components/CredentialReentryNotice.tsx",
+        "frontend/src/components/RestoreCompleteSummary.tsx",
+        "frontend/src/services/api.ts",
+    }
+)
+
+
+def _before_restore_wording_and_refusal_text(manifest):
+    key = "restore_wording_and_refusal_text"
+    update = manifest[key]
+    assert update["base_commit"] == "ecb238900cc3fba3720bcfa5d5026c650c8a1f16"
+    assert update["beads"] == [
+        "enhancedchannelmanager-5z0l7",
+        "enhancedchannelmanager-dyxdz",
+        "enhancedchannelmanager-lbkez",
+        "enhancedchannelmanager-54kos",
+    ]
+    assert update["version"] == "0.18.2-0276"
+    assert update["previous_manifest_sha256"] == (
+        "a16513aa027195a8cc029ee59d74c7fbf2f78b7c06625da50c734ab1e782ca96"
+    )
+    assert set(update["added_files"]) == RESTORE_WORDING_AND_REFUSAL_TEXT_ADDED_FILES
+    assert set(update["changed_files"]) == RESTORE_WORDING_AND_REFUSAL_TEXT_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1260
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_restore_wording_and_refusal_text_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_restore_wording_and_refusal_text(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["restore_wording_and_refusal_text"]
+        == manifest["restore_wording_and_refusal_text"]
+    )
+
+
 OPERATOR_TEXT_AND_LOG_HYGIENE_ADDED_FILES = frozenset(
     {
         "backend/credential_echo.py",
@@ -529,6 +610,7 @@ OPERATOR_TEXT_AND_LOG_HYGIENE_CHANGED_FILES = frozenset(
 
 
 def _before_operator_text_and_log_hygiene(manifest):
+    manifest = _before_restore_wording_and_refusal_text(manifest)
     key = "operator_text_and_log_hygiene"
     update = manifest[key]
     assert update["base_commit"] == "fc8edd75e05895dbfd1e82cbf7dbdef2f34c2ae0"
