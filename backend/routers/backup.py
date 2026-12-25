@@ -10372,6 +10372,7 @@ async def delete_saved_backup(filename: str, _admin=RequireAdminIfEnabled):
         try:
             os.unlink(sidecar)
         except FileNotFoundError:
+            # A backup written without a checksum file: nothing to delete.
             pass
         except OSError as e:
             logger.warning(
