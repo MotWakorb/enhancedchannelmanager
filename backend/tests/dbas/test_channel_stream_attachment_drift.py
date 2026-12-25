@@ -202,9 +202,22 @@ async def test_order_only_rewrite_says_the_order_changed():
     report = await _import(_client([102, 101]))
 
     notes = [n for n in report.notes if "Recorded lineup" in n]
-    assert len(notes) == 1
-    assert "stream order changed" in notes[0]
-    assert "replaced" not in notes[0]
+    # Bead dyxdz: operator text, naming the channel.
+    assert notes == [
+        "Channel 'Recorded lineup' already existed, so its streams were put in the "
+        "backup's order."
+    ]
+
+
+@pytest.mark.asyncio
+async def test_drifted_rewrite_says_the_streams_were_replaced():
+    report = await _import(_client([103]))
+
+    notes = [n for n in report.notes if "Recorded lineup" in n]
+    assert notes == [
+        "Channel 'Recorded lineup' already existed, so its streams were replaced with "
+        "the backup's 2 stream(s), in the backup's order."
+    ]
 
 
 # An archived stream with no destination match whose placeholder create fails.

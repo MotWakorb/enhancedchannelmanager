@@ -33,10 +33,12 @@ import logging
 import re
 import ssl
 
+from safe_detail import log_safe_detail
 from security.ssrf import (
     SSRFError,
     ResolvedTarget,
     get_ssrf_mode,
+    refusal_operator_text,
     validate_outbound_url,
 )
 
@@ -179,6 +181,27 @@ def provider_error_text(provider: str, error: BaseException) -> str:
     except Exception:  # noqa: BLE001 - fail closed to fixed text
         name = "Exception"
     return "%s request failed (%s); see the server log for details" % (provider, name)
+
+
+def refused_destination_text(subject: str, error: SSRFError) -> str:
+    """Operator-safe text for a refused cloud endpoint; the detail goes to the log.
+
+    Bead 54kos. For an ``UploadResult.error`` or ``ConnectionTestResult.message``:
+    a base :class:`SSRFError` message names the endpoint host and the address it
+    resolved to, so the result carries
+    :func:`security.ssrf.refusal_operator_text` and only the log carries the
+    reason (``safe_detail.log_safe_detail``).
+
+    Args:
+        subject: the endpoint as the operator knows it, e.g. ``"The S3 endpoint"``.
+        error: the refusal from :func:`preresolve_endpoint`.
+    """
+    logger.warning(
+        "[CLOUD] %s refused by the outbound address policy: %s",
+        subject,
+        redact_secrets(log_safe_detail(error) or type(error).__name__),
+    )
+    return refusal_operator_text(subject, error)
 
 
 def redact_secrets(text: str) -> str:

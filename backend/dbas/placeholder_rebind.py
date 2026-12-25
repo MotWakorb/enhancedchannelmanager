@@ -1142,7 +1142,9 @@ async def _rebind_from_archive(
         # not keep: an operator reading `details.restore_report` (drill run
         # 2026-08-08-run17) found the counters and this sentence and concluded the
         # names existed only in the container log. They are in the report — the
-        # same recorder writes both — so the note points at the field.
+        # same recorder writes both — so the note says the restore lists them.
+        # It used to name the report field, which the summary page shows as a
+        # list, not by that name (bead dyxdz).
         # "still bound to a stream that cannot play" was true of every member of
         # this population until ``…-15g1j`` added the channel bound to NO stream
         # at all, which is not bound to anything. The clause now describes what
@@ -1153,7 +1155,7 @@ async def _rebind_from_archive(
         note = (
             "%d channel(s) need a real stream attached, %d of which have NO "
             "playable stream at all and cannot play. Attach a real stream to "
-            "each channel named in stream_reattach_details."
+            "each channel the restore lists as needing one."
             % (len(result.still_placeholder), len(result.unplayable))
         )
         if still_referenced:

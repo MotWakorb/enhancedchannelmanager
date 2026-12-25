@@ -231,6 +231,14 @@ A logo whose URL is neither an absolute `http(s)` address nor a Dispatcharr `/da
 
 The restore checks each archived EPG source URL the way saving an EPG source does: only `http://` and `https://` URLs are accepted. A source whose URL uses any other scheme (for example `file://` or `gopher://`) is not restored, because Dispatcharr would fetch that URL. It appears in the **EPG sources** row as skipped, with the reason **URL refused (not http or https)**, and a restore note names the source. The rest of the restore still applies. Add the source again in the EPG Manager with an `http(s)` URL. A section restore from a YAML export does the same and lists the source in its warnings. When the source already exists on the destination, the existing source is left as it is.
 
+### Alert methods reported as "Destination refused"
+
+A webhook or ntfy alert method is checked against this install's outbound address policy, the same check as saving it. If the policy refuses its destination (for example, the backup came from an install that allowed LAN addresses and this one is set to public only), or its host does not resolve, that alert method is not restored. It appears in the **Alert methods** row as skipped, with the reason **Destination refused (outbound address policy)**, and a restore note names the method. The note does not show the address. The rest of the restore still applies. Add the alert method again under **Settings > Notification Settings > Alert Methods** once its address is allowed. An alert method whose settings are invalid on any install, such as a URL that is not `http(s)`, still fails the restore as before.
+
+### Credentials to re-enter
+
+When a backup was made without credentials, the restore summary lists each item whose credentials have to be entered again, with the credentials named as their settings page names them (for example **Dispatcharr API key** or **SMTP password**) and where to enter them.
+
 ### How a logo is matched to one the destination already has
 
 Before uploading a logo, the restore checks whether the destination already has it. A matched logo is not uploaded again, and its channels are bound to the existing one. The restore tries these rules in order. For each logo, the first rule that finds any candidate decides, so a weaker match never overrides a stronger one:

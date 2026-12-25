@@ -30,7 +30,15 @@ import time
 from pathlib import Path
 
 from cloud_storage.types import CloudStorageAdapter, UploadResult, ConnectionTestResult
-from cloud_storage.upload_security import SSRFError, redact_secrets, preresolve_endpoint
+from cloud_storage.upload_security import (
+    SSRFError,
+    preresolve_endpoint,
+    redact_secrets,
+    refused_destination_text,
+)
+
+# What a refusal names (bead 54kos): the Drive API host or the token endpoint.
+_REFUSAL_SUBJECT = "The Google Drive endpoint"
 
 logger = logging.getLogger(__name__)
 
@@ -133,11 +141,13 @@ class GDriveAdapter(CloudStorageAdapter):
             return UploadResult(success=True, remote_url=remote_url, file_size=file_size, duration_ms=duration_ms)
         except SSRFError as e:
             duration_ms = int((time.time() - start) * 1000)
-            # Log only safe fields (provider + target folder); the masked detail
-            # is surfaced via UploadResult.error (a non-logging sink) so no
-            # credential-derived string reaches the logger.
+            # Fixed text in the result; the refusal's host and address only in
+            # the log (bead 54kos).
             logger.warning("[GDRIVE] Upload to folder %s refused by SSRF policy", self.folder_id)
-            return UploadResult(success=False, error=redact_secrets(str(e)), duration_ms=duration_ms)
+            return UploadResult(
+                success=False, error=refused_destination_text(_REFUSAL_SUBJECT, e),
+                duration_ms=duration_ms,
+            )
         except Exception as e:
             duration_ms = int((time.time() - start) * 1000)
             logger.warning("[GDRIVE] Upload to folder %s failed", self.folder_id)
@@ -156,10 +166,12 @@ class GDriveAdapter(CloudStorageAdapter):
                 provider_info={"folder_id": self.folder_id, "folder_name": folder.get("name", "")},
             )
         except SSRFError as e:
-            # Log only the safe target folder; masked detail goes to the
-            # non-logging ConnectionTestResult.message sink.
+            # Fixed text in the result; the refusal's host and address only in
+            # the log (bead 54kos).
             logger.warning("[GDRIVE] Connection to folder %s refused by SSRF policy", self.folder_id)
-            return ConnectionTestResult(success=False, message=redact_secrets(str(e)))
+            return ConnectionTestResult(
+                success=False, message=refused_destination_text(_REFUSAL_SUBJECT, e),
+            )
         except Exception as e:
             logger.warning("[GDRIVE] Connection test to folder %s failed", self.folder_id)
             return ConnectionTestResult(success=False, message=redact_secrets(str(e)))

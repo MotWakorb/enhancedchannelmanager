@@ -655,7 +655,11 @@ async def test_dbas_refused_url_with_redacted_secret_keeps_the_stored_secret(
     assert getattr(live, destination) == stored
     assert getattr(live, secret) == STORED_SECRET
     _assert_refusal_note(report.notes, service, METADATA)
-    assert not [r for r in report.credential_reentry_details if service in str(r)]
+    # No "changed by this backup" row for the service. Matched on the row's
+    # label: since bead 5z0l7 every row also carries field_labels such as
+    # "Emby API key", which name the service for the archive's redacted
+    # secrets whatever the URL check did.
+    assert not [r for r in report.credential_reentry_details if service in r.label]
 
 
 @pytest.mark.parametrize("path", PATHS)

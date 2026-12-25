@@ -8,6 +8,11 @@ import logging
 import re
 from typing import Literal
 
+# Defined in the leaf module safe_detail, beside the operator-safe exception
+# list it is on, so that list does not import this module (which imports
+# config lazily). stream_user_agent.StreamUserAgentError is the same class.
+from safe_detail import StreamUserAgentError
+
 logger = logging.getLogger(__name__)
 
 StreamUserAgent = Literal["dispatcharr", "chrome", "firefox", "safari", "vlc", "tivimate"]
@@ -22,10 +27,6 @@ USER_AGENT_PRESETS = {
 }
 UNKNOWN_VERSION_USER_AGENT = "Dispatcharr/unknown"
 _VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+._a-zA-Z0-9]*)")
-
-
-class StreamUserAgentError(RuntimeError):
-    """Configuration could not be resolved; messages contain only fixed safe text."""
 
 
 def validate_user_agent(value: str) -> str:

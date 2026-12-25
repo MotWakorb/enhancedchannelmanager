@@ -81,6 +81,86 @@ ALERT_METHOD_CREDENTIAL_KEYS: tuple[str, ...] = (
     "api_key",
     "access_token",
 )
+# The operator's name for each credential field a restore can ask to have
+# re-entered (bead 5z0l7), as the Settings, Alert Methods and Dispatcharr pages
+# label them. The one source: ``routers.settings`` reads its secret-destination
+# labels from here, and :meth:`RestoreReport.record_credential_reentry` writes
+# them onto each re-entry row. tests/dbas/test_5z0l7_credential_field_labels.py
+# fails if a field in SETTINGS_CREDENTIAL_FIELDS or an alert-method field has
+# no label.
+SETTINGS_CREDENTIAL_LABELS: dict[str, str] = {
+    "password": "Dispatcharr password",
+    "dispatcharr_api_key": "Dispatcharr API key",
+    # The legacy mirror of dispatcharr_api_key (bd-jmi1c): the same secret.
+    "api_key": "Dispatcharr API key",
+    "smtp_password": "SMTP password",
+    "smtp_user": "SMTP username",
+    "mcp_api_key": "MCP API key",
+    "emby_api_key": "Emby API key",
+    "jellyfin_api_key": "Jellyfin API key",
+    "plex_token": "Plex token",
+    "discord_webhook_url": "Discord webhook URL",
+    "telegram_bot_token": "Telegram bot token",
+    "telegram_chat_id": "Telegram chat ID",
+}
+_ALERT_METHOD_FIELD_LABELS: dict[str, str] = {
+    "password": "Password",
+    "username": "Username",
+    "bot_token": "Bot token",
+    "chat_id": "Chat ID",
+    "webhook_url": "Webhook URL",
+    "api_key": "API key",
+    "access_token": "Access token",
+    "topic": "Topic",
+    "server_url": "Server URL",
+    "to_emails": "Recipients",
+}
+# Where one method type's form names a field differently.
+_ALERT_METHOD_TYPE_FIELD_LABELS: dict[tuple[str, str], str] = {
+    ("discord", "username"): "Post as",
+}
+# Dispatcharr's own M3U account and EPG source fields.
+_DISPATCHARR_FIELD_LABELS: dict[str, str] = {
+    "password": "Password",
+    "username": "Username",
+    "url": "URL",
+    "server_url": "Server URL",
+    "api_key": "API key",
+}
+_WEBHOOK_HEADER_PREFIX = "headers."
+
+
+def credential_field_label(entity_type: object, field: str, *, method_type: str | None = None) -> str:
+    """The operator's name for one credential field of a restored entity (bead 5z0l7).
+
+    Args:
+        entity_type: The entity's ``EntityType`` (or its value); compared as
+            text so this leaf module imports nothing from ``dbas``.
+        field: The field name or dotted path the restore recorded.
+        method_type: For an alert method, its type (``"discord"``, ...).
+
+    Returns:
+        The label, or ``field`` itself when it is not one this table knows.
+    """
+    kind = str(getattr(entity_type, "value", entity_type))
+    if kind == "ecm_settings":
+        return SETTINGS_CREDENTIAL_LABELS.get(field, field)
+    if kind == "alert_method":
+        if field.startswith(_WEBHOOK_HEADER_PREFIX) and len(field) > len(_WEBHOOK_HEADER_PREFIX):
+            return "%s header" % field[len(_WEBHOOK_HEADER_PREFIX):]
+        typed = _ALERT_METHOD_TYPE_FIELD_LABELS.get((method_type or "", field))
+        return typed or _ALERT_METHOD_FIELD_LABELS.get(field, field)
+    return _DISPATCHARR_FIELD_LABELS.get(field, field)
+
+
+def credential_field_labels(
+    entity_type: object, fields: list[str], *, method_type: str | None = None,
+) -> list[str]:
+    """:func:`credential_field_label` for each field, in order, each label once."""
+    labels = (credential_field_label(entity_type, field, method_type=method_type) for field in fields)
+    return list(dict.fromkeys(labels))
+
+
 CREDENTIAL_SECRET_KEYS: frozenset[str] = frozenset(
     {key.lower() for key in SETTINGS_CREDENTIAL_FIELDS}
     | {key.lower() for key in ALERT_METHOD_CREDENTIAL_KEYS}

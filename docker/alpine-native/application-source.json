@@ -555,7 +555,7 @@
     {
       "executable": false,
       "path": "backend/alert_methods_ntfy.py",
-      "sha256": "b4808202fa6f0491925a824d7a2c8a4ffc6e0ca86e0247ad4a31527e77d0cdaf",
+      "sha256": "50f6746791b475b263a664195050ced88582e586c8700951ef0244de2a2b2aa1",
       "type": "file"
     },
     {
@@ -573,7 +573,7 @@
     {
       "executable": false,
       "path": "backend/alert_methods_webhook.py",
-      "sha256": "89a41b2151317a41355224964f759e5411bf24b6eddf7db7e39dd3ee89e7ea29",
+      "sha256": "cdb580291dbb45fda6be758ea640d0cd07f8a3a060f5035f1dedaad28f4c407a",
       "type": "file"
     },
     {
@@ -783,7 +783,7 @@
     {
       "executable": false,
       "path": "backend/cloud_storage/gdrive_adapter.py",
-      "sha256": "a9c39b69265a878ad62430284d10054340c4b67ac60ee38c81b91127089e843e",
+      "sha256": "7c36320900608834b5312f709a74192d6251ca09e32eeab7bcc6ce5b9088bbb0",
       "type": "file"
     },
     {
@@ -795,7 +795,7 @@
     {
       "executable": false,
       "path": "backend/cloud_storage/s3_adapter.py",
-      "sha256": "8413d30dfe8f9096d4bf87fadef1bbb0084e00aed7715d99a0b7422bb5fa3537",
+      "sha256": "fcfeeae675e27c4f3ec521b9498e473be1d89029aa52066b08fecf6aad4f76fe",
       "type": "file"
     },
     {
@@ -807,13 +807,13 @@
     {
       "executable": false,
       "path": "backend/cloud_storage/upload_security.py",
-      "sha256": "e5fc3b4e2026d294c2217e7efcd1a3f82fcf243b65830c0b915c89564b60502f",
+      "sha256": "4e8f596737c66656cc49a6ecbbe1c447138d26247c6bb0f214f29e05ec0216ca",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/cloud_storage/webdav_adapter.py",
-      "sha256": "cb31613b0407e5055b4b9def7c9302a69d1c88f25ff0f7017ec608d68556fb9e",
+      "sha256": "9866fe0cf6388198373b3c6e24680693c73ca591dd028c94c43124327f04c857",
       "type": "file"
     },
     {
@@ -849,7 +849,7 @@
     {
       "executable": false,
       "path": "backend/credential_sentinel.py",
-      "sha256": "2cb6be75d646f693990f0e7aba56301771557fe060d58d8c0e05ab71880b1458",
+      "sha256": "5301c181b7381e9ceb765c43782656346fcc09969ba64b53076def16921b7f1b",
       "type": "file"
     },
     {
@@ -930,13 +930,13 @@
     {
       "executable": false,
       "path": "backend/dbas/importers/alert_methods.py",
-      "sha256": "e7a9ea766447d629466dcaed326b245eb823c1f4b01c55d43f8d22e58987246d",
+      "sha256": "f0413409b3bc0afa36d89e034ac4a9b5a68c77bf6ea33a60b1d82523ff27fc21",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/dbas/importers/channels.py",
-      "sha256": "78026bee475c5ec9cd1d39b1e483e5672128cb1def8a74d286b52e09bc739bc4",
+      "sha256": "e630aba1984882cb8f9db2ee915a9e7065695b99edcb8403e2550c679714c1fa",
       "type": "file"
     },
     {
@@ -984,13 +984,13 @@
     {
       "executable": false,
       "path": "backend/dbas/placeholder_rebind.py",
-      "sha256": "e772fd84f21f55a5b877b27a1c3d856405d462d9dc3cb7198876c6f18e5cdd4e",
+      "sha256": "960e539028751876aac4aa20b1cfd11f1bc6ea01a57c678951619850cf310bd1",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/dbas/preflight.py",
-      "sha256": "48268535d71cabc815f4b301aecff1cac8fd5eb76cc83f217dd9fe2c689c2b79",
+      "sha256": "8c09a3d6274ae7811974f47c5feb6e8117237b2d5a36b3c0c94604a537a91b37",
       "type": "file"
     },
     {
@@ -1002,13 +1002,13 @@
     {
       "executable": false,
       "path": "backend/dbas/restore_contracts.py",
-      "sha256": "a8d09649ec9fec1a583143b2baf40f57e43f37f10f20b219cc52aa414f2bff74",
+      "sha256": "f0ee5cc7502f2aeedb14b8d59085d66ae25565398fc295c5865662dab827c61b",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/dbas/restore_orchestrator.py",
-      "sha256": "b7d7ebf286fc9648c4d50bb9cf500dbc8257c89995c1dbe97862828796e10723",
+      "sha256": "e70b1b8790765beb0e66a78ec0863c7ab842bd0ffa6123d900aadc3096f2c761",
       "type": "file"
     },
     {
@@ -1134,7 +1134,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "3212739f50342be1edbb67d98284ef4163e6aca47363629b8e0f59847330d2ad",
+      "sha256": "15b98bb462953091b8e0c6eab44d0b680a0324620f2b98278a3e7a94d4482554",
       "type": "file"
     },
     {
@@ -1308,7 +1308,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "39052ddc83dacbea927de25692a5289fa0497fe684f654b5b27a7ed85e9ee0e4",
+      "sha256": "8f53c026991b80020fa34bd360bbaf8b171e9e770f1fa729e0f8e54b126f2147",
       "type": "file"
     },
     {
@@ -1440,7 +1440,7 @@
     {
       "executable": false,
       "path": "backend/routers/settings.py",
-      "sha256": "50c0bf8f9e6896d581b84b3accf81196496b1cac1ce5b568307a82ca827a7a2f",
+      "sha256": "f8b89a278ca2678a8a9a88e7112cdc67d125173ab744f405b7d6b62086c1ff0d",
       "type": "file"
     },
     {
@@ -1493,6 +1493,12 @@
     },
     {
       "executable": false,
+      "path": "backend/safe_detail.py",
+      "sha256": "cddb7d57b3510ab497aa851fede50c854f0ae88f6aeacf9a0e8e7326822e226a",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "backend/safe_regex.py",
       "sha256": "a511532b7bc18bb5d2de24c1d51f9f5d85ee530fa88c5e4be9b73561cc977b51",
       "type": "file"
@@ -1524,7 +1530,7 @@
     {
       "executable": false,
       "path": "backend/security/ssrf.py",
-      "sha256": "4cb7d20d2226e748cf5f5703326512333acf3aed474ef28ad477772c51f0a032",
+      "sha256": "d3d3b4eb96c709d493337b1d31d817cb6cb09f8c2d67ec6608bffa4238ebb28b",
       "type": "file"
     },
     {
@@ -1734,13 +1740,13 @@
     {
       "executable": false,
       "path": "backend/stream_prober.py",
-      "sha256": "13c70db3375f4fa03424dd04a568697c2cf3e8ffd5812fa9f6fd094fd26cd8fe",
+      "sha256": "40ba9c4043dfafee3e4aea75580841403b7382049e3e2e9f63f79ad99114e16e",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/stream_user_agent.py",
-      "sha256": "149357f3456b04c403eb4b6b10cacdca553ca43b256bb840df20bb542b9c86bf",
+      "sha256": "30a37ccb6d4198a53f8a485d6d093f8e35abbaff95fb9151d416675e0c6a6ab6",
       "type": "file"
     },
     {
@@ -1770,7 +1776,7 @@
     {
       "executable": false,
       "path": "backend/tasks/black_screen_scan.py",
-      "sha256": "217bf1b9d90a5c247e48e605276a476ac5f83c7cb093af8c3afe09a2f3361ee8",
+      "sha256": "acaaac4db77d656d2594dcce82e907abf6a1a34e2a7ca0993cf42a86af6a5e6b",
       "type": "file"
     },
     {
@@ -1866,7 +1872,7 @@
     {
       "executable": false,
       "path": "backend/tasks/playback_probe.py",
-      "sha256": "b11424d255fa71349176ce882269405be1d43fb05e8c5599fe82d292402455d6",
+      "sha256": "0e0f5295e110c73d19f67e18fae9184b285fef537c9d65a621e155feaaff6eec",
       "type": "file"
     },
     {
@@ -2046,7 +2052,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "d5e832a13c6f5953ae1f4c6bd7c4f52677f2eb766f89ed5119ac3124accb31f7",
+      "sha256": "caa662c4d8d999232c9787f57e6cb43462bee273b4e71ebbf4bd7f35a94aee42",
       "type": "file"
     },
     {
@@ -2532,7 +2538,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/CredentialReentryNotice.tsx",
-      "sha256": "1d7d5379022c91bd9d230137202bc643d86e9829dcbe545eb53f734f5628f838",
+      "sha256": "35cc00cccb288794b9d77097f1f96495fc4c11b22f06743d9a84c9c56d9c769b",
       "type": "file"
     },
     {
@@ -3341,6 +3347,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/RestoreCompleteSummary.0276.test.tsx",
+      "sha256": "a8f21401876bcb9236f7350148e7501ed3d304a403a3704f3cf16188950713bd",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/RestoreCompleteSummary.css",
       "sha256": "2446eeea0b08627327524353b24dbf8c64d37a2f3a94e6f4ee74e7fa9ee4fef8",
       "type": "file"
@@ -3360,7 +3372,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/RestoreCompleteSummary.tsx",
-      "sha256": "f8024e2762fa10981453a856e7a460e34d36ad5d6e35e123817d144ad6a46176",
+      "sha256": "25a4beaf10e8d51da1460459d76cf6caa42ea804857b3e1c7576649f7d5973bf",
       "type": "file"
     },
     {
@@ -6066,7 +6078,7 @@
     {
       "executable": false,
       "path": "frontend/src/services/api.ts",
-      "sha256": "fd344887ffcf35f23c3caba98ea47db7f724801ffad25c5d5a9e25cee160507d",
+      "sha256": "25502a40fafcafa50e6e3009dd4ab6382713601f034a72516d5d044c8b386987",
       "type": "file"
     },
     {
@@ -12563,5 +12575,48 @@
     "previous_manifest_sha256": "571d45a1c44b460b4fa44088f85870de949b938782f04be4bce6b506987e745b",
     "scope": "Operator text and log hygiene (beads sfmql, evoj1, bj3ns, 2vnvb). backend/security/ssrf.py adds FixedTextRefusalError, an SSRFError subclass whose text is only its class MESSAGE, with MissingHostnameError and PolicyNotLoadedError; backend/security/stream_outbound.py raises fourteen such subclasses where it raised fixed-text SSRFError messages. backend/stream_prober.py lists the subclasses in OPERATOR_SAFE_EXCEPTION_TYPES; operator_safe_detail maps a base SSRFError, whose text can name a host and resolved address, to SSRF_REFUSAL_OPERATOR_TEXT, and log_safe_detail keeps the full text for the log; backend/tasks/playback_probe.py and backend/tasks/black_screen_scan.py report operator_safe_detail and log log_safe_detail. backend/log_utils.py: _redact_persistent_string sweeps registered sensitive values before redact_secrets and the URL rules; HttpClientLogRedactionFilter, installed by install_http_client_log_redaction from backend/main.py on the httpx and httpcore loggers (HTTP_CLIENT_LOGGER_NAMES), cuts each URL in a record to journal_url_origin and then applies the persistent redaction. mcp-server/log_redaction.py carries the same sweep order, filter and installer, called from install_logging; one MCP test file is added. backend/credential_echo.py (added) holds refuse_credential_echo, the one refusal of masked values, ***REDACTED*** and the Could not decrypt read shape (UNREADABLE_CREDENTIALS_ERROR); backend/routers/sync_targets.py uses it, and backend/routers/cloud_targets.py runs it on create and on an update that carries credentials, before the completeness check. mcp-server/tools/cloud_targets.py documents the refusals. Inventoried source changes are backend/log_utils.py, backend/main.py, backend/routers/backup.py, backend/routers/cloud_targets.py, backend/routers/sync_targets.py, backend/security/ssrf.py, backend/security/stream_outbound.py, backend/stream_prober.py, backend/tasks/black_screen_scan.py, backend/tasks/playback_probe.py, frontend/package.json, mcp-server/log_redaction.py and mcp-server/tools/cloud_targets.py (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). Two inventoried files are added. Changed and added files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0275"
+  },
+  "restore_wording_and_refusal_text": {
+    "added_files": [
+      "backend/safe_detail.py",
+      "frontend/src/components/RestoreCompleteSummary.0276.test.tsx"
+    ],
+    "base_commit": "ecb238900cc3fba3720bcfa5d5026c650c8a1f16",
+    "beads": [
+      "enhancedchannelmanager-5z0l7",
+      "enhancedchannelmanager-dyxdz",
+      "enhancedchannelmanager-lbkez",
+      "enhancedchannelmanager-54kos"
+    ],
+    "changed_files": {
+      "backend/alert_methods_ntfy.py": "b4808202fa6f0491925a824d7a2c8a4ffc6e0ca86e0247ad4a31527e77d0cdaf",
+      "backend/alert_methods_webhook.py": "89a41b2151317a41355224964f759e5411bf24b6eddf7db7e39dd3ee89e7ea29",
+      "backend/cloud_storage/gdrive_adapter.py": "a9c39b69265a878ad62430284d10054340c4b67ac60ee38c81b91127089e843e",
+      "backend/cloud_storage/s3_adapter.py": "8413d30dfe8f9096d4bf87fadef1bbb0084e00aed7715d99a0b7422bb5fa3537",
+      "backend/cloud_storage/upload_security.py": "e5fc3b4e2026d294c2217e7efcd1a3f82fcf243b65830c0b915c89564b60502f",
+      "backend/cloud_storage/webdav_adapter.py": "cb31613b0407e5055b4b9def7c9302a69d1c88f25ff0f7017ec608d68556fb9e",
+      "backend/credential_sentinel.py": "2cb6be75d646f693990f0e7aba56301771557fe060d58d8c0e05ab71880b1458",
+      "backend/dbas/importers/alert_methods.py": "e7a9ea766447d629466dcaed326b245eb823c1f4b01c55d43f8d22e58987246d",
+      "backend/dbas/importers/channels.py": "78026bee475c5ec9cd1d39b1e483e5672128cb1def8a74d286b52e09bc739bc4",
+      "backend/dbas/placeholder_rebind.py": "e772fd84f21f55a5b877b27a1c3d856405d462d9dc3cb7198876c6f18e5cdd4e",
+      "backend/dbas/preflight.py": "48268535d71cabc815f4b301aecff1cac8fd5eb76cc83f217dd9fe2c689c2b79",
+      "backend/dbas/restore_contracts.py": "a8d09649ec9fec1a583143b2baf40f57e43f37f10f20b219cc52aa414f2bff74",
+      "backend/dbas/restore_orchestrator.py": "b7d7ebf286fc9648c4d50bb9cf500dbc8257c89995c1dbe97862828796e10723",
+      "backend/main.py": "3212739f50342be1edbb67d98284ef4163e6aca47363629b8e0f59847330d2ad",
+      "backend/routers/backup.py": "39052ddc83dacbea927de25692a5289fa0497fe684f654b5b27a7ed85e9ee0e4",
+      "backend/routers/settings.py": "50c0bf8f9e6896d581b84b3accf81196496b1cac1ce5b568307a82ca827a7a2f",
+      "backend/security/ssrf.py": "4cb7d20d2226e748cf5f5703326512333acf3aed474ef28ad477772c51f0a032",
+      "backend/stream_prober.py": "13c70db3375f4fa03424dd04a568697c2cf3e8ffd5812fa9f6fd094fd26cd8fe",
+      "backend/stream_user_agent.py": "149357f3456b04c403eb4b6b10cacdca553ca43b256bb840df20bb542b9c86bf",
+      "backend/tasks/black_screen_scan.py": "217bf1b9d90a5c247e48e605276a476ac5f83c7cb093af8c3afe09a2f3361ee8",
+      "backend/tasks/playback_probe.py": "b11424d255fa71349176ce882269405be1d43fb05e8c5599fe82d292402455d6",
+      "frontend/package.json": "d5e832a13c6f5953ae1f4c6bd7c4f52677f2eb766f89ed5119ac3124accb31f7",
+      "frontend/src/components/CredentialReentryNotice.tsx": "1d7d5379022c91bd9d230137202bc643d86e9829dcbe545eb53f734f5628f838",
+      "frontend/src/components/RestoreCompleteSummary.tsx": "f8024e2762fa10981453a856e7a460e34d36ad5d6e35e123817d144ad6a46176",
+      "frontend/src/services/api.ts": "fd344887ffcf35f23c3caba98ea47db7f724801ffad25c5d5a9e25cee160507d"
+    },
+    "previous_manifest_sha256": "a16513aa027195a8cc029ee59d74c7fbf2f78b7c06625da50c734ab1e782ca96",
+    "scope": "Restore wording and refusal text (beads 5z0l7, dyxdz, lbkez, 54kos, with sfmql's operator-safe list). backend/security/ssrf.py adds refusal_operator_text: fixed text for a base SSRFError, the MESSAGE of a FixedTextRefusalError, and a lookup failure said as one. backend/safe_detail.py (added) is a leaf module importing only the standard library, security.ssrf and security.stream_outbound, which import no other ECM module at any level; it now holds OPERATOR_SAFE_EXCEPTION_TYPES, SSRF_REFUSAL_OPERATOR_TEXT, log_safe_detail, operator_safe_detail and the four probe exception classes on that list, moved unchanged from backend/stream_prober.py, which imports the module and binds them as the same objects, and StreamUserAgentError, moved unchanged from backend/stream_user_agent.py, which imports it; backend/tasks/playback_probe.py and backend/tasks/black_screen_scan.py import them from safe_detail at module top. backend/alert_methods_webhook.py and backend/alert_methods_ntfy.py add destination_refusal, which logs the refusal through safe_detail.log_safe_detail and returns it, and validate_config answers refusal_operator_text; backend/cloud_storage/upload_security.py adds refused_destination_text, which backend/cloud_storage/s3_adapter.py, webdav_adapter.py and gdrive_adapter.py return from test_connection and upload for an SSRFError. backend/credential_sentinel.py adds SETTINGS_CREDENTIAL_LABELS and credential_field_label(s); backend/routers/settings.py reads its secret-destination labels from that table; backend/dbas/restore_contracts.py adds CredentialReentryDetail.field_labels, written by record_credential_reentry, SkipReason.DESTINATION_REFUSED and entity_type_name. backend/dbas/importers/alert_methods.py skips a well-formed webhook or ntfy row whose destination_refusal is set with DESTINATION_REFUSED and a note naming the method, and keeps a check_shape failure fatal. backend/dbas/restore_orchestrator.py, backend/dbas/preflight.py, backend/dbas/placeholder_rebind.py and backend/dbas/importers/channels.py rewrite their notes as operator text. frontend/src/services/api.ts mirrors field_labels and destination_refused; frontend/src/components/RestoreCompleteSummary.tsx labels the reason and frontend/src/components/CredentialReentryNotice.tsx shows the labels; one frontend test file is added. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). Two inventoried files are added. Changed and added files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0276"
   }
 }

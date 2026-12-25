@@ -4631,7 +4631,14 @@ export type RestoreSkipReason =
    * source whose url is not http or https. It is not written, and a restore
    * note names the source for the operator to add again.
    */
-  | 'url_refused';
+  | 'url_refused'
+  /**
+   * An alert method whose webhook URL or ntfy server this install's outbound
+   * address policy refuses, or whose host does not resolve (bead lbkez). It
+   * is skipped, not failed, so the rest of the restore stands; a restore note
+   * names the method, never the host or the address.
+   */
+  | 'destination_refused';
 
 /** Why an entity failed to apply. */
 export type RestoreFailureReason =
@@ -4747,6 +4754,12 @@ export interface CredentialReentryDetail {
   entity_type: RestoreEntityType;
   label: string;
   fields: string[];
+  /**
+   * The operator's names for `fields`, each once, in order (bead 5z0l7):
+   * "Dispatcharr API key", not `dispatcharr_api_key`. Absent on a report from
+   * a build before it existed; show `fields` then.
+   */
+  field_labels?: string[];
   source_export_id?: number | null;
   destination_id?: number | null;
 }

@@ -770,9 +770,9 @@ def _plan_streams(
             if tier == MatchTier.FUZZY_NORMALIZED_NAME:
                 stream_label = archived_stream.get("name") or "<unknown>"
                 report.notes.append(
-                    "low-confidence stream match (fuzzy): attached stream '%s' on "
-                    "channel '%s' via a fuzzy name match — verify it is correct."
-                    % (stream_label, label)
+                    "Channel '%s' was given the stream whose name is closest to the "
+                    "backup's '%s', not an exact match. Check that it is the right "
+                    "stream." % (label, stream_label)
                 )
         else:
             plan.slots.append(_StreamSlot(orphan=archived_stream))
@@ -898,16 +898,15 @@ async def _attach_streams(
         if existing_channel:
             channel_cat.updated += 1
             if sorted(ordered_ids) == sorted(plan.current_stream_ids):
-                change = "stream order changed to the archived order"
+                change = "were put in the backup's order"
             else:
-                change = "%d stream(s) replaced by %d in archived order" % (
-                    len(plan.current_stream_ids), len(ordered_ids),
+                change = "were replaced with the backup's %d stream(s), in the backup's order" % (
+                    len(ordered_ids)
                 )
+            note = "Channel '%s' already existed, so its streams %s." % (plan.label, change)
             if unresolved:
-                change += "; %d archived stream(s) could not be attached" % unresolved
-            report.notes.append(
-                "channel '%s' stream attachment rewritten: %s." % (plan.label, change)
-            )
+                note += " %d stream(s) in the backup could not be attached." % unresolved
+            report.notes.append(note)
 
 
 def _record_reused(stream_cat, plan: _ChannelStreamPlan) -> None:

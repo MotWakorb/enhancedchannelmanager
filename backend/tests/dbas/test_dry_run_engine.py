@@ -357,7 +357,7 @@ async def test_run_restore_without_confirm_is_forced_dry_run(tmp_path):
     )
     assert out.is_dry_run is True  # forced
     _assert_no_mutations(client)
-    assert any("apply not confirmed" in n for n in out.notes)
+    assert any("The restore was not confirmed, so it ran as a preview" in n for n in out.notes)
 
 
 @pytest.mark.asyncio

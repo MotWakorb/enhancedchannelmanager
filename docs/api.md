@@ -2245,7 +2245,7 @@ The artifact's `journal.db` member additionally carries only an allowlist of con
   "logo_misses": 0,
   "started_at": "2026-06-28T12:00:00Z",
   "completed_at": "2026-06-28T12:00:05Z",
-  "notes": ["apply not confirmed — produced a counts-only dry-run; no mutation performed."]
+  "notes": ["The restore was not confirmed, so it ran as a preview: nothing was changed, and the counts show what it would do."]
 }
 ```
 

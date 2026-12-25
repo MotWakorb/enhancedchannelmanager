@@ -414,7 +414,7 @@ async def test_partial_failure_rolls_back_then_reconverges(tmp_path):
     # Rollback compensated the one created entity (M3U) — B is left CONSISTENT
     # (empty), not half-applied.
     assert dest.total_rows() == 0
-    assert any("rollback completed" in note for note in failed.notes)
+    assert any("this restore created was removed" in note or "this restore created were removed" in note for note in failed.notes)
 
     # Now clear the fault and re-run: the system HEALS — a clean cycle converges.
     dest.inject_fault(None)
@@ -454,7 +454,7 @@ async def test_partial_failure_on_late_step_rolls_back_cleanly(tmp_path):
     # v1uz9: the late failure now rolls back epg_source + stream_profile cleanly,
     # so the outcome is the COMPLETE-rollback state, not INCOMPLETE.
     assert failed.outcome == RestoreOutcome.PARTIAL_FAILED_ROLLED_BACK
-    assert any("rollback completed" in note for note in failed.notes)
+    assert any("this restore created was removed" in note or "this restore created were removed" in note for note in failed.notes)
     # B is left CONSISTENT (empty) — no half-applied residue.
     assert dest.total_rows() == 0
 

@@ -25,7 +25,7 @@ import alert_methods
 from alert_methods_webhook import WebhookMethod
 from credential_sentinel import REDACTION_SENTINEL, collect_credential_values
 from dbas.importers.alert_methods import import_alert_methods
-from dbas.restore_contracts import EntityType, RestoreReport
+from dbas.restore_contracts import EntityType, RestoreReport, SkipReason
 from models import AlertMethod
 from routers import backup as backup_mod
 from security import ssrf
@@ -227,4 +227,7 @@ async def test_dbas_credential_restore_on_new_install_validates_ssrf(async_clien
     with patch_ssrf_dns("169.254.169.254"):
         report = await _import([_archived(CONFIG)])
     assert test_session.query(AlertMethod).filter_by(method_type="webhook").count() == 0
-    assert report.category(EntityType.ALERT_METHOD).failed == 1
+    # Bead lbkez: a refused destination is skipped with a note, not failed.
+    cat = report.category(EntityType.ALERT_METHOD)
+    assert (cat.skipped, cat.failed) == (1, 0)
+    assert cat.skip_details[0].reason == SkipReason.DESTINATION_REFUSED

@@ -78,7 +78,7 @@ from log_utils import (
     redact_exception_text,
     redact_stored_credentials,
 )
-from credential_sentinel import is_redaction_sentinel
+from credential_sentinel import SETTINGS_CREDENTIAL_LABELS, is_redaction_sentinel
 from obfuscate import redact_url_credentials
 from operator_time import is_accepted_timezone_name
 from profile_recovery import recovery_destination
@@ -1080,13 +1080,18 @@ async def get_current_settings(
 
 # Bead ivxuv: each stored secret and the field naming the host it is sent to,
 # with the words the refusal uses. The Dispatcharr URL is checked with its auth
-# mode in ``update_settings`` (password mode, and xb9i7 for API key mode).
-_SECRET_DESTINATIONS: tuple[tuple[str, str, str, str], ...] = (
+# mode in ``update_settings`` (password mode, and xb9i7 for API key mode). The
+# secret labels come from credential_sentinel.SETTINGS_CREDENTIAL_LABELS, which
+# a restore's credential re-entry rows also read (bead 5z0l7).
+_SECRET_DESTINATIONS: tuple[tuple[str, str, str, str], ...] = tuple(
     # (destination field, secret field, secret label, destination label)
-    ("smtp_host", "smtp_password", "SMTP password", "SMTP host"),
-    ("emby_base_url", "emby_api_key", "Emby API key", "Emby base URL"),
-    ("plex_base_url", "plex_token", "Plex token", "Plex base URL"),
-    ("jellyfin_base_url", "jellyfin_api_key", "Jellyfin API key", "Jellyfin base URL"),
+    (destination, secret, SETTINGS_CREDENTIAL_LABELS[secret], destination_label)
+    for destination, secret, destination_label in (
+        ("smtp_host", "smtp_password", "SMTP host"),
+        ("emby_base_url", "emby_api_key", "Emby base URL"),
+        ("plex_base_url", "plex_token", "Plex base URL"),
+        ("jellyfin_base_url", "jellyfin_api_key", "Jellyfin base URL"),
+    )
 )
 
 # Bead vbbhy: the pairs a settings restore checks. The four above, and the
@@ -1102,8 +1107,8 @@ _RESTORE_SECRET_DESTINATIONS: tuple[tuple[str, tuple[tuple[str, tuple[str, ...]]
     (
         "url",
         (
-            ("Dispatcharr password", ("password",)),
-            ("Dispatcharr API key", ("dispatcharr_api_key", "api_key")),
+            (SETTINGS_CREDENTIAL_LABELS["password"], ("password",)),
+            (SETTINGS_CREDENTIAL_LABELS["dispatcharr_api_key"], ("dispatcharr_api_key", "api_key")),
         ),
         "Dispatcharr URL",
     ),

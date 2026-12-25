@@ -61,9 +61,8 @@ from stream_prober import (
     PROBE_SCHEME_DOWNGRADE,
     RELAY_PROTOCOL_WHITELIST,
     extract_m3u_account_id,
-    log_safe_detail,
-    operator_safe_detail,
 )
+from safe_detail import log_safe_detail, operator_safe_detail
 from stream_user_agent import StreamUserAgentResolver
 from task_scheduler import TaskScheduler, TaskResult, ScheduleConfig, ScheduleType
 from task_registry import register_task
