@@ -30,6 +30,7 @@ from operator_names import (
 import safe_regex
 
 import httpx
+from security import ssrf as _ssrf, stream_outbound as _stream_outbound
 from security.ssrf import (
     DNSResolutionError,
     InvalidRedirectError,
@@ -305,7 +306,8 @@ PROBE_SCHEME_DOWNGRADE = SchemeDowngrade.ALLOW_STREAM_PROBE
 OPERATOR_SAFE_EXCEPTION_TYPES: tuple = (
     # ECM's own SSRF chokepoint. Not all fixed text: the address refusals in
     # security/ssrf.py (_validate_parsed) name the hostname and the resolved
-    # address, so the probe report and log carry them.
+    # address. Only the log carries that message; an operator surface gets
+    # SSRF_REFUSAL_OPERATOR_TEXT instead (bead sfmql, see operator_safe_detail).
     SSRFError,
     ProbeNetworkRouteError,  # raised here, with a fixed message
     ProbeRelayPolicyError,   # raised here, only with _FFPROBE_DIAGNOSTIC_CATEGORIES text
@@ -326,18 +328,59 @@ OPERATOR_SAFE_EXCEPTION_TYPES: tuple = (
     SchemeDowngradeError,
     InvalidRedirectError,
     StreamUserAgentError,
+    # Bead sfmql: the refusals whose only text is a fixed MESSAGE
+    # (security.ssrf.FixedTextRefusalError), so a report shows each by name.
+    _ssrf.MissingHostnameError,
+    _ssrf.PolicyNotLoadedError,
+    _stream_outbound.IsolatedTransportRequiredError,
+    _stream_outbound.UnparsableStreamURLError,
+    _stream_outbound.StreamURLFragmentError,
+    _stream_outbound.StreamURLTimeoutRewriteError,
+    _stream_outbound.RtpLocalAddressError,
+    _stream_outbound.RelayResourceLimitError,
+    _stream_outbound.RelayPlaylistRefusedError,
+    _stream_outbound.RelayManifestRefusedError,
+    _stream_outbound.StreamURLEncodingError,
+    _stream_outbound.StreamURLControlCharacterError,
+    _stream_outbound.StreamURLMissingHostnameError,
+    _stream_outbound.LocalSocketOptionError,
+    _stream_outbound.SourceFilterError,
+    _stream_outbound.UdpFifoSizeError,
 )
 
 
-def operator_safe_detail(exc: BaseException) -> Optional[str]:
-    """Return ``exc``'s message iff its EXACT type is operator-safe, else None.
+# What a probe report, a task report or any other operator surface shows for a
+# base SSRFError (bead sfmql). Every base raise left names a value (the denied
+# address, the host, the scheme, a parse error), so its message goes to the log
+# only (log_safe_detail). The named subclasses on the list above keep their own
+# fixed text.
+SSRF_REFUSAL_OPERATOR_TEXT = "Refused by ECM's outbound stream policy; the ECM log has the reason"
+
+
+def log_safe_detail(exc: BaseException) -> Optional[str]:
+    """Return ``exc``'s message for the ECM log iff its EXACT type is listed.
 
     See :data:`OPERATOR_SAFE_EXCEPTION_TYPES`. Returning ``None`` means the
-    caller must log the exception CLASS only.
+    caller must log the exception CLASS only. A base ``SSRFError`` message may
+    name a host and an address: fine in the log, never on an operator surface,
+    which uses :func:`operator_safe_detail`.
     """
     if type(exc) in OPERATOR_SAFE_EXCEPTION_TYPES:
-        return "".join(char if char.isprintable() else " " for char in str(exc)).strip() or None  # stored-exception-text: only the exact operator-safe types above, whose messages are ECM's fixed guard text
+        return "".join(char if char.isprintable() else " " for char in str(exc)).strip() or None  # stored-exception-text: only the exact operator-safe types above, whose messages are ECM's own guard text
     return None
+
+
+def operator_safe_detail(exc: BaseException) -> Optional[str]:
+    """Return the text an operator may see for ``exc``, or None.
+
+    A base ``SSRFError`` reads as :data:`SSRF_REFUSAL_OPERATOR_TEXT`; another
+    listed type (:data:`OPERATOR_SAFE_EXCEPTION_TYPES`) reads as its own fixed
+    message. Returning ``None`` means the caller must log the exception CLASS
+    only and show generic text.
+    """
+    if type(exc) is SSRFError:
+        return SSRF_REFUSAL_OPERATOR_TEXT
+    return log_safe_detail(exc)
 
 
 def _served_url(response, requested: str) -> str:
@@ -366,7 +409,7 @@ def _keep_playlist_bytes(kept: bytearray | None, chunk: bytes) -> bytearray | No
 
 def _log_hls_request_failure(what: str, exc: BaseException) -> None:
     """Log an HLS request failure without the URL (only ECM's own guard text)."""
-    detail = operator_safe_detail(exc)
+    detail = log_safe_detail(exc)
     if isinstance(exc, httpx.HTTPStatusError):
         detail = f"HTTP {exc.response.status_code}"
     if detail is not None:
@@ -2660,12 +2703,14 @@ class StreamProber:
             # never copied into logs or persisted state. An exception ECM's OWN
             # guard raised is a different kind of value: its message is a fixed
             # string we wrote, and it is exactly the one line the operator needs.
-            # Classify by ORIGIN (operator_safe_detail), not by inspecting the
-            # message. Bead enhancedchannelmanager-3dn59.
-            detail = operator_safe_detail(e)
+            # Classify by ORIGIN (log_safe_detail, operator_safe_detail), not
+            # by inspecting the message. Bead enhancedchannelmanager-3dn59. A
+            # base SSRFError names its host and address in the log only (sfmql).
+            detail = log_safe_detail(e)
+            report_detail = operator_safe_detail(e)
             if detail is None and isinstance(e, httpx.HTTPStatusError):
                 # The integer status only; httpx's message names the URL (GH #1151).
-                detail = f"Provider returned HTTP {int(e.response.status_code)}"
+                detail = report_detail = f"Provider returned HTTP {int(e.response.status_code)}"
             if detail is not None:
                 logger.error(
                     "[STREAM-PROBE] Stream %s probe failed (%s): %s",
@@ -2681,11 +2726,11 @@ class StreamProber:
                 )
             if isinstance(e, ProbeNetworkRouteError):
                 public_error = PROBE_NETWORK_ROUTE_GUIDANCE
-            elif detail is not None:
+            elif report_detail is not None:
                 # Surfaced in the run report's failure breakdown, so a wholesale
                 # guard rejection reads as one named cause instead of N nameless
                 # failures.
-                public_error = detail
+                public_error = report_detail
             else:
                 public_error = "Probe failed"
             if not is_probe_stream_evidence(e):
@@ -3274,7 +3319,7 @@ class StreamProber:
             # target. Keep diagnostics useful without exposing either value --
             # except for ECM's own guard exceptions, whose messages are fixed
             # strings we wrote (bead enhancedchannelmanager-3dn59).
-            detail = operator_safe_detail(e)
+            detail = log_safe_detail(e)
             if detail is not None:
                 logger.warning(
                     "[STREAM-PROBE] Failed to measure bitrate (%s): %s",

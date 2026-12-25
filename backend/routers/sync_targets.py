@@ -32,7 +32,6 @@ of saving, and DNS done here proves nothing about DNS at execute time.
 """
 import json
 import logging
-import re
 from typing import Optional
 from urllib.parse import urlsplit
 
@@ -42,7 +41,7 @@ from sqlalchemy import update
 
 from auth import RequireAdminIfEnabled
 from cloud_storage.crypto import encrypt_credentials, decrypt_credentials
-from credential_sentinel import is_redaction_sentinel
+from credential_echo import UNREADABLE_CREDENTIALS_ERROR, refuse_credential_echo
 from database import get_session
 from export_models import SyncTarget
 import journal
@@ -169,106 +168,22 @@ def _base_url_as_sent(target: SyncTarget, base_url: Optional[str]) -> Optional[s
     return base_url
 
 
-# The read shape's mask (:func:`_mask_credentials`): "***" plus the last four
-# characters, or "***" alone for a value of eight characters or fewer.
-_MASKED_VALUE = re.compile(r"\*\*\*.{0,4}", re.DOTALL)
-
-
-def _masked_credential_fields(creds, prefix: str = "") -> list[str]:
-    """The ``credentials`` keys whose value is the read shape's mask."""
-    fields: list[str] = []
-    if not isinstance(creds, dict):
-        return fields
-    for key, value in creds.items():
-        name = f"{prefix}{key}"
-        if isinstance(value, str) and _MASKED_VALUE.fullmatch(value):
-            fields.append(name)
-        elif isinstance(value, dict):
-            fields.extend(_masked_credential_fields(value, f"{name}."))
-    return fields
-
-
-# The read shape's ``credentials`` when the stored ciphertext cannot be
-# decrypted (:func:`_serialize`). Never stored back (bead 5zt83).
-_UNREADABLE_CREDENTIALS_ERROR = "Could not decrypt"
-
-
-def _placeholder_credential_fields(creds, prefix: str = "") -> list[str]:
-    """The ``credentials`` keys whose value is ECM's ``***REDACTED***`` placeholder."""
-    fields: list[str] = []
-    if not isinstance(creds, dict):
-        return fields
-    for key, value in creds.items():
-        name = f"{prefix}{key}"
-        if is_redaction_sentinel(value):
-            fields.append(name)
-        elif isinstance(value, dict):
-            fields.extend(_placeholder_credential_fields(value, f"{name}."))
-    return fields
-
-
 def _refuse_masked_credentials(creds) -> None:
     """400 when ``credentials`` echoes what a read returns instead of a secret.
 
-    Three read-side shapes, one check, on create and update:
-
-    * the unreadable shape (bead 5zt83): ``{"error": "Could not decrypt"}``, which
-      every read returns when the stored ciphertext cannot be decrypted. Stored
-      back, it would replace the ciphertext with a dict that cannot sign in;
-    * ECM's ``***REDACTED***`` placeholder (bead 5zt83) in any value;
-    * the masked values (bead ev1y8), below.
+    The unreadable shape and the redaction placeholder (bead 5zt83) and the
+    masked values (bead ev1y8), on create and update. The check is shared
+    with cloud targets (:func:`credential_echo.refuse_credential_echo`).
 
     Every read masks a credential value as ``"***"`` plus its last four
     characters (``"***"`` alone when it has eight or fewer). A client that
     reads a target, edits it and writes the whole object back would otherwise
     replace the real secret with its mask, and with a new ``base_url`` the
     mask would also satisfy the secret check and send the last four
-    characters to the new host. So a value that is exactly ``"***"``
-    followed by at most four characters is refused on create and update,
-    whether or not the address moves. A real value that starts with ``"***"``
-    and is longer than seven characters is accepted (except the placeholder
-    above). Names the fields, never the values.
+    characters to the new host. So the mask is refused whether or not the
+    address moves.
     """
-    if isinstance(creds, dict) and creds.get("error") == _UNREADABLE_CREDENTIALS_ERROR:
-        logger.warning("[SYNC] Sync target save refused: credentials echo the unreadable read shape")
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                "credentials is the {\"error\": \"Could not decrypt\"} value ECM returns when "
-                "the stored credentials could not be decrypted, not a secret. Enter the real "
-                "credentials, or leave credentials out to keep the stored ones."
-            ),
-        )
-    placeholders = _placeholder_credential_fields(creds)
-    if placeholders:
-        logger.warning(
-            "[SYNC] Sync target save refused: %d credential field(s) hold the redaction placeholder",
-            len(placeholders),
-        )
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"{', '.join('credentials.' + field for field in placeholders)} "
-                f"{'hold' if len(placeholders) > 1 else 'holds'} ECM's redaction placeholder, "
-                "not the secret. Enter the real value, or leave credentials out to keep the "
-                "stored ones."
-            ),
-        )
-    fields = _masked_credential_fields(creds)
-    if fields:
-        logger.warning(
-            "[SYNC] Sync target save refused: %d credential field(s) hold the masked value",
-            len(fields),
-        )
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"{', '.join('credentials.' + field for field in fields)} "
-                f"{'hold' if len(fields) > 1 else 'holds'} the masked value ECM returns "
-                "(\"***\" and up to 4 characters), not the secret. Enter the real value, "
-                "or leave credentials out to keep the stored ones."
-            ),
-        )
+    refuse_credential_echo(creds, log_tag="SYNC", subject="Sync target")
 
 
 # ---------------------------------------------------------------------------
@@ -575,7 +490,7 @@ def _serialize(target: SyncTarget, plaintext_creds: Optional[dict] = None) -> di
     else:
         decrypted = decrypt_credentials(target.credentials)
         if decrypted is None:
-            data["credentials"] = {"error": _UNREADABLE_CREDENTIALS_ERROR}
+            data["credentials"] = {"error": UNREADABLE_CREDENTIALS_ERROR}
         else:
             data["credentials"] = _mask_credentials(decrypted)
     return data

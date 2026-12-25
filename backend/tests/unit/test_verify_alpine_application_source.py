@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1258
+    assert len(manifest["files"]) == 1260
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -505,6 +505,75 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+OPERATOR_TEXT_AND_LOG_HYGIENE_ADDED_FILES = frozenset(
+    {
+        "backend/credential_echo.py",
+        "mcp-server/tests/test_evoj1_http_client_log_redaction.py",
+    }
+)
+OPERATOR_TEXT_AND_LOG_HYGIENE_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/log_utils.py",
+        "backend/routers/cloud_targets.py",
+        "backend/routers/sync_targets.py",
+        "backend/security/ssrf.py",
+        "backend/security/stream_outbound.py",
+        "backend/stream_prober.py",
+        "backend/tasks/black_screen_scan.py",
+        "backend/tasks/playback_probe.py",
+        "mcp-server/log_redaction.py",
+        "mcp-server/tools/cloud_targets.py",
+    }
+)
+
+
+def _before_operator_text_and_log_hygiene(manifest):
+    key = "operator_text_and_log_hygiene"
+    update = manifest[key]
+    assert update["base_commit"] == "fc8edd75e05895dbfd1e82cbf7dbdef2f34c2ae0"
+    assert update["beads"] == [
+        "enhancedchannelmanager-sfmql",
+        "enhancedchannelmanager-evoj1",
+        "enhancedchannelmanager-bj3ns",
+        "enhancedchannelmanager-2vnvb",
+    ]
+    assert update["version"] == "0.18.2-0275"
+    assert update["previous_manifest_sha256"] == (
+        "571d45a1c44b460b4fa44088f85870de949b938782f04be4bce6b506987e745b"
+    )
+    assert set(update["added_files"]) == OPERATOR_TEXT_AND_LOG_HYGIENE_ADDED_FILES
+    assert set(update["changed_files"]) == OPERATOR_TEXT_AND_LOG_HYGIENE_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1258
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_operator_text_and_log_hygiene_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_operator_text_and_log_hygiene(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["operator_text_and_log_hygiene"]
+        == manifest["operator_text_and_log_hygiene"]
+    )
+
+
 OUTBOUND_DESTINATION_VALIDATION_ADDED_FILES = frozenset(
     {"mcp-server/tests/test_er5p5_sync_target_base_url_backslash.py"}
 )
@@ -526,6 +595,7 @@ OUTBOUND_DESTINATION_VALIDATION_CHANGED_FILES = frozenset(
 
 
 def _before_outbound_destination_validation(manifest):
+    manifest = _before_operator_text_and_log_hygiene(manifest)
     key = "outbound_destination_validation"
     update = manifest[key]
     assert update["base_commit"] == "e83c31601dd707c2a48153e5c31d238b0d42b984"

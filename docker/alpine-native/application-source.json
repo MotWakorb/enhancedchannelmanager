@@ -842,6 +842,12 @@
     },
     {
       "executable": false,
+      "path": "backend/credential_echo.py",
+      "sha256": "bb8490c600722c25d339b4d581b82ed8d86018511192a96d86f1adbbeaf7ef9d",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "backend/credential_sentinel.py",
       "sha256": "2cb6be75d646f693990f0e7aba56301771557fe060d58d8c0e05ab71880b1458",
       "type": "file"
@@ -1104,7 +1110,7 @@
     {
       "executable": false,
       "path": "backend/log_utils.py",
-      "sha256": "9c6cbe3491a659325decd2423856dd0d35890d9ddc90bd51c3511c2082a6f609",
+      "sha256": "ace2f4ee30489c18ccbdb6b5892d560d53ab416fc852d2d05e1e5eafa090da8c",
       "type": "file"
     },
     {
@@ -1128,7 +1134,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "1f2dbf12ed2b956b72df03480fadb6cd9e3037e91b40d436247f68cb25be258d",
+      "sha256": "3212739f50342be1edbb67d98284ef4163e6aca47363629b8e0f59847330d2ad",
       "type": "file"
     },
     {
@@ -1302,7 +1308,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "01e0bde095cd5f9aa3e81142856e35317385e246ee8230acecccc6049fc365a9",
+      "sha256": "39052ddc83dacbea927de25692a5289fa0497fe684f654b5b27a7ed85e9ee0e4",
       "type": "file"
     },
     {
@@ -1338,7 +1344,7 @@
     {
       "executable": false,
       "path": "backend/routers/cloud_targets.py",
-      "sha256": "eb4d347d38a4edb27cf2d3813e0f09f4199687314f7988e14a44bb4b2fe67618",
+      "sha256": "b0b61dcb1f5cb9336736b75a4fe7089a44df8c958349f7486c072810208a203c",
       "type": "file"
     },
     {
@@ -1464,7 +1470,7 @@
     {
       "executable": false,
       "path": "backend/routers/sync_targets.py",
-      "sha256": "ac7e79eb2519d20daa6f732c5c69111290562b330e73fa603c755117d2f71b52",
+      "sha256": "4dfaa07c721ef8ccf895599af70c529cbc27d115592d0adb2c111743ce4b68bb",
       "type": "file"
     },
     {
@@ -1518,13 +1524,13 @@
     {
       "executable": false,
       "path": "backend/security/ssrf.py",
-      "sha256": "eafa5fbd33105c62d0bbbbdd50649aa91b221287f6ffe695f113544987e9fe76",
+      "sha256": "4cb7d20d2226e748cf5f5703326512333acf3aed474ef28ad477772c51f0a032",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/security/stream_outbound.py",
-      "sha256": "413ae01be929f3584b69391eec04a7ad8b1086a5252091d8d5879eaf43f4fcbe",
+      "sha256": "b670444228ab1430b05f5b37b65e3aa7321deeb74d864c42a2d7a1c403206e25",
       "type": "file"
     },
     {
@@ -1728,7 +1734,7 @@
     {
       "executable": false,
       "path": "backend/stream_prober.py",
-      "sha256": "982c85a622e626250a234101d83cfa18ffb3c0b42ab5d4ab937c1b4ffc709886",
+      "sha256": "13c70db3375f4fa03424dd04a568697c2cf3e8ffd5812fa9f6fd094fd26cd8fe",
       "type": "file"
     },
     {
@@ -1764,7 +1770,7 @@
     {
       "executable": false,
       "path": "backend/tasks/black_screen_scan.py",
-      "sha256": "b7b69c33313d010deec05c19ef17a042bff781eeafb4a2adfa1b256d3ac943f2",
+      "sha256": "217bf1b9d90a5c247e48e605276a476ac5f83c7cb093af8c3afe09a2f3361ee8",
       "type": "file"
     },
     {
@@ -1860,7 +1866,7 @@
     {
       "executable": false,
       "path": "backend/tasks/playback_probe.py",
-      "sha256": "1b8e0a9ef8219ecbf826c1fa7241282cf6bc53011288e312d9edb93280b2d541",
+      "sha256": "b11424d255fa71349176ce882269405be1d43fb05e8c5599fe82d292402455d6",
       "type": "file"
     },
     {
@@ -2040,7 +2046,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "dc26ce1db57c29f697cf55caaa99ba7e721e6b4f6aca72895c33a626978a8975",
+      "sha256": "d5e832a13c6f5953ae1f4c6bd7c4f52677f2eb766f89ed5119ac3124accb31f7",
       "type": "file"
     },
     {
@@ -6890,7 +6896,7 @@
     {
       "executable": false,
       "path": "mcp-server/log_redaction.py",
-      "sha256": "9cb1d5a4d08909077a849ccc6e98832ff8a4aa2403d379f54c700b53b9e8e076",
+      "sha256": "59104db1980012d045f0dc43da475fed7d38280aad04ea9a293f5056083a7b7b",
       "type": "file"
     },
     {
@@ -7131,6 +7137,12 @@
       "executable": false,
       "path": "mcp-server/tests/test_er5p5_sync_target_base_url_backslash.py",
       "sha256": "c159a721c51838ca5fbfbfee393c47f0232d1c6c70f66bbb187a184cc40ca977",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "mcp-server/tests/test_evoj1_http_client_log_redaction.py",
+      "sha256": "2b25820ebbfee70c0f2f22cab86d5aeb3d11ae678b2fcb2ea48c1049eeea993f",
       "type": "file"
     },
     {
@@ -7550,7 +7562,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/cloud_targets.py",
-      "sha256": "7749f2c5d86906c63c6c35b6a933949d90c9d725328d7da4655691acd6d796fc",
+      "sha256": "a9b6db8f6b42e8af9ddc43f6b5369edf8e28f3d3cefeb2b3ec5ff358022b8155",
       "type": "file"
     },
     {
@@ -12520,5 +12532,36 @@
     "previous_manifest_sha256": "65a90d0ea1ebbf6eb52fb971ef9c8a98f1c2c5a31b63ea029fcf4f38e240297f",
     "scope": "Outbound destination validation (beads tr6mh, nnvl1, er5p5, 5zt83). backend/alert_methods_ntfy.py: check_shape holds the URL, topic and access-token rules with no network; validate_config adds security.ssrf.validate_outbound_url under get_ssrf_mode, an unresolvable host refused, as the generic webhook does; send runs check_shape and publishes through httpx on security.stream_outbound.SSRFPinnedTransport (_transport), redirects not followed, one deadline. backend/config.py: url_scheme_refusal is the predicate behind validate_url_scheme (http and https only; a value that is not text is refused). backend/routers/backup.py: _restore_epg_sources skips a row whose non-empty url url_scheme_refusal refuses, with a warning naming the source. backend/dbas/importers/epg_sources.py: such a row is skipped with SkipReason.URL_REFUSED and a note naming the source, and a refused url is never written onto a matched source by the blank-address repair. backend/dbas/restore_contracts.py adds SkipReason.URL_REFUSED; frontend/src/services/api.ts and frontend/src/components/RestoreCompleteSummary.tsx mirror and label it. backend/routers/sync_targets.py: _refuse_new_base_url_shape is the one check for a new base_url (query or fragment, a backslash, userinfo), run on create and on an update that changes the URL after the secret-destination check; _refuse_masked_credentials also refuses a credentials object whose error key holds Could not decrypt (the read shape for undecryptable credentials, one constant) and any ***REDACTED*** value. frontend/src/components/settings/SyncTargetsCard.tsx mirrors the base URL rule (baseUrlRefusal), with its test. mcp-server/tools/sync_targets.py documents the refusals; one MCP test file is added. Inventoried source changes are backend/alert_methods_ntfy.py, backend/config.py, backend/dbas/importers/epg_sources.py, backend/dbas/restore_contracts.py, backend/main.py, backend/routers/backup.py, backend/routers/sync_targets.py, frontend/package.json, frontend/src/components/RestoreCompleteSummary.tsx, frontend/src/components/settings/SyncTargetsCard.test.tsx, frontend/src/components/settings/SyncTargetsCard.tsx, frontend/src/services/api.ts and mcp-server/tools/sync_targets.py (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). One inventoried file is added. Changed and added files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0274"
+  },
+  "operator_text_and_log_hygiene": {
+    "added_files": [
+      "backend/credential_echo.py",
+      "mcp-server/tests/test_evoj1_http_client_log_redaction.py"
+    ],
+    "base_commit": "fc8edd75e05895dbfd1e82cbf7dbdef2f34c2ae0",
+    "beads": [
+      "enhancedchannelmanager-sfmql",
+      "enhancedchannelmanager-evoj1",
+      "enhancedchannelmanager-bj3ns",
+      "enhancedchannelmanager-2vnvb"
+    ],
+    "changed_files": {
+      "backend/log_utils.py": "9c6cbe3491a659325decd2423856dd0d35890d9ddc90bd51c3511c2082a6f609",
+      "backend/main.py": "1f2dbf12ed2b956b72df03480fadb6cd9e3037e91b40d436247f68cb25be258d",
+      "backend/routers/backup.py": "01e0bde095cd5f9aa3e81142856e35317385e246ee8230acecccc6049fc365a9",
+      "backend/routers/cloud_targets.py": "eb4d347d38a4edb27cf2d3813e0f09f4199687314f7988e14a44bb4b2fe67618",
+      "backend/routers/sync_targets.py": "ac7e79eb2519d20daa6f732c5c69111290562b330e73fa603c755117d2f71b52",
+      "backend/security/ssrf.py": "eafa5fbd33105c62d0bbbbdd50649aa91b221287f6ffe695f113544987e9fe76",
+      "backend/security/stream_outbound.py": "413ae01be929f3584b69391eec04a7ad8b1086a5252091d8d5879eaf43f4fcbe",
+      "backend/stream_prober.py": "982c85a622e626250a234101d83cfa18ffb3c0b42ab5d4ab937c1b4ffc709886",
+      "backend/tasks/black_screen_scan.py": "b7b69c33313d010deec05c19ef17a042bff781eeafb4a2adfa1b256d3ac943f2",
+      "backend/tasks/playback_probe.py": "1b8e0a9ef8219ecbf826c1fa7241282cf6bc53011288e312d9edb93280b2d541",
+      "frontend/package.json": "dc26ce1db57c29f697cf55caaa99ba7e721e6b4f6aca72895c33a626978a8975",
+      "mcp-server/log_redaction.py": "9cb1d5a4d08909077a849ccc6e98832ff8a4aa2403d379f54c700b53b9e8e076",
+      "mcp-server/tools/cloud_targets.py": "7749f2c5d86906c63c6c35b6a933949d90c9d725328d7da4655691acd6d796fc"
+    },
+    "previous_manifest_sha256": "571d45a1c44b460b4fa44088f85870de949b938782f04be4bce6b506987e745b",
+    "scope": "Operator text and log hygiene (beads sfmql, evoj1, bj3ns, 2vnvb). backend/security/ssrf.py adds FixedTextRefusalError, an SSRFError subclass whose text is only its class MESSAGE, with MissingHostnameError and PolicyNotLoadedError; backend/security/stream_outbound.py raises fourteen such subclasses where it raised fixed-text SSRFError messages. backend/stream_prober.py lists the subclasses in OPERATOR_SAFE_EXCEPTION_TYPES; operator_safe_detail maps a base SSRFError, whose text can name a host and resolved address, to SSRF_REFUSAL_OPERATOR_TEXT, and log_safe_detail keeps the full text for the log; backend/tasks/playback_probe.py and backend/tasks/black_screen_scan.py report operator_safe_detail and log log_safe_detail. backend/log_utils.py: _redact_persistent_string sweeps registered sensitive values before redact_secrets and the URL rules; HttpClientLogRedactionFilter, installed by install_http_client_log_redaction from backend/main.py on the httpx and httpcore loggers (HTTP_CLIENT_LOGGER_NAMES), cuts each URL in a record to journal_url_origin and then applies the persistent redaction. mcp-server/log_redaction.py carries the same sweep order, filter and installer, called from install_logging; one MCP test file is added. backend/credential_echo.py (added) holds refuse_credential_echo, the one refusal of masked values, ***REDACTED*** and the Could not decrypt read shape (UNREADABLE_CREDENTIALS_ERROR); backend/routers/sync_targets.py uses it, and backend/routers/cloud_targets.py runs it on create and on an update that carries credentials, before the completeness check. mcp-server/tools/cloud_targets.py documents the refusals. Inventoried source changes are backend/log_utils.py, backend/main.py, backend/routers/backup.py, backend/routers/cloud_targets.py, backend/routers/sync_targets.py, backend/security/ssrf.py, backend/security/stream_outbound.py, backend/stream_prober.py, backend/tasks/black_screen_scan.py, backend/tasks/playback_probe.py, frontend/package.json, mcp-server/log_redaction.py and mcp-server/tools/cloud_targets.py (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). Two inventoried files are added. Changed and added files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0275"
   }
 }

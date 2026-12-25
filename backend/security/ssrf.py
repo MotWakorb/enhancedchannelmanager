@@ -448,6 +448,33 @@ class DNSResolutionError(SSRFError):
         self.transient = transient
 
 
+class FixedTextRefusalError(SSRFError):
+    """A refusal whose only text is its class's :attr:`MESSAGE` (bead sfmql).
+
+    Raised with no arguments, so the text cannot carry a URL, a host or an
+    address and a probe report can show it as written. A base
+    :class:`SSRFError` may name the host and the address it resolved to; the
+    probe report shows fixed text for it instead
+    (``stream_prober.SSRF_REFUSAL_OPERATOR_TEXT``). Each subclass is listed in
+    ``stream_prober.OPERATOR_SAFE_EXCEPTION_TYPES``;
+    tests/security/test_sfmql_ssrf_operator_text.py fails if one is missing
+    or is raised with an argument.
+    """
+
+    MESSAGE = ""
+
+    def __init__(self):
+        super().__init__(self.MESSAGE)
+
+
+class MissingHostnameError(FixedTextRefusalError):
+    MESSAGE = "Outbound URL has no hostname"
+
+
+class PolicyNotLoadedError(FixedTextRefusalError):
+    MESSAGE = "Outbound address policy is not loaded"
+
+
 def outbound_refusal_message(server: str, exc: SSRFError) -> str:
     """The operator-facing text for a connect-time outbound-policy refusal.
 
@@ -641,7 +668,7 @@ def _validate_parsed(scheme: str, hostname: str, port: int, url: str,
     if scheme not in ALLOWED_SCHEMES:
         raise SSRFError(f"Disallowed URL scheme '{scheme}' (only http/https permitted)")
     if not hostname:
-        raise SSRFError("Outbound URL has no hostname")
+        raise MissingHostnameError()
 
     # Literal IP host — no DNS, validate directly.
     try:
@@ -858,7 +885,7 @@ def get_ssrf_mode() -> SSRFMode:
     """
     if _settings_reader is None:
         logger.error("[SSRF] Outbound mode read before the settings were loaded; refusing")
-        raise SSRFError("Outbound address policy is not loaded")
+        raise PolicyNotLoadedError()
     raw = getattr(_settings_reader(), "ssrf_outbound_mode", SSRFMode.LAN_FRIENDLY.value)
     try:
         return SSRFMode(raw)

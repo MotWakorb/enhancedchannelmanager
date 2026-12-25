@@ -61,6 +61,7 @@ from stream_prober import (
     PROBE_SCHEME_DOWNGRADE,
     RELAY_PROTOCOL_WHITELIST,
     extract_m3u_account_id,
+    log_safe_detail,
     operator_safe_detail,
 )
 from stream_user_agent import StreamUserAgentResolver
@@ -460,8 +461,10 @@ class PlaybackProbeTask(TaskScheduler):
                     # "cancelled" above and records nothing.)
                     self._record_attempt(stream_id)
             except Exception as e:
+                # The log may name a refused host and address; the report may not (bead sfmql).
                 detail = operator_safe_detail(e) or "Playback sample failed"
-                logger.warning("[%s] Playback sample failed for stream %s: %s", self.task_id, stream_id, detail)
+                logger.warning("[%s] Playback sample failed for stream %s: %s", self.task_id, stream_id,
+                               log_safe_detail(e) or detail)
                 errors.append({"id": stream_id, "name": name, "error": detail})
                 if admitted:
                     # Admitted (a provider connection was attempted) but the

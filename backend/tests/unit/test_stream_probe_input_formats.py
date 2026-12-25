@@ -259,7 +259,7 @@ async def test_relay_refuses_dash_and_imf_manifests_with_a_readable_reason(case)
 
     assert response.status_code == 502
     assert "10.0.0.5" not in response.text
-    assert type(failure) is SSRFError
+    assert type(failure) is stream_outbound.RelayManifestRefusedError
     assert str(failure) == stream_outbound.RELAY_MANIFEST_REFUSED
     # ECM's own policy, so the stream is not struck for it.
     assert not is_probe_stream_evidence(failure)
@@ -581,7 +581,7 @@ async def test_real_probe_refuses_a_dash_manifest_and_fetches_nothing_it_names(
         outcome = await _probe(media, initial, {initial: (_dash_manifest(media, base), content_type)})
 
     assert hits == []
-    assert type(outcome) is SSRFError, repr(outcome)
+    assert type(outcome) is stream_outbound.RelayManifestRefusedError, repr(outcome)
     assert str(outcome) == stream_outbound.RELAY_MANIFEST_REFUSED
 
 

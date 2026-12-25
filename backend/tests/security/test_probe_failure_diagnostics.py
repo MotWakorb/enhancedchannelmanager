@@ -76,7 +76,9 @@ from stream_prober import (
     ProbeRelayPolicyError,
     ProbeStreamContentError,
     ResolutionDetectionError,
+    SSRF_REFUSAL_OPERATOR_TEXT,
     StreamProber,
+    log_safe_detail,
     operator_safe_detail,
 )
 
@@ -88,6 +90,18 @@ BACKEND = Path(__file__).resolve().parents[2]
 USER = "xcuser7391"
 PASSWORD = "xcpass8137"
 CRED_URL = f"https://{USER}:{PASSWORD}@provider.example/live/{USER}/{PASSWORD}/13365.ts"
+
+
+def _fixed_text_refusal_types():
+    """Every FixedTextRefusalError subclass the two guard modules define (bead sfmql)."""
+    return {
+        value
+        for module in (ssrf, stream_outbound)
+        for value in vars(module).values()
+        if isinstance(value, type)
+        and issubclass(value, ssrf.FixedTextRefusalError)
+        and value is not ssrf.FixedTextRefusalError
+    }
 
 
 def _patch_dns(*ips: str):
@@ -105,8 +119,10 @@ def _raise_gaierror(host, port):
 # ---------------------------------------------------------------------------
 
 class TestExceptionOriginClassification:
-    def test_ssrf_guard_message_is_operator_safe(self):
-        assert operator_safe_detail(SSRFError("Refusing redirect")) == "Refusing redirect"
+    def test_ssrf_guard_message_is_logged_and_reported_as_fixed_text(self):
+        """Bead sfmql: a base SSRFError message may name a host and address."""
+        assert log_safe_detail(SSRFError("Refusing redirect")) == "Refusing redirect"
+        assert operator_safe_detail(SSRFError("Refusing redirect")) == SSRF_REFUSAL_OPERATOR_TEXT
 
     def test_probe_network_route_error_is_operator_safe(self):
         assert (
@@ -155,6 +171,8 @@ class TestExceptionOriginClassification:
             SchemeDowngradeError,
             InvalidRedirectError,
             StreamUserAgentError,
+            # Bead sfmql: every fixed-text refusal, each by its exact type.
+            *_fixed_text_refusal_types(),
         }
 
     # Bead 6u5la: nhwb1's redirect refusals, raised from their real sites.
@@ -177,7 +195,8 @@ class TestExceptionOriginClassification:
         assert USER not in detail and PASSWORD not in detail and "provider.example" not in detail
 
     def test_empty_message_reports_no_detail(self):
-        assert operator_safe_detail(SSRFError("   ")) is None
+        assert log_safe_detail(SSRFError("   ")) is None
+        assert operator_safe_detail(ProbeNetworkRouteError("   ")) is None
 
 
 # ---------------------------------------------------------------------------
@@ -200,13 +219,26 @@ class TestProbeFailureLogging:
     async def test_guard_rejection_logs_its_reason(self, caplog):
         prober = _prober()
         reason = "Refusing redirect that downgrades https → http"
+        with patch.object(prober, "_run_ffprobe", side_effect=SchemeDowngradeError(reason)):
+            with caplog.at_level(logging.ERROR, logger="stream_prober"):
+                result = await prober.probe_stream(228547, CRED_URL, "BBC One", stream=accountless_probe_stream(prober, 228547, CRED_URL))
+
+        assert reason in caplog.text
+        assert "SchemeDowngradeError" in caplog.text
+        assert result["error_message"] == reason
+
+    @pytest.mark.asyncio
+    async def test_base_guard_rejection_logs_its_reason_and_reports_fixed_text(self, caplog):
+        """Bead sfmql: the base class's reason reaches the log, not the report."""
+        prober = _prober()
+        reason = "Cross-origin request requires an isolated transport"
         with patch.object(prober, "_run_ffprobe", side_effect=SSRFError(reason)):
             with caplog.at_level(logging.ERROR, logger="stream_prober"):
                 result = await prober.probe_stream(228547, CRED_URL, "BBC One", stream=accountless_probe_stream(prober, 228547, CRED_URL))
 
         assert reason in caplog.text
         assert "SSRFError" in caplog.text
-        assert result["error_message"] == reason
+        assert result["error_message"] == SSRF_REFUSAL_OPERATOR_TEXT
 
     @pytest.mark.asyncio
     async def test_subprocess_text_is_still_suppressed(self, caplog):
@@ -428,6 +460,56 @@ def test_guard_messages_never_contain_credentials(case_id, provoke):
     assert message, f"{case_id}: guard raised an empty message"
     assert USER not in message, f"{case_id}: guard message leaked the username"
     assert PASSWORD not in message, f"{case_id}: guard message leaked the password"
+
+
+# Bead sfmql: what the probe report shows for each rejection raised from its
+# real site. A fixed-text refusal by name; a base SSRFError (its message names
+# a value) as the generic text.
+_REPORTED_AS = {
+    "rtp-fragment-refused": stream_outbound.StreamURLFragmentError,
+    "rtp-timeout-rewrite-recheck": stream_outbound.StreamURLTimeoutRewriteError,
+    "udp-fragment-refused": stream_outbound.StreamURLFragmentError,
+    "udp-timeout-rewrite-recheck": stream_outbound.StreamURLTimeoutRewriteError,
+    "downgrade-refused": SchemeDowngradeError,
+    "redirect-to-denied-ip": SSRFError,
+    "denied-literal-ip": SSRFError,
+    "denied-mode-band": SSRFError,
+    "disallowed-scheme": SSRFError,
+    "missing-hostname": ssrf.MissingHostnameError,
+    "invalid-port": SSRFError,
+    "unparseable-url": SSRFError,
+    "depth-cap": RedirectLimitError,
+    "subprocess-disallowed-scheme": SSRFError,
+    "subprocess-missing-hostname": stream_outbound.StreamURLMissingHostnameError,
+    "subprocess-invalid-port": SSRFError,
+    "subprocess-control-character": stream_outbound.StreamURLControlCharacterError,
+    "subprocess-not-strict-utf8": stream_outbound.StreamURLEncodingError,
+    "subprocess-local-socket-option": stream_outbound.LocalSocketOptionError,
+    "subprocess-source-filter": stream_outbound.SourceFilterError,
+    "relay-resource-cap": stream_outbound.RelayResourceLimitError,
+    "relay-playlist-refused": stream_outbound.RelayPlaylistRefusedError,
+}
+
+
+def test_every_guard_rejection_has_an_expected_report_type():
+    assert set(_REPORTED_AS) == {case_id for case_id, _ in _guard_rejections()}
+
+
+@pytest.mark.parametrize(
+    "case_id,provoke", _guard_rejections(), ids=[c[0] for c in _guard_rejections()]
+)
+def test_guard_rejections_report_their_fixed_text_or_the_generic_text(case_id, provoke):
+    with pytest.raises(SSRFError) as excinfo:
+        provoke()
+
+    exc = excinfo.value
+    assert type(exc) is _REPORTED_AS[case_id]
+    detail = operator_safe_detail(exc)
+    if type(exc) is SSRFError:
+        assert detail == SSRF_REFUSAL_OPERATOR_TEXT
+    else:
+        assert detail == str(exc)
+        assert detail != SSRF_REFUSAL_OPERATOR_TEXT
 
 
 @pytest.mark.parametrize(
