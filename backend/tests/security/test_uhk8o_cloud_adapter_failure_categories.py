@@ -284,9 +284,11 @@ async def test_delete_and_list_log_the_category_and_no_secret(
          patch.object(webdav_mod, "pinned_async_client", return_value=_RaisingClient(error)), \
          caplog.at_level("WARNING"):
         if operation == "delete":
-            assert await adapter.delete("backups/a.zip") is False
+            deleted = await adapter.delete("backups/a.zip")
+            assert deleted is False
         else:
-            assert await adapter.list_files("backups") == []
+            listed = await adapter.list_files("backups")
+            assert listed == []
 
     logged = "\n".join(record.getMessage() for record in caplog.records)
     assert category_text in logged
