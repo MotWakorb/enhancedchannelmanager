@@ -166,18 +166,33 @@ const QUERY_OR_FRAGMENT_MESSAGE =
 const BACKSLASH_MESSAGE =
   'The base URL cannot contain a backslash (\\): a browser reads it as / and would ' +
   'show a different host than the one ECM connects to. Use / instead.';
+const USERINFO_MESSAGE =
+  'The base URL cannot contain a user name or password (user:pass@ before the host): ' +
+  'enter the credentials in the boxes below instead.';
+
+/**
+ * Whether a URL carries userinfo, as the backend's `urlsplit(base_url).netloc`
+ * reads it: an `@` in the part between `scheme://` and the next `/`, `?` or `#`.
+ */
+function hasUserinfo(url: string): boolean {
+  const authority = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/([^/?#]*)/.exec(url);
+  return authority !== null && authority[1].includes('@');
+}
 
 /**
  * Why the backend would refuse a newly typed base URL, or null. Mirrors
  * `_refuse_new_base_url_shape`: a query or fragment (bead ev1y8; the sync
- * client appends the API path to the base URL) or a backslash anywhere (bead
- * er5p5; a browser and ECM read a different host). A stored value that
- * already has one is left alone until changed.
+ * client appends the API path to the base URL), a backslash anywhere (bead
+ * er5p5; a browser and ECM read a different host), or a user name or password
+ * before the host (bead g1aw4; shown as you type since bead zq888). A stored
+ * value that already has one is left alone until changed: the redacted read
+ * shape a stored userinfo URL comes back as counts as unchanged.
  */
 function baseUrlRefusal(typed: string, saved: string | null): string | null {
   if (typed === saved) return null;
   if (/[?#]/.test(typed)) return QUERY_OR_FRAGMENT_MESSAGE;
   if (typed.includes('\\')) return BACKSLASH_MESSAGE;
+  if (hasUserinfo(typed)) return USERINFO_MESSAGE;
   return null;
 }
 

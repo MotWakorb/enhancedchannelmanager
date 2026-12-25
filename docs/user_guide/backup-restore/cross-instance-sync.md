@@ -171,6 +171,12 @@ the target.
 URL, so a query or fragment would break every request. The form and the server
 refuse a new Base URL that contains either.
 
+**The Base URL cannot contain a user name or password, or a backslash.** Enter
+the username and password (or API key) in their own boxes, not as
+`user:pass@` before the host. A backslash (`\`) is read as `/` by a browser,
+which would show a different host from the one ECM connects to; use `/`. The
+form says so as you type, and the server refuses a new Base URL with either.
+
 ### Step 2: Run a preview
 
 Before configuring a schedule, run a manual dry-run to confirm A can reach B and the configuration looks correct.

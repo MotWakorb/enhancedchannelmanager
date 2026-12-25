@@ -1044,6 +1044,61 @@ describe('SyncTargetsCard', () => {
     },
   );
 
+  // Bead zq888: the backend refuses a user name or password in a new base URL
+  // (bead g1aw4); the form says so as the admin types.
+  it.each(['https://user:pass@b.example.com', 'https://admin@b.example.com:8443/dispatcharr'])(
+    'flags a new base URL with a user name or password (%s) before saving',
+    async (baseUrl) => {
+      await editBaseUrl({ ...TARGET, credentials: {} }, baseUrl);
+
+      expect(screen.getByTestId('stc-base-url-query-hint')).toHaveTextContent(
+        /cannot contain a user name or password \(user:pass@ before the host\)/,
+      );
+      fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+
+      await waitFor(() => expect(notify.error).toHaveBeenCalledTimes(1));
+      expect(notify.error.mock.calls[0][0]).toMatch(/user name or password/);
+      expect(api.updateSyncTarget).not.toHaveBeenCalled();
+    },
+  );
+
+  it('flags a user name or password on create too, as soon as it is typed', async () => {
+    await renderCard([TARGET]);
+    await waitFor(() => expect(screen.getByText('Living Room B')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /add sync target/i }));
+    fireEvent.change(await screen.findByLabelText(/^name/i), { target: { value: 'New B' } });
+    fireEvent.change(screen.getByLabelText(/base url/i), {
+      target: { value: 'https://u:p@new-b.example.com' },
+    });
+
+    expect(screen.getByTestId('stc-base-url-query-hint')).toHaveTextContent(/user name or password/);
+    fireEvent.click(screen.getByRole('button', { name: /create target/i }));
+    await waitFor(() => expect(notify.error).toHaveBeenCalledTimes(1));
+    expect(api.createSyncTarget).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'https://b.example.com/path@segment',
+    'https://b.example.com/api/user@example.com',
+  ])('does not flag an @ after the host (%s)', async (baseUrl) => {
+    await editBaseUrl({ ...TARGET, credentials: {} }, baseUrl);
+
+    expect(screen.queryByTestId('stc-base-url-query-hint')).not.toBeInTheDocument();
+  });
+
+  it('leaves the redacted base URL of a stored userinfo target alone', async () => {
+    const stored = { ...TARGET, base_url: 'https://***REDACTED***@b.example.com' };
+    (api.updateSyncTarget as Mock).mockResolvedValue(stored);
+    await renderCard([stored]);
+    await waitFor(() => expect(screen.getByText('Living Room B')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('sync-target-edit-7'));
+    fireEvent.change(await screen.findByLabelText(/^name/i), { target: { value: 'Renamed' } });
+
+    expect(screen.queryByTestId('stc-base-url-query-hint')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await waitFor(() => expect(api.updateSyncTarget).toHaveBeenCalledTimes(1));
+  });
+
   it('leaves a stored base URL that already has a backslash alone', async () => {
     (api.updateSyncTarget as Mock).mockResolvedValue({ ...TARGET });
     await renderCard([{ ...TARGET, base_url: 'https://b.example.com/a\\b' }]);
