@@ -95,7 +95,7 @@ The **Saved Backups** card on **Settings → Backup & Restore** lists every back
 | Full backup `.zip` (no sidecar) | `POST /api/backup/save`, which the `create_backup` MCP tool calls. **Download Full Backup** does not save a copy here; it only downloads one. |
 | `.yaml` export | The **YAML Backup** task, when it is scheduled or run. |
 
-Both kinds of `.zip` share the `ecm-backup-<date>_<time>.zip` filename, so the list cannot tell them apart. Each `.zip` row has two restore actions: **Restore as DBAS backup** for a DBAS artifact, and **Restore as legacy full backup** for a full backup. Pick the one that matches how the file was made. Every row has **download** and **delete**; a `.yaml` row has no restore action, so download it and use **Restore from YAML…**. Take a DBAS backup and open Saved Backups right after, and the new artifact appears in the list (for example, `ecm-backup-2026-08-03_000043.zip · 995.4 KB`).
+Both kinds of `.zip` share the `ecm-backup-<date>_<time>.zip` filename, so the list cannot tell them apart. Each `.zip` row has two restore actions: **Restore as DBAS backup** for a DBAS artifact, and **Restore as legacy full backup** for a full backup. Pick the one that matches how the file was made. Every row has **download** and **delete**; deleting a `.zip` also deletes its `.sha256` sidecar, if it has one. A `.yaml` row has no restore action, so download it and use **Restore from YAML…**. Take a DBAS backup and open Saved Backups right after, and the new artifact appears in the list (for example, `ecm-backup-2026-08-03_000043.zip · 995.4 KB`).
 
 To download an artifact directly from the card, or to verify one before you need it, see [Verify a backup](verify-a-backup.md#verifying-a-scheduled-backup-proactively).
 
