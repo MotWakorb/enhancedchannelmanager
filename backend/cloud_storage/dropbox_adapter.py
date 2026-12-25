@@ -32,6 +32,10 @@ logger = logging.getLogger(__name__)
 _PROVIDER = "Dropbox"
 # What a not-found failure names (bead uhk8o).
 _MISSING = "folder or file"
+# The most pages one listing reads (bead ine6c), as OneDrive (bead 3nwcs). A
+# listing that stops here returns a subset; retention over a subset prunes
+# only files it would also prune over the whole folder.
+_MAX_LIST_PAGES = 100
 
 
 def _dropbox_folder(remote_path: str | None) -> str:
@@ -105,7 +109,7 @@ class DropboxAdapter(CloudStorageAdapter):
         except RemotePathError as e:
             duration_ms = int((time.time() - start) * 1000)
             return UploadResult(
-                success=False, error=f"The Dropbox path is not valid: {e}",
+                success=False, error=f"The Dropbox path is not valid: {e}",  # stored-exception-text: RemotePathError is fixed text that never quotes the path (cloud_storage/remote_path.py)
                 duration_ms=duration_ms,
             )
         except Exception as e:
@@ -155,11 +159,35 @@ class DropboxAdapter(CloudStorageAdapter):
             return False
 
     async def list_files(self, remote_path: str = "") -> list[str]:
+        """The names of the entries directly inside ``remote_path``, every page.
+
+        Dropbox sets ``has_more`` and a ``cursor`` for
+        ``files_list_folder_continue`` while pages remain (bead ine6c). Only a
+        ``has_more`` of ``True`` asks for another page, and it must come with
+        a text cursor; a failed page or a missing cursor lists nothing. Paging
+        stops after :data:`_MAX_LIST_PAGES` pages with what it has; a name
+        repeated across pages is kept once.
+        """
         try:
             remote_path = _dropbox_folder(remote_path)
             dbx = self._get_client()
+            names: dict[str, None] = {}
             result = dbx.files_list_folder(remote_path)
-            return [entry.name for entry in result.entries]
+            for page in range(1, _MAX_LIST_PAGES + 1):
+                names.update((entry.name, None) for entry in result.entries)
+                if result.has_more is not True:
+                    return list(names)
+                cursor = result.cursor
+                if not isinstance(cursor, str) or not cursor:
+                    raise TypeError("Dropbox listing cursor is not text")
+                if page == _MAX_LIST_PAGES:
+                    break
+                result = dbx.files_list_folder_continue(cursor)
+            logger.warning(
+                "[DROPBOX] Listing %s stopped after %d pages; %d names listed",
+                remote_path or "/", _MAX_LIST_PAGES, len(names),
+            )
+            return list(names)
         except RemotePathError as e:
             logger.warning("[DROPBOX] List files refused: %s", e)
             return []

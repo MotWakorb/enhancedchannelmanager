@@ -8,6 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Security
 
+- **Logs mask a webhook URL broken across a line break, and Mattermost or Rocket.Chat hook tokens that are short or contain `-` or `_` (build 0.18.2-0282).** Both the backend and MCP server scrubbers do this. A `/hooks/` segment of 8 or more letters, digits, `-` or `_` that has a letter and either a digit or both cases is masked; numeric hook ids and lower-case page names are kept (bead `enhancedchannelmanager-poaft`).
+
+- **A failed certificate request stores only the error's type, not the certificate authority's or network's error text (build 0.18.2-0282).** That text became the stored last-renewal error and the API message. A schedule or Channel Pipeline validation refusal keeps its message only when ECM itself raised it. The CI check for exception text reaching stored fields also covers more shapes (bead `enhancedchannelmanager-f88y3.18`).
+
+- **Generic webhooks refuse the `Forwarded`, `X-Real-IP` and `X-Forwarded-*` headers, and an operator's `User-Agent` header replaces ECM's instead of a second one being sent (build 0.18.2-0282).** Every text field in the document is cut to 4,096 characters after scrubbing, and an integer too large to send becomes null. A header value shorter than 4 characters is no longer added to the log scrubber, and `X-Pass`, `X-Api` and `X-Client-Id` style headers now are. Restoring an older ZIP backup no longer copies a webhook's URL into an alert method of another type. The scrubber keeps the case of letters joined to a URL scheme (bead `enhancedchannelmanager-f88y3.25`).
+
+- **The MCP server keeps masking a retired MCP API key for up to 256 remembered values, up from 32 (build 0.18.2-0282).** A key retired about ten rotations earlier used to stop being masked. The first time the store is full it logs one warning, naming no value. The MCP parity test also catches a copied scrubber function that is wrapped or that reads a different standard-library or builtin name (bead `enhancedchannelmanager-f88y3.41`).
+
 - **Logs mask an ntfy topic, any `X-...-Key` header such as `X-Gotify-Key` or `x-functions-key`, an Azure Functions `?code=` value and an n8n webhook id (build 0.18.2-0281).** The backend and MCP server scrubbers both mask them; an ntfy topic is masked on ntfy.sh or a host whose name starts with `ntfy` (bead `enhancedchannelmanager-f88y3.38`).
 
 - **Logs mask a webhook URL nested in another URL's query or fragment, one that is percent- or JSON-encoded, and a webhook or bot token path written without `https://`, such as `hooks.slack.com/services/...` (build 0.18.2-0281).** A URL nested more than two levels deep loses the whole value (bead `enhancedchannelmanager-f88y3.40`).
@@ -109,6 +117,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Settings > MCP > Available Tools now lists every tool the MCP server offers, and a test keeps it that way (build 0.18.2-0191; bead `enhancedchannelmanager-s5qh1`).** The grid described about 85 of the 201 tools the server registers, so most of what Claude can do through ECM (tags, logos, Event Sync, dummy EPG, Schedules Direct lineups, backups, dedup merges, channel CSV, cloud and sync targets) was missing. Each card now has a "Show tools" disclosure naming every tool in the category with a one-line description, and the card count is the number of tools listed. Tags, Logos and Event Sync are new categories. The deprecated `*_auto_creation_*` aliases are listed and marked as aliases of their `*_channel_pipeline_*` replacements. `mcpToolCategories.test.ts` reads the `@mcp.tool()` registrations under `mcp-server/` and fails if a registered tool is missing from the grid or the grid names a tool the server does not register. It runs in the frontend suite, whose CI job is a required check; the MCP Server Tests job is not required. Adding or removing an MCP tool now means editing `mcpToolCategories.ts` in the same change.
 
 ### Fixed
+
+- **Backup retention deletes a pruned backup's `.sha256` checksum file with it, locally and at every cloud target (build 0.18.2-0282).** The checksum files used to pile up without limit. A backup that fails to delete keeps its checksum file, and checksum files left by earlier versions are not removed (bead `enhancedchannelmanager-0o3kq`).
+
+- **Google Drive retention sees every backup in a large folder (build 0.18.2-0282).** Listing read only the first page of the folder, 100 files by default. It now follows every page, up to 100 pages, and if a page fails it lists nothing, so that run prunes nothing. The Dropbox adapter, which ECM does not offer as a provider, follows every page the same way (bead `enhancedchannelmanager-ine6c`).
+
+- **The ECM account name made for a Dispatcharr login fits in 100 characters (build 0.18.2-0282).** A long Dispatcharr user name is shortened to leave room for the `disp_` prefix and a `_<n>` suffix. Later logins still match by Dispatcharr user id. The "Stream matches an existing channel" dialog also no longer shows a superseded merge or create request's error on a new prompt (bead `enhancedchannelmanager-bc8fz`).
+
+- **The M3U digest sends its webhook copies at the same time, and an include or exclude pattern that times out is skipped for the rest of that run (build 0.18.2-0282).** A run waits for about the slowest destination, not the sum of them all, and its result counts the patterns that timed out. Saving digest settings drops blank and duplicate patterns and allows at most 100 per list. The settings form tests Python-style patterns such as `(?i)` and `(?P<name>...)` correctly, and a refused pattern stays in the box (bead `enhancedchannelmanager-0m06f.7.3`).
 
 - **Cloud backup retention lists and prunes the folder the backups were uploaded to (build 0.18.2-0281).** An Upload Path stored with a leading slash, such as `/ecm`, found no backups on S3 and so pruned nothing. On S3 a path such as `ecm` also counted files in `ecm-old/` and `ecm/nested/` toward the number of backups kept (bead `enhancedchannelmanager-txqxu`).
 
@@ -289,6 +305,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Cross-instance sync now sends the Schedules Direct password to a Schedules Direct EPG source the replica already has (build 0.18.2-0218).** The password you enter on the sync target was only written when a sync cycle created that source on the replica. If the source was already there, for example because it was synced before you entered the password, or you later corrected a mistyped one, sync matched it by name and left it alone, so the password never arrived, although the guide says it is sent on the next cycle. Each sync apply now writes the password from the sync target to the replica's existing Schedules Direct source, and the run notes say so, naming the source but never the password. The replica does not return the password, so ECM confirms that it was written, not that it works: a wrong password shows up as that source failing to fetch on the replica. If the replica refuses the write, the run reports the source as needing credentials re-entered and the cycle is not rolled back. A sync target with no Schedules Direct password still writes nothing, so a password set on the replica by hand is never cleared. Only Schedules Direct sources are affected, and a dry run and a backup restore still write nothing to existing sources.
 
 ### Changed
+
+- **CI: `scripts/sync_mcp_log_redaction.py` regenerates the MCP server's copy of the log scrubber from the backend source, and its `--check` mode fails when the copy is stale (build 0.18.2-0282).** The MCP parity test now requires the committed copy to be exactly what the script generates (bead `enhancedchannelmanager-f88y3.39`).
+
+- **CI: the six remaining deliberately empty error handlers in the backup router say why they ignore the error, and a test requires a comment on every such handler in that module (build 0.18.2-0282).** Behaviour is unchanged (bead `enhancedchannelmanager-vqnrh`).
+
+- **CI: the log helpers no longer re-export two encoded-URL patterns they do not use; the tests that check those patterns read them from where they are defined (build 0.18.2-0282).** This was CodeQL unused-import alert 2758. Behaviour is unchanged (bead `enhancedchannelmanager-ka3qx`).
+
+- **CI: the virtual-clock test loop fails within about half a second when a run spins on `asyncio.sleep(0)`, instead of hanging until the CI job times out (build 0.18.2-0282).** The loop is now shared by the probe fan-out, live-status and black-screen tests (bead `enhancedchannelmanager-wf6dq.16`).
+
+- **CI: the black-screen scan's capacity-window tests run on the virtual clock, so a loaded runner no longer stretches a correct run past their time bound (build 0.18.2-0282).** The bounds are unchanged (bead `enhancedchannelmanager-bov0q`).
+
+- **CI: the backend gate's interruption test waits up to 60 seconds for each step, as a hang guard, instead of failing a correct but slow run after 5 seconds (build 0.18.2-0282).** A child process that survives the interruption still fails the test (bead `enhancedchannelmanager-h6iu8.2`).
+
+- **CI: the Settings deep-link browser test releases its delayed settings load only after the pane's smooth scroll has ended (build 0.18.2-0282).** Releasing it during the scroll's last frame made the test fail about 1 run in 20 (bead `enhancedchannelmanager-i3pzd`).
+
+- **CI: no Channel Pipeline tab test ends with a pipeline run still in progress, and a check after each test fails one that does (build 0.18.2-0282).** A run that finished after its test file was torn down made a passing coverage run exit with an error. Production code is unchanged (bead `enhancedchannelmanager-bkhf7`).
+
+- **CI: the listed linear-time and time-budget tests measure the test thread's CPU time instead of wall-clock time, so a loaded runner no longer fails them (build 0.18.2-0282).** The bounds are unchanged, and the 1000-stream regex sort test also checks that no pattern is compiled per stream (bead `enhancedchannelmanager-ip0eg`).
 
 - **Docs: the outbound address policy page explains why the Dropbox backup adapter is exempt from the outbound check, and a test fails if the conditions for that exemption change (build 0.18.2-0281).** The exemption holds while ECM does not offer Dropbox as a provider and does not ship its SDK (bead `enhancedchannelmanager-jg3qf`).
 

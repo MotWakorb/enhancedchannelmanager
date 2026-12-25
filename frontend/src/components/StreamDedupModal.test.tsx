@@ -260,10 +260,12 @@ describe('StreamDedupModal — request in flight across a reset (tkqg0)', () => 
 
   function deferred() {
     let resolve!: () => void;
-    const promise = new Promise<void>((r) => {
-      resolve = r;
+    let reject!: (error: Error) => void;
+    const promise = new Promise<void>((res, rej) => {
+      resolve = res;
+      reject = rej;
     });
-    return { promise, resolve };
+    return { promise, resolve, reject };
   }
 
   beforeEach(() => {
@@ -339,6 +341,55 @@ describe('StreamDedupModal — request in flight across a reset (tkqg0)', () => 
     rerender(<StreamDedupModal {...props} candidate={NEXT_CANDIDATE} />);
 
     expect(screen.queryByText('flaky network')).not.toBeInTheDocument();
+  });
+
+  // Bead bc8fz: a request that fails after the reset belongs to the previous
+  // prompt, so its error must not appear on the new one.
+  it('does not show the error of a request that fails after the candidate changed', async () => {
+    const pending = deferred();
+    const onMerge = vi.fn().mockReturnValue(pending.promise);
+    const props = makeProps({ onMerge });
+    const { rerender } = render(<StreamDedupModal {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: /^merge$/i }));
+
+    rerender(<StreamDedupModal {...props} candidate={NEXT_CANDIDATE} />);
+    await act(async () => {
+      pending.reject(new Error('target channel no longer exists'));
+      await pending.promise.catch(() => undefined);
+    });
+
+    expect(screen.queryByText('target channel no longer exists')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^merge$/i })).not.toBeDisabled();
+  });
+
+  it('does not show the error of a request that fails after the modal re-opened', async () => {
+    const pending = deferred();
+    const onCreateNew = vi.fn().mockReturnValue(pending.promise);
+    const props = makeProps({ onCreateNew });
+    const { rerender } = render(<StreamDedupModal {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: /^create new$/i }));
+
+    rerender(<StreamDedupModal {...props} isOpen={false} />);
+    rerender(<StreamDedupModal {...props} />);
+    await act(async () => {
+      pending.reject(new Error('create refused'));
+      await pending.promise.catch(() => undefined);
+    });
+
+    expect(screen.queryByText('create refused')).not.toBeInTheDocument();
+  });
+
+  it('still shows the error of a request for the candidate on screen', async () => {
+    const onMerge = vi.fn().mockRejectedValue(new Error('flaky network'));
+    const props = makeProps({ onMerge });
+    const { rerender } = render(<StreamDedupModal {...props} />);
+    rerender(<StreamDedupModal {...props} candidate={NEXT_CANDIDATE} />);
+
+    fireEvent.click(screen.getByRole('button', { name: /^merge$/i }));
+
+    await waitFor(() => expect(screen.getByText('flaky network')).toBeInTheDocument());
+    expect(onMerge).toHaveBeenCalledWith(NEXT_CANDIDATE.channel_id);
   });
 });
 

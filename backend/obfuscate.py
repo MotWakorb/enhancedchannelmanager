@@ -266,10 +266,16 @@ _API_VERSION_SEGMENT_RE = re.compile(r"[Vv][0-9]{1,4}")
 #   ``/webhookb2/<tenant>@<group>/IncomingWebhook/<secret>/<owner>[/V2<token>]``.
 #   The (up to three) segments after ``IncomingWebhook`` go.
 # * Mattermost ``/hooks/<id>`` and Rocket.Chat ``/hooks/<id>/<token>``: up to
-#   two segments after ``hooks`` that are an opaque run of at least
-#   :data:`_HOOK_TOKEN_MIN_LENGTH` letters and digits, so a numeric id
-#   (``/repos/o/r/hooks/123``) and a page name (``/hooks/getting-started``)
-#   stay.
+#   two segments after ``hooks`` that look generated (:func:`_is_hook_token`):
+#   a run of at least :data:`_HOOK_TOKEN_MIN_LENGTH` letters and digits, or
+#   (enhancedchannelmanager-poaft) a run of at least
+#   :data:`_HOOK_TOKEN_SHAPE_MIN_LENGTH` letters, digits, ``-`` and ``_``
+#   holding a letter and either a digit or both letter cases. Rocket.Chat
+#   draws its tokens from a base64url alphabet, so ``-`` and ``_`` occur. A
+#   numeric id (``/repos/o/r/hooks/123456789``) and a lower-case page name
+#   (``/hooks/getting-started``, ``/hooks/pre-receive``) stay. Known limits:
+#   a token under the shorter length, and a single-case, letters-only token
+#   holding ``-`` or ``_`` or shorter than the longer length.
 # * Zapier ``/hooks/catch/<account>/<secret>``: the segment after the account.
 # * Home Assistant ``/api/webhook/<webhook id>``: the id is the secret.
 # * n8n ``/webhook/<id>`` and ``/webhook-test/<id>``
@@ -288,6 +294,8 @@ _SLACK_BOT_ID_RE = re.compile(r"B[A-Z0-9]{6,20}")
 _SLACK_APP_ID_RE = re.compile(r"A[A-Z0-9]{6,20}")
 _HOOK_TOKEN_MIN_LENGTH = 16
 _HOOK_TOKEN_RE = re.compile(r"[A-Za-z0-9]{%d,}" % _HOOK_TOKEN_MIN_LENGTH)
+_HOOK_TOKEN_SHAPE_MIN_LENGTH = 8
+_HOOK_TOKEN_SHAPE_RE = re.compile(r"[-_A-Za-z0-9]{%d,}" % _HOOK_TOKEN_SHAPE_MIN_LENGTH)
 _N8N_WEBHOOK_ID_RE = re.compile(
     r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
 )
@@ -437,8 +445,7 @@ def _webhook_secret_segments(segments: list, idx: int) -> tuple:
         if after[0].lower() == "catch":
             return (idx + 3,) if after[1] and after[2] else ()
         return tuple(
-            idx + 1 + offset for offset in range(2)
-            if _HOOK_TOKEN_RE.fullmatch(after[offset])
+            idx + 1 + offset for offset in range(2) if _is_hook_token(after[offset])
         )
     elif name in ("webhook", "webhook-test"):
         if name == "webhook" and idx >= 1 and segments[idx - 1].lower() == "api" and after[0]:
@@ -449,6 +456,20 @@ def _webhook_secret_segments(segments: list, idx: int) -> tuple:
         if idx >= 1 and segments[idx - 1].lower() == "with" and after[0]:
             return (idx + 1,)
     return ()
+
+
+def _is_hook_token(segment: str) -> bool:
+    """Whether a segment after ``/hooks/`` looks generated (see the comment
+    above :data:`_HOOK_TOKEN_MIN_LENGTH`)."""
+    if _HOOK_TOKEN_RE.fullmatch(segment):
+        return True
+    if not _HOOK_TOKEN_SHAPE_RE.fullmatch(segment):
+        return False
+    has_upper = any(c.isupper() for c in segment)
+    has_lower = any(c.islower() for c in segment)
+    if not (has_upper or has_lower):
+        return False
+    return (has_upper and has_lower) or any(c.isdigit() for c in segment)
 
 
 def _blank_pair(segments: list, user_idx: int, pass_idx: int) -> str:
@@ -516,6 +537,21 @@ def _redact_query_credentials(
         return query
     # ``safe="*"`` keeps the sentinel readable instead of ``%2A%2A%2A…``.
     return urlencode(out, safe="*")
+
+
+# What ``urlsplit`` strips from the front of a URL before it reads the scheme.
+_URL_LEADING_STRIP = "".join(chr(code) for code in range(0x21))
+
+
+def _scheme_as_written(url: str, scheme: str) -> str:
+    """``scheme`` spelled as ``url`` spells it.
+
+    ``urlsplit`` lowercases the scheme, and a URL match in free text can
+    take letters glued to the front (``Seehttp://...``) as part of it, so a
+    rebuilt URL would otherwise lowercase the operator's own words.
+    """
+    written = url.lstrip(_URL_LEADING_STRIP)[:len(scheme)]
+    return written if written.lower() == scheme else scheme
 
 
 def obfuscate_url(
@@ -599,7 +635,9 @@ def obfuscate_url(
     )
     fragment = _nested(parsed.fragment) if "://" in parsed.fragment else parsed.fragment
 
-    return urlunparse((parsed.scheme, netloc, path, parsed.params, query, fragment))
+    return urlunparse((
+        _scheme_as_written(url, parsed.scheme), netloc, path, parsed.params, query, fragment,
+    ))
 
 
 # Short query names a provider URL uses for its credential pair (``?u=…&p=…``).
@@ -695,7 +733,7 @@ def redact_url_credentials(
     fragment = _nested(parts.fragment) if "://" in parts.fragment else parts.fragment
     if (netloc, path, query, fragment) == (parts.netloc, parts.path, parts.query, parts.fragment):
         return url
-    return urlunsplit((parts.scheme, netloc, path, query, fragment))
+    return urlunsplit((_scheme_as_written(url, parts.scheme), netloc, path, query, fragment))
 
 
 def redact_text_url_credentials(text: str, extra_query_keys: frozenset = _LOG_EXTRA_QUERY_KEYS) -> str:
@@ -743,9 +781,8 @@ def _redact_nested_urls(text: str, rewrite, depth: int) -> str:
 # ``://`` has its part after the first ``/`` run through
 # :func:`_redact_token_path_segments`, whose rules are anchored on the
 # services' own path shapes. Runs never overlap and the path rule is linear,
-# so the pass is linear. Known limits: a URL split across a line break, and
-# Mattermost or Rocket.Chat tokens shorter than :data:`_HOOK_TOKEN_MIN_LENGTH`
-# or holding ``-`` or ``_``.
+# so the pass is linear. A URL split across a line break is handled by
+# :func:`_redact_wrapped_urls` (enhancedchannelmanager-poaft).
 #
 # The helpers below are named after what they return, masked text, so no new
 # name suggests it holds a credential (CodeQL reads a function so named as
@@ -786,6 +823,83 @@ def _redact_schemeless_url_paths(text: str) -> str:
     if "bot" not in text and not any(hint in lowered for hint in _PATH_TOKEN_HINTS):
         return text
     return _PATH_RUN_RE.sub(_masked_schemeless_url_path, text)
+
+
+# A URL SPLIT ACROSS A LINE BREAK (enhancedchannelmanager-poaft). A wrapped
+# log line or exception text can break a webhook URL anywhere (after a ``/``,
+# inside the secret, inside the host, inside the query), and each piece alone
+# looks harmless to rules that read one run at a time. For each line break,
+# the run that ends the line (``head``) and the run that starts the next one
+# after its indentation (``tail``) are scrubbed apart and joined; when the
+# joined result differs from the two apart, the join changed what the rules
+# see, so ``tail`` and the unfinished last part of ``head`` (after its last
+# ``/``, ``?``, ``&``, ``=`` or ``#``) are replaced with :data:`REDACTED`
+# before the whole text is scrubbed. That fails closed: a URL that really
+# ended at the line end, followed by a word the join made look like a secret,
+# loses that word. The line break and the indentation stay.
+#
+# Bounded and linear. Runs are found by anchored matches (a line's run is
+# matched on the reversed line), so no pattern is retried from every start
+# position. Each run is scrubbed at most twice, and only a ``head`` holding a
+# path separator (``/``, ``%2F``, ``\/``) is a candidate. At most
+# :data:`_WRAPPED_URL_MAX_JOINS` candidates are tried per text; past that the
+# remaining line breaks are left to the one-line rules. Known limits: a URL
+# broken over more than one line break (only adjacent pairs are joined), a
+# break written as an escaped ``\n`` inside a JSON string, and candidates
+# past the cap.
+_LINE_BREAK_RE = re.compile(r"\r\n|\r|\n")
+_RUN_HEAD_RE = re.compile(r"[^\s\"'<>]*")
+_LINE_INDENT_RE = re.compile(r"[ \t]*")
+_WRAPPED_URL_MAX_JOINS = 64
+_WRAPPED_HEAD_HINTS = ("/", "%2f", "\\/")
+_WRAPPED_HEAD_DELIMITERS = "/?&=#"
+
+
+def _unfinished_head_part(head: str) -> int:
+    """Index where the unfinished last part of ``head`` starts."""
+    return max(head.rfind(c) for c in _WRAPPED_HEAD_DELIMITERS) + 1
+
+
+def _redact_wrapped_urls(text: str, redact) -> str:
+    """``redact(text)``, also masking a URL that a line break splits in two.
+
+    ``redact`` is a one-text scrubber; see the comment block above.
+    """
+    if not text or ("\n" not in text and "\r" not in text):
+        return redact(text)
+    pieces = []
+    pos = 0
+    line_start = 0
+    joins = 0
+    for brk in _LINE_BREAK_RE.finditer(text):
+        start = max(line_start, pos)
+        line_start = brk.end()
+        if joins >= _WRAPPED_URL_MAX_JOINS:
+            break
+        head_len = _RUN_HEAD_RE.match(text[start:brk.start()][::-1]).end()
+        head = text[brk.start() - head_len:brk.start()]
+        if not head or not any(hint in head.lower() for hint in _WRAPPED_HEAD_HINTS):
+            continue
+        indent_end = _LINE_INDENT_RE.match(text, brk.end()).end()
+        tail_end = _RUN_HEAD_RE.match(text, indent_end).end()
+        tail = text[indent_end:tail_end]
+        if not tail:
+            continue
+        joins += 1
+        if redact(head + tail) == redact(head) + redact(tail):
+            continue
+        kept = _unfinished_head_part(head)
+        head_start = brk.start() - head_len
+        pieces.append(text[pos:head_start + kept])
+        if kept < len(head):
+            pieces.append(REDACTED)
+        pieces.append(text[brk.start():indent_end])
+        pieces.append(REDACTED)
+        pos = tail_end
+    if not pieces:
+        return redact(text)
+    pieces.append(text[pos:])
+    return redact("".join(pieces))
 
 
 # A URL quoted percent-encoded (``http%3A%2F%2Fu%3Ap%40host%2F``, typically
@@ -908,7 +1022,8 @@ def obfuscate_text(
     percent-encoded or JSON-escaped, are handled too
     (enhancedchannelmanager-f88y3.40): callers such as
     ``routers/client_errors`` use this function alone, without the persistent
-    log scrub that already decoded those.
+    log scrub that already decoded those. So is a URL split across a line
+    break (:func:`_redact_wrapped_urls`, enhancedchannelmanager-poaft).
     """
     text = scrub_credential_values(text, secrets, identities)
 
@@ -919,10 +1034,10 @@ def obfuscate_text(
     def _obfuscate_decoded(decoded: str) -> str:
         return _redact_schemeless_url_paths(_URL_RE.sub(_replace_url, decoded))
 
-    text = _redact_schemeless_url_paths(_URL_RE.sub(_replace_url, text))
-    text = _redact_reencoded_urls(text, _obfuscate_decoded)
+    def _obfuscate_rules(value: str) -> str:
+        value = _redact_schemeless_url_paths(_URL_RE.sub(_replace_url, value))
+        value = _redact_reencoded_urls(value, _obfuscate_decoded)
+        # Replace any remaining bare IP addresses
+        return _IP_RE.sub("[REDACTED_IP]", value)
 
-    # Replace any remaining bare IP addresses
-    text = _IP_RE.sub("[REDACTED_IP]", text)
-
-    return text
+    return _redact_wrapped_urls(text, _obfuscate_rules)

@@ -5,7 +5,7 @@
  */
 import type * as React from 'react';
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import {
@@ -64,9 +64,20 @@ async function confirmRollback(user: ReturnType<typeof userEvent.setup>) {
 // Setup MSW server
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
 afterEach(() => {
+  // Bead bkhf7: a run still in flight when a test ends keeps polling every
+  // second after the unmount. Once the file's jsdom window is torn down, its
+  // next tick calls window.setTimeout and its catch raises a toast, so React's
+  // setState throws "window is not defined" as an unhandled rejection that
+  // fails an otherwise green coverage run. Runs once per test, before the
+  // shared cleanup unmounts the tab (hooks run in stack order).
+  const inFlight = screen.queryByText(/running\.\.\./i);
   vi.useRealTimers();
   server.resetHandlers();
   resetMockDataStore();
+  if (inFlight) {
+    cleanup(); // a throwing hook skips the shared cleanup; unmount here instead
+    throw new Error('The test ended with a Channel Pipeline run still in flight; wait for the run to finish.');
+  }
 });
 afterAll(() => server.close());
 
@@ -929,28 +940,25 @@ describe('ChannelPipelineTab', () => {
         createMockChannelPipelineRule({ enabled: true })
       );
 
-      // Override the run handler to delay the response long enough for the test to observe
+      // Hold the run request until the loading state has been observed, then
+      // let the run reach a terminal status the poller can find (bead bkhf7:
+      // execution 1 was never stored, so the poller retried a 404 every second
+      // long after the test ended).
+      let releaseRun!: () => void;
+      const runHeld = new Promise<void>(resolve => { releaseRun = resolve; });
       server.use(
         http.post('/api/channel-pipeline/run', async () => {
-          await new Promise(resolve => setTimeout(resolve, 1000));
-          return HttpResponse.json({
-            success: true,
-            execution_id: 1,
-            mode: 'execute',
-            duration_seconds: 1.5,
-            streams_evaluated: 100,
-            streams_matched: 5,
-            channels_created: 3,
-            channels_updated: 0,
-            groups_created: 0,
-            streams_merged: 0,
-            streams_skipped: 0,
-            created_entities: [],
-            modified_entities: [],
+          await runHeld;
+          const execution = createMockChannelPipelineExecution({
+            mode: 'execute', status: 'completed', channels_created: 3,
           });
+          mockDataStore.channelPipelineExecutions.unshift(execution);
+          return HttpResponse.json(
+            { execution_id: execution.id, status: 'running', message: 'started' },
+            { status: 202 }
+          );
         })
       );
-
       renderWithProviders(<ChannelPipelineTab />);
 
       await waitFor(() => {
@@ -964,6 +972,11 @@ describe('ChannelPipelineTab', () => {
       await waitFor(() => {
         expect(screen.getByText(/running\.\.\./i)).toBeInTheDocument();
       });
+
+      // Let the run finish before the test ends.
+      releaseRun();
+      expect(await screen.findByText(/execution complete - created 3 channels/i)).toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByText(/running\.\.\./i)).not.toBeInTheDocument());
     });
 
     it('disables run buttons when no enabled rules exist', async () => {
@@ -1266,10 +1279,13 @@ describe('ChannelPipelineTab', () => {
 
     it('disables the per-rule Run/Test buttons while a run is in flight', async () => {
       const user = userEvent.setup();
-      // Delay the run so the in-flight (running) state is observable.
+      // Hold the run so the in-flight (running) state is observable, then let
+      // it finish before the test ends (bead bkhf7).
+      let releaseRun!: () => void;
+      const runHeld = new Promise<void>(resolve => { releaseRun = resolve; });
       server.use(
         http.post('/api/channel-pipeline/run', async () => {
-          await new Promise(resolve => setTimeout(resolve, 500));
+          await runHeld;
           const execution = createMockChannelPipelineExecution({
             mode: 'dry_run', status: 'completed', channels_created: 0,
           });
@@ -1292,6 +1308,13 @@ describe('ChannelPipelineTab', () => {
       await waitFor(() => {
         expect(within(row).getByRole('button', { name: `Run ${rule.name}` })).toBeDisabled();
         expect(within(row).getByRole('button', { name: `Test ${rule.name}` })).toBeDisabled();
+      });
+
+      releaseRun();
+      expect(await screen.findByText(/event sync dry run complete/i)).toBeInTheDocument();
+      await waitFor(() => {
+        expect(within(row).getByRole('button', { name: `Run ${rule.name}` })).toBeEnabled();
+        expect(within(row).getByRole('button', { name: `Test ${rule.name}` })).toBeEnabled();
       });
     });
 

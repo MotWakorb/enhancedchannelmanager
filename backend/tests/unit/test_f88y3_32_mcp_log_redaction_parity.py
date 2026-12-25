@@ -26,14 +26,26 @@ both are importable:
    spelling the backend sweeps (``log_utils._sensitive_forms``: raw,
    percent-encoded, ``+``-encoded, JSON-escaped and quote-doubled).
 
+Two more checks close what the syntax-tree comparison cannot see
+(enhancedchannelmanager-f88y3.41): every stdlib name a copied function reads
+is the backend's own object in the MCP module (``quote`` is
+``urllib.parse.quote``) and no builtin it calls is shadowed, and every
+copied function is the definition in the MCP file itself, not a
+``functools.wraps`` stub (``inspect.getsource`` follows ``__wrapped__``) or
+a function bound from elsewhere. The copy itself must be exactly what
+``scripts/sync_mcp_log_redaction.py`` generates (f88y3.39).
+
 The secrets are built from patterned parts (docs/pytest_conventions.md).
 """
 import ast
+import builtins
+import functools
 import importlib.util
 import inspect
 import re
 import textwrap
 import types
+import urllib.parse
 from pathlib import Path
 
 import pytest
@@ -72,6 +84,7 @@ CORPUS_MODULES = (
     "unit/test_f88y3_34_webhook_secret_shapes.py",
     "unit/test_f88y3_38_scrubber_gaps.py",
     "unit/test_f88y3_40_nested_encoded_webhooks.py",
+    "unit/test_poaft_wrapped_urls_and_short_hook_tokens.py",
     "unit/test_jnxki_partial_encoding.py",
     "unit/test_log_diagnostic_redaction.py",
     "unit/test_webhook_path_token_redaction.py",
@@ -250,6 +263,130 @@ def test_mcp_copies_every_rule_the_backend_chain_reaches(mcp_redaction):
     )
 
 
+# ---------------------------------------------------------------------------
+# 1a. Bindings the syntax-tree comparison cannot see (enhancedchannelmanager-f88y3.41)
+#
+# The closure walk compares copied definitions by source, and skips stdlib
+# and builtin names. ``inspect.getsource`` follows ``__wrapped__``, so a
+# ``functools.wraps`` stub bound over a copied function showed the original's
+# source; a rebound ``quote`` or a shadowed builtin was never looked at.
+# ---------------------------------------------------------------------------
+
+_MISSING = object()
+
+
+def _code_global_names(fn) -> set:
+    """Every global name a function's code (nested code included) reads."""
+    names, stack = set(), [fn.__code__]
+    while stack:
+        code = stack.pop()
+        names.update(code.co_names)
+        stack.extend(c for c in code.co_consts if isinstance(c, types.CodeType))
+    return names
+
+
+def _foreign_binding_problems(mcp) -> list:
+    """Stdlib and builtin names the chain reads that the MCP module binds differently."""
+    reached, _collisions = _reached()
+    problems = []
+    for name, (_module, obj) in sorted(reached.items()):
+        if name in MCP_OWN or not inspect.isfunction(obj):
+            continue
+        backend_globals = obj.__globals__
+        for ref in sorted(_code_global_names(obj)):
+            if ref in reached:
+                continue
+            theirs = backend_globals.get(ref, _MISSING)
+            ours = vars(mcp).get(ref, _MISSING)
+            if theirs is _MISSING:
+                builtin = getattr(builtins, ref, _MISSING)
+                if builtin is not _MISSING and ours is not _MISSING and ours is not builtin:
+                    problems.append((name, ref, "shadows a builtin"))
+                continue
+            if isinstance(theirs, types.ModuleType):
+                if theirs in BACKEND_MODULES:
+                    continue
+            elif not (callable(theirs) and inspect.getmodule(theirs) not in BACKEND_MODULES):
+                continue  # a backend constant: compared by the closure walk when reached
+            if ours is not theirs:
+                problems.append((name, ref, "is not the backend's binding"))
+    return problems
+
+
+def test_stdlib_and_builtin_bindings_are_the_backend_objects(mcp_redaction):
+    """``m.quote is urllib.parse.quote``, ``m.re is re``, and no builtin the
+    chain calls is shadowed, for every such name a copied function reads."""
+    assert _foreign_binding_problems(mcp_redaction) == []
+
+
+def test_binding_check_reads_the_stdlib_names():
+    """Instrument check: the names the bead lists are among those checked."""
+    reached, _collisions = _reached()
+    read = set()
+    for name, (_module, obj) in reached.items():
+        if name not in MCP_OWN and inspect.isfunction(obj):
+            read |= _code_global_names(obj)
+    assert {"quote", "unquote", "urlsplit", "parse_qsl", "urlencode", "json", "ipaddress", "len"} <= read
+
+
+@pytest.mark.parametrize("ref, replacement", [
+    ("quote", lambda value, safe="/", **kwargs: value),
+    ("urlsplit", lambda url, *args, **kwargs: urllib.parse.urlsplit("http://x")),
+    ("len", lambda value: 0),
+    ("any", lambda values: False),
+])
+def test_binding_check_detects_a_rebound_or_shadowed_name(ref, replacement):
+    mcp = _load_mcp_module("ecm_mcp_log_redaction_rebound_" + ref)
+    setattr(mcp, ref, replacement)
+    assert any(problem[1] == ref for problem in _foreign_binding_problems(mcp))
+
+
+def _mcp_function_problem(name, ours, mcp) -> str:
+    """Why ``ours`` is not the copied definition in the MCP file, or ``""``."""
+    if not inspect.isfunction(ours):
+        return "not a function"
+    if hasattr(ours, "__wrapped__"):
+        return "carries __wrapped__"
+    if ours.__qualname__ != name or ours.__name__ != name:
+        return "is %s" % ours.__qualname__
+    if ours.__module__ != mcp.__name__ or ours.__code__.co_filename != str(MCP_MODULE_PATH):
+        return "is not defined in mcp-server/log_redaction.py"
+    return ""
+
+
+def test_copied_functions_are_the_definitions_in_the_mcp_file(mcp_redaction):
+    reached, _collisions = _reached()
+    problems = sorted(
+        (name, _mcp_function_problem(name, getattr(mcp_redaction, name), mcp_redaction))
+        for name, (_module, obj) in reached.items()
+        if name not in MCP_OWN and inspect.isfunction(obj)
+        and _mcp_function_problem(name, getattr(mcp_redaction, name), mcp_redaction)
+    )
+    assert problems == []
+
+
+def test_a_wraps_stub_over_a_copied_function_is_detected():
+    """Instrument check: the stub has the original's source through
+    ``__wrapped__`` (so the syntax-tree check alone passes it) but returns
+    its input unscrubbed."""
+    mcp = _load_mcp_module("ecm_mcp_log_redaction_wraps_stub")
+    original = mcp._redact_authority_userinfo
+
+    @functools.wraps(original)
+    def stub(netloc):
+        return netloc
+
+    mcp._redact_authority_userinfo = stub
+    assert _same_value(mcp._redact_authority_userinfo, obfuscate._redact_authority_userinfo)
+    assert _mcp_function_problem("_redact_authority_userinfo", stub, mcp) == "carries __wrapped__"
+
+
+def test_a_function_bound_from_elsewhere_is_detected():
+    mcp = _load_mcp_module("ecm_mcp_log_redaction_foreign")
+    mcp._redact_authority_userinfo = obfuscate._redact_authority_userinfo
+    assert _mcp_function_problem("_redact_authority_userinfo", mcp._redact_authority_userinfo, mcp)
+
+
 def test_redact_text_is_the_persistent_log_scrub(mcp_redaction):
     """``redact_text`` runs the copied chain, not a scrubber of its own."""
     tree = _function_tree(mcp_redaction.redact_text)
@@ -266,6 +403,94 @@ def test_equality_check_detects_a_changed_rule(mcp_redaction):
     assert _normalized_source_dump(mutated) != theirs
     assert _normalized_source_dump(source) == theirs
     assert _normalized_dump(mcp_redaction._redact_authority_userinfo) == theirs
+
+
+# ---------------------------------------------------------------------------
+# 1b. The sync script (enhancedchannelmanager-f88y3.39)
+# ---------------------------------------------------------------------------
+
+SYNC_SCRIPT_PATH = TESTS_DIR.parents[1] / "scripts" / "sync_mcp_log_redaction.py"
+
+
+@pytest.fixture(scope="module")
+def sync_script():
+    spec = importlib.util.spec_from_file_location("ecm_sync_mcp_log_redaction", SYNC_SCRIPT_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_mcp_copy_is_what_the_sync_script_generates(sync_script):
+    """The check mode CI relies on: a stale copy is a one-command fix,
+    ``python scripts/sync_mcp_log_redaction.py``."""
+    current = MCP_MODULE_PATH.read_text(encoding="utf-8")
+    rendered = sync_script.render(current)
+    assert rendered == current, "run: python scripts/sync_mcp_log_redaction.py"
+
+
+def test_sync_script_walks_from_the_same_roots(sync_script):
+    assert {name for _module, name in sync_script.ROOTS} == {name for _module, name in ROOTS}
+    assert sync_script.MCP_OWN == MCP_OWN
+
+
+def _backend_copy(tmp_path):
+    for _name, relpath in [
+        ("credential_sentinel", "credential_sentinel.py"),
+        ("cloud_storage.upload_security", "cloud_storage/upload_security.py"),
+        ("obfuscate", "obfuscate.py"),
+        ("log_utils", "log_utils.py"),
+    ]:
+        target = tmp_path / relpath
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text((TESTS_DIR.parent / relpath).read_text(encoding="utf-8"), encoding="utf-8")
+    return tmp_path
+
+
+def test_sync_check_detects_a_changed_backend_rule(sync_script, tmp_path):
+    """Instrument check: a one-token edit to a copied backend function, and a
+    new rule the chain calls, both change what the script generates."""
+    backend = _backend_copy(tmp_path)
+    current = MCP_MODULE_PATH.read_text(encoding="utf-8")
+    assert sync_script.render(current, backend) == current
+    path = backend / "obfuscate.py"
+    source = path.read_text(encoding="utf-8")
+    mutated = source.replace("return REDACTED + netloc[last.start():]", "return netloc")
+    assert mutated != source
+    path.write_text(mutated, encoding="utf-8")
+    assert sync_script.render(current, backend) != current
+    path.write_text(source.replace(
+        "    if not text or (\"\\n\" not in text and \"\\r\" not in text):",
+        "    text = _poaft_probe(text)\n"
+        "    if not text or (\"\\n\" not in text and \"\\r\" not in text):",
+    ) + "\n\ndef _poaft_probe(text):\n    return text\n", encoding="utf-8")
+    rendered = sync_script.render(current, backend)
+    assert "def _poaft_probe(text):" in rendered
+
+
+def test_sync_check_refuses_a_name_the_mcp_module_does_not_import(sync_script, tmp_path):
+    backend = _backend_copy(tmp_path)
+    path = backend / "obfuscate.py"
+    source = path.read_text(encoding="utf-8")
+    path.write_text(source.replace(
+        "def _unfinished_head_part(head: str) -> int:\n",
+        "def _unfinished_head_part(head: str) -> int:\n    hashlib.sha256(b'')\n",
+    ), encoding="utf-8")
+    with pytest.raises(sync_script.SyncError, match="hashlib"):
+        sync_script.render(MCP_MODULE_PATH.read_text(encoding="utf-8"), backend)
+
+
+def test_sync_cli_check_mode_reports_a_stale_copy_and_writes_nothing(sync_script, tmp_path, monkeypatch):
+    stale = MCP_MODULE_PATH.read_text(encoding="utf-8").replace(
+        "_WRAPPED_URL_MAX_JOINS = 64", "_WRAPPED_URL_MAX_JOINS = 65", 1,
+    )
+    target = tmp_path / "log_redaction.py"
+    target.write_text(stale, encoding="utf-8")
+    monkeypatch.setattr(sync_script, "MCP_MODULE_PATH", target)
+    assert sync_script.main(["--check"]) == 1
+    assert target.read_text(encoding="utf-8") == stale
+    assert sync_script.main([]) == 0
+    assert target.read_text(encoding="utf-8") == MCP_MODULE_PATH.read_text(encoding="utf-8")
+    assert sync_script.main(["--check"]) == 0
 
 
 # ---------------------------------------------------------------------------

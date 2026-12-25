@@ -4544,8 +4544,8 @@ class ActionExecutor:
             return ActionResult(
                 success=False,
                 action_type=action.type,
-                description=f"Regex error in set_variable: {regex_error}",
-                error=str(regex_error)
+                description=f"Regex error in set_variable: {regex_error}",  # stored-exception-text: re.error names a position in the operator's own pattern
+                error=str(regex_error)  # stored-exception-text: re.error names a position in the operator's own pattern
             )
 
     # =========================================================================

@@ -226,7 +226,7 @@ def _validate_schema_version(plan: ImportPlan, problems: list[PreflightProblem])
         problems.append(
             PreflightProblem(
                 kind=PreflightProblemKind.UNSUPPORTED_SCHEMA_VERSION,
-                message=str(exc),
+                message=str(exc),  # stored-exception-text: UnsupportedBackupVersionError is exactly UNSUPPORTED_BACKUP_VERSION_MESSAGE (routers/backup.py)
             )
         )
 

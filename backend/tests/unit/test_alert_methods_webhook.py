@@ -458,12 +458,17 @@ def _method(**config):
 
 @pytest.mark.parametrize("name, value, registered", [
     ("Authorization", "Bearer x", True),
-    ("Cookie", "s=1", True),
-    ("X-Api-Key", "abc", True),
-    ("X-Auth-Token", "t", True),
+    ("Cookie", "s=12", True),
+    ("X-Api-Key", "abcd", True),
+    ("X-Auth-Token", "tkn1", True),
     ("X-Hub-Signature", "sha=1", True),
-    ("X-Secret", "s", True),
-    ("X-Password", "p", True),
+    ("X-Secret", "sec1", True),
+    ("X-Password", "pas1", True),
+    # Under the 4-character floor a name match alone registers nothing
+    # (enhancedchannelmanager-f88y3.25 item 9: ``X-Monkey: 1``).
+    ("Cookie", "s=1", False),
+    ("X-Api-Key", "abc", False),
+    ("X-Auth-Token", "t", False),
     ("Priority", "4", False),
     ("Tags", "warning", False),
     ("X-Source", "ecm", False),

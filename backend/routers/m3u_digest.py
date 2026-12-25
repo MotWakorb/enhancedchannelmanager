@@ -25,6 +25,40 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/m3u", tags=["M3U Digest"])
 
+# Patterns one include or exclude list may hold (w17a3 L4).
+MAX_DIGEST_PATTERNS = 100
+
+
+def _cleaned_patterns(patterns: List[str], label: str) -> List[str]:
+    """A pattern list as stored: blanks dropped, exact duplicates dropped
+    (first kept), at most :data:`MAX_DIGEST_PATTERNS`, each one compiled.
+
+    A blank pattern would turn include scoping on and match nothing useful,
+    and a duplicate breaks the settings page's list keys. Other patterns
+    are kept exactly as written: whitespace is significant in a regex.
+
+    Raises:
+        HTTPException: 400 for too many patterns or one that does not compile.
+    """
+    cleaned = list(dict.fromkeys(p for p in patterns if p.strip()))
+    if len(cleaned) > MAX_DIGEST_PATTERNS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Use at most {MAX_DIGEST_PATTERNS} {label} regex patterns",
+        )
+    for pattern in cleaned:
+        # safe_regex.compile: the same length cap (DEFAULT_MAX_PATTERN_LEN=500)
+        # and compile-error surface as the runtime evaluator in
+        # tasks/m3u_digest.py (bd-3u6p0; safe_regex shipped in bd-eio04.5).
+        try:
+            safe_regex.compile(pattern)
+        except safe_regex.SafeRegexError as e:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid {label} regex '{pattern}': {e}"
+            )
+    return cleaned
+
 
 # -------------------------------------------------------------------------
 # Pydantic models
@@ -375,52 +409,17 @@ async def update_m3u_digest_settings(
         if request.send_to_webhook is not None:
             settings.send_to_webhook = request.send_to_webhook
 
-        if request.exclude_group_patterns is not None:
-            # Validate via safe_regex.compile so the write-time check enforces
-            # the same length cap (DEFAULT_MAX_PATTERN_LEN=500) and uniform
-            # compile-error surface as the runtime evaluator in tasks/m3u_digest.py
-            # (bd-3u6p0; safe_regex shipped in bd-eio04.5).
-            for pattern in request.exclude_group_patterns:
-                try:
-                    safe_regex.compile(pattern)
-                except safe_regex.SafeRegexError as e:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"Invalid group exclude regex '{pattern}': {e}"
-                    )
-            settings.set_exclude_group_patterns(request.exclude_group_patterns)
-
-        if request.exclude_stream_patterns is not None:
-            # See safe_regex.compile note on exclude_group_patterns above
-            # (bd-3u6p0).
-            for pattern in request.exclude_stream_patterns:
-                try:
-                    safe_regex.compile(pattern)
-                except safe_regex.SafeRegexError as e:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"Invalid stream exclude regex '{pattern}': {e}"
-                    )
-            settings.set_exclude_stream_patterns(request.exclude_stream_patterns)
-
-        # GH #1069 include patterns: the same safe_regex.compile write-time
-        # check as the exclude patterns above (bd-3u6p0).
-        for field, kind, setter in (
-            ("include_group_patterns", "group", settings.set_include_group_patterns),
-            ("include_stream_patterns", "stream", settings.set_include_stream_patterns),
+        # Exclude patterns, and the GH #1069 include patterns: one write-time
+        # check for all four lists (_cleaned_patterns).
+        for field, label, setter in (
+            ("exclude_group_patterns", "group exclude", settings.set_exclude_group_patterns),
+            ("exclude_stream_patterns", "stream exclude", settings.set_exclude_stream_patterns),
+            ("include_group_patterns", "group include", settings.set_include_group_patterns),
+            ("include_stream_patterns", "stream include", settings.set_include_stream_patterns),
         ):
             patterns = getattr(request, field)
-            if patterns is None:
-                continue
-            for pattern in patterns:
-                try:
-                    safe_regex.compile(pattern)
-                except safe_regex.SafeRegexError as e:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"Invalid {kind} include regex '{pattern}': {e}"
-                    )
-            setter(patterns)
+            if patterns is not None:
+                setter(_cleaned_patterns(patterns, label))
 
         if request.account_ids is not None:
             settings.set_account_ids(request.account_ids)

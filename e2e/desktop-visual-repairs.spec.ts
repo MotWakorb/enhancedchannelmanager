@@ -806,6 +806,21 @@ test('SETTINGS-EDIT-LOSS failure retry and shared-field save/cancel lifecycle', 
 
 test('SETTINGS-EDIT-LOSS preserves an early deep link through initialization', async ({ page }, info) => {
   await page.setViewportSize({ width: 1280, height: 720 });
+  // The deep link scrolls the pane smoothly. Its last frame can still be a
+  // pixel short when the target already reads within 1px of its place, and
+  // Chromium's smooth scroll then lands on its absolute destination, undoing
+  // the scroll-anchoring correction the initialization's layout change made
+  // in between: the target ended 62px high (bead i3pzd). Count the pane's
+  // scrollend events so the gated load is released only once the scroll has
+  // finished. A load that lands mid-scroll is a separate case.
+  await page.addInitScript(() => {
+    (window as unknown as { __settingsScrollEnds: number }).__settingsScrollEnds = 0;
+    document.addEventListener('scrollend', event => {
+      if ((event.target as Element).classList?.contains('settings-content')) {
+        (window as unknown as { __settingsScrollEnds: number }).__settingsScrollEnds += 1;
+      }
+    }, true);
+  });
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   let gets = 0;
@@ -818,7 +833,11 @@ test('SETTINGS-EDIT-LOSS preserves an early deep link through initialization', a
     await expect(target).toBeAttached();
     const location = () => target.evaluate(element => ({ top: element.getBoundingClientRect().top,
       paneTop: document.querySelector('.settings-content')!.getBoundingClientRect().top, documentScroll: window.scrollY }));
-    await expect.poll(async () => { const p = await location(); return Math.abs(p.top - p.paneTop - 12) <= 1; }).toBe(true);
+    await expect.poll(() => page.evaluate(() =>
+      (window as unknown as { __settingsScrollEnds: number }).__settingsScrollEnds)).toBeGreaterThan(0);
+    await expect(page.getByRole('status', { name: 'Settings loading' })).toBeVisible();
+    const before = await location();
+    expect(Math.abs(before.top - before.paneTop - 12)).toBeLessThanOrEqual(1);
     release();
     await expect(page.getByLabel('Plex base URL', { exact: true })).toBeEnabled();
     const after = await location();

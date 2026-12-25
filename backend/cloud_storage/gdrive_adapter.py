@@ -59,6 +59,13 @@ _DEFAULT_TOKEN_URI = "https://oauth2.googleapis.com/token"
 
 _FOLDER_MIME = "application/vnd.google-apps.folder"
 
+# Drive's largest files.list page (the default is 100).
+_LIST_PAGE_SIZE = 1000
+# The most pages one listing reads (bead ine6c), as OneDrive (bead 3nwcs):
+# about 100,000 files. A listing that stops here returns a subset; retention
+# over a subset prunes only files it would also prune over the whole folder.
+_MAX_LIST_PAGES = 100
+
 
 def _q(value: str) -> str:
     """Escape ``value`` for a single-quoted string in a Drive ``q`` query."""
@@ -197,7 +204,7 @@ class GDriveAdapter(CloudStorageAdapter):
         except RemotePathError as e:
             duration_ms = int((time.time() - start) * 1000)
             return UploadResult(
-                success=False, error=f"The Google Drive path is not valid: {e}",
+                success=False, error=f"The Google Drive path is not valid: {e}",  # stored-exception-text: RemotePathError is fixed text that never quotes the path (cloud_storage/remote_path.py)
                 duration_ms=duration_ms,
             )
         except SSRFError as e:
@@ -287,6 +294,14 @@ class GDriveAdapter(CloudStorageAdapter):
             return False
 
     async def list_files(self, remote_path: str = "") -> list[str]:
+        """The names of the files directly inside ``remote_path``, every page.
+
+        Drive pages ``files.list`` and names the next page in
+        ``nextPageToken`` (bead ine6c). A failed page, or a token that is not
+        text, lists nothing. Paging stops after :data:`_MAX_LIST_PAGES` pages
+        with what it has; a name repeated across pages (Drive allows two files
+        of one name) is kept once.
+        """
         try:
             folders = split_remote_path(remote_path)
             self._validate_endpoint()
@@ -294,13 +309,28 @@ class GDriveAdapter(CloudStorageAdapter):
             parent = await asyncio.to_thread(self._resolve_folder, service, folders, False)
             if parent is None:
                 return []
-            results = await asyncio.to_thread(
-                lambda: service.files().list(
-                    q=f"'{_q(parent)}' in parents and trashed=false",
-                    fields="files(name)",
-                ).execute()
+            request = {
+                "q": f"'{_q(parent)}' in parents and trashed=false",
+                "fields": "nextPageToken, files(name)",
+                "pageSize": _LIST_PAGE_SIZE,
+            }
+            names: dict[str, None] = {}
+            for _page in range(_MAX_LIST_PAGES):
+                results = await asyncio.to_thread(
+                    lambda kwargs=dict(request): service.files().list(**kwargs).execute()
+                )
+                names.update((f["name"], None) for f in results.get("files", []))
+                token = results.get("nextPageToken")
+                if token is None or token == "":
+                    return list(names)
+                if not isinstance(token, str):
+                    raise TypeError("Google Drive next page token is not text")
+                request["pageToken"] = token
+            logger.warning(
+                "[GDRIVE] Listing in folder %s stopped after %d pages; %d names listed",
+                self.folder_id, _MAX_LIST_PAGES, len(names),
             )
-            return [f["name"] for f in results.get("files", [])]
+            return list(names)
         except RemotePathError as e:
             logger.warning("[GDRIVE] List files refused: %s", e)
             return []

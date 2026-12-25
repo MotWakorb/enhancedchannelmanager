@@ -79,8 +79,9 @@ const HEADER_VALUE_PATTERN = /^[\t\x20-\x7e]{1,1024}$/;
 const FORBIDDEN_HEADERS = new Set([
   'host', 'content-length', 'content-type', 'transfer-encoding', 'connection',
   'keep-alive', 'te', 'trailer', 'upgrade', 'expect', 'proxy-authorization',
-  'proxy-connection',
+  'proxy-connection', 'forwarded', 'x-real-ip',
 ]);
+const FORBIDDEN_HEADER_PREFIXES = ['x-forwarded-'];
 const MAX_HEADERS = 10;
 const DEFAULT_TIMEOUT_SECONDS = 10;
 
@@ -228,7 +229,7 @@ export function AlertMethodModal({ method, onClose, onSaved }: AlertMethodModalP
       const headerName = row.name.trim();
       const lowered = headerName.toLowerCase();
       if (!HEADER_NAME_PATTERN.test(headerName)) return `Invalid header name "${headerName}": use letters, digits and -`;
-      if (FORBIDDEN_HEADERS.has(lowered)) return `Header ${headerName} cannot be set on a webhook; ECM sets it itself`;
+      if (FORBIDDEN_HEADERS.has(lowered) || FORBIDDEN_HEADER_PREFIXES.some((prefix) => lowered.startsWith(prefix))) return `Header ${headerName} cannot be set on a webhook; ECM sets it itself`;
       if (seen.has(lowered)) return `Header ${headerName} is set more than once`;
       seen.add(lowered);
       if (!row.value && !row.stored) return `Enter a value for header ${headerName}`;

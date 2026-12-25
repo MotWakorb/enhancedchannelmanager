@@ -25,7 +25,6 @@ from sqlalchemy import create_engine, inspect, text
 import alert_methods
 import alert_methods_webhook
 import database
-from alert_methods_webhook import WebhookMethod
 from models import ScheduledTask
 from security.ssrf import SSRFMode
 from security.stream_outbound import SSRFPinnedTransport
@@ -41,7 +40,7 @@ LEGACY_OFF = {"send_to_email": False, "send_to_discord": False, "send_to_telegra
 
 @pytest.fixture
 def webhooks(alert_dispatch, monkeypatch):  # noqa: F811 -- pytest fixture injection
-    monkeypatch.setitem(alert_methods._method_registry, "webhook", WebhookMethod)
+    monkeypatch.setitem(alert_methods._method_registry, "webhook", alert_methods_webhook.WebhookMethod)
     received = []
 
     def _handler(request):

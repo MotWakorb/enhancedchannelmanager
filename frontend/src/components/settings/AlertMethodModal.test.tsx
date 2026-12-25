@@ -380,6 +380,14 @@ describe('AlertMethodModal', () => {
       fireEvent.change(screen.getByLabelText('Header 1 name'), { target: { value: 'Host' } });
       fireEvent.click(screen.getByRole('button', { name: 'Add destination' }));
       expect(mockError).toHaveBeenLastCalledWith(expect.stringMatching(/cannot be set/), 'Alert Methods');
+
+      // Proxy-forwarding headers, as the backend refuses them (bead f88y3.25).
+      for (const name of ['X-Forwarded-For', 'x-forwarded-proto', 'Forwarded', 'X-Real-IP']) {
+        mockError.mockClear();
+        fireEvent.change(screen.getByLabelText('Header 1 name'), { target: { value: name } });
+        fireEvent.click(screen.getByRole('button', { name: 'Add destination' }));
+        expect(mockError).toHaveBeenLastCalledWith(expect.stringMatching(/cannot be set/), 'Alert Methods');
+      }
       expect(api.createAlertMethod).not.toHaveBeenCalled();
     });
 

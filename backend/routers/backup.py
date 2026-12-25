@@ -173,7 +173,7 @@ LEGACY_RESTORE_DIRS = ["uploads/logos", "tls", "m3u_uploads"]
 # scripts/check_version_consistency.py that used to fail the PR on divergence
 # were removed. Do NOT rename it, change its shape, or repurpose it. It is an INFORMATIONAL human-readable string ("which
 # ECM build produced this artifact") — it is NOT a compatibility gate.
-APP_VERSION = "0.18.2-0281"
+APP_VERSION = "0.18.2-0282"
 
 # DBAS backup-artifact schema version (ADR-008 D1 / ADR-012 D1). This is a
 # DEDICATED, MONOTONIC INTEGER that is DISTINCT from the human-readable
@@ -2395,6 +2395,9 @@ def _legacy_zip_bytes_estimate() -> int:
             total += path.stat().st_size
             entries += 1
         except OSError:
+            # A missing file is not archived either (the build checks
+            # exists()). The estimate only sizes the free-space pre-check, so
+            # a file that cannot be stat'd counts as zero.
             pass
     for dir_rel in BACKUP_DIRS:
         dir_path = CONFIG_DIR / dir_rel
@@ -2783,6 +2786,9 @@ def _estimate_artifact_source_bytes(include_credentials: bool = True) -> int:
                 else _sqlite_live_bytes(JOURNAL_DB_FILE)
             )
         except OSError:
+            # The estimate only sizes the free-disk pre-check, so a journal.db
+            # that vanished or cannot be read here counts as zero. The build
+            # checks exists() again before it copies the file.
             pass
     for dir_rel in BACKUP_DIRS:
         dir_path = CONFIG_DIR / dir_rel
@@ -3879,6 +3885,8 @@ def _committed_artifact_bytes(
         if JOURNAL_DB_FILE.exists():
             total += JOURNAL_DB_FILE.stat().st_size
     except OSError:
+        # Best-effort, as the docstring says: an unstattable journal.db counts
+        # as zero, which only makes the logo budget more generous.
         pass
     for src_path, _arcname in local_logo_entries:
         try:
@@ -4503,6 +4511,9 @@ async def build_backup_artifact(
                 try:
                     worker.result()
                 except BaseException:
+                    # Retrieved only so asyncio does not log it as never
+                    # retrieved; the cancellation re-raised below wins, and
+                    # the caller's cleanup removes the partial files.
                     pass
                 raise
             # encrypt_file wrote through its own descriptor; fsync the inode.
@@ -5042,6 +5053,9 @@ class _ValidatedLegacyBackup(dict):
             try:
                 os.close(lock)
             except OSError:
+                # The workspace is already removed above; a failed close of
+                # its lock descriptor leaves nothing to clean up, and close()
+                # also runs from __del__, where raising would only be printed.
                 pass
 
     def __del__(self):
@@ -5605,6 +5619,13 @@ def _merge_alert_method_creds_after_restore(
                 continue
 
             cfg.pop(_NTFY_DESTINATION_HMAC_KEY, None)
+            # A local row of another type is not this destination: its
+            # ``webhook_url`` (a generic webhook's, say, matched by id to an
+            # archived Discord row) must not become this row's.
+            if prior_type is not None and method_type is not None and prior_type != method_type:
+                prior_cfg = {}
+            elif prior_type == "webhook" and method_type != "webhook":
+                prior_cfg = {}
             changed = False
             for key in _ALERT_METHOD_PROTECTED_KEYS:
                 if cfg.get(key) == REDACTED and prior_cfg.get(key) not in (None, "", REDACTED):
@@ -6236,6 +6257,9 @@ def _stage_restore_file(
         try:
             staged.unlink()
         except OSError:
+            # The original failure re-raised below is what the caller must
+            # see. A stage file left behind is a dot-file named
+            # ".<name>.restore-stage-*" beside its destination.
             pass
         raise
 

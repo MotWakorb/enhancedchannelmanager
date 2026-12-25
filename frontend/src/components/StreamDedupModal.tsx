@@ -159,7 +159,12 @@ export function StreamDedupModal({
   // only the request settling can.
   const [inFlight, setInFlight] = useState(0);
   const submitting = inFlight > 0;
-  const [error, setError] = useState<string | null>(null);
+  // Each reset starts a new prompt. An error is kept with the prompt whose
+  // request failed and shown only on that prompt, so a request that fails
+  // after the candidate changed or the modal re-opened stays silent.
+  const [prompt, setPrompt] = useState(0);
+  const [failure, setFailure] = useState<{ prompt: number; message: string } | null>(null);
+  const error = failure !== null && failure.prompt === prompt ? failure.message : null;
   const containerRef = useRef<HTMLDivElement>(null);
   const mergeButtonRef = useRef<HTMLButtonElement>(null);
 
@@ -184,13 +189,17 @@ export function StreamDedupModal({
   // Clear a stale error whenever the modal re-opens or the candidate changes:
   // an error from a previous candidate would otherwise mislead the operator
   // on the next prompt. Done during render (useResetWhenChanged), and it
-  // leaves the in-flight count alone (bead tkqg0).
-  useResetWhenChanged([isOpen, candidate?.channel_id], () => setError(null));
+  // leaves the in-flight count alone (bead tkqg0). A request still pending
+  // keeps the prompt it started on (bead bc8fz).
+  useResetWhenChanged([isOpen, candidate?.channel_id], () => {
+    setFailure(null);
+    setPrompt((n) => n + 1);
+  });
 
   const handleMerge = useCallback(async () => {
     if (!candidate) return;
     setInFlight((n) => n + 1);
-    setError(null);
+    setFailure(null);
     try {
       await onMerge(candidate.channel_id);
     } catch (err) {
@@ -199,24 +208,24 @@ export function StreamDedupModal({
       // into a generic "Merge failed" hides the actionable bit (e.g., "target
       // channel no longer exists — dismiss this pending merge and refresh").
       const detail = err instanceof Error ? err.message : 'Merge failed';
-      setError(detail);
+      setFailure({ prompt, message: detail });
     } finally {
       setInFlight((n) => n - 1);
     }
-  }, [candidate, onMerge]);
+  }, [candidate, onMerge, prompt]);
 
   const handleCreateNew = useCallback(async () => {
     setInFlight((n) => n + 1);
-    setError(null);
+    setFailure(null);
     try {
       await onCreateNew();
     } catch (err) {
       const detail = err instanceof Error ? err.message : 'Create new failed';
-      setError(detail);
+      setFailure({ prompt, message: detail });
     } finally {
       setInFlight((n) => n - 1);
     }
-  }, [onCreateNew]);
+  }, [onCreateNew, prompt]);
 
   if (!isOpen) return null;
 

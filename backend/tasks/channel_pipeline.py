@@ -649,7 +649,7 @@ class ChannelPipelineTask(TaskScheduler):
         except SelectedRuleValidationError as error:
             await engine.fail_selected_execution(
                 execution_id,
-                error=error.message,
+                error=error.message,  # stored-exception-text: SelectedRuleValidationError messages are fixed text (selected_pipeline_rules.py)
                 selection_issues=error.issues,
                 missing_rule_ids=error.rule_ids,
             )
@@ -691,13 +691,16 @@ class ChannelPipelineTask(TaskScheduler):
             get_channel_pipeline_engine,
             init_channel_pipeline_engine,
         )
+        from log_utils import validator_refusal_text
         from selected_pipeline_rules import SelectedRuleValidationError
 
+        # The refusal is stored on the execution row: ECM's own validator
+        # text, or the safe mapping for an error a dependency raised (S8-5).
         selected_error = (
             error
             if isinstance(error, SelectedRuleValidationError)
             else SelectedRuleValidationError(
-                "invalid_schedule_parameters", str(error)
+                "invalid_schedule_parameters", validator_refusal_text(error)
             )
         )
         requested_ids = list((parameters or {}).get("rule_ids") or [])

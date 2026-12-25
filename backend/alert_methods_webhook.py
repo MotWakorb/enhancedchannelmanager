@@ -50,7 +50,13 @@ from urllib.parse import urlsplit
 # _transport(); httpx is imported to drive it.
 import httpx  # ssrf-ok: every request goes through security.stream_outbound.SSRFPinnedTransport
 
-from alert_methods import AlertMessage, AlertMethod, DEFAULT_ALERT_CATEGORY, register_method
+from alert_methods import (
+    AlertMessage,
+    AlertMethod,
+    DEFAULT_ALERT_CATEGORY,
+    register_method,
+    truncate_text,
+)
 from credential_sentinel import CREDENTIAL_SECRET_KEYS, REDACTION_SENTINEL
 from log_utils import redact_exception_text, redact_stored_credentials, stored_exception_text
 from safe_detail import log_safe_detail
@@ -73,7 +79,19 @@ MAX_HEADERS = 10
 MAX_HEADER_VALUE_LENGTH = 1024
 # Bytes of a response body read before the connection is dropped. The body is
 # never logged; reading a little lets keep-alive receivers finish cleanly.
+# ECM consumes at most this many bytes (aiter_raw hands them over in exact
+# chunks of this size). The transport underneath may already have received
+# up to one network read more (httpcore reads 64 KiB at a time), which is
+# bounded and discarded unread.
 MAX_RESPONSE_BYTES = 4096
+# Characters of one text field (title, message, source, entity id, a metadata
+# string) in the document, cut AFTER the credential scrub: a cut credential is
+# no longer recognisable to the scrubber.
+MAX_TEXT_LENGTH = 4096
+# Integers wider than this are published as null: ``str()`` of an integer
+# over 4300 digits (about 14,280 bits) raises, and no JSON receiver keeps
+# that precision anyway.
+_MAX_INT_BITS = 14_000
 # Events nested in one digest delivery; the rest are counted, not sent.
 MAX_DIGEST_EVENTS = 50
 _MAX_DETAIL_DEPTH = 8
@@ -91,7 +109,18 @@ FORBIDDEN_HEADER_NAMES = frozenset({
     "host", "content-length", "content-type", "transfer-encoding", "connection",
     "keep-alive", "te", "trailer", "upgrade", "expect", "proxy-authorization",
     "proxy-connection",
+    # Proxy-forwarding headers: a webhook aimed at ECM itself (LAN mode allows
+    # 127.0.0.1) could otherwise claim a client address or scheme that
+    # uvicorn trusts under FORWARDED_ALLOW_IPS.
+    "forwarded", "x-real-ip",
 })
+# Name prefixes refused for the same reason (X-Forwarded-For, -Proto, -Host...).
+FORBIDDEN_HEADER_PREFIXES = ("x-forwarded-",)
+
+
+def _text(value: Any) -> str:
+    """A text field of the document: scrubbed, then cut to MAX_TEXT_LENGTH."""
+    return truncate_text(redact_stored_credentials(value), MAX_TEXT_LENGTH)
 
 
 # ---------------------------------------------------------------------------
@@ -109,12 +138,14 @@ def _ecm_version() -> str:
 def _json_safe(value: Any, depth: int = 0) -> Any:
     if depth > _MAX_DETAIL_DEPTH:
         return REDACTION_SENTINEL
-    if value is None or isinstance(value, (bool, int)):
+    if value is None or isinstance(value, bool):
         return value
+    if isinstance(value, int):
+        return value if value.bit_length() <= _MAX_INT_BITS else None
     if isinstance(value, float):
         return value if math.isfinite(value) else None
     if isinstance(value, str):
-        return redact_stored_credentials(value)
+        return _text(value)
     if isinstance(value, dict):
         out: Dict[str, Any] = {}
         for key, item in value.items():
@@ -127,7 +158,7 @@ def _json_safe(value: Any, depth: int = 0) -> Any:
     if isinstance(value, (list, tuple, set, frozenset)):
         return [_json_safe(item, depth + 1) for item in value]
     # datetime, Decimal, enums and the rest: their text, scrubbed.
-    return redact_stored_credentials(str(value))
+    return _text(str(value))
 
 
 def redact_details(metadata: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -164,9 +195,9 @@ def _subject_id(value: Any) -> Optional[str]:
     if isinstance(value, bool):
         return None
     if isinstance(value, int):
-        return str(value)
+        return str(value) if value.bit_length() <= _MAX_INT_BITS else None
     if isinstance(value, str) and value.strip():
-        return redact_stored_credentials(value)
+        return _text(value)
     return None
 
 
@@ -174,7 +205,7 @@ def _subject_name(value: Any) -> Optional[str]:
     if isinstance(value, str) and value.strip():
         # Names can hold a URL with credentials in it (an M3U account named
         # after its playlist URL): the same scrubbing as every metadata string.
-        return redact_stored_credentials(value)
+        return _text(value)
     return None
 
 
@@ -244,8 +275,10 @@ def build_payload(
         "category": category,
         "source": source,
         "entity_id": entity_id,
-        "title": message.title or "",
-        "message": message.message or "",
+        # AlertMessage scrubbed these already; _text cuts them to
+        # MAX_TEXT_LENGTH (its scrub again is idempotent).
+        "title": _text(message.title) if message.title else "",
+        "message": _text(message.message) if message.message else "",
         "metadata": metadata if metadata is not None else redact_details(message.metadata),
         "ecm_version": version or _ecm_version(),
     }
@@ -260,8 +293,10 @@ def _digest_event(message: AlertMessage) -> Dict[str, Any]:
         "category": category,
         "source": source,
         "entity_id": entity_id,
-        "title": message.title or "",
-        "message": message.message or "",
+        # AlertMessage scrubbed these already; _text cuts them to
+        # MAX_TEXT_LENGTH (its scrub again is idempotent).
+        "title": _text(message.title) if message.title else "",
+        "message": _text(message.message) if message.message else "",
         "metadata": redact_details(message.metadata),
     }
 
@@ -329,7 +364,7 @@ def _check_headers(headers: Any, scheme: str) -> Tuple[bool, str]:
         if lowered in seen:
             return False, f"Header {name} is set more than once"
         seen.add(lowered)
-        if lowered in FORBIDDEN_HEADER_NAMES:
+        if lowered in FORBIDDEN_HEADER_NAMES or lowered.startswith(FORBIDDEN_HEADER_PREFIXES):
             return False, f"Header {name} cannot be set on a webhook; ECM sets it itself"
         if value in (MASKED_VALUE, REDACTION_SENTINEL):
             return False, (
@@ -423,7 +458,10 @@ class WebhookMethod(AlertMethod):
     def _headers(self) -> Dict[str, str]:
         headers = dict(self.config.get("headers") or {})
         headers["Content-Type"] = "application/json"
-        headers.setdefault("User-Agent", f"EnhancedChannelManager/{_ecm_version()} (ecm.alert.v1)")
+        # Header names are case-insensitive: an operator's ``user-agent``
+        # replaces ECM's, rather than both being sent.
+        if not any(str(name).lower() == "user-agent" for name in headers):
+            headers["User-Agent"] = f"EnhancedChannelManager/{_ecm_version()} (ecm.alert.v1)"
         return headers
 
     async def _post(self, payload: Dict[str, Any]) -> bool:
@@ -443,10 +481,10 @@ class WebhookMethod(AlertMethod):
                     "POST", self.config["webhook_url"], json=payload, headers=self._headers(),
                 ) as response:
                     # Raw (undecoded) bytes, so a compressed body cannot
-                    # inflate past the cap, in chunks of at most the cap, so
-                    # the read stops at the first chunk boundary past it. A
-                    # body already held in memory (a transport that pre-read
-                    # it) needs no read at all.
+                    # inflate past the cap, in chunks of exactly the cap, so
+                    # the read stops after the first one (see
+                    # MAX_RESPONSE_BYTES). A body already held in memory (a
+                    # transport that pre-read it) needs no read at all.
                     read = 0
                     if not response.is_stream_consumed:
                         async for chunk in response.aiter_raw(chunk_size=MAX_RESPONSE_BYTES):

@@ -17,6 +17,16 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 
+# Hang guards for the gate subprocesses, not speed bounds: each wait returns
+# as soon as its event happens, so a healthy run never comes near them. Each
+# event starts or stops several Python interpreters, and under full parallel
+# load on a CI runner (--numprocesses=logical) a fixed 5 s guard ran out
+# while the gate was behaving correctly (bead h6iu8.2). BLOCK_SECONDS keeps the
+# stub pytest asleep well past the guard, so a child that survives the
+# interruption is still caught as a timeout instead of exiting on its own.
+HANG_GUARD_SECONDS = 60
+BLOCK_SECONDS = 300
+
 
 @pytest.fixture
 def gate_tree(tmp_path):
@@ -41,7 +51,7 @@ def gate_tree(tmp_path):
         " print('pytest diagnostic', file=sys.stderr, flush=True)\n"
         " if os.environ.get('BLOCK'): \n"
         "  print('BLOCKING', flush=True)\n"
-        "  time.sleep(30)\n"
+        f"  time.sleep({BLOCK_SECONDS})\n"
         " sys.exit(int(os.environ.get('PYTEST_EXIT', '0')))\n"
     )
     npm = root / "bin/npm"
@@ -82,7 +92,7 @@ def invoke(gate_tree, script="quality-gates.sh", args=(), **changes):
                    [sys.executable, str(root / "scripts/gate_runner.py"), *args])
     return subprocess.run(command,
                           cwd=root.parent, env={**env, **changes}, text=True,
-                          capture_output=True, timeout=10)
+                          capture_output=True, timeout=HANG_GUARD_SECONDS)
 
 
 def calls(gate_tree):
@@ -327,25 +337,28 @@ def test_interruption_has_no_receipt_and_cannot_reuse_previous_success(gate_tree
     try:
         # select bounds each foreground wait even if the child never reaches its milestone.
         import select
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + HANG_GUARD_SECONDS
         while "BLOCKING" not in output and time.monotonic() < deadline:
             ready, _, _ = select.select([process.stdout], [], [], 0.1)
             if ready:
-                output += os.read(process.stdout.fileno(), 65536).decode()
+                chunk = os.read(process.stdout.fileno(), 65536).decode()
+                if not chunk:
+                    break  # the gate exited before its child reached the milestone
+                output += chunk
         assert "BLOCKING" in output, output
         start = json.loads(next(line.split(" ", 1)[1] for line in output.splitlines()
                                 if line.startswith("ECM_GATE_START ")))
         assert start["run_id"] != old["run_id"]
         assert not Path(start["receipt"]).exists()
         os.killpg(process.pid, sig)
-        remaining, _ = process.communicate(timeout=5)
+        remaining, _ = process.communicate(timeout=HANG_GUARD_SECONDS)
         assert process.returncode != 0
         assert "ECM_GATE_COMPLETE" not in output + remaining
         assert not Path(start["receipt"]).exists()
     finally:
         if process.poll() is None:
             os.killpg(process.pid, signal.SIGKILL)
-        process.wait(timeout=5)
+        process.wait(timeout=HANG_GUARD_SECONDS)
 
 
 # --subset and custom selections must never reach the live tests/e2e suite.

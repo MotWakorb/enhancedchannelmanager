@@ -16,8 +16,6 @@ All validation is deterministic against the literal spec name strings.
 """
 from __future__ import annotations
 
-import time
-
 import pytest
 
 from services.dedup_matcher import (
@@ -32,6 +30,7 @@ from services.dedup_matcher import (
     score_all,
     score_one,
 )
+from tests._cpu_cost import cpu_seconds
 
 # ---------------------------------------------------------------------------
 # Acceptance fixtures — the spec (literal strings).
@@ -240,20 +239,18 @@ class TestNormalizeBoundedRuntime:
         # drove the old pattern to ~1.5 s. Must now complete well under a small
         # fixed bound. Generous ceiling (0.1 s) to stay non-flaky on a loaded
         # CI box while still catching a regression to superlinear behavior.
+        # CPU time, not wall clock (bead ip0eg): a descheduled test thread
+        # does not count against the bound.
         pathological = " " * 16000 + "X"
-        t0 = time.perf_counter()
-        _normalize(pathological, mode=NameCleanMode.LOCALS)
-        elapsed = time.perf_counter() - t0
-        assert elapsed < 0.1, f"_normalize took {elapsed:.3f}s — expected linear-time"
+        elapsed = cpu_seconds(lambda: _normalize(pathological, mode=NameCleanMode.LOCALS))
+        assert elapsed < 0.1, f"_normalize took {elapsed:.3f}s CPU — expected linear-time"
 
     def test_repeated_token_delim_input_completes_fast(self):
         # Many 'US | ' source tags + leading pipes: stresses the bounded prefix
         # loop and the alternation. Still linear / loop-bounded.
         pathological = ("|" + " " * 4) * 8000 + "US | " * 8000 + "WBAY"
-        t0 = time.perf_counter()
-        _normalize(pathological, mode=NameCleanMode.LOCALS)
-        elapsed = time.perf_counter() - t0
-        assert elapsed < 0.1, f"_normalize took {elapsed:.3f}s — expected bounded"
+        elapsed = cpu_seconds(lambda: _normalize(pathological, mode=NameCleanMode.LOCALS))
+        assert elapsed < 0.1, f"_normalize took {elapsed:.3f}s CPU — expected bounded"
 
     def test_input_truncated_to_max_len(self):
         # A name longer than the cap is truncated before any regex work.

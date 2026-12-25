@@ -25,12 +25,11 @@ from pathlib import Path
 from urllib.parse import quote, quote_plus, unquote, urlsplit, urlunsplit
 
 from credential_sentinel import REDACTION_SENTINEL, collect_credential_values
-from obfuscate import (  # noqa: F401 - _PERCENT_ENCODED_URL_RE / _JSON_ESCAPED_URL_RE are read by tests here
+from obfuscate import (
     _ENCODED_ESCAPE,
-    _JSON_ESCAPED_URL_RE,
-    _PERCENT_ENCODED_URL_RE,
     _redact_reencoded_urls,
     _redact_schemeless_url_paths,
+    _scheme_as_written,
 )
 
 _ORIGINAL_FACTORY = logging.getLogRecordFactory()
@@ -433,31 +432,39 @@ def _redact_persistent_string(value: str, min_form_length: int = 0) -> str:
     Registered values are swept first, before any of those rules: a rule
     that stops at ``&``, ``=`` or a space would otherwise mask only the head
     of a value holding one, and the sweep would no longer find the whole
-    value (enhancedchannelmanager-bj3ns).
+    value (enhancedchannelmanager-bj3ns). The rules then run on the text
+    through ``obfuscate._redact_wrapped_urls``, which also masks a URL split
+    across a line break (enhancedchannelmanager-poaft).
     """
     try:
         import obfuscate
-        from cloud_storage.upload_security import redact_secrets
 
         redacted = value
         for form in get_registered_sensitive_value_forms():
             if len(form) >= min_form_length:
                 redacted = redacted.replace(form, "***REDACTED***")
-        redacted = obfuscate.redact_text_url_credentials(redact_secrets(redacted))
-        # A webhook or bot token path with no scheme
-        # (``hooks.slack.com/services/...``) (enhancedchannelmanager-f88y3.40).
-        redacted = _redact_schemeless_url_paths(redacted)
-        redacted = _redact_xc_path_shapes(redacted)
-        redacted = _redact_schemeless_userinfo(redacted)
-        redacted = _redact_reencoded_urls(redacted, _redact_decoded_url_layer)
-        # A Telegram bot token quoted bare (``<id>:<secret>``), outside a Bot
-        # API URL (enhancedchannelmanager-f88y3.29).
-        redacted = _TELEGRAM_BOT_TOKEN_RE.sub(
-            lambda match: (match.group("prefix") or "") + REDACTION_SENTINEL, redacted
-        )
-        return redacted
+        return obfuscate._redact_wrapped_urls(redacted, _redact_persistent_rules)
     except Exception:  # noqa: BLE001 - preserve recovery without emitting the original value
         return "***REDACTED***"
+
+
+def _redact_persistent_rules(value: str) -> str:
+    """The structural rules of :func:`_redact_persistent_string`, for one text."""
+    import obfuscate
+    from cloud_storage.upload_security import redact_secrets
+
+    redacted = obfuscate.redact_text_url_credentials(redact_secrets(value))
+    # A webhook or bot token path with no scheme
+    # (``hooks.slack.com/services/...``) (enhancedchannelmanager-f88y3.40).
+    redacted = _redact_schemeless_url_paths(redacted)
+    redacted = _redact_xc_path_shapes(redacted)
+    redacted = _redact_schemeless_userinfo(redacted)
+    redacted = _redact_reencoded_urls(redacted, _redact_decoded_url_layer)
+    # A Telegram bot token quoted bare (``<id>:<secret>``), outside a Bot
+    # API URL (enhancedchannelmanager-f88y3.29).
+    return _TELEGRAM_BOT_TOKEN_RE.sub(
+        lambda match: (match.group("prefix") or "") + REDACTION_SENTINEL, redacted
+    )
 
 
 def redact_log_diagnostic(value: str) -> str:
@@ -696,9 +703,10 @@ def _mask_unregistered_url_shapes(url: str) -> str:
         fragment = REDACTION_SENTINEL
     if masked_segments == segments and fragment == parts.fragment:
         return url
-    return urlunsplit(
-        (parts.scheme, parts.netloc, "/".join(masked_segments), parts.query, fragment)
-    )
+    return urlunsplit((
+        _scheme_as_written(url, parts.scheme), parts.netloc, "/".join(masked_segments),
+        parts.query, fragment,
+    ))
 
 
 def _redact_unregistered_credential_shapes(text: str) -> str:
@@ -1290,6 +1298,57 @@ def stored_exception_text(error: BaseException, fallback: str | None = None) -> 
     if fallback is not None:
         return fallback
     return exception_type_text(error)
+
+
+# The backend source tree, for :func:`validator_refusal_text`.
+_BACKEND_ROOT = Path(__file__).resolve().parent
+_THIRD_PARTY_DIRS = frozenset({"site-packages", "dist-packages"})
+
+
+def validator_refusal_text(error: BaseException) -> str:
+    """The text a task parameter validator's refusal may store.
+
+    The schedule and run parameter validators raise fixed refusal text, which
+    the operator has to see, so it is kept, but only when the innermost frame
+    that raised the error is ECM's own code (a ``raise`` in the backend tree;
+    ``tests/security/test_f88y3_18_persisted_sink_gaps.py`` pins that every
+    ``raise`` a validator reaches carries a literal and no exception text).
+    An error raised inside the standard library or a dependency
+    (``int(value)``, a parser) can quote anything, so it stores
+    :func:`stored_exception_text` instead (enhancedchannelmanager-f88y3.18,
+    SEC-8 S8-5).
+
+    A builtin written in C (``int(value)``, ``date.fromisoformat``) has no
+    frame of its own, so its error counts as the calling validator's and is
+    kept. Such an error quotes at most the parameter value the validator was
+    given, which is the caller's own input.
+
+    Args:
+        error: The error a validator raised.
+
+    Returns:
+        The refusal text to store.
+    """
+    frame = error.__traceback__
+    while frame is not None and frame.tb_next is not None:
+        frame = frame.tb_next
+    if frame is not None:
+        filename = frame.tb_frame.f_code.co_filename
+        origin = None
+        # Only an absolute path can be ECM's source. Exec'd or generated code
+        # reports a pseudo-filename such as ``<string>``, which resolve() would
+        # place under the working directory, and ECM runs from the backend
+        # directory.
+        if os.path.isabs(filename):
+            try:
+                origin = Path(filename).resolve()
+            except (OSError, ValueError):
+                origin = None
+        if origin is not None and origin.is_relative_to(_BACKEND_ROOT) and not (
+            _THIRD_PARTY_DIRS & set(origin.relative_to(_BACKEND_ROOT).parts)
+        ):
+            return str(error)  # stored-exception-text: raised by ECM's own validator code, whose raises carry literal refusal text (pinned by the validator guard)
+    return stored_exception_text(error)
 
 
 def exception_type_text(error: BaseException) -> str:

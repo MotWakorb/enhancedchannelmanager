@@ -585,7 +585,7 @@
     {
       "executable": false,
       "path": "backend/alert_methods_webhook.py",
-      "sha256": "cdb580291dbb45fda6be758ea640d0cd07f8a3a060f5035f1dedaad28f4c407a",
+      "sha256": "0a69ceb914cdd8191a86cf1c694d9bb01cbd5c3f133284aa3cff19a79e3708d5",
       "type": "file"
     },
     {
@@ -651,7 +651,7 @@
     {
       "executable": false,
       "path": "backend/auth/routes.py",
-      "sha256": "720cb54e6033b0583053f2958276d647a6d4681dc3d5c5d98ccc5c93e8d481bd",
+      "sha256": "34b80478d5df8b75a5fbe58dab11c634b2d6437ae5bd09dd5f246b54c86dcac5",
       "type": "file"
     },
     {
@@ -735,7 +735,7 @@
     {
       "executable": false,
       "path": "backend/channel_pipeline_executor.py",
-      "sha256": "0743630653eb8738fa0e8e05675fc4725663610eeeb6d140afb45c5e6cf1a6e6",
+      "sha256": "5da10b458c5ece64be96c0d8e970ceb881c2be137fc5e3682756e5e5538239d3",
       "type": "file"
     },
     {
@@ -783,7 +783,7 @@
     {
       "executable": false,
       "path": "backend/cloud_storage/dropbox_adapter.py",
-      "sha256": "5885650909492937b402712751667e8a8ad3619a9db524b66c73911d45dfa304",
+      "sha256": "d4681713110ce5ce92db062da3a7bdbc73b676773408a5b02ff04b60c4311d54",
       "type": "file"
     },
     {
@@ -795,13 +795,13 @@
     {
       "executable": false,
       "path": "backend/cloud_storage/gdrive_adapter.py",
-      "sha256": "03ac5b306b3396c89d83e4d072730baa0c219b7b79d6cab069689ea291b0ff0a",
+      "sha256": "60ef0c857c04a0e564daff7dce34b38bba41a61e3ac8c8997b7660e1bfcbecf9",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/cloud_storage/onedrive_adapter.py",
-      "sha256": "6ea8f9ae0edad0ec39a5040d5b9144a9cd51dd951da8eade2720a5ac6195ea83",
+      "sha256": "f64d2e26d240316c8bd1ca649f537a57e6c4fce68bfba94599da2ad2e7ea3f70",
       "type": "file"
     },
     {
@@ -867,7 +867,7 @@
     {
       "executable": false,
       "path": "backend/credential_sentinel.py",
-      "sha256": "6fa806edbb6675b80eb3c39b6be31415c986324ab9d369ed6468fdcd821326fa",
+      "sha256": "55cd5f143fc9911e7a5fa84dd50819757a6300b59dc2062c9626e41284cc5e9a",
       "type": "file"
     },
     {
@@ -1008,7 +1008,7 @@
     {
       "executable": false,
       "path": "backend/dbas/preflight.py",
-      "sha256": "8c09a3d6274ae7811974f47c5feb6e8117237b2d5a36b3c0c94604a537a91b37",
+      "sha256": "6b3b26e81c81115f33419abcd05c07f46cf08b3239fad05948fb0d012662c035",
       "type": "file"
     },
     {
@@ -1032,7 +1032,7 @@
     {
       "executable": false,
       "path": "backend/dbas/retention.py",
-      "sha256": "ecc067f090a345e785fff2e21bff49665f02463be9eb2caa17bf9c9a7efa07f0",
+      "sha256": "17d039cfa9010480be1899ae4b0eaa70f9c1243010fea20faa531016a26c9f99",
       "type": "file"
     },
     {
@@ -1128,7 +1128,7 @@
     {
       "executable": false,
       "path": "backend/log_utils.py",
-      "sha256": "4ad341695082c61e376ba9fc1f40add4e15cadf28432a41b0178d0da69a1eca3",
+      "sha256": "8091f2cf72171db1d5f4a24ab41d1511b07cba7613bbe48fdd481744c7a1cbd7",
       "type": "file"
     },
     {
@@ -1152,7 +1152,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "74aad737afb8f87ffea30236abe215e7ad00d8fac8d37b7bbaa485610294f2c8",
+      "sha256": "ac64efc9d5a934b0a6fe7c6648a8c479e1292c091382e7505dfe564da540f8e4",
       "type": "file"
     },
     {
@@ -1206,7 +1206,7 @@
     {
       "executable": false,
       "path": "backend/obfuscate.py",
-      "sha256": "7a4d172d7ad3109c9e22dd09ca6fe98728f68c6209dcda58d8a02f196a5abe47",
+      "sha256": "e273e8cb8703c6af7147a1d0ba1c1635c503d709d15ef6706250a886e7695aba",
       "type": "file"
     },
     {
@@ -1266,7 +1266,7 @@
     {
       "executable": false,
       "path": "backend/regex_lint.py",
-      "sha256": "08618c50270848f828c928ade0de5f91fb96ce86f3924403a3fc46a85b145b56",
+      "sha256": "091740cd3250bb77c80b02d0c8d49a1e2bf56c8bcacb679eda6359edd223fcb8",
       "type": "file"
     },
     {
@@ -1326,7 +1326,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "08de69d3d3477ffbd0ca79271545494b4be9a00a7f227d960eaae8e4b0311cd2",
+      "sha256": "a1a53caedd2c5eae048f04c970a0f4e72052b7afd3030941d10722eb9ec4c13d",
       "type": "file"
     },
     {
@@ -1344,7 +1344,7 @@
     {
       "executable": false,
       "path": "backend/routers/channel_pipeline.py",
-      "sha256": "dde1785e956205686aff1e512386250087b7e00c600a9cc33a0a9f565388e4c1",
+      "sha256": "f75460c550f873693c23d34fe5875f87ce1c34f10ee233b564c36677f6048287",
       "type": "file"
     },
     {
@@ -1422,7 +1422,7 @@
     {
       "executable": false,
       "path": "backend/routers/m3u_digest.py",
-      "sha256": "88c6305bce399039eb7f70c0fab92919ad1e3661dec575e47faa8afdf440cd4e",
+      "sha256": "03de77ff934da775fc95a2ebc65e95daf7c44c06400c6f9e2005fbbc0fc3cfa9",
       "type": "file"
     },
     {
@@ -1500,7 +1500,7 @@
     {
       "executable": false,
       "path": "backend/routers/tasks.py",
-      "sha256": "3075759e5196a736414394274bca79c060409d5ebd9e4b3be9bed0a5e1a6f1aa",
+      "sha256": "af1f19ef17bd89e42ed4861532cf3ae6411a7af5b4518764e4f92b7b0177a808",
       "type": "file"
     },
     {
@@ -1518,7 +1518,7 @@
     {
       "executable": false,
       "path": "backend/safe_regex.py",
-      "sha256": "a511532b7bc18bb5d2de24c1d51f9f5d85ee530fa88c5e4be9b73561cc977b51",
+      "sha256": "d6f1b8ed50b2cbd2fd771c7b4675d01b117e8ac064a67d6b6df7af98e7626618",
       "type": "file"
     },
     {
@@ -1776,7 +1776,7 @@
     {
       "executable": false,
       "path": "backend/task_engine.py",
-      "sha256": "1eede5ec5b9aa164b6fbc62a758b0de33299be10aeffcdcd2286ed2b82cdeb57",
+      "sha256": "af69a86d025788e16d277981109f6adf328c105cc8c4f10f7e6febae7511cf59",
       "type": "file"
     },
     {
@@ -1806,7 +1806,7 @@
     {
       "executable": false,
       "path": "backend/tasks/channel_pipeline.py",
-      "sha256": "41847e967760b07c92006678a1f267a7765aae659b90c3112689dd8926e3919f",
+      "sha256": "2e22c94942432035d80c1cd2e24bbf2d9860ff817312f2b5899713707a12599a",
       "type": "file"
     },
     {
@@ -1884,7 +1884,7 @@
     {
       "executable": false,
       "path": "backend/tasks/m3u_digest.py",
-      "sha256": "a3727e058f6ac147a8ac1a4314217c0c29308245b76986249fac7053b6b67cf1",
+      "sha256": "5d45c02738e6ced44913ba738fe5632c97baec6aa126a397b4a9b703a9d86eb8",
       "type": "file"
     },
     {
@@ -1956,7 +1956,7 @@
     {
       "executable": false,
       "path": "backend/tls/acme_client.py",
-      "sha256": "35c9bad9cd95ce1c10f8a7c3120d23a8726a3bd58fe344dd26375e30541e8c60",
+      "sha256": "004a13a0eaa70e73e652d5962fb6e99d2967a0efe18b27b3cf26bad2f9e7817e",
       "type": "file"
     },
     {
@@ -2022,7 +2022,7 @@
     {
       "executable": false,
       "path": "backend/tls/storage.py",
-      "sha256": "29d0ac8d2daf49a648f5bb7504c18a5a3a339ac6a1361a976943e169936cdf9c",
+      "sha256": "ca197861e176ed5c2cd91786a9ef1e681fe0bbbb26046c08939ed2b88b990399",
       "type": "file"
     },
     {
@@ -2076,7 +2076,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "817febd42649389b330837038c9c0466820fc61f999f824a44ecf645f4780318",
+      "sha256": "0b641f673813febbc0098960939fc6e1a6691a686cceb9e024b4e311daa47370",
       "type": "file"
     },
     {
@@ -3708,13 +3708,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/StreamDedupModal.test.tsx",
-      "sha256": "f72bacbbbc1ba061afe3e123147274c516081f0a5ffbb9236482f6df5f81c91b",
+      "sha256": "5b8c80d672fa46dce39b0a3b725bba22b6ff856cb616204e581d991af24f305d",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/StreamDedupModal.tsx",
-      "sha256": "a823aec2b3bcae3fa41e3f470ceb672f2601e5bdd5c674127feaf3fcb0b44200",
+      "sha256": "0df7eabbd3e92f98f263668b8471530f976d3270347b582a5c8dae6f0cab8fc3",
       "type": "file"
     },
     {
@@ -4146,7 +4146,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx",
-      "sha256": "ed372765b7fd353465811353721d467c3e92f12d6ee403250132e5a772f7a342",
+      "sha256": "e8c42f3650b2c151203e7da8e13600aeacbb4380089c8cdfa49879f0bf2de9ff",
       "type": "file"
     },
     {
@@ -4614,13 +4614,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/AlertMethodModal.test.tsx",
-      "sha256": "b98cdbe643a6d036fe33867665f162b3824d2a5fd1ff2498960bb0e70e2175ad",
+      "sha256": "c81bbafd7d192db7cb7dd5b525310aea52600529ed3c3ba12a1ce0db53ec1851",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/AlertMethodModal.tsx",
-      "sha256": "b93e34bbc2f5930ba519362c21d6f9f85cc6cd6e7466bb5fd6b082ae4b178d3b",
+      "sha256": "c4968cc7c5842ce2257431384d260bb8b7a9cb1bbca8539e82d21ea7cc0edec4",
       "type": "file"
     },
     {
@@ -4787,8 +4787,14 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/settings/DigestPatternList.test.tsx",
+      "sha256": "2fe98d4b63c6980dcc7d68e922627c8f307ec818ef453e8930ddcd169b407e9e",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/settings/DigestPatternList.tsx",
-      "sha256": "527bd8d616ced973bb6f1d7e562ab2a548bc78614460f7d6e995191ecf66b8e9",
+      "sha256": "129bbc5a0dd1774a39f422237042db9e307ad9ea16445e6013ff711fbe4d564d",
       "type": "file"
     },
     {
@@ -6738,7 +6744,7 @@
     {
       "executable": false,
       "path": "frontend/src/utils/regexEscape.ts",
-      "sha256": "45893b7734dfcb133c181683a71b7b59d8314c6c67f01e7aaa5b4b9b7bfe1e54",
+      "sha256": "ae2d3a7350ca0a7cd4656105e85256a1c15286adf0d757a01e3f22a80cf441e3",
       "type": "file"
     },
     {
@@ -6974,7 +6980,7 @@
     {
       "executable": false,
       "path": "mcp-server/log_redaction.py",
-      "sha256": "9a44cc8dc65ff304cf008e2e5bf44886c2050b49030c6b95ba8d97eb2a6bd0be",
+      "sha256": "fba0987c86e2cb229d232fe5088ab7d8440813d05d4aed0fd7637b9b1aebd7dc",
       "type": "file"
     },
     {
@@ -7233,6 +7239,12 @@
       "executable": false,
       "path": "mcp-server/tests/test_f88y3_34_37_log_redaction_shapes.py",
       "sha256": "7d3bb241951f93a54643e3e7cedcb64b21f0665bcf8ceb71c655259731b0a105",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "mcp-server/tests/test_f88y3_41_registered_store.py",
+      "sha256": "983f9f61c1b50d0532f745ea7c2b68a51419d44da39a283cef49cf5a6b91b611",
       "type": "file"
     },
     {
@@ -12995,5 +13007,68 @@
     "previous_manifest_sha256": "bcb0b1ce4a7c3245808cdf70b5857d000afc5cb0ea4b7a0dbebd221e6943b8dc",
     "scope": "Cloud backup retention and adapters, restore temp sweep, outbound address rules, Dispatcharr login names, MCP cloud-target refusals, dialog load races, log masking, the startup crash hook, the scrubbed journal copy, the settings write gate and journal, and the SMTP EHLO name (beads txqxu, n8c5i, jg3qf, 3nwcs, wntmc, umbcx, fp9p1, uue87, vphun, tkqg0, 3an9o, f88y3.38, f88y3.40, f88y3.36, fa44h, phnto, b423d, bad4o, ytst7, bfj0o). backend/tasks/dbas_backup.py hands retention the normal form of the Upload Path, backend/dbas/retention.py lists and prunes that folder, and backend/cloud_storage/s3_adapter.py lists only the folder's direct children and refuses an invalid path. backend/cloud_storage/dropbox_adapter.py checks remote paths with remote_path.split_remote_path and documents its outbound-guard exemption. backend/cloud_storage/onedrive_adapter.py follows every listing page through the checked transport, and backend/cloud_storage/upload_security.py maps a refused OAuth client, secret or grant to the credentials category, drops the unused provider_error_text and masks X-...-Key headers. backend/routers/backup.py removes a stale restore temp only under its lock, builds the scrubbed journal.db copy from the permitted tables only, explains two pass-only handlers and carries the version. backend/security/ssrf.py denies IPv4-compatible IPv6 by an explicit rule. backend/auth/routes.py gives a Dispatcharr login whose names are taken a free numbered name or a 409, drops redundant UserIdentity imports and logs password-reset SMTP refusals by reply code. backend/tasks/dbas_sync.py lists the schedules a moved target's confirmed Apply re-authorizes, and frontend/src/components/settings/SyncTargetsCard.tsx names them in the Apply Sync dialog. mcp-server/tools/cloud_targets.py explains the cloud-target write refusals (added test mcp-server/tests/test_vphun_cloud_target_write_refusal.py); backend/routers/cloud_targets.py documents them and frontend/src/components/settings/mcpToolCategories.ts records them. frontend/src/components/StreamDedupModal.tsx keeps Merge disabled while a request is pending. frontend/src/components/SettingsModal.tsx and SettingsModal.css disable the connection fields until the stored settings load (added test frontend/src/components/SettingsModal.loadRace.test.tsx). backend/obfuscate.py, backend/log_utils.py and mcp-server/log_redaction.py mask ntfy topics, Azure Functions codes, n8n webhook ids, nested, encoded and scheme-less webhook URLs. backend/exit_diagnostics.py and backend/main.py install the scrubbing crash hook before main.py's heavy imports. backend/routers/settings.py gates non-admin writes by an allow-list and journals changes to admin-only settings, credentials only as changed. backend/security/smtp_outbound.py names the client in EHLO without a DNS lookup. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). Two inventoried files are added: one MCP test file and one frontend test. Changed and added files are listed explicitly; backend/tests, docs, README.md and the changelog are not inventoried.",
     "version": "0.18.2-0281"
+  },
+  "cloud_listing_redaction_parity_and_timing_guards": {
+    "added_files": [
+      "frontend/src/components/settings/DigestPatternList.test.tsx",
+      "mcp-server/tests/test_f88y3_41_registered_store.py"
+    ],
+    "base_commit": "1e64e56cb140327ce9b4669c057ce309f61a7341",
+    "beads": [
+      "enhancedchannelmanager-0o3kq",
+      "enhancedchannelmanager-ine6c",
+      "enhancedchannelmanager-vqnrh",
+      "enhancedchannelmanager-bc8fz",
+      "enhancedchannelmanager-poaft",
+      "enhancedchannelmanager-f88y3.39",
+      "enhancedchannelmanager-f88y3.41",
+      "enhancedchannelmanager-f88y3.18",
+      "enhancedchannelmanager-f88y3.25",
+      "enhancedchannelmanager-0m06f.7.3",
+      "enhancedchannelmanager-wf6dq.16",
+      "enhancedchannelmanager-bov0q",
+      "enhancedchannelmanager-h6iu8.2",
+      "enhancedchannelmanager-i3pzd",
+      "enhancedchannelmanager-bkhf7",
+      "enhancedchannelmanager-ip0eg",
+      "enhancedchannelmanager-ka3qx"
+    ],
+    "changed_files": {
+      "backend/alert_methods_webhook.py": "cdb580291dbb45fda6be758ea640d0cd07f8a3a060f5035f1dedaad28f4c407a",
+      "backend/auth/routes.py": "720cb54e6033b0583053f2958276d647a6d4681dc3d5c5d98ccc5c93e8d481bd",
+      "backend/channel_pipeline_executor.py": "0743630653eb8738fa0e8e05675fc4725663610eeeb6d140afb45c5e6cf1a6e6",
+      "backend/cloud_storage/dropbox_adapter.py": "5885650909492937b402712751667e8a8ad3619a9db524b66c73911d45dfa304",
+      "backend/cloud_storage/gdrive_adapter.py": "03ac5b306b3396c89d83e4d072730baa0c219b7b79d6cab069689ea291b0ff0a",
+      "backend/cloud_storage/onedrive_adapter.py": "6ea8f9ae0edad0ec39a5040d5b9144a9cd51dd951da8eade2720a5ac6195ea83",
+      "backend/credential_sentinel.py": "6fa806edbb6675b80eb3c39b6be31415c986324ab9d369ed6468fdcd821326fa",
+      "backend/dbas/preflight.py": "8c09a3d6274ae7811974f47c5feb6e8117237b2d5a36b3c0c94604a537a91b37",
+      "backend/dbas/retention.py": "ecc067f090a345e785fff2e21bff49665f02463be9eb2caa17bf9c9a7efa07f0",
+      "backend/log_utils.py": "4ad341695082c61e376ba9fc1f40add4e15cadf28432a41b0178d0da69a1eca3",
+      "backend/main.py": "74aad737afb8f87ffea30236abe215e7ad00d8fac8d37b7bbaa485610294f2c8",
+      "backend/obfuscate.py": "7a4d172d7ad3109c9e22dd09ca6fe98728f68c6209dcda58d8a02f196a5abe47",
+      "backend/regex_lint.py": "08618c50270848f828c928ade0de5f91fb96ce86f3924403a3fc46a85b145b56",
+      "backend/routers/backup.py": "08de69d3d3477ffbd0ca79271545494b4be9a00a7f227d960eaae8e4b0311cd2",
+      "backend/routers/channel_pipeline.py": "dde1785e956205686aff1e512386250087b7e00c600a9cc33a0a9f565388e4c1",
+      "backend/routers/m3u_digest.py": "88c6305bce399039eb7f70c0fab92919ad1e3661dec575e47faa8afdf440cd4e",
+      "backend/routers/tasks.py": "3075759e5196a736414394274bca79c060409d5ebd9e4b3be9bed0a5e1a6f1aa",
+      "backend/safe_regex.py": "a511532b7bc18bb5d2de24c1d51f9f5d85ee530fa88c5e4be9b73561cc977b51",
+      "backend/task_engine.py": "1eede5ec5b9aa164b6fbc62a758b0de33299be10aeffcdcd2286ed2b82cdeb57",
+      "backend/tasks/channel_pipeline.py": "41847e967760b07c92006678a1f267a7765aae659b90c3112689dd8926e3919f",
+      "backend/tasks/m3u_digest.py": "a3727e058f6ac147a8ac1a4314217c0c29308245b76986249fac7053b6b67cf1",
+      "backend/tls/acme_client.py": "35c9bad9cd95ce1c10f8a7c3120d23a8726a3bd58fe344dd26375e30541e8c60",
+      "backend/tls/storage.py": "29d0ac8d2daf49a648f5bb7504c18a5a3a339ac6a1361a976943e169936cdf9c",
+      "frontend/package.json": "817febd42649389b330837038c9c0466820fc61f999f824a44ecf645f4780318",
+      "frontend/src/components/StreamDedupModal.test.tsx": "f72bacbbbc1ba061afe3e123147274c516081f0a5ffbb9236482f6df5f81c91b",
+      "frontend/src/components/StreamDedupModal.tsx": "a823aec2b3bcae3fa41e3f470ceb672f2601e5bdd5c674127feaf3fcb0b44200",
+      "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx": "ed372765b7fd353465811353721d467c3e92f12d6ee403250132e5a772f7a342",
+      "frontend/src/components/settings/AlertMethodModal.test.tsx": "b98cdbe643a6d036fe33867665f162b3824d2a5fd1ff2498960bb0e70e2175ad",
+      "frontend/src/components/settings/AlertMethodModal.tsx": "b93e34bbc2f5930ba519362c21d6f9f85cc6cd6e7466bb5fd6b082ae4b178d3b",
+      "frontend/src/components/settings/DigestPatternList.tsx": "527bd8d616ced973bb6f1d7e562ab2a548bc78614460f7d6e995191ecf66b8e9",
+      "frontend/src/utils/regexEscape.ts": "45893b7734dfcb133c181683a71b7b59d8314c6c67f01e7aaa5b4b9b7bfe1e54",
+      "mcp-server/log_redaction.py": "9a44cc8dc65ff304cf008e2e5bf44886c2050b49030c6b95ba8d97eb2a6bd0be"
+    },
+    "previous_manifest_sha256": "6119ec638e813f343a87024aed3df298e7144433436e77d5b2aa2229ee2f6219",
+    "scope": "Backup checksum-file retention, cloud listing pages, Dispatcharr login name length, log masking and the MCP scrubber copy, persisted exception text, generic webhook hygiene, the M3U digest webhook and patterns, and test timing guards (beads 0o3kq, ine6c, vqnrh, bc8fz, poaft, f88y3.39, f88y3.41, f88y3.18, f88y3.25, 0m06f.7.3, wf6dq.16, bov0q, h6iu8.2, i3pzd, bkhf7, ip0eg, ka3qx). backend/dbas/retention.py deletes a pruned backup's .sha256 checksum file locally and at the cloud target. backend/cloud_storage/gdrive_adapter.py and backend/cloud_storage/dropbox_adapter.py follow every listing page up to 100. backend/routers/backup.py explains six pass-only handlers, keeps a restored webhook URL on webhook rows and carries the version. backend/auth/routes.py cuts a Dispatcharr login's account names to fit users.username, and frontend/src/components/StreamDedupModal.tsx shows a request's error only on its own prompt. backend/obfuscate.py, backend/log_utils.py and mcp-server/log_redaction.py mask a URL broken across a line break and short or punctuated hook tokens, and keep the case of text joined to a URL scheme; mcp-server/log_redaction.py is regenerated by scripts/sync_mcp_log_redaction.py and keeps up to 256 registered values (added test mcp-server/tests/test_f88y3_41_registered_store.py). backend/tls/acme_client.py stores a failed request's error type only; backend/log_utils.py keeps a validator refusal's text only when ECM raised it, used by backend/task_engine.py, backend/routers/tasks.py, backend/routers/channel_pipeline.py, backend/tasks/channel_pipeline.py and backend/channel_pipeline_executor.py; backend/tls/storage.py, backend/dbas/preflight.py, backend/regex_lint.py, backend/safe_regex.py and the OneDrive, Google Drive and Dropbox adapters mark their fixed stored text. backend/alert_methods_webhook.py and frontend/src/components/settings/AlertMethodModal.tsx refuse forwarding headers, send one User-Agent and bound the document; backend/credential_sentinel.py widens and floors the header-value harvest. backend/tasks/m3u_digest.py sends webhook copies concurrently and drops a timing-out pattern for the run, backend/safe_regex.py can raise on a timeout, backend/routers/m3u_digest.py cleans stored pattern lists, and frontend/src/components/settings/DigestPatternList.tsx with frontend/src/utils/regexEscape.ts tests Python-style patterns and keeps a refused one (added test frontend/src/components/settings/DigestPatternList.test.tsx). backend/log_utils.py no longer re-exports two unused obfuscate patterns. frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx ends no test with a run in flight. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). Two inventoried files are added: one MCP test file and one frontend test. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
+    "version": "0.18.2-0282"
   }
 }

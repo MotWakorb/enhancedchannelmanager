@@ -269,7 +269,7 @@ class OneDriveAdapter(CloudStorageAdapter):
         except RemotePathError as e:
             duration_ms = int((time.time() - start) * 1000)
             return UploadResult(
-                success=False, error=f"The OneDrive path is not valid: {e}",
+                success=False, error=f"The OneDrive path is not valid: {e}",  # stored-exception-text: RemotePathError is fixed text that never quotes the path (cloud_storage/remote_path.py)
                 duration_ms=duration_ms,
             )
         except SSRFError as e:

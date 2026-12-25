@@ -276,14 +276,16 @@ def _raw_exception_log_calls(source: str) -> list[str]:
             if module.is_exception_expr(kw.value, bound):
                 offenders.append(f"{node.lineno}: {kw.arg}={ast.unparse(kw.value)}")
         values = [*node.args, *(kw.value for kw in keywords)]
+        # ``for_log``: a stored-text marker does not excuse a log line
+        # (enhancedchannelmanager-f88y3.18, S8-7).
         for value in values:
-            for _lineno, label in module.unsafe_renderings(value):
+            for _lineno, label in module.unsafe_renderings(value, for_log=True):
                 offenders.append(f"{node.lineno}: {label}")
         for value in values:
             for wrapped in module.wrapped_exceptions(value, bound):
                 offenders.append(f"{node.lineno}: wrapped {ast.unparse(wrapped)}")
         for value in values:
-            for name in module.text_name_uses(value):
+            for name in module.text_name_uses(value, for_log=True):
                 offenders.append(f"{node.lineno}: text {name}")
     return offenders
 

@@ -28,7 +28,7 @@ from dispatcharr_client import (
 )
 from task_scheduler import TaskOutcome, task_outcome
 
-from tests.unit.test_probe_run_fanout import _on_virtual_clock
+from tests._virtual_clock import on_virtual_clock as _on_virtual_clock
 from tests.unit.test_stream_probe_capacity import (
     unlimited_probe as unlimited_probe,  # noqa: PLC0414 - pytest fixture re-export
 )
