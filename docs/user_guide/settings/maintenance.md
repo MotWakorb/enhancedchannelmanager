@@ -56,7 +56,7 @@ health for tools that read it (Dispatcharr stream-ordering rules, Teamarr):
 Skipped, deferred and cancelled probes write nothing. Failure and Black Screen
 Scan writes happen only when a value changes; a successful probe still updates
 its stats every time, as before. Keys Dispatcharr set itself are kept. Field details are in
-`docs/dispatcharr_api.md` → *Stream stats push*.
+the [Dispatcharr API notes](https://github.com/MotWakorb/enhancedchannelmanager/blob/main/docs/dispatcharr_api.md), under *Stream stats push*.
 
 ECM checks current provider connections plus its own active probes, and can use
 an eligible secondary profile with independent login capacity when the default

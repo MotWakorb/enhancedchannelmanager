@@ -5,7 +5,7 @@ question from different angles: **Bandwidth Usage** gives you the
 headline totals and a 7-day trend chart, and **Bandwidth In/Out** breaks
 the same window down into inbound (from providers) vs. outbound (to
 viewers) with peak bitrates. Both read from ECM's original bandwidth
-pipeline (`BandwidthDaily` / `ChannelBandwidth`). This predates the
+pipeline (the daily and per-channel bandwidth totals). This predates the
 Stats v2 `session_telemetry` pipeline and is **not** affected by the
 `ECM_STATS_TELEMETRY_OPT_OUT` flag described in
 [Stats v2 history cutover](stats-v2-history-cutover.md): these two

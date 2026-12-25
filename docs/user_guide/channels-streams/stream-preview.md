@@ -17,7 +17,7 @@ the alternative actions inside it. For the row-level buttons that open it, see
 
 **Result:** You can confirm a stream is actually alive, at the quality you
 expect, before spending time building a channel around it. The adjacent
-**Open in VLC** button (`play_circle`) launches VLC instead of playing in the
+**Open in VLC** button (the play-in-a-circle icon) launches VLC instead of playing in the
 browser; it does not open this modal.
 
 Raw stream previews and stream probes connect to the provider directly from

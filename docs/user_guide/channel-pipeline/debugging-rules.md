@@ -7,7 +7,7 @@ into one of two categories:
 
 1. **Static configuration bug**: the rule is written in a way that can never
    work regardless of which streams arrive. Common examples: a regex condition
-   that accidentally matches every stream, a `merge_streams` action targeting
+   that accidentally matches every stream, a **Merge Streams** action targeting
    a group with no channels to merge into, or a `never` condition that silently
    disables the whole rule.
 
@@ -225,7 +225,7 @@ A rule uses the **Merge Streams** action and points at a specific channel group,
 but that group currently has zero channels in it.
 
 **Why it is wrong:**
-`merge_streams` attaches incoming streams to channels that **already exist** in
+**Merge Streams** attaches incoming streams to channels that **already exist** in
 the target group. It does not create channels. If the group is empty, every
 matched stream is silently skipped with "no existing channel found." No
 channels are created and no errors are raised. The operator typically expected
