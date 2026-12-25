@@ -3,6 +3,7 @@ Authentication API endpoints.
 
 Provides login, logout, token refresh, and password management.
 """
+import asyncio
 import ipaddress
 import logging
 import os
@@ -1942,8 +1943,12 @@ async def forgot_password(
         ).delete(synchronize_session=False)
         session.commit()
 
-        # Send the password reset email
-        email_sent = send_password_reset_email(user.email, raw_token, base_url)
+        # Send the password reset email. smtplib blocks for up to the connect
+        # timeout on a slow server, so it runs in a worker thread and the event
+        # loop keeps serving requests (bead iuq84).
+        email_sent = await asyncio.to_thread(
+            send_password_reset_email, user.email, raw_token, base_url,
+        )
         if email_sent:
             # NEVER log user.email here. This is the same log operators paste
             # into GitHub issues, and a subscriber's address is PII that the

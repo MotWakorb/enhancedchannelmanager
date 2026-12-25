@@ -2725,24 +2725,28 @@ You can now use email features like M3U Digest reports.
         except SSRFError as exc:
             log_smtp_refusal("SMTP test host", exc)
             return {"success": False, "message": f"{refusal_operator_text(SMTP_HOST_SUBJECT, exc)}."}
-        server = open_smtp(
-            request.smtp_host, request.smtp_port,
-            use_ssl=request.smtp_use_ssl, timeout=10, target=target,
-        )
+        def deliver() -> None:
+            server = open_smtp(
+                request.smtp_host, request.smtp_port,
+                use_ssl=request.smtp_use_ssl, timeout=10, target=target,
+            )
 
-        try:
-            if request.smtp_use_tls and not request.smtp_use_ssl:
-                server.starttls(context=ssl.create_default_context())
+            try:
+                if request.smtp_use_tls and not request.smtp_use_ssl:
+                    server.starttls(context=ssl.create_default_context())
 
-            if smtp_user and smtp_password:
-                server.login(smtp_user, smtp_password)
+                if smtp_user and smtp_password:
+                    server.login(smtp_user, smtp_password)
 
-            server.sendmail(request.smtp_from_email, [request.to_email], msg.as_string())
-            logger.info("[SETTINGS-TEST] SMTP test email sent successfully to %s", request.to_email)
-            return {"success": True, "message": f"Test email sent to {request.to_email}"}
+                server.sendmail(request.smtp_from_email, [request.to_email], msg.as_string())
+            finally:
+                server.quit()
 
-        finally:
-            server.quit()
+        # smtplib blocks for up to the timeout on a slow server; a worker
+        # thread keeps the event loop serving requests (bead iuq84).
+        await asyncio.to_thread(deliver)
+        logger.info("[SETTINGS-TEST] SMTP test email sent successfully to %s", request.to_email)
+        return {"success": True, "message": f"Test email sent to {request.to_email}"}
 
     except smtplib.SMTPAuthenticationError as e:
         logger.error(
