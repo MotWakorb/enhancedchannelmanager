@@ -24,7 +24,9 @@ Security posture (HARD ACs, grooming SRE + Security):
 
 * **Credential masking.** Any logged/surfaced string is passed through
   :func:`cloud_storage.upload_security.redact_secrets` so Authorization headers
-  and tokens never reach the logs (HARD AC #5).
+  and tokens never reach the logs (HARD AC #5). A failed upload or test
+  returns fixed category text (:func:`cloud_storage.upload_security.provider_failure_text`,
+  bead 313r6), never the exception's own text, which can name the host or path.
 
 * **TLS.** ``verify=True`` by default; the per-target ``insecure`` flag wires
   ``verify=False`` (the caller — :mod:`tasks.dbas_backup` — writes the
@@ -46,15 +48,18 @@ from cloud_storage.types import (
 from cloud_storage.upload_security import (
     SSRFError,
     UPLOAD_TIMEOUT_SECONDS,
-    redact_secrets,
+    exception_log_text,
     pinned_async_client,
     pinned_request_url,
     preresolve_endpoint,
+    provider_failure_text,
     refused_destination_text,
 )
 
 # What a refusal names (bead 54kos).
 _REFUSAL_SUBJECT = "The WebDAV server URL"
+# What a not-found failure names (bead 313r6).
+_MISSING = "folder or file"
 
 logger = logging.getLogger(__name__)
 
@@ -161,8 +166,16 @@ class WebDAVAdapter(CloudStorageAdapter):
             )
         except Exception as e:
             duration_ms = int((time.time() - start) * 1000)
-            logger.warning("[WEBDAV] Upload of %s failed", local_path.name)
-            return UploadResult(success=False, error=redact_secrets(str(e)), duration_ms=duration_ms)
+            # Fixed category text in the result; the detail only in the log
+            # (bead 313r6).
+            logger.warning(
+                "[WEBDAV] Upload of %s failed: %s: %s",
+                local_path.name, type(e).__name__, exception_log_text(e),
+            )
+            return UploadResult(
+                success=False, error=provider_failure_text("WebDAV", e, _MISSING),
+                duration_ms=duration_ms,
+            )
 
     async def test_connection(self) -> ConnectionTestResult:
         try:
@@ -187,8 +200,13 @@ class WebDAVAdapter(CloudStorageAdapter):
                 success=False, message=refused_destination_text(_REFUSAL_SUBJECT, e),
             )
         except Exception as e:
-            logger.warning("[WEBDAV] Connection test failed")
-            return ConnectionTestResult(success=False, message=redact_secrets(str(e)))
+            logger.warning(
+                "[WEBDAV] Connection test failed: %s: %s",
+                type(e).__name__, exception_log_text(e),
+            )
+            return ConnectionTestResult(
+                success=False, message=provider_failure_text("WebDAV", e, _MISSING),
+            )
 
     async def delete(self, remote_path: str) -> bool:
         try:

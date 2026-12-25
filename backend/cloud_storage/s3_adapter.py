@@ -20,6 +20,9 @@ Security (bead 0i2vt.8):
 * **Credential masking.** Logged/surfaced error strings are passed through
   :func:`cloud_storage.upload_security.redact_secrets` so access keys, secret
   keys, and X-Amz-Signature query strings never reach the logs (HARD AC #5).
+  A failed upload or test returns fixed category text
+  (:func:`cloud_storage.upload_security.provider_failure_text`, bead 313r6),
+  never the exception's own text, which can name the bucket or endpoint.
 """
 import asyncio
 import logging
@@ -29,8 +32,9 @@ from pathlib import Path
 from cloud_storage.types import CloudStorageAdapter, UploadResult, ConnectionTestResult
 from cloud_storage.upload_security import (
     SSRFError,
+    exception_log_text,
     preresolve_endpoint,
-    redact_secrets,
+    provider_failure_text,
     refused_destination_text,
 )
 
@@ -38,6 +42,8 @@ logger = logging.getLogger(__name__)
 
 # What a refusal names (bead 54kos).
 _REFUSAL_SUBJECT = "The S3 endpoint"
+# What a not-found failure names (bead 313r6).
+_MISSING = "bucket or object"
 
 CONTENT_TYPES = {
     ".m3u": "audio/x-mpegurl",
@@ -128,8 +134,17 @@ class S3Adapter(CloudStorageAdapter):
             )
         except Exception as e:
             duration_ms = int((time.time() - start) * 1000)
-            logger.warning("[S3] Upload to bucket %s path %s failed", self.bucket, remote_path)
-            return UploadResult(success=False, error=redact_secrets(str(e)), duration_ms=duration_ms)
+            # Fixed category text in the result; the detail only in the log
+            # (bead 313r6).
+            logger.warning(
+                "[S3] Upload to bucket %s path %s failed: %s: %s",
+                self.bucket, remote_path, type(e).__name__,
+                exception_log_text(e),
+            )
+            return UploadResult(
+                success=False, error=provider_failure_text("S3", e, _MISSING),
+                duration_ms=duration_ms,
+            )
 
     async def test_connection(self) -> ConnectionTestResult:
         try:
@@ -149,8 +164,13 @@ class S3Adapter(CloudStorageAdapter):
                 success=False, message=refused_destination_text(_REFUSAL_SUBJECT, e),
             )
         except Exception as e:
-            logger.warning("[S3] Connection test to bucket %s failed", self.bucket)
-            return ConnectionTestResult(success=False, message=redact_secrets(str(e)))
+            logger.warning(
+                "[S3] Connection test to bucket %s failed: %s: %s",
+                self.bucket, type(e).__name__, exception_log_text(e),
+            )
+            return ConnectionTestResult(
+                success=False, message=provider_failure_text("S3", e, _MISSING),
+            )
 
     async def delete(self, remote_path: str) -> bool:
         try:
