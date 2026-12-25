@@ -124,6 +124,7 @@ import binascii
 import hashlib
 import logging
 import os
+import re
 import unicodedata
 from typing import Awaitable, Callable, Optional
 from urllib.parse import unquote, urlsplit
@@ -189,6 +190,9 @@ _CONTROL_BYTES = frozenset(range(0x00, 0x20)) | {0x7F}
 # we replace the whole message rather than risk leaking it into the report.
 _PATH_LEAK_MARKERS = ("http", "://", "/", "\\", "url", "token", "passw")
 _UPLOAD_FAILURE_MESSAGE = "Upstream rejected the logo upload request."
+# The ``(HTTP <status>)`` every ``upstream_error_detail`` carries (bead
+# rd8k1): fixed text, so it is not a path leak.
+_UPSTREAM_STATUS_TOKEN_RE = re.compile(r"\(HTTP \d{3}\)")
 
 
 class LogoImportResult(BaseModel):
@@ -857,7 +861,10 @@ def _sanitize_failure(exc: Exception) -> str:
     if isinstance(exc, DestinationReadError):
         return redact_exception_text(exc)
     text = stored_exception_text(exc, fallback=_UPLOAD_FAILURE_MESSAGE)
-    if not text or any(m in text.lower() for m in _PATH_LEAK_MARKERS):
+    if not text:
+        return _UPLOAD_FAILURE_MESSAGE
+    checked = _UPSTREAM_STATUS_TOKEN_RE.sub("", text).lower()
+    if any(m in checked for m in _PATH_LEAK_MARKERS):
         return _UPLOAD_FAILURE_MESSAGE
     return text
 

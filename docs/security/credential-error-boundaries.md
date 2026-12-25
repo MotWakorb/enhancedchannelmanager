@@ -118,7 +118,15 @@ rejected this value." Non-string leaves are dropped. HTML, plain text, empty
 bodies and shapes with nothing safe left become a fixed message per status, for
 example "Dispatcharr rejected the request (HTTP 400).". `upstream_error_detail`
 gives other surfaces (the channel-group restore warnings, the EPG grid
-passthrough) the same mapping. The "rejected by Dispatcharr" warnings at each
+passthrough, stored task and restore errors) the same mapping, but always
+starts with the fixed sentence, so the stored text keeps the HTTP status; a
+safe message follows after a colon, as in "Dispatcharr rejected the request
+(HTTP 400): name: This field is required." (`enhancedchannelmanager-rd8k1`).
+That sentence names the upstream only from ECM's own code: Dispatcharr for a
+request the Dispatcharr client sent (it tags every request) or one of its
+hand-built `"<thing> failed: <status> - <body>"` errors, "The ACME certificate
+authority" for an ACME refusal, and "The remote server" for anything else.
+Text from the error never becomes the name. The "rejected by Dispatcharr" warnings at each
 caller, and the channel-group delete failure warnings, log the exception
 through `redact_log_diagnostic`.
 

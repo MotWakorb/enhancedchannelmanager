@@ -89,7 +89,6 @@ def _action_error(
     exc: BaseException,
     failure: str,
     *,
-    upstream_prefix: Optional[str] = None,
     level: int = logging.WARNING,
     log: Optional[logging.Logger] = None,
     log_tag: str = "[AUTO-CREATE-EXEC]",
@@ -108,9 +107,6 @@ def _action_error(
         exc: The caught exception.
         failure: Fixed text naming what failed, e.g. ``"Failed to update
             channel"``. Also the log message.
-        upstream_prefix: Text to put before a field-error detail instead of
-            ``"<failure>: Dispatcharr said"``, e.g. ``"Dispatcharr rejected
-            the channel"``.
         level: Log level for the scrubbed diagnostic.
         log: Logger for the diagnostic; this module's logger by default. The
             engine passes its own (enhancedchannelmanager-xaydx).
@@ -120,10 +116,9 @@ def _action_error(
             raw ``exc_info``, which would append the unscrubbed traceback.
 
     Returns:
-        When ``exc`` carries a Dispatcharr status, the ``upstream_error_detail``
-        mapping: ``"<failure>: <fixed status message>"`` for a body with
-        nothing safe in it, else ``"<upstream_prefix>: <field errors>"`` or
-        ``"<failure>: Dispatcharr said: <field errors>"``. Otherwise
+        When ``exc`` carries an upstream status, ``"<failure>: <detail>"``,
+        where the ``upstream_error_detail`` mapping names the upstream and
+        the status, then any safe field errors (bead rd8k1). Otherwise
         ``"<failure>; see the server log for details."``.
     """
     from dispatcharr_client import upstream_error_detail
@@ -136,12 +131,7 @@ def _action_error(
         detail = None
     if not detail:
         return f"{failure}; see the server log for details."
-    if detail.startswith("Dispatcharr "):
-        # A fixed per-status message already names its source.
-        return f"{failure}: {detail}"
-    if upstream_prefix:
-        return f"{upstream_prefix}: {detail}"
-    return f"{failure}: Dispatcharr said: {detail}"
+    return f"{failure}: {detail}"
 
 
 # A whole-number "min-max" channel-number range, the only range shape a rule's
@@ -1629,7 +1619,6 @@ class ActionExecutor:
                         except Exception as e:
                             action_details.append(_action_error(
                                 e, f"Failed to rename channel '{existing_name}' to '{new_name}'",
-                                upstream_prefix="Failed to rename channel",
                             ))
 
             if if_exists == "skip":
@@ -1893,8 +1882,7 @@ class ActionExecutor:
                 action_type=action.type,
                 description=description,
                 error=_action_error(
-                    e, description, upstream_prefix="Dispatcharr rejected the channel",
-                    level=logging.ERROR,
+                    e, description, level=logging.ERROR,
                 ),
             )
 
@@ -2312,8 +2300,7 @@ class ActionExecutor:
                 action_type=action.type,
                 description=description,
                 error=_action_error(
-                    e, description, upstream_prefix="Dispatcharr rejected the group",
-                    level=logging.ERROR,
+                    e, description, level=logging.ERROR,
                 ),
                 details=action_details
             )
