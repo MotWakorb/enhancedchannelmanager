@@ -428,6 +428,33 @@ class TestDeleteM3UAccount:
         assert [r.m3u_account_id for r in test_session.query(M3UAccountBaseline).all()] == [6]
 
     @pytest.mark.asyncio
+    async def test_deletes_the_change_rows_of_deleted_account(self, async_client, test_session):
+        """Bead s9k0z: the account's M3U change-log rows go with it; another
+        account's rows stay."""
+        from datetime import datetime
+        from models import M3UChangeLog
+
+        for account_id in (5, 5, 6):
+            test_session.add(M3UChangeLog(
+                m3u_account_id=account_id, change_time=datetime.utcnow(),
+                change_type="group_added", group_name="Sports", count=1,
+            ))
+        test_session.commit()
+
+        mock_client = AsyncMock()
+        mock_client.get_m3u_account.return_value = {"id": 5, "name": "IPTV"}
+        mock_client.get_m3u_accounts.return_value = [{"id": 5, "name": "IPTV", "channel_groups": []}]
+        mock_client.delete_m3u_account.return_value = None
+
+        with patch("routers.m3u.get_client", return_value=mock_client), \
+             patch("routers.m3u.journal"):
+            response = await async_client.delete("/api/m3u/accounts/5")
+
+        assert response.status_code == 200
+        test_session.expire_all()
+        assert [r.m3u_account_id for r in test_session.query(M3UChangeLog).all()] == [6]
+
+    @pytest.mark.asyncio
     async def test_snapshot_cleanup_failure_still_reports_delete(self, async_client):
         """The account is already gone upstream when snapshots are removed, so
         a database failure there is logged and the response still says

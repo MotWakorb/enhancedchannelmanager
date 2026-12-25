@@ -3,7 +3,6 @@ Authentication API endpoints.
 
 Provides login, logout, token refresh, and password management.
 """
-import asyncio
 import ipaddress
 import logging
 import os
@@ -31,7 +30,14 @@ from sqlalchemy.orm import Session
 
 from config import get_public_base_url, get_settings
 from obfuscate import redact_text_url_credentials, scrub_credential_values
-from security.smtp_outbound import open_smtp
+from security.smtp_outbound import (
+    SMTPCancelScope,
+    SMTPSendCancelled,
+    close_smtp,
+    current_smtp_scope,
+    open_smtp,
+    run_smtp_in_thread,
+)
 from security.ssrf import SSRFError
 from tls.settings import (
     TLS_DIR,
@@ -42,7 +48,7 @@ from tls.settings import (
 from tls.storage import CertificateStorage
 from tls.https_server import https_server_manager
 from database import get_session
-from models import User, UserSession, PasswordResetToken
+from models import User, UserIdentity, UserSession, PasswordResetToken
 from .password import verify_password, hash_password, validate_password
 from .tokens import (
     create_access_token,
@@ -151,7 +157,12 @@ def is_sendable_reset_url(url: str) -> bool:
     return parsed.scheme.lower() in ("http", "https") and bool(parsed.netloc)
 
 
-def send_password_reset_email(to_email: str, reset_token: str, base_url: str) -> bool:
+def send_password_reset_email(
+    to_email: str,
+    reset_token: str,
+    base_url: str,
+    scope: Optional[SMTPCancelScope] = None,
+) -> bool:
     """
     Send a password reset email using the shared SMTP settings.
 
@@ -159,6 +170,10 @@ def send_password_reset_email(to_email: str, reset_token: str, base_url: str) ->
         to_email: Recipient email address.
         reset_token: The raw reset token to include in the link.
         base_url: The base URL of the application (e.g., http://localhost:6100 by default).
+        scope: the awaiting request's cancel scope, which stops this send
+            before its next SMTP step when the request is cancelled (bead
+            t68y7). ``None`` uses the scope of the ``run_smtp_in_thread``
+            worker running it, if any.
 
     Returns:
         True if email was sent successfully, False otherwise.
@@ -267,18 +282,24 @@ Enhanced Channel Manager
     msg.attach(MIMEText(plain_text, "plain"))
     msg.attach(MIMEText(html_text, "html"))
 
+    if scope is None:
+        scope = current_smtp_scope() or SMTPCancelScope()
+
     try:
         # Connect to SMTP server
         # Bead nnqqz: refused hosts raise SSRFError before any socket.
-        server = open_smtp(smtp_host, smtp_port, use_ssl=use_ssl, timeout=10)
+        server = scope.attach(open_smtp(smtp_host, smtp_port, use_ssl=use_ssl, timeout=10))
 
         try:
             if use_tls and not use_ssl:
+                scope.checkpoint()
                 server.starttls(context=ssl.create_default_context())
 
             if smtp_user and smtp_password:
+                scope.checkpoint()
                 server.login(smtp_user, smtp_password)
 
+            scope.checkpoint()
             server.sendmail(from_email, [to_email], msg.as_string())
             # Deliberately silent on success (bead
             # enhancedchannelmanager-5u5h9). This helper only ever receives an
@@ -293,8 +314,11 @@ Enhanced Channel Manager
             return True
 
         finally:
-            server.quit()
+            close_smtp(server)
 
+    except SMTPSendCancelled:
+        logger.info("[AUTH] Password reset email not sent: the request was cancelled")
+        return False
     except SSRFError:
         logger.error(
             "[AUTH] Password reset email not sent: SMTP host refused by the outbound address policy"
@@ -1945,10 +1969,13 @@ async def forgot_password(
 
         # Send the password reset email. smtplib blocks for up to the connect
         # timeout on a slow server, so it runs in a worker thread and the event
-        # loop keeps serving requests (bead iuq84).
-        email_sent = await asyncio.to_thread(
-            send_password_reset_email, user.email, raw_token, base_url,
-        )
+        # loop keeps serving requests (bead iuq84). If the request is
+        # cancelled, the send stops before its next step (bead t68y7).
+        def send(_scope: SMTPCancelScope) -> bool:
+            # The sender reads the worker's scope itself (current_smtp_scope).
+            return send_password_reset_email(user.email, raw_token, base_url)
+
+        email_sent = await run_smtp_in_thread(send)
         if email_sent:
             # NEVER log user.email here. This is the same log operators paste
             # into GitHub issues, and a subscriber's address is PII that the
@@ -2120,6 +2147,177 @@ async def get_auth_providers():
 # Dispatcharr Authentication
 # =============================================================================
 
+# Bead c6e0u: ECM accounts saved with the legacy Dispatcharr id
+# "dispatcharr:<username>". Until v0.16.0-0037 every Dispatcharr login stored
+# that on the ``users`` row and its ``user_identities`` row: the user lookup
+# asked a route Dispatcharr does not serve, and the fallback used the typed
+# name (bead mzsi9). Logins now carry the numeric Dispatcharr user id, which a
+# legacy account does not hold. Its owner's next login then failed (the new
+# identity row collided with the legacy row's identifier under
+# uq_identity_provider_identifier) or, for a legacy account without an
+# identity row, created a new non-admin duplicate.
+#
+# Only Dispatcharr knows a user's numeric id, and it says so at login, so the
+# move happens there (adopt_legacy_dispatcharr_account). A startup audit
+# (audit_legacy_dispatcharr_accounts) changes nothing and logs what is left.
+_LEGACY_DISPATCHARR_PREFIX = "dispatcharr:"
+
+
+def _quoted_account_names(names) -> str:
+    return ", ".join(f"'{_log_safe_agent(name)}'" for name in sorted(names))
+
+
+def _legacy_dispatcharr_holders(session: Session, username: str) -> dict[int, str]:
+    """ECM user id -> account name, for every account holding the legacy id
+    of ``username`` on its ``users`` row or a Dispatcharr identity row."""
+    legacy_id = f"{_LEGACY_DISPATCHARR_PREFIX}{username}"
+    holders = {
+        user.id: user.username
+        for user in session.query(User).filter(
+            User.auth_provider == "dispatcharr", User.external_id == legacy_id,
+        )
+    }
+    for identity in session.query(UserIdentity).filter(
+        UserIdentity.provider == "dispatcharr", UserIdentity.external_id == legacy_id,
+    ):
+        holders.setdefault(identity.user_id, identity.user.username)
+    return holders
+
+
+def adopt_legacy_dispatcharr_account(
+    session: Session, user_id: str, username: str,
+) -> Optional[User]:
+    """Move the ECM account holding ``dispatcharr:<username>`` to ``user_id``
+    (bead c6e0u).
+
+    Call only after Dispatcharr accepted the login for ``username`` and named
+    its user ``user_id``, and when no ECM account holds ``user_id``.
+    Dispatcharr has just accepted the password for that username, which is
+    what the legacy id recorded. Returns the moved account, whose roles are
+    unchanged, or None when no account holds the legacy id or more than one
+    does (logged by name, nothing moved). Flushes; the caller commits.
+    """
+    if not username or not user_id or user_id.startswith(_LEGACY_DISPATCHARR_PREFIX):
+        return None
+    holders = _legacy_dispatcharr_holders(session, username)
+    if not holders:
+        return None
+    if len(holders) > 1:
+        logger.warning(
+            "[AUTH] Dispatcharr user '%s' signed in, and ECM accounts %s all "
+            "hold the legacy Dispatcharr id for that name; none was moved to "
+            "Dispatcharr user id %s. An admin should keep one and delete the others",
+            _log_safe_agent(username), _quoted_account_names(holders.values()), user_id,
+        )
+        return None
+    legacy_id = f"{_LEGACY_DISPATCHARR_PREFIX}{username}"
+    [owner_id] = holders
+    user = session.get(User, owner_id)
+    if user.auth_provider == "dispatcharr" and user.external_id == legacy_id:
+        user.external_id = user_id
+    for identity in session.query(UserIdentity).filter(
+        UserIdentity.provider == "dispatcharr", UserIdentity.external_id == legacy_id,
+    ):
+        identity.external_id = user_id
+    session.flush()
+    logger.info(
+        "[AUTH] moved ECM account '%s' from the legacy Dispatcharr id to "
+        "Dispatcharr user id %s",
+        _log_safe_agent(user.username), user_id,
+    )
+    return user
+
+
+def warn_about_legacy_duplicate(session: Session, username: str, signed_in: User) -> None:
+    """Log when another ECM account still holds the legacy id of the
+    Dispatcharr user who just signed in to ``signed_in`` (bead c6e0u).
+    Changes nothing."""
+    if not username:
+        return
+    others = {
+        account_id: name
+        for account_id, name in _legacy_dispatcharr_holders(session, username).items()
+        if account_id != signed_in.id
+    }
+    if others:
+        logger.warning(
+            "[AUTH] ECM account '%s' signed in as Dispatcharr user '%s', and ECM "
+            "account(s) %s still hold the legacy Dispatcharr id for that name. "
+            "They are left as they are: an admin should decide which account to "
+            "keep, and with which roles, and delete the other",
+            _log_safe_agent(signed_in.username), _log_safe_agent(username),
+            _quoted_account_names(others.values()),
+        )
+
+
+def audit_legacy_dispatcharr_accounts(session: Session) -> dict:
+    """Log the ECM accounts that still hold a legacy Dispatcharr id (bead
+    c6e0u). Read-only, so running it again reports the same.
+
+    An account whose Dispatcharr user has no current-form account is waiting:
+    its owner's next login moves it. One whose Dispatcharr user also has a
+    current-form account (an identity whose identifier is that username, or a
+    Dispatcharr account named it or ``disp_<it>``, the name a login gives a
+    new account when the plain one is taken) is a duplicate pair, left alone.
+
+    Returns ``{"waiting": [names], "duplicates": [(legacy name, current name)]}``.
+    """
+    legacy_like = f"{_LEGACY_DISPATCHARR_PREFIX}%"
+    prefix_len = len(_LEGACY_DISPATCHARR_PREFIX)
+    by_username: dict[str, dict[int, str]] = {}
+    for user in session.query(User).filter(
+        User.auth_provider == "dispatcharr", User.external_id.like(legacy_like),
+    ):
+        by_username.setdefault(user.external_id[prefix_len:], {})[user.id] = user.username
+    for identity in session.query(UserIdentity).filter(
+        UserIdentity.provider == "dispatcharr", UserIdentity.external_id.like(legacy_like),
+    ):
+        by_username.setdefault(identity.external_id[prefix_len:], {}).setdefault(
+            identity.user_id, identity.user.username,
+        )
+
+    waiting: list[str] = []
+    duplicates: list[tuple[str, str]] = []
+    for username, legacy in sorted(by_username.items()):
+        current = {
+            identity.user_id: identity.user.username
+            for identity in session.query(UserIdentity).filter(
+                UserIdentity.provider == "dispatcharr",
+                UserIdentity.identifier == username,
+                ~UserIdentity.external_id.like(legacy_like),
+            )
+        }
+        for user in session.query(User).filter(
+            User.auth_provider == "dispatcharr",
+            User.username.in_((username, f"disp_{username}")),
+            ~User.external_id.like(legacy_like),
+        ):
+            current.setdefault(user.id, user.username)
+        for account_id in legacy:
+            current.pop(account_id, None)
+        if not current:
+            waiting.extend(sorted(legacy.values()))
+            logger.info(
+                "[AUTH] ECM account(s) %s hold the legacy Dispatcharr id of "
+                "Dispatcharr user '%s'; the next Dispatcharr login of that user "
+                "moves it to the real id",
+                _quoted_account_names(legacy.values()), _log_safe_agent(username),
+            )
+            continue
+        for legacy_name in sorted(legacy.values()):
+            for current_name in sorted(current.values()):
+                duplicates.append((legacy_name, current_name))
+        logger.warning(
+            "[AUTH] Dispatcharr user '%s' has two ECM accounts: %s with the "
+            "legacy Dispatcharr id and %s with the real one. Neither is changed: "
+            "an admin should decide which account to keep, and with which roles, "
+            "and delete the other",
+            _log_safe_agent(username), _quoted_account_names(legacy.values()),
+            _quoted_account_names(current.values()),
+        )
+    return {"waiting": waiting, "duplicates": duplicates}
+
+
 class DispatcharrLoginRequest(BaseModel):
     """Dispatcharr login request body."""
     username: str
@@ -2223,12 +2421,21 @@ async def dispatcharr_login(
         user.email = auth_result.email or user.email
         user.display_name = auth_result.display_name or user.display_name
         logger.info("[AUTH] Dispatcharr user found via identity: %s", user.username)
+        warn_about_legacy_duplicate(session, auth_result.username, user)
     else:
         # Fallback to direct user lookup for backwards compatibility
         user = session.query(User).filter(
             User.auth_provider == "dispatcharr",
             User.external_id == auth_result.user_id,
         ).first()
+        if user is not None:
+            warn_about_legacy_duplicate(session, auth_result.username, user)
+        else:
+            # An account from before v0.16.0-0037 holds "dispatcharr:<name>"
+            # instead of the id (bead c6e0u): move it rather than create one.
+            user = adopt_legacy_dispatcharr_account(
+                session, auth_result.user_id, auth_result.username,
+            )
 
         if user is not None:
             # Update existing user info from Dispatcharr
@@ -2266,6 +2473,26 @@ async def dispatcharr_login(
                 identifier=auth_result.username,
             )
             session.add(new_identity)
+            try:
+                session.flush()
+            except IntegrityError:
+                # Another account's Dispatcharr identity already uses this
+                # name (uq_identity_provider_identifier), e.g. a legacy one
+                # that could not be moved (bead c6e0u). Sign in to nothing.
+                session.rollback()
+                logger.warning(
+                    "[AUTH] Dispatcharr user %s has no ECM account, and another "
+                    "ECM account's Dispatcharr identity already uses that name; "
+                    "refused the login without creating an account",
+                    _log_safe_agent(auth_result.username),
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=(
+                        "Another ECM account is already linked to this Dispatcharr "
+                        "user name. Ask an ECM admin to resolve it."
+                    ),
+                )
             logger.info("[AUTH] Created new user from Dispatcharr: %s (id=%s)", user.username, user.id)
 
     # Check if user is active

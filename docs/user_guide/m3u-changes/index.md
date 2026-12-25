@@ -63,6 +63,14 @@ The first time ECM captures a provider, it has nothing to compare with, so it lo
 
 ECM remembers which providers it has captured, and a standard backup keeps that record. If it later finds no earlier listing for a provider it already knows (releases before 0.18.2-0253 could lose it during Database Cleanup, and a restore from a standard backup brings back no listings), it does not log the whole listing as added again. It stores the listing as the new starting point and writes one Journal entry: "Re-established the M3U change baseline for '<provider>'". Changes after that are logged as usual.
 
+### After you change the Dispatcharr URL
+
+Changing the Dispatcharr URL in Settings keeps each provider's M3U Changes history. Dispatcharr has no server id ECM could check, so the next time ECM captures each provider it compares the provider's name with the name it recorded:
+
+- **Same name:** the same provider. Its changes are logged as usual, against its last listing.
+- **Different name:** the account number now belongs to a different provider, for example because the new URL reaches a different Dispatcharr. ECM removes the old provider's entries and logs the new one's whole listing as added, as for any new provider. A provider renamed in Dispatcharr before you changed the URL is treated this way too.
+- **No recorded name:** ECM stores the listing as the new starting point without logging it, and writes the Journal entry "Re-established the M3U change baseline for '<provider>': the Dispatcharr URL changed and ECM could not confirm this is the account it captured before".
+
 ## Going deeper
 
 - [Set Up Your First Channels](../getting-started/your-first-channels.md#3-choose-which-stream-groups-to-sync): where you actually act on a change, enabling or disabling a stream group in M3U Manager.

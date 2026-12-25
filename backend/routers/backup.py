@@ -23,6 +23,7 @@ import string
 import tempfile
 import threading
 import time
+import weakref
 import zipfile
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -172,7 +173,7 @@ LEGACY_RESTORE_DIRS = ["uploads/logos", "tls", "m3u_uploads"]
 # scripts/check_version_consistency.py that used to fail the PR on divergence
 # were removed. Do NOT rename it, change its shape, or repurpose it. It is an INFORMATIONAL human-readable string ("which
 # ECM build produced this artifact") — it is NOT a compatibility gate.
-APP_VERSION = "0.18.2-0279"
+APP_VERSION = "0.18.2-0280"
 
 # DBAS backup-artifact schema version (ADR-008 D1 / ADR-012 D1). This is a
 # DEDICATED, MONOTONIC INTEGER that is DISTINCT from the human-readable
@@ -1087,28 +1088,12 @@ def _open_private_binary(path: Path, *, exclusive: bool = False):
         raise
 
 
-def _allocate_backup_file(path: Path) -> tuple[Path, BinaryIO]:
-    """Reserve a generated ZIP name and retain its private writable handle.
-
-    O_EXCL arbitrates simultaneous producers, including legacy POST /save.
-    Collisions keep the UTC timestamp plus eight lowercase hex characters.
-    Existing sidecars/encryption temporaries also reserve their basename; no
-    operator file is renamed or overwritten. This allocates generated names,
-    not user paths — endpoint validation remains inline at its sinks.
-    """
-    canonical = path
-    for _ in range(100):
-        if not any(os.path.lexists(str(path) + suffix) for suffix in (".sha256", ".enc")):
-            try:
-                return path, _open_private_binary(path, exclusive=True)
-            except FileExistsError:
-                pass
-        path = canonical.with_name(canonical.stem + "-" + secrets.token_hex(4) + ".zip")
-    raise FileExistsError("Could not allocate a unique backup filename")
-
-
 def _allocate_partial_backup_file(path: Path) -> tuple[Path, BinaryIO]:
-    """Create ``<path>.partial`` for ``POST /save`` to write, mode 0600, locked.
+    """Create ``<path>.partial`` for a backup producer to write, mode 0600, locked.
+
+    Both producers use it: ``POST /save`` and, since bead nk7se,
+    :func:`build_backup_artifact` (the DBAS backup). This allocates generated
+    names, not user paths; endpoint validation remains inline at its sinks.
 
     The final name appears only when :func:`_publish_partial_backup` links the
     finished file to it, so a write killed partway leaves a ``.partial`` that
@@ -1145,10 +1130,10 @@ def _publish_partial_backup(partial: Path, path: Path) -> Path:
 
     ``os.link`` fails if the name exists, so a backup another producer took in
     the meantime (the DBAS task, a second ``/save``) is never replaced; the
-    name then gains the usual eight-hex suffix, as in
-    :func:`_allocate_backup_file`. Where hard links are not supported, the
-    final name is reserved with ``O_EXCL`` and the partial renamed over that
-    empty reservation. Returns the final path.
+    name then gains the usual eight-hex suffix. An existing ``.sha256`` or
+    ``.enc`` sibling also reserves its basename. Where hard links are not
+    supported, the final name is reserved with ``O_EXCL`` and the partial
+    renamed over that empty reservation. Returns the final path.
     """
     canonical = path
     for attempt in range(100):
@@ -1436,11 +1421,17 @@ _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY
 # A killed restore's decrypted plaintext copy (bead 52tym review F3), in the
 # restore pool or one level down in a saved-restore snapshot directory.
 _STALE_DECRYPT_RE = re.compile(r"ecm-restore-dec-[a-z0-9_]{8}\.zip")
+# A restore upload's copy in the restore pool (bead uzoii), locked for its
+# whole life by :class:`_RestoreUploadLease`.
+_RESTORE_UPLOAD_PREFIX = "ecm-restore-up-"
+_STALE_UPLOAD_RE = re.compile(r"ecm-restore-up-[a-z0-9_]{8}\.zip")
 _SAVED_RESTORE_DIR_RE = re.compile(r"ecm-saved-restore-[a-z0-9_]{8}")
 # POST /save's in-progress file (review F5): the final name plus ".partial".
 _SAVE_PARTIAL_SUFFIX = ".partial"
+# The DBAS producer writes the same .partial, and an encrypted build also a
+# .zip.enc.partial beside it (bead nk7se).
 _STALE_SAVE_PARTIAL_RE = re.compile(
-    r"ecm-backup-[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{6}(?:-[0-9a-f]{8})?\.zip\.partial"
+    r"ecm-backup-[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{6}(?:-[0-9a-f]{8})?\.zip(?:\.enc)?\.partial"
 )
 
 
@@ -1581,7 +1572,10 @@ _TEMP_DIR_KINDS = (
     (_STALE_ZIP_RE, False, False),
     (_STALE_WORKSPACE_RE, True, False),
 )
-_RESTORE_POOL_KINDS = ((_STALE_DECRYPT_RE, False, False),)
+_RESTORE_POOL_KINDS = (
+    (_STALE_DECRYPT_RE, False, False),
+    (_STALE_UPLOAD_RE, False, False),
+)
 _BACKUPS_DIR_KINDS = ((_STALE_SAVE_PARTIAL_RE, False, False),)
 
 
@@ -1678,7 +1672,8 @@ def sweep_stale_backup_temps() -> dict:
     ``-wal``/``-shm``/``-journal`` files, ``ecm-backup-download-XXXXXXXX.zip``
     legacy download ZIPs and ``ecm-legacy-restore-XXXXXXXX`` restore
     workspaces. In the restore pool and its saved-restore snapshot
-    directories: ``ecm-restore-dec-XXXXXXXX.zip`` decrypted plaintext copies,
+    directories: ``ecm-restore-dec-XXXXXXXX.zip`` decrypted plaintext copies
+    and ``ecm-restore-up-XXXXXXXX.zip`` restore upload copies (bead uzoii),
     with no age floor. In the backups directory: ``POST /save``'s
     ``ecm-backup-<ts>.zip.partial``. Only exact name matches owned by this
     user, of the right type, opened through the directory's descriptor and
@@ -1706,9 +1701,11 @@ def sweep_stale_backup_temps() -> dict:
         _sweep_and_log(directory, _TEMP_DIR_KINDS, total)
     _sweep_and_log(_DBAS_RESTORE_TMP_DIR, _RESTORE_POOL_KINDS, total)
     _sweep_and_log(BACKUPS_DIR, _BACKUPS_DIR_KINDS, total)
-    # The restore pool's upload copies keep their age floor (see
-    # _sweep_stale_restore_temps); that sweep otherwise runs only when the
-    # next DBAS restore starts (bead 52tym).
+    # The age-floored pool sweep (_sweep_stale_restore_temps) still covers
+    # upload copies an older build named ecm-restore-XXXXXXXX.zip, and any
+    # copy on a filesystem without flock, which the locked sweep above never
+    # removes. It otherwise runs only when the next DBAS restore starts (bead
+    # 52tym).
     try:
         _sweep_stale_restore_temps(_DBAS_RESTORE_TMP_DIR)
     except Exception as exc:  # noqa: BLE001 - a sweep must never block startup
@@ -4024,9 +4021,11 @@ async def build_backup_artifact(
 ) -> BackupArtifact:
     """Build the new-format DBAS backup artifact (0i2vt.7 + u81kh).
 
-    Streams a redacted, sealed ZIP to a temp file under ``dest_dir`` (defaults
-    to a temp dir on the CONFIG partition), then writes a SHA-256 sidecar
-    computed by streaming the finished file. Returns a :class:`BackupArtifact`.
+    Streams a redacted, sealed ZIP to a locked ``<name>.zip.partial`` under
+    ``dest_dir`` (default: the CONFIG partition), fsyncs it, links it to its
+    final ``ecm-backup-<ts>.zip`` name only once complete (bead nk7se), then
+    writes a SHA-256 sidecar computed by streaming the finished file. Returns
+    a :class:`BackupArtifact`.
 
     Redaction is non-bypassable: there is no plaintext switch. The redacted
     bytes are produced as a clean stream.
@@ -4089,7 +4088,7 @@ async def build_backup_artifact(
     _sweep_orphaned_logo_spools(dest_dir)
     # Bead nh5gb: every volume this build writes to, before it writes. An
     # encrypted artifact holds the plaintext ZIP and its encrypted copy side by
-    # side until the swap; the journal.db copy goes to the temp directory, which
+    # side until the plaintext is removed; the journal.db copy goes to the temp directory, which
     # is often another volume (a Kubernetes emptyDir) and sometimes this one.
     artifact_bytes = _estimate_artifact_source_bytes(include_credentials=include_credentials)
     space_needs = [(
@@ -4128,6 +4127,7 @@ async def build_backup_artifact(
     ) = _gather_logo_binary_subtree(source_logo_index=source_logo_index)
 
     zip_handle: Optional[BinaryIO] = None
+    enc_handle: Optional[BinaryIO] = None
     owned_paths: list[Path] = []
     scrubbed_db_path: Optional[Path] = None
     logo_spool_dir: Optional[Path] = None
@@ -4153,9 +4153,18 @@ async def build_backup_artifact(
         # Reserve BEFORE the next await: concurrent builds cannot share an inode
         # or encryption temporary. Register cleanup immediately on allocation;
         # the opener itself owns failures before it returns (0m06f.3.1).
-        zip_path, zip_handle = _allocate_backup_file(dest_dir / _get_backup_filename())
-        owned_paths.append(zip_path)
-        sidecar_path = Path(str(zip_path) + ".sha256")
+        #
+        # Bead nk7se: the ZIP is written as <name>.zip.partial under an
+        # exclusive lock held by zip_handle, and only a finished, fsynced file
+        # is linked to a final name (_publish_partial_backup, as POST /save
+        # does). A build killed partway leaves a .partial that listing and
+        # retention never match and the startup sweep removes, never a
+        # truncated ecm-backup-*.zip.
+        partial_path, zip_handle = _allocate_partial_backup_file(
+            dest_dir / _get_backup_filename()
+        )
+        owned_paths.append(partial_path)
+        final_name = dest_dir / partial_path.name[: -len(_SAVE_PARTIAL_SUFFIX)]
 
         # Dispatcharr-hosted logo bytes (bead …-xb58a). Fetched into a spool dir
         # BEFORE the ZIP is opened, so a fetch problem never leaves a
@@ -4257,66 +4266,74 @@ async def build_backup_artifact(
             )
 
         # Open the ZIP on a writable FILE HANDLE (NamedTemporaryFile-class temp
-        # path), NOT io.BytesIO — the artifact is streamed to disk (D8).
-        with zip_handle as zfh:
-            with zipfile.ZipFile(zfh, "w", zipfile.ZIP_DEFLATED) as zf:
-                # Per-category redacted YAML.
-                for name, yaml_text in categories.items():
-                    _writestr_hashed(
-                        zf,
-                        "%s/%s" % (ARTIFACT_CATEGORY_DIR, name),
-                        yaml_text.encode("utf-8"),
-                    )
-
-                # journal.db — scrubbed copy (alert_methods.config creds redacted,
-                # unless the cred-carrying migration opt-in preserves them).
-                if JOURNAL_DB_FILE.exists():
-                    scrubbed_db_path = _scrub_journal_db_to_temp(
-                        JOURNAL_DB_FILE, include_credentials=include_credentials
-                    )
-                    _write_hashed(zf, scrubbed_db_path, "journal.db")
-
-                # Binary subtree: metadata + url-mappings + per-image logo files.
+        # path), NOT io.BytesIO — the artifact is streamed to disk (D8). The
+        # handle stays open after the ZipFile closes (ZipFile never closes a
+        # file object it was given): it holds the .partial's lock until the
+        # file is published (bead nk7se).
+        with zipfile.ZipFile(zip_handle, "w", zipfile.ZIP_DEFLATED) as zf:
+            # Per-category redacted YAML.
+            for name, yaml_text in categories.items():
                 _writestr_hashed(
                     zf,
-                    ARTIFACT_BINARY_METADATA,
-                    json.dumps(logo_metadata, indent=2).encode("utf-8"),
+                    "%s/%s" % (ARTIFACT_CATEGORY_DIR, name),
+                    yaml_text.encode("utf-8"),
                 )
-                _writestr_hashed(
-                    zf,
-                    ARTIFACT_BINARY_URL_MAPPINGS,
-                    json.dumps(url_mappings, indent=2).encode("utf-8"),
-                )
-                for src_path, arcname in logo_entries:
-                    _write_hashed(zf, src_path, arcname)
 
-                # Manifest LAST so it can carry every member's hash. For a
-                # PLAINTEXT artifact this is the cleartext header (schema_version
-                # readable pre-decrypt); for an ENCRYPTED artifact it is sealed
-                # inside the ciphertext, and the envelope's format_version is the
-                # pre-decrypt version gate instead (checklist 30).
-                manifest = _build_artifact_manifest(
-                    BACKUP_SCHEMA_VERSION, file_hashes, redacted=not include_credentials
+            # journal.db — scrubbed copy (alert_methods.config creds redacted,
+            # unless the cred-carrying migration opt-in preserves them).
+            if JOURNAL_DB_FILE.exists():
+                scrubbed_db_path = _scrub_journal_db_to_temp(
+                    JOURNAL_DB_FILE, include_credentials=include_credentials
                 )
-                # The manifest itself is not in file_hashes (it hashes the others).
-                zf.writestr(ARTIFACT_MANIFEST_NAME, json.dumps(manifest, indent=2))
+                _write_hashed(zf, scrubbed_db_path, "journal.db")
+
+            # Binary subtree: metadata + url-mappings + per-image logo files.
+            _writestr_hashed(
+                zf,
+                ARTIFACT_BINARY_METADATA,
+                json.dumps(logo_metadata, indent=2).encode("utf-8"),
+            )
+            _writestr_hashed(
+                zf,
+                ARTIFACT_BINARY_URL_MAPPINGS,
+                json.dumps(url_mappings, indent=2).encode("utf-8"),
+            )
+            for src_path, arcname in logo_entries:
+                _write_hashed(zf, src_path, arcname)
+
+            # Manifest LAST so it can carry every member's hash. For a
+            # PLAINTEXT artifact this is the cleartext header (schema_version
+            # readable pre-decrypt); for an ENCRYPTED artifact it is sealed
+            # inside the ciphertext, and the envelope's format_version is the
+            # pre-decrypt version gate instead (checklist 30).
+            manifest = _build_artifact_manifest(
+                BACKUP_SCHEMA_VERSION, file_hashes, redacted=not include_credentials
+            )
+            # The manifest itself is not in file_hashes (it hashes the others).
+            zf.writestr(ARTIFACT_MANIFEST_NAME, json.dumps(manifest, indent=2))
+        zip_handle.flush()
+        os.fsync(zip_handle.fileno())
+        finished_path = partial_path
 
         # Optional whole-artifact passphrase encryption (ADR-012 D12 / u81kh).
-        # The sealed plaintext ZIP is encrypted OFF the event loop to a sibling
-        # temp, then atomically swapped into zip_path so the artifact on disk is
-        # the encrypted envelope. The plaintext is destroyed by the replace.
+        # The sealed plaintext ZIP is encrypted OFF the event loop into
+        # <name>.zip.enc.partial, locked like the plaintext one, so the
+        # plaintext never carries a final name (bead nk7se). The plaintext
+        # .partial is removed once the encrypted copy is complete.
         if encrypt:
-            enc_path = Path(str(zip_path) + ".enc")
+            enc_path = final_name.with_name(final_name.name + ".enc" + _SAVE_PARTIAL_SUFFIX)
             # A sibling may have appeared since ZIP allocation. Reserve it
             # exclusively before the worker can truncate it; only our files
             # participate in cleanup, including submission/allocation failures.
-            with _open_private_binary(enc_path, exclusive=True):
-                owned_paths.append(enc_path)
+            enc_handle = _open_private_binary(enc_path, exclusive=True)
+            owned_paths.append(enc_path)
+            if not _lock_new_temp(enc_handle.fileno(), enc_path):
+                raise FileExistsError("The encrypted backup temporary was removed while it was created")
             loop = asyncio.get_running_loop()
             worker = loop.run_in_executor(
                 None,
                 artifact_crypto.encrypt_file,
-                zip_path, passphrase, enc_path,
+                partial_path, passphrase, enc_path,
             )
             try:
                 await asyncio.shield(worker)
@@ -4339,15 +4356,27 @@ async def build_backup_artifact(
                 except BaseException:
                     pass
                 raise
-            os.replace(enc_path, zip_path)  # plaintext ZIP -> encrypted bytes
-            owned_paths.remove(enc_path)
+            # encrypt_file wrote through its own descriptor; fsync the inode.
+            os.fsync(enc_handle.fileno())
+            partial_path.unlink()  # the plaintext ZIP
+            owned_paths.remove(partial_path)
+            finished_path = enc_path
 
         # SHA-256 of the FINISHED artifact (encrypted bytes if encrypted),
-        # computed by streaming the file.
-        artifact_sha = _compute_sha256_streaming(zip_path)
+        # computed by streaming the file before it is published.
+        artifact_sha = _compute_sha256_streaming(finished_path)
+        # The final name appears only now, linked to the complete file, and
+        # never over an existing backup (bead nk7se).
+        zip_path = _publish_partial_backup(finished_path, final_name)
+        owned_paths.remove(finished_path)
+        owned_paths.append(zip_path)
+        sidecar_path = Path(str(zip_path) + ".sha256")
         with _open_private_binary(sidecar_path, exclusive=True) as sidecar:
             owned_paths.append(sidecar_path)
             sidecar.write(("%s  %s\n" % (artifact_sha, zip_path.name)).encode("utf-8"))
+            sidecar.flush()
+            os.fsync(sidecar.fileno())
+        _fsync_directory_best_effort(dest_dir)
 
         logger.info(
             "[BACKUP] Built artifact %s (schema_version=%d, %d members, "
@@ -4388,9 +4417,13 @@ async def build_backup_artifact(
             raise _out_of_space_error([dest_dir, Path(tempfile.gettempdir())]) from exc
         raise
     finally:
-        if zip_handle is not None:
+        # Closing releases the .partial locks, only after the final name exists
+        # or the partials are removed.
+        for handle in (zip_handle, enc_handle):
+            if handle is None:
+                continue
             try:
-                zip_handle.close()
+                handle.close()
             except OSError as exc:
                 logger.warning("[BACKUP] Failed to close partial artifact: %s", type(exc).__name__)
         if scrubbed_db_path is not None:
@@ -6574,11 +6607,12 @@ async def restore_backup(request: Request, _admin=RequireHumanAdminIfEnabled):
     """
     logger.info("[BACKUP] Restore requested")
 
-    tmp_path, upload = await _stream_request_upload_to_temp(request, _DBAS_RESTORE_TMP_DIR)
+    lease, upload = await _stream_request_upload_to_temp(request, _DBAS_RESTORE_TMP_DIR)
     logger.info("[BACKUP] Restore upload received, filename=%s", upload.filename)
-    try:
+    # The lease keeps the copy locked until it is removed (bead uzoii).
+    with lease:
         try:
-            zf = zipfile.ZipFile(tmp_path, "r")
+            zf = zipfile.ZipFile(lease.path, "r")
         except zipfile.BadZipFile:
             raise HTTPException(status_code=400, detail="Uploaded file is not a valid zip archive")
 
@@ -6588,16 +6622,6 @@ async def restore_backup(request: Request, _admin=RequireHumanAdminIfEnabled):
                 restored = _apply_legacy_restore(zf, manifest)
             finally:
                 manifest.close()
-    finally:
-        try:
-            tmp_path.unlink()
-        except FileNotFoundError:
-            pass
-        except OSError as exc:
-            logger.warning(
-                "[BACKUP] Failed to remove legacy restore temp file: %s",
-                redact_exception_text(exc),
-            )
 
     logger.info("[BACKUP] Restore complete, %d files restored", len(restored))
     return {
@@ -6745,11 +6769,12 @@ async def restore_backup_initial(
 
     # Bead 73cht: both checks above ran before any of the body was read; the
     # route declares no File parameter, so FastAPI did not parse it first.
-    tmp_path, upload = await _stream_request_upload_to_temp(request, _DBAS_RESTORE_TMP_DIR)
+    lease, upload = await _stream_request_upload_to_temp(request, _DBAS_RESTORE_TMP_DIR)
     logger.info("[BACKUP] Initial restore requested, filename=%s", upload.filename)
-    try:
+    # The lease keeps the copy locked until it is removed (bead uzoii).
+    with lease:
         try:
-            zf = zipfile.ZipFile(tmp_path, "r")
+            zf = zipfile.ZipFile(lease.path, "r")
         except zipfile.BadZipFile:
             raise HTTPException(status_code=400, detail="Uploaded file is not a valid zip archive")
 
@@ -6759,16 +6784,6 @@ async def restore_backup_initial(
                 restored = _apply_legacy_restore(zf, manifest)
             finally:
                 manifest.close()
-    finally:
-        try:
-            tmp_path.unlink()
-        except FileNotFoundError:
-            pass
-        except OSError as exc:
-            logger.warning(
-                "[BACKUP] Failed to remove initial restore temp file: %s",
-                redact_exception_text(exc),
-            )
 
     logger.info("[BACKUP] Initial restore complete, %d files restored", len(restored))
     return {
@@ -6940,6 +6955,47 @@ _STREAM_SOURCE_SPACE_WORDING = {
 }
 
 
+class _RestoreUploadLease:
+    """The exclusive ``flock`` on a restore upload copy, held until :meth:`cleanup`.
+
+    Bead uzoii. The copy can be up to 2 GiB in ``/config``. While this lease
+    lives, the startup sweep in any process skips the copy; once the process
+    dies the kernel drops the lock and the next startup sweep removes the copy
+    at once (``_STALE_UPLOAD_RE`` in ``_RESTORE_POOL_KINDS``), rather than the
+    age sweep six hours later. :meth:`cleanup` removes the copy only while its
+    name still refers to the locked inode, then closes the descriptor; it is
+    idempotent. If an owner is dropped without cleanup, the finalizer still
+    closes the descriptor, so the copy is left unlocked for the sweep.
+    """
+
+    def __init__(self, path: Path, fd: int):
+        self.path = path
+        self._fd = fd
+        self._release = weakref.finalize(self, os.close, fd)
+
+    def cleanup(self) -> None:
+        if not self._release.alive:
+            return
+        try:
+            if _same_inode(self._fd, self.path):
+                self.path.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            logger.warning(
+                "[BACKUP] Failed to remove restore upload copy: %s",
+                redact_exception_text(exc),
+            )
+        finally:
+            self._release()
+
+    def __enter__(self) -> "_RestoreUploadLease":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.cleanup()
+
+
 class _RestoreUploadCopy:
     """The restore pool's 0600 copy of an artifact, written chunk by chunk.
 
@@ -6956,7 +7012,12 @@ class _RestoreUploadCopy:
       (507); a write that runs out of space anyway answers 507 too;
     * the file is mode 0600, because the artifact may carry credential-bearing
       material (journal.db) even though it is redacted by default;
-    * any failure removes the partial file.
+    * any failure removes the partial file;
+    * bead uzoii: a restore upload (``source="upload"``) is named
+      ``ecm-restore-up-XXXXXXXX.zip`` and locked from creation by
+      :attr:`lease`, which its owner keeps until the copy is no longer read.
+      The saved-backup snapshot keeps its ``ecm-restore-`` name: it sits in a
+      ``PrivateRestoreSnapshot`` directory that is already leased.
 
     ``declared`` is a file size the caller already knows: above the cap it is
     refused before anything is written.
@@ -6980,8 +7041,16 @@ class _RestoreUploadCopy:
             raise HTTPException(status_code=413, detail=f"{self.noun} is too large")
         self._reserved = declared if reserve is None else reserve
         self._require_room(self._reserved)
-        fd, tmp_name = tempfile.mkstemp(prefix="ecm-restore-", suffix=".zip", dir=str(dest_dir))
-        self.path = Path(tmp_name)
+        self.lease: Optional[_RestoreUploadLease] = None
+        if source == "upload":
+            lock_fd, self.path = _create_locked_temp(_RESTORE_UPLOAD_PREFIX, ".zip", dest_dir)
+            self.lease = _RestoreUploadLease(self.path, lock_fd)
+            # Written through a duplicate: closing it keeps the lock, which
+            # belongs to the shared open file description.
+            fd = os.dup(lock_fd)
+        else:
+            fd, tmp_name = tempfile.mkstemp(prefix="ecm-restore-", suffix=".zip", dir=str(dest_dir))
+            self.path = Path(tmp_name)
         # Owner read/write only — the artifact may carry sensitive (if redacted) data.
         try:
             os.fchmod(fd, stat.S_IRUSR | stat.S_IWUSR)
@@ -7019,20 +7088,16 @@ class _RestoreUploadCopy:
         """
         self._out.close()
         if self.total == 0:
-            try:
-                self.path.unlink()
-            except OSError:
-                pass
+            self._remove()
             raise HTTPException(status_code=400, detail=f"{self.noun} is empty")
         logger.info("[BACKUP] Streamed restore artifact to temp (%d bytes)", self.total)
         return self.path
 
-    def discard(self, exc: BaseException) -> Optional[HTTPException]:
-        """Remove the partial copy; the 507 to raise instead of ``exc``, if any."""
-        try:
-            self._out.close()
-        except OSError:
-            pass
+    def _remove(self) -> None:
+        """Remove the copy, and release its lock if it has one."""
+        if self.lease is not None:
+            self.lease.cleanup()
+            return
         try:
             if self.path.exists():
                 self.path.unlink()
@@ -7041,6 +7106,14 @@ class _RestoreUploadCopy:
                 "[BACKUP] Failed to clean up partial restore upload: %s",
                 redact_exception_text(cleanup_exc),
             )
+
+    def discard(self, exc: BaseException) -> Optional[HTTPException]:
+        """Remove the partial copy; the 507 to raise instead of ``exc``, if any."""
+        try:
+            self._out.close()
+        except OSError:
+            pass
+        self._remove()
         if not isinstance(exc, HTTPException) and _is_disk_full(exc):
             logger.warning(
                 "[BACKUP] Restore %s ran out of space: %s",
@@ -7095,7 +7168,7 @@ async def _stream_upload_to_temp(
 
 async def _stream_request_upload_to_temp(
     request: Request, dest_dir: Path, *, text_fields: Optional[dict[str, int]] = None
-) -> tuple[Path, "upload_intake.StreamedUpload"]:
+) -> tuple[_RestoreUploadLease, "upload_intake.StreamedUpload"]:
     """Stream a restore upload from the request straight into ``dest_dir`` (bead 73cht).
 
     The restore routes declare no ``File`` parameter, so FastAPI runs their
@@ -7108,7 +7181,10 @@ async def _stream_request_upload_to_temp(
     The request's ``Content-Length`` (capped at the artifact cap) is the room
     reserved before the file is created; a body without one is checked chunk
     by chunk. ``text_fields`` names the small form fields to keep, each with
-    its byte limit. Returns the temp path and what was parsed besides the file.
+    its byte limit. Returns the copy's lease (its ``path`` is the copy) and
+    what was parsed besides the file. The caller owns the lease and must
+    :meth:`~_RestoreUploadLease.cleanup` it once nothing reads the copy
+    (bead uzoii).
     """
     declared = upload_intake.declared_content_length(request) or 0
     copy = _RestoreUploadCopy(
@@ -7123,7 +7199,8 @@ async def _stream_request_upload_to_temp(
         )
         # Inside the try: close() flushes the last buffered bytes, and a full
         # disk there must remove the partial and answer 507 like any write.
-        return copy.finish(), parsed
+        copy.finish()
+        return copy.lease, parsed
     except BaseException as exc:
         replacement = copy.discard(exc)  # exception-handoff: discard() only classifies it as disk-full (_is_disk_full); never rendered
         if replacement is not None:
@@ -7213,7 +7290,7 @@ async def restore_dbas_artifact(
     _sweep_stale_restore_temps(_DBAS_RESTORE_TMP_DIR)
 
     # Bead 73cht: read here, after the admin gate, straight into the pool.
-    tmp_path, upload = await _stream_request_upload_to_temp(
+    lease, upload = await _stream_request_upload_to_temp(
         request, _DBAS_RESTORE_TMP_DIR,
         text_fields={"passphrase": _RESTORE_PASSPHRASE_MAX_BYTES},
     )
@@ -7223,7 +7300,7 @@ async def restore_dbas_artifact(
     # Configure + kick the restore task. The task owns temp-artifact teardown
     # (cleanup_artifact=True) so the file never outlives the run.
     parameters = {
-        "artifact_path": str(tmp_path),
+        "artifact_path": str(lease.path),
         "confirm_apply": bool(confirm_apply),
         "cleanup_artifact": True,
         "channel_reattach_mode": reattach_mode.value,
@@ -7233,6 +7310,7 @@ async def restore_dbas_artifact(
     if passphrase:
         parameters["passphrase"] = passphrase
 
+    scheduled = None
     try:
         from task_engine import get_engine
 
@@ -7241,17 +7319,19 @@ async def restore_dbas_artifact(
         # background asyncio task and return the task id immediately. The
         # frontend polls /api/tasks/{id} for live progress. The task's own
         # finally-block cleans up the temp artifact on success AND failure.
-        asyncio.create_task(
-            engine.run_task(DBAS_RESTORE_TASK_ID, parameters=parameters, run_id=run_id)
-        )
+        scheduled = engine.run_task(DBAS_RESTORE_TASK_ID, parameters=parameters, run_id=run_id)
+        task = asyncio.create_task(scheduled)
+        # The lease, and so the copy's lock, lasts until the run is done:
+        # after the task's own cleanup, or as soon as run_task returns without
+        # executing it (task not registered, ALREADY_RUNNING) or is
+        # cancelled. Bead uzoii.
+        task.add_done_callback(lambda _task: lease.cleanup())
     except Exception as exc:
+        if asyncio.iscoroutine(scheduled):
+            scheduled.close()
         logger.error("[BACKUP] Failed to schedule DBAS restore task: %s", redact_exception(exc))
         # Scheduling failed before the task could own cleanup — remove the temp.
-        try:
-            if tmp_path.exists():
-                tmp_path.unlink()
-        except OSError:
-            pass
+        lease.cleanup()
         raise HTTPException(status_code=500, detail="Failed to start restore")
 
     return {

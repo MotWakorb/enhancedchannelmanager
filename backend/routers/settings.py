@@ -2104,15 +2104,15 @@ async def update_settings(
 
         # Also clear all data tied to the old server
         from models import (
-            M3UAccountBaseline, M3UChangeLog, M3USnapshot, ChannelWatchStats,
+            ChannelWatchStats,
             HiddenChannelGroup, ChannelBandwidth, ChannelPopularityScore,
-            UniqueClientConnection, SessionTelemetry,
+            UniqueClientConnection, SessionTelemetry, mark_dispatcharr_server_changed,
         )
         with get_session() as db:
-            changes_deleted = db.query(M3UChangeLog).delete()
-            snapshots_deleted = db.query(M3USnapshot).delete()
-            # The old server's account ids; a new server's are all new.
-            db.query(M3UAccountBaseline).delete()
+            # M3U change history is kept (bead rcp3k): most URL changes reach
+            # the same server. Each account's next capture checks by name
+            # that it is the same account before diffing.
+            baselines_flagged = mark_dispatcharr_server_changed(db)
             # Legacy aggregate (no longer written post bd-skqln.3 step (d))
             # — kept here so reset semantics still purge any pre-cutover rows.
             watch_stats_deleted = db.query(ChannelWatchStats).delete()
@@ -2123,15 +2123,14 @@ async def update_settings(
             telemetry_deleted = db.query(SessionTelemetry).delete()
             db.commit()
             logger.info(
-                "[SETTINGS] Dispatcharr URL changed - cleared all server-specific data: "
-                "%s M3U changes, %s snapshots, "
+                "[SETTINGS] Dispatcharr URL changed - cleared server-specific data: "
                 "%s watch stats, %s hidden groups, "
                 "%s bandwidth records, %s popularity scores, "
-                "%s client connections, %s session_telemetry rows",
-                changes_deleted, snapshots_deleted,
+                "%s client connections, %s session_telemetry rows; "
+                "kept M3U change history, %s accounts to confirm on their next capture",
                 watch_stats_deleted, hidden_groups_deleted,
                 bandwidth_deleted, popularity_deleted,
-                connections_deleted, telemetry_deleted
+                connections_deleted, telemetry_deleted, baselines_flagged,
             )
 
     # Apply backend log level immediately
@@ -2617,7 +2616,14 @@ async def test_smtp_connection(
     from email.mime.text import MIMEText
     from email.mime.multipart import MIMEMultipart
 
-    from security.smtp_outbound import SMTP_HOST_SUBJECT, open_smtp
+    from security.smtp_outbound import (
+        SMTP_HOST_SUBJECT,
+        SMTPCancelScope,
+        close_smtp,
+        open_smtp,
+        run_smtp_in_thread,
+        smtp_failure_log_text,
+    )
     from security.smtp_outbound import log_refusal as log_smtp_refusal
     from security.ssrf import SSRFError, refusal_operator_text
     from security.stream_outbound import validate_outbound_host_target
@@ -2725,42 +2731,50 @@ You can now use email features like M3U Digest reports.
         except SSRFError as exc:
             log_smtp_refusal("SMTP test host", exc)
             return {"success": False, "message": f"{refusal_operator_text(SMTP_HOST_SUBJECT, exc)}."}
-        def deliver() -> None:
-            server = open_smtp(
+
+        def deliver(scope: SMTPCancelScope) -> None:
+            server = scope.attach(open_smtp(
                 request.smtp_host, request.smtp_port,
                 use_ssl=request.smtp_use_ssl, timeout=10, target=target,
-            )
+            ))
 
             try:
                 if request.smtp_use_tls and not request.smtp_use_ssl:
+                    scope.checkpoint()
                     server.starttls(context=ssl.create_default_context())
 
                 if smtp_user and smtp_password:
+                    scope.checkpoint()
                     server.login(smtp_user, smtp_password)
 
+                scope.checkpoint()
                 server.sendmail(request.smtp_from_email, [request.to_email], msg.as_string())
             finally:
-                server.quit()
+                close_smtp(server)
 
         # smtplib blocks for up to the timeout on a slow server; a worker
-        # thread keeps the event loop serving requests (bead iuq84).
-        await asyncio.to_thread(deliver)
-        logger.info("[SETTINGS-TEST] SMTP test email sent successfully to %s", request.to_email)
+        # thread keeps the event loop serving requests (bead iuq84), and stops
+        # if this request is cancelled (bead t68y7).
+        await run_smtp_in_thread(deliver)
+        # Bead v6i92: the recipient's address stays out of the log.
+        logger.info("[SETTINGS-TEST] SMTP test email sent successfully")
         return {"success": True, "message": f"Test email sent to {request.to_email}"}
 
+    # Bead v6i92: a server refusal is logged by its reply code only; its reply
+    # text and the recipient address stay out of the log.
     except smtplib.SMTPAuthenticationError as e:
         logger.error(
-            "[SETTINGS-TEST] SMTP test failed - authentication error: %s", redact_exception_text(e)
+            "[SETTINGS-TEST] SMTP test failed - authentication error: %s", smtp_failure_log_text(e)
         )
         return {"success": False, "message": "Authentication failed - check username and password"}
     except smtplib.SMTPConnectError as e:
         logger.error(
-            "[SETTINGS-TEST] SMTP test failed - connection error: %s", redact_exception_text(e)
+            "[SETTINGS-TEST] SMTP test failed - connection error: %s", smtp_failure_log_text(e)
         )
         return {"success": False, "message": f"Could not connect to {request.smtp_host}:{request.smtp_port}"}
     except smtplib.SMTPRecipientsRefused as e:
         logger.error(
-            "[SETTINGS-TEST] SMTP test failed - recipient refused: %s", redact_exception_text(e)
+            "[SETTINGS-TEST] SMTP test failed - recipient refused: %s", smtp_failure_log_text(e)
         )
         return {"success": False, "message": "Recipient email was refused by the server"}
     except TimeoutError:
@@ -2768,7 +2782,8 @@ You can now use email features like M3U Digest reports.
         return {"success": False, "message": f"Connection timed out to {request.smtp_host}:{request.smtp_port}"}
     except Exception as e:
         logger.error(
-            "[SETTINGS-TEST] SMTP test failed - unexpected error: %s", redact_exception(e)
+            "[SETTINGS-TEST] SMTP test failed - unexpected error: %s",
+            smtp_failure_log_text(e) or redact_exception(e),
         )
         return {"success": False, "message": "Unexpected error during SMTP test"}
 

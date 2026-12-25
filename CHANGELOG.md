@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Security
 
+- **SMTP failures from the Settings test, alert emails and the M3U digest are logged by reply code, without the server's reply text or any email address (build 0.18.2-0280).** A successful Settings SMTP test no longer logs the recipient (bead `enhancedchannelmanager-v6i92`).
+
+- **The Cross-Instance Sync form warns while you type a Base URL that contains a user name or password (build 0.18.2-0280).** ECM already refused to save such a URL; the form now says so before you save (bead `enhancedchannelmanager-zq888`).
+
+- **A DBAS backup is written as `.zip.partial` (plus `.zip.enc.partial` when encrypted) and gets its backup name only when complete (build 0.18.2-0280).** A killed backup can no longer leave a truncated or unencrypted file in Saved Backups (bead `enhancedchannelmanager-nk7se`).
+
 - **A sync target moved to a new base URL sends nothing until an admin confirms an Apply for the new host (build 0.18.2-0279).** Every apply sends this instance's provider credentials to the sync target. A new target already waited for a confirmed Apply, but a target whose base URL was changed kept applying, so its next apply sent those credentials to the new host. A moved target now sends nothing until an admin runs a preview and confirms **Apply**. The preview and the Apply dialog name the new host and the providers whose credentials would go there (bead `enhancedchannelmanager-lpx5d`).
 
 - **The OneDrive backup adapter goes through the outbound address check on every request (build 0.18.2-0279).** It reaches only `graph.microsoft.com` and `login.microsoftonline.com`, over https only, and does not follow redirects (bead `enhancedchannelmanager-73dgw`).
@@ -87,6 +93,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Settings > MCP > Available Tools now lists every tool the MCP server offers, and a test keeps it that way (build 0.18.2-0191; bead `enhancedchannelmanager-s5qh1`).** The grid described about 85 of the 201 tools the server registers, so most of what Claude can do through ECM (tags, logos, Event Sync, dummy EPG, Schedules Direct lineups, backups, dedup merges, channel CSV, cloud and sync targets) was missing. Each card now has a "Show tools" disclosure naming every tool in the category with a one-line description, and the card count is the number of tools listed. Tags, Logos and Event Sync are new categories. The deprecated `*_auto_creation_*` aliases are listed and marked as aliases of their `*_channel_pipeline_*` replacements. `mcpToolCategories.test.ts` reads the `@mcp.tool()` registrations under `mcp-server/` and fails if a registered tool is missing from the grid or the grid names a tool the server does not register. It runs in the frontend suite, whose CI job is a required check; the MCP Server Tests job is not required. Adding or removing an MCP tool now means editing `mcpToolCategories.ts` in the same change.
 
 ### Fixed
+
+- **Database Cleanup and ECM's M3U account delete also remove the M3U change-log entries of deleted accounts (build 0.18.2-0280).** Cleanup still acts only on a complete account list from Dispatcharr (bead `enhancedchannelmanager-s9k0z`).
+
+- **Changing the Dispatcharr URL keeps M3U Changes history (build 0.18.2-0280).** Each provider's next capture checks its name: the same provider continues, a different one is logged as new, and an unconfirmed one is stored quietly with one Journal line (bead `enhancedchannelmanager-rcp3k`).
+
+- **A Dispatcharr login whose ECM account was saved before v0.16.0-0037 now signs in (build 0.18.2-0280).** The login moves that account to the real Dispatcharr user id and keeps its roles. These logins used to fail with an error. Startup logs any such accounts still waiting, and duplicates for an admin to resolve (bead `enhancedchannelmanager-c6e0u`).
+
+- **Every SMTP send closes its connection when STARTTLS, login or the send fails (build 0.18.2-0280).** A failed QUIT no longer leaves the socket open (bead `enhancedchannelmanager-kvrpd`).
+
+- **A cancelled SMTP send stops at once and sends nothing afterwards (build 0.18.2-0280).** It used to run until the socket timeout (bead `enhancedchannelmanager-t68y7`).
+
+- **The MCP `create_sync_target`, `update_sync_target` and `delete_sync_target` tools say plainly that ECM refuses them (build 0.18.2-0280).** ECM refuses them to the MCP key. Each tool names the target and points to **Settings > Backup & Restore > Cross-Instance Sync** (bead `enhancedchannelmanager-so7fl`).
+
+- **Confirming the Apply for a moved sync target also re-enables its scheduled syncs for the new address (build 0.18.2-0280).** The Apply result names each schedule (bead `enhancedchannelmanager-veo8w`).
+
+- **A sync stopped by a gate notes "Sync stopped before changing anything on the sync target" (build 0.18.2-0280).** Ten ECM setting names in restore reports now match the Settings page (bead `enhancedchannelmanager-05lmu`).
+
+- **Google Drive and OneDrive backups go into the cloud target's Upload Path, inside the Folder ID or Folder Path (build 0.18.2-0280).** A repeated slash or a `.` folder is tidied, and saved targets keep backing up to the tidied path. A `..` folder, a backslash, a drive path or a control character is refused on save and fails that target's upload. Backups made before this release stay where they were and are not counted by retention (bead `enhancedchannelmanager-v3h1u`).
+
+- **Saving settings to a file other than settings.json no longer changes the settings ECM is running with (build 0.18.2-0280).** Only a save to settings.json updates them (bead `enhancedchannelmanager-rd8id`).
+
+- **A restore upload copy in /config is locked for its whole life (build 0.18.2-0280).** After a crash it is removed at the next start instead of after six hours (bead `enhancedchannelmanager-uzoii`).
+
+- **The profile-conflict dialog and the EPG source, dummy EPG source and dummy EPG profile editors keep a click or keystroke made the moment they open (build 0.18.2-0280).** The dialog's own reset after opening used to undo it (bead `enhancedchannelmanager-e5inp`).
 
 - **The MCP `create_m3u_account` and `delete_m3u_account` tools say plainly that ECM refuses them (build 0.18.2-0279).** ECM refuses both to the MCP key. Instead of an HTTP status line, each tool now names the account, says nothing was changed and points to **M3U Manager**, where an admin can make the change. The delete preview names the account too (bead `enhancedchannelmanager-naqpa`).
 

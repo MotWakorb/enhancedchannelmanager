@@ -11,6 +11,7 @@ import * as api from '../services/api';
 import { useAsyncOperation } from '../hooks/useAsyncOperation';
 import { ModalOverlay } from './ModalOverlay';
 import { useOwnedDialog } from '../hooks/useOwnedDialog';
+import { useResetWhenChanged } from '../hooks/useResetWhenChanged';
 import { SubstitutionPairsEditor } from './SubstitutionPairsEditor';
 import { PatternBuilder } from './patternBuilder';
 import { VariantTabs } from './patternBuilder/VariantTabs';
@@ -224,8 +225,10 @@ export const DummyEPGProfileModal = memo(function DummyEPGProfileModal({
     }
   }, [isOpen]);
 
-  // Load profile data when modal opens
-  useEffect(() => {
+  // Load profile data when modal opens, during render: an effect ran after the
+  // form was on screen and wiped input given before it (bead e5inp).
+  // clearError only sets this component's own error state.
+  useResetWhenChanged([isOpen, profile, importData], () => {
     if (isOpen) {
       if (profile) {
         setName(profile.name);
@@ -347,7 +350,7 @@ export const DummyEPGProfileModal = memo(function DummyEPGProfileModal({
       setGroupSearchTerm('');
       clearError();
     }
-  }, [isOpen, profile, importData, clearError]);
+  });
 
   // Active variant helpers
   const activeVariant = variants[activeVariantIndex] || makeEmptyVariant();

@@ -595,7 +595,15 @@ class TestAdminUploadsStillWork:
         admin = _seed_user(test_session, "admin", is_admin=True)
         token = create_access_token(admin.id, admin.username)
         engine = MagicMock()
-        engine.run_task = AsyncMock(return_value=None)
+        staged = {}
+
+        async def run_task(task_id, parameters, run_id):
+            # Read while the run owns the copy: it is removed once the run is
+            # done (bead uzoii).
+            with open(parameters["artifact_path"], "rb") as fh:
+                staged["bytes"] = fh.read()
+
+        engine.run_task = AsyncMock(side_effect=run_task)
         payload = b"PK\x03\x04" + b"z" * (3 * 1024 * 1024)
 
         with patch("task_engine.get_engine", return_value=engine):
@@ -614,8 +622,7 @@ class TestAdminUploadsStillWork:
         assert parameters["passphrase"] == "correct horse"
         artifact = parameters["artifact_path"]
         assert artifact.startswith(str(restore_pool))
-        with open(artifact, "rb") as fh:
-            assert fh.read() == payload
+        assert staged["bytes"] == payload
         assert spool_files == []
 
     async def test_admin_restore_missing_file_part_is_422(

@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1268
+    assert len(manifest["files"]) == 1277
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -531,6 +531,125 @@ OUTBOUND_UPLOAD_HARDENING_CHANGED_FILES = frozenset(
 )
 
 
+M3U_HISTORY_SMTP_CLOSE_SYNC_REBIND_AND_BACKUP_PATHS_ADDED_FILES = frozenset(
+    {
+        "backend/alembic/versions/20261225_1300_0070_m3u_account_baseline_server_changed.py",
+        "backend/cloud_storage/remote_path.py",
+        "frontend/src/components/DummyEPGProfileModal.test.tsx",
+        "frontend/src/components/DummyEPGSourceModal.test.tsx",
+        "frontend/src/hooks/useResetWhenChanged.test.tsx",
+        "frontend/src/hooks/useResetWhenChanged.ts",
+        "frontend/src/test/utils/dialogOpenRace.ts",
+        "mcp-server/tests/test_so7fl_sync_target_write_refusal.py",
+        "mcp-server/tools/_mcp_refusal.py",
+    }
+)
+M3U_HISTORY_SMTP_CLOSE_SYNC_REBIND_AND_BACKUP_PATHS_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/alert_methods_smtp.py",
+        "backend/auth/routes.py",
+        "backend/cloud_storage/gdrive_adapter.py",
+        "backend/cloud_storage/onedrive_adapter.py",
+        "backend/config.py",
+        "backend/credential_sentinel.py",
+        "backend/m3u_change_detector.py",
+        "backend/models.py",
+        "backend/routers/cloud_targets.py",
+        "backend/routers/m3u.py",
+        "backend/routers/settings.py",
+        "backend/routers/sync_targets.py",
+        "backend/security/smtp_outbound.py",
+        "backend/tasks/cleanup.py",
+        "backend/tasks/dbas_backup.py",
+        "backend/tasks/dbas_sync.py",
+        "backend/tasks/dbas_sync_engine.py",
+        "backend/tasks/m3u_digest.py",
+        "backend/tasks/m3u_refresh.py",
+        "frontend/src/components/DummyEPGProfileModal.tsx",
+        "frontend/src/components/DummyEPGSourceModal.tsx",
+        "frontend/src/components/ProfileConflictReviewModal.test.tsx",
+        "frontend/src/components/ProfileConflictReviewModal.tsx",
+        "frontend/src/components/settings/CloudTargetEditor.test.tsx",
+        "frontend/src/components/settings/CloudTargetEditor.tsx",
+        "frontend/src/components/settings/SyncTargetsCard.test.tsx",
+        "frontend/src/components/settings/SyncTargetsCard.tsx",
+        "frontend/src/components/settings/mcpToolCategories.test.ts",
+        "frontend/src/components/settings/mcpToolCategories.ts",
+        "frontend/src/components/tabs/EPGManagerTab.test.tsx",
+        "frontend/src/components/tabs/EPGManagerTab.tsx",
+        "mcp-server/tests/test_g1aw4_sync_target_base_url_redaction.py",
+        "mcp-server/tools/m3u.py",
+        "mcp-server/tools/sync_targets.py",
+    }
+)
+
+
+def _before_m3u_history_smtp_close_sync_rebind_and_backup_paths(manifest):
+    key = "m3u_history_smtp_close_sync_rebind_and_backup_paths"
+    update = manifest[key]
+    assert update["base_commit"] == "33d3c7156777287624fd4671197d213f47335976"
+    assert update["beads"] == [
+        "enhancedchannelmanager-s9k0z",
+        "enhancedchannelmanager-rcp3k",
+        "enhancedchannelmanager-c6e0u",
+        "enhancedchannelmanager-kvrpd",
+        "enhancedchannelmanager-v6i92",
+        "enhancedchannelmanager-t68y7",
+        "enhancedchannelmanager-so7fl",
+        "enhancedchannelmanager-veo8w",
+        "enhancedchannelmanager-05lmu",
+        "enhancedchannelmanager-zq888",
+        "enhancedchannelmanager-v3h1u",
+        "enhancedchannelmanager-rd8id",
+        "enhancedchannelmanager-uzoii",
+        "enhancedchannelmanager-nk7se",
+        "enhancedchannelmanager-e5inp",
+    ]
+    assert update["version"] == "0.18.2-0280"
+    assert update["previous_manifest_sha256"] == (
+        "775aa22f9be18ec78f999296aa30aaa5ad9b68b9a8618a2c260a53d7b03df243"
+    )
+    assert (
+        set(update["added_files"])
+        == M3U_HISTORY_SMTP_CLOSE_SYNC_REBIND_AND_BACKUP_PATHS_ADDED_FILES
+    )
+    assert (
+        set(update["changed_files"])
+        == M3U_HISTORY_SMTP_CLOSE_SYNC_REBIND_AND_BACKUP_PATHS_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1268
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_m3u_history_smtp_close_sync_rebind_and_backup_paths_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_m3u_history_smtp_close_sync_rebind_and_backup_paths(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["m3u_history_smtp_close_sync_rebind_and_backup_paths"]
+        == manifest["m3u_history_smtp_close_sync_rebind_and_backup_paths"]
+    )
+
+
 OUTBOUND_RANGES_LOG_SCRUB_SYNC_MOVE_AND_RESTORE_REPORT_ADDED_FILES = frozenset(
     {
         "backend/alembic/versions/20261225_1200_0069_sync_target_destination_unconfirmed.py",
@@ -591,6 +710,7 @@ OUTBOUND_RANGES_LOG_SCRUB_SYNC_MOVE_AND_RESTORE_REPORT_CHANGED_FILES = frozenset
 
 
 def _before_outbound_ranges_log_scrub_sync_move_and_restore_report(manifest):
+    manifest = _before_m3u_history_smtp_close_sync_rebind_and_backup_paths(manifest)
     key = "outbound_ranges_log_scrub_sync_move_and_restore_report"
     update = manifest[key]
     assert update["base_commit"] == "2c8878e35d51cf2e8b4a6213509b6477aab8780e"

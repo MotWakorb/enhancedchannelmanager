@@ -137,8 +137,8 @@ fix that registration error before scheduling sync.
 **Changing a target's Base URL needs its credentials again.** Click the target's
 **Edit** button to correct it. Leaving the credential boxes blank keeps the stored
 ones, but only for the stored address: ECM never sends them to a new one. If you
-change the Base URL to another scheme (`http` to `https`), host, port, user name
-or path, the form asks for the username and password (or API key) again, and for
+change the Base URL to another scheme (`http` to `https`), host, port or path,
+the form asks for the username and password (or API key) again, and for
 the Schedules Direct password if one is stored, and **Save changes** refuses until
 you enter them. Instead of entering the Schedules Direct password, you can tick
 **Remove the stored Schedules Direct password**. The path counts because ECM
@@ -155,10 +155,12 @@ the scheduled ones, until you click **Sync now (preview)** and then confirm
 **Apply**. The preview names the providers whose credentials an apply would
 send, and the **Apply Sync** dialog repeats the host and those provider names
 before you type the target's name. A scheduled run before then is skipped with
-a notification that says why; nothing is sent. Once the Apply has been
-confirmed, re-save the target's schedule under **Settings → Scheduled Tasks**
-so scheduled runs apply again (the move also invalidated the schedule's saved
-authorization).
+a notification that says why; nothing is sent. Confirming the Apply also
+re-authorizes the target's apply schedules for the new address, so scheduled
+runs apply again without re-saving them; the Apply result names each schedule
+it re-authorized. A schedule saved before ECM recorded schedule authorizations
+is not covered: the scheduled run's notification says to re-save it under
+**Settings → Scheduled Tasks**.
 
 **Removing the Schedules Direct password.** Edit the target and tick **Remove the
 stored Schedules Direct password**, then **Save changes**. A blank password box
@@ -168,6 +170,12 @@ the target.
 **The Base URL cannot contain `?` or `#`.** ECM adds the API path after the Base
 URL, so a query or fragment would break every request. The form and the server
 refuse a new Base URL that contains either.
+
+**The Base URL cannot contain a user name or password, or a backslash.** Enter
+the username and password (or API key) in their own boxes, not as
+`user:pass@` before the host. A backslash (`\`) is read as `/` by a browser,
+which would show a different host from the one ECM connects to; use `/`. The
+form says so as you type, and the server refuses a new Base URL with either.
 
 ### Step 2: Run a preview
 

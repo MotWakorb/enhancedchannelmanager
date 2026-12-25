@@ -72,7 +72,8 @@ async def test_delete_preview_redacts_userinfo():
     url = _printed_url(text)
     assert (url.hostname, url.port) == ("b.example.com", 8443)
     assert url.password is None
-    assert "will be deleted" in text
+    # Bead so7fl: the preview says the confirmed delete is refused to the MCP key.
+    assert "would be deleted" in text
 
 
 @pytest.mark.asyncio

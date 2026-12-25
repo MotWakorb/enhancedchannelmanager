@@ -1187,22 +1187,25 @@ async def patch_m3u_account(
 
 def _delete_account_snapshots(account_id: int) -> None:
     """Delete every ``m3u_snapshots`` row of a deleted M3U account (qbd8j),
-    and its ``m3u_account_baselines`` row (eq3sx).
+    its ``m3u_account_baselines`` row (eq3sx) and its ``m3u_change_logs``
+    rows (s9k0z), in one transaction.
 
-    The account's ``m3u_change_logs`` rows are kept, and they also count as
-    evidence of a stored baseline, so an account that reused this id would
-    have its first listing stored quietly until change-log retention prunes
-    them. Ids are not reused in practice: Dispatcharr assigns them from a
-    Postgres sequence.
+    With all three gone, an account that reused this id would be a new
+    provider to the change detector, and its first listing logged as added.
+    Ids are not reused in practice: Dispatcharr assigns them from a Postgres
+    sequence.
 
     Logs and returns on failure: the caller has already deleted the account
     upstream, so the response must still report the delete.
     """
     from database import get_session
-    from models import M3UAccountBaseline, M3USnapshot
+    from models import M3UAccountBaseline, M3UChangeLog, M3USnapshot
 
     try:
         with get_session() as db:
+            change_rows = db.query(M3UChangeLog).filter(
+                M3UChangeLog.m3u_account_id == account_id,
+            ).delete(synchronize_session=False)
             deleted = db.query(M3USnapshot).filter(
                 M3USnapshot.m3u_account_id == account_id,
             ).delete(synchronize_session=False)
@@ -1210,7 +1213,10 @@ def _delete_account_snapshots(account_id: int) -> None:
                 M3UAccountBaseline.m3u_account_id == account_id,
             ).delete(synchronize_session=False)
             db.commit()
-        logger.info("[M3U] Deleted %s change snapshots of deleted account %s", deleted, account_id)
+        logger.info(
+            "[M3U] Deleted %s change snapshots and %s change-log rows of deleted account %s",
+            deleted, change_rows, account_id,
+        )
     except Exception as snapshot_err:
         logger.error(
             "[M3U] Account %s was deleted, but its change snapshots could not be removed: %s",

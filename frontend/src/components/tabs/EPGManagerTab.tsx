@@ -24,6 +24,7 @@ import { DummyEPGManagerSection } from '../DummyEPGManagerSection';
 import { CustomSelect } from '../CustomSelect';
 import { ModalOverlay } from '../ModalOverlay';
 import { useOwnedDialog } from '../../hooks/useOwnedDialog';
+import { useResetWhenChanged } from '../../hooks/useResetWhenChanged';
 import { PageHeader } from '../PageHeader';
 import { RouteHeaderSlot } from '../RouteHeaderSlots';
 import { DenseToolbar } from '../DenseToolbar';
@@ -313,7 +314,9 @@ function EPGSourceModal({ isOpen, source, onClose, onSave }: EPGSourceModalProps
 
   const isSD = sourceType === 'schedules_direct';
 
-  useEffect(() => {
+  // Prefill during render: an effect ran after the form was on screen and
+  // wiped input given before it (bead e5inp).
+  useResetWhenChanged([source, isOpen], () => {
     if (source) {
       setName(source.name);
       setSourceType(source.source_type);
@@ -343,7 +346,7 @@ function EPGSourceModal({ isOpen, source, onClose, onSave }: EPGSourceModalProps
       setIsActive(true);
     }
     setError(null);
-  }, [source, isOpen]);
+  });
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

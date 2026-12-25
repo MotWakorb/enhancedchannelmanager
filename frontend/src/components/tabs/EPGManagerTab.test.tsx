@@ -15,6 +15,7 @@ import { useServerDataInvalidation } from '../../hooks/useServerDataInvalidation
 import { EPGManagerTab, getTiedPriorities } from './EPGManagerTab';
 import type { EPGSource } from '../../types';
 import { HttpError } from '../../services/httpClient';
+import { actAsItAppears, typeNatively } from '../../test/utils/dialogOpenRace';
 
 vi.mock('../../services/api', () => ({
   getEPGSources: vi.fn(),
@@ -148,6 +149,35 @@ describe('EPGManagerTab — legacy Dummy EPG Sources section', () => {
     expect(
       screen.queryByRole('button', { name: /Add Dummy EPG/i })
     ).not.toBeInTheDocument();
+  });
+});
+
+describe('EPGManagerTab: editing a source (bead e5inp)', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+  });
+
+  it('keeps a name typed the moment the editor appears after fetching the source', async () => {
+    const listed = makeSource({ id: 5, name: 'Guru XMLTV' });
+    vi.mocked(api.getEPGSources).mockResolvedValue([listed]);
+    vi.mocked(api.getEPGSource).mockResolvedValue({ ...listed });
+    render(<EPGManagerTab />);
+    const edit = await screen.findByRole('button', { name: 'Edit EPG source' });
+
+    // Edit fetches the full source first, so the editor opens from an async
+    // update; type in the gap between its commit and its effects.
+    const stop = actAsItAppears('input#name', (input) => typeNatively(input, 'Guru Renamed'));
+    try {
+      fireEvent.click(edit);
+      const dialog = await screen.findByRole('dialog', { name: /Edit/ });
+      await waitFor(() => expect(within(dialog).getByLabelText(/Name/)).toHaveValue('Guru Renamed'));
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(within(dialog).getByLabelText(/Name/)).toHaveValue('Guru Renamed');
+    } finally {
+      stop();
+    }
   });
 });
 

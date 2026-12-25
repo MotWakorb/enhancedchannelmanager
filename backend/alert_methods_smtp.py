@@ -9,7 +9,6 @@ Every connection goes through :func:`security.smtp_outbound.open_smtp`, which
 holds the SMTP host to the outbound address policy and connects to the address
 it checked (bead nnqqz).
 """
-import asyncio
 import logging
 import smtplib
 import ssl
@@ -23,7 +22,14 @@ from alert_methods import AlertMethod, AlertMessage, register_method
 from config import get_settings
 from log_utils import redact_exception, redact_exception_text
 from security import ssrf
-from security.smtp_outbound import SMTP_HOST_SUBJECT, open_smtp
+from security.smtp_outbound import (
+    SMTP_HOST_SUBJECT,
+    SMTPCancelScope,
+    close_smtp,
+    open_smtp,
+    run_smtp_in_thread,
+    smtp_failure_log_text,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -250,30 +256,34 @@ class SMTPMethod(AlertMethod):
         use_tls = smtp_config["use_tls"]
         use_ssl = smtp_config["use_ssl"]
 
-        def deliver() -> None:
+        def deliver(scope: SMTPCancelScope) -> None:
             # Bead nnqqz: refused hosts raise SSRFError before any socket.
-            server = open_smtp(smtp_host, smtp_port, use_ssl=use_ssl, timeout=10)
+            server = scope.attach(open_smtp(smtp_host, smtp_port, use_ssl=use_ssl, timeout=10))
 
             try:
                 if use_tls and not use_ssl:
+                    scope.checkpoint()
                     server.starttls(context=ssl.create_default_context())
 
                 # Read credentials just before login to keep them out of log scope
                 _user = smtp_config.get("smtp_user") or None
                 _pass = smtp_config.get("smtp_password") or None
                 if _user and _pass:
+                    scope.checkpoint()
                     server.login(_user, _pass)
                 del _user, _pass
 
                 logger.debug("[ALERTS-SMTP] SMTP method %s: Sending to %s recipient(s)", self.name, len(to_emails))
+                scope.checkpoint()
                 server.sendmail(from_email, to_emails, msg.as_string())
             finally:
-                server.quit()
+                close_smtp(server)
 
         try:
             # smtplib blocks for up to the timeout on a slow server; a worker
-            # thread keeps the event loop serving requests (bead iuq84).
-            await asyncio.to_thread(deliver)
+            # thread keeps the event loop serving requests (bead iuq84), and
+            # stops if this send is cancelled (bead t68y7).
+            await run_smtp_in_thread(deliver)
             logger.info("[ALERTS-SMTP] SMTP method %s: Email sent to %s recipient(s)", self.name, len(to_emails))
             return True
 
@@ -283,11 +293,19 @@ class SMTPMethod(AlertMethod):
                 self.name,
             )
             return False
+        # Bead v6i92: a server refusal is logged by its reply code only; its
+        # reply text and the recipient addresses stay out of the log.
         except smtplib.SMTPAuthenticationError as e:
-            logger.error("[ALERTS-SMTP] SMTP method %s: Authentication failed: %s", self.name, redact_exception_text(e))
+            logger.error(
+                "[ALERTS-SMTP] SMTP method %s: Authentication failed: %s",
+                self.name, smtp_failure_log_text(e),
+            )
             return False
         except smtplib.SMTPException as e:
-            logger.error("[ALERTS-SMTP] SMTP method %s: SMTP error: %s", self.name, redact_exception_text(e))
+            logger.error(
+                "[ALERTS-SMTP] SMTP method %s: SMTP error: %s",
+                self.name, smtp_failure_log_text(e) or redact_exception_text(e),
+            )
             return False
         except Exception as e:
             logger.error("[ALERTS-SMTP] SMTP method %s: Unexpected error: %s", self.name, redact_exception(e))
@@ -312,23 +330,25 @@ class SMTPMethod(AlertMethod):
         smtp_user = smtp_config["smtp_user"]
         smtp_password = smtp_config["smtp_password"]
 
-        def probe() -> None:
+        def probe(scope: SMTPCancelScope) -> None:
             # Bead nnqqz: refused hosts raise SSRFError before any socket.
-            server = open_smtp(smtp_host, smtp_port, use_ssl=use_ssl, timeout=10)
+            server = scope.attach(open_smtp(smtp_host, smtp_port, use_ssl=use_ssl, timeout=10))
 
             try:
                 if use_tls and not use_ssl:
+                    scope.checkpoint()
                     server.starttls(context=ssl.create_default_context())
 
                 if smtp_user and smtp_password:
+                    scope.checkpoint()
                     server.login(smtp_user, smtp_password)
             finally:
-                server.quit()
+                close_smtp(server)
 
         try:
             # Connect and log in off the event loop (bead iuq84), then send
             # the test message through send(), which opens its own connection.
-            await asyncio.to_thread(probe)
+            await run_smtp_in_thread(probe)
 
             test_message = AlertMessage(
                 title="Connection Test",
@@ -355,10 +375,14 @@ class SMTPMethod(AlertMethod):
         except Exception as e:
             # An SMTP server's reply can echo the account or more (security
             # review F3): fixed message out, scrubbed detail to the log.
-            logger.warning(
-                "[ALERTS-SMTP] Connection test for %s failed: %s: %s",
-                self.name, type(e).__name__, redact_exception_text(e),
-            )
+            reply = smtp_failure_log_text(e)
+            if reply is not None:
+                logger.warning("[ALERTS-SMTP] Connection test for %s failed: %s", self.name, reply)
+            else:
+                logger.warning(
+                    "[ALERTS-SMTP] Connection test for %s failed: %s: %s",
+                    self.name, type(e).__name__, redact_exception_text(e),
+                )
             return False, "SMTP test failed - check Email Settings; see the backend log"
 
     async def send_digest(self, messages: List[AlertMessage]) -> bool:
@@ -421,25 +445,28 @@ class SMTPMethod(AlertMethod):
         smtp_user = smtp_config["smtp_user"] or None
         smtp_password = smtp_config["smtp_password"] or None
 
-        def deliver() -> None:
+        def deliver(scope: SMTPCancelScope) -> None:
             # Bead nnqqz: refused hosts raise SSRFError before any socket.
-            server = open_smtp(smtp_host, smtp_port, use_ssl=use_ssl, timeout=10)
+            server = scope.attach(open_smtp(smtp_host, smtp_port, use_ssl=use_ssl, timeout=10))
 
             try:
                 if use_tls and not use_ssl:
+                    scope.checkpoint()
                     server.starttls(context=ssl.create_default_context())
 
                 if smtp_user and smtp_password:
+                    scope.checkpoint()
                     server.login(smtp_user, smtp_password)
 
                 logger.debug("[ALERTS-SMTP] SMTP method %s: Sending digest with %s alerts", self.name, len(messages))
+                scope.checkpoint()
                 server.sendmail(from_email, to_emails, msg.as_string())
             finally:
-                server.quit()
+                close_smtp(server)
 
         try:
-            # Off the event loop, as in send() (bead iuq84).
-            await asyncio.to_thread(deliver)
+            # Off the event loop, as in send() (beads iuq84, t68y7).
+            await run_smtp_in_thread(deliver)
             logger.info("[ALERTS-SMTP] SMTP method %s: Digest sent with %s alerts", self.name, len(messages))
             return True
 
@@ -451,7 +478,11 @@ class SMTPMethod(AlertMethod):
             )
             return False
         except Exception as e:
-            logger.error("[ALERTS-SMTP] SMTP method %s: Failed to send digest: %s", self.name, redact_exception(e))
+            # Bead v6i92: a server refusal by its reply code only, as in send().
+            logger.error(
+                "[ALERTS-SMTP] SMTP method %s: Failed to send digest: %s",
+                self.name, smtp_failure_log_text(e) or redact_exception(e),
+            )
             return False
 
     def _build_html_digest(self, messages: List[AlertMessage], counts: dict) -> str:

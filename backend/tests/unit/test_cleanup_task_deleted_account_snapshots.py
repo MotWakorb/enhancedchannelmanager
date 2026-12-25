@@ -1,14 +1,16 @@
-"""Database Cleanup removes the M3U snapshots of accounts deleted directly in
-Dispatcharr (bead enhancedchannelmanager-e75e9).
+"""Database Cleanup removes the M3U snapshots (bead
+enhancedchannelmanager-e75e9) and change-log rows (bead s9k0z) of accounts
+deleted directly in Dispatcharr.
 
 Cleanup keeps each account's newest snapshot whatever its age (bead qbd8j),
 and ECM's own account delete removes them all. An account deleted in
-Dispatcharr itself left its newest snapshot (up to ~650 KB) forever.
+Dispatcharr itself left its newest snapshot (up to ~650 KB) forever, and its
+change-log rows until retention pruned them.
 
 The pass acts only on a complete account list. A fetch error, a non-list
 body, an empty list, an entry without a usable id, or a list that shares no
-account with ECM's records deletes nothing and says why. Change-log rows and
-baseline markers are left alone.
+account with ECM's records deletes nothing and says why. Baseline markers are
+left alone.
 """
 from __future__ import annotations
 
@@ -88,6 +90,31 @@ def _marker_accounts(engine) -> set[int]:
         session.close()
 
 
+def _add_change_rows(engine, rows_per_account: dict[int, int]) -> None:
+    session = sessionmaker(bind=engine)()
+    try:
+        for account_id, rows in rows_per_account.items():
+            for _ in range(rows):
+                session.add(M3UChangeLog(
+                    m3u_account_id=account_id, change_time=datetime.utcnow(),
+                    change_type="group_added", group_name="Sports", count=1,
+                ))
+        session.commit()
+    finally:
+        session.close()
+
+
+def _change_row_accounts(engine) -> dict[int, int]:
+    session = sessionmaker(bind=engine)()
+    try:
+        counts: dict[int, int] = {}
+        for row in session.query(M3UChangeLog).all():
+            counts[row.m3u_account_id] = counts.get(row.m3u_account_id, 0) + 1
+        return counts
+    finally:
+        session.close()
+
+
 async def _run(engine, fetch):
     session = sessionmaker(bind=engine)()
     task = CleanupTask()
@@ -147,23 +174,57 @@ class TestRemovesDeletedAccounts:
         assert result.details["m3u_deleted_accounts"] == {"removed": [], "not_checked": None}
 
     @pytest.mark.asyncio
-    async def test_change_rows_of_removed_accounts_are_kept(self, engine):
+    async def test_change_rows_of_removed_accounts_are_removed(self, engine):
+        """Bead s9k0z: the change-log rows of an account gone from Dispatcharr
+        go with its snapshots; a present account keeps its rows."""
+        _add_change_rows(engine, {1: 2, 2: 3})
+
+        result = await _run(engine, AsyncMock(return_value=[{"id": 1}]))
+
+        assert _change_row_accounts(engine) == {1: 2}
+        assert result.details["deleted"]["m3u_deleted_account_change_logs"] == 3
+
+    @pytest.mark.asyncio
+    async def test_an_account_with_only_change_rows_is_removed(self, engine):
+        """Its snapshots went earlier (an older cleanup, or 8b), but its change
+        rows still name it in M3U Changes."""
+        _add_change_rows(engine, {40: 2})
         session = sessionmaker(bind=engine)()
-        session.add(M3UChangeLog(
-            m3u_account_id=2, change_time=datetime.utcnow(),
-            change_type="group_added", group_name="Sports", count=1,
+        session.add(M3UAccountBaseline(
+            m3u_account_id=40, first_captured_at=datetime.utcnow(), account_name="Delta TV",
         ))
         session.commit()
         session.close()
 
-        await _run(engine, AsyncMock(return_value=[{"id": 1}]))
+        result = await _run(engine, AsyncMock(return_value=[{"id": 1}, {"id": 2}, {"id": 3}]))
 
+        assert _change_row_accounts(engine) == {}
+        assert _marker_accounts(engine) == {1, 2, 3, 40}
+        assert result.details["m3u_deleted_accounts"] == {
+            "removed": ["Delta TV"], "not_checked": None,
+        }
+        assert result.message.endswith(
+            "Removed 2 M3U change-log rows of 1 account no longer in "
+            "Dispatcharr: 'Delta TV'."
+        )
+
+    @pytest.mark.asyncio
+    async def test_change_rows_written_after_the_list_was_fetched_are_kept(self, engine):
         session = sessionmaker(bind=engine)()
-        try:
-            [row] = session.query(M3UChangeLog).all()
-            assert row.m3u_account_id == 2
-        finally:
-            session.close()
+
+        async def fetch_then_capture():
+            later = datetime.utcnow() + timedelta(seconds=1)
+            session.add(M3UChangeLog(
+                m3u_account_id=51, change_time=later,
+                change_type="group_added", group_name="Sports", count=1,
+            ))
+            session.commit()
+            return [{"id": 1}]
+
+        await _run(engine, fetch_then_capture)
+        session.close()
+
+        assert _change_row_accounts(engine) == {51: 1}
 
     @pytest.mark.asyncio
     async def test_a_snapshot_taken_after_the_list_was_fetched_is_kept(self, engine):
@@ -202,6 +263,18 @@ class TestResultText:
             "removed": ["Beta TV", "an account removed in Dispatcharr"],
             "not_checked": None,
         }
+
+    @pytest.mark.asyncio
+    async def test_the_message_counts_removed_change_rows(self, engine):
+        _add_change_rows(engine, {2: 1, 3: 2})
+
+        result = await _run(engine, AsyncMock(return_value=[{"id": 1}]))
+
+        assert result.message.endswith(
+            "Removed 3 M3U snapshots and 3 M3U change-log rows of 2 accounts "
+            "no longer in Dispatcharr: 'Beta TV' and an account removed in "
+            "Dispatcharr."
+        )
 
     @pytest.mark.asyncio
     async def test_one_named_account_reads_in_the_singular(self, engine):
@@ -272,7 +345,8 @@ class TestFailsSafe:
             (AsyncMock(return_value=[{"id": 1}, "2"]),
              "an entry in Dispatcharr's account list has no account id"),
             (AsyncMock(return_value=[{"id": 77}, {"id": 78}]),
-             "none of the 3 accounts ECM has snapshots of is in Dispatcharr's account list"),
+             "none of the 3 accounts ECM has M3U change data for is in "
+             "Dispatcharr's account list"),
         ],
         ids=[
             "connect-error", "http-502", "bad-json", "empty", "paged-envelope",
@@ -281,14 +355,36 @@ class TestFailsSafe:
         ],
     )
     async def test_an_incomplete_list_removes_nothing_and_says_why(self, engine, fetch, reason):
+        _add_change_rows(engine, {2: 1, 3: 1})
+
         result = await _run(engine, fetch)
 
         assert _snapshot_accounts(engine) == {1: 1, 2: 2, 3: 1}
+        assert _change_row_accounts(engine) == {2: 1, 3: 1}
         assert _marker_accounts(engine) == {1, 2, 3}
         assert result.details["deleted"]["m3u_deleted_account_snapshots"] == 0
+        assert result.details["deleted"]["m3u_deleted_account_change_logs"] == 0
         assert result.details["m3u_deleted_accounts"] == {"removed": [], "not_checked": reason}
         assert result.message.endswith(
-            f"M3U snapshots of accounts deleted in Dispatcharr were not checked: {reason}."
+            "M3U snapshots and change-log rows of accounts deleted in Dispatcharr "
+            f"were not checked: {reason}."
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_list_sharing_no_account_with_change_rows_alone_removes_nothing(
+        self, tmp_path,
+    ):
+        """Change-log accounts count toward the overlap check too."""
+        engine = _engine(tmp_path / "rows_only.db")
+        _add_change_rows(engine, {8: 1, 9: 1})
+        try:
+            result = await _run(engine, AsyncMock(return_value=[{"id": 77}]))
+            assert _change_row_accounts(engine) == {8: 1, 9: 1}
+        finally:
+            engine.dispose()
+        assert result.details["m3u_deleted_accounts"]["not_checked"] == (
+            "none of the 2 accounts ECM has M3U change data for is in "
+            "Dispatcharr's account list"
         )
 
     @pytest.mark.asyncio

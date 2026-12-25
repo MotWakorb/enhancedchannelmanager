@@ -174,6 +174,11 @@ from tasks.dbas_sync_client import make_remote_client, sync_freshness_reason
 
 logger = logging.getLogger(__name__)
 
+#: The report note of a cycle a gate stopped before any change (bead 05lmu:
+#: operator text; it was "sync aborted: "). Nothing matches on its wording:
+#: readers use ``report.aborted_by_gate`` and ``destination_read_failures``.
+SYNC_STOPPED_NOTE = "Sync stopped before changing anything on the sync target: %s"
+
 
 # ---------------------------------------------------------------------------
 # Shared NEVER-SYNC constant — code-enforced (mirrors the always-on _REDACT_KEYS).
@@ -2641,7 +2646,7 @@ async def run_sync(
             report = RestoreReport(
                 is_dry_run=not confirm_apply, aborted_by_gate="freshness"
             )
-            report.notes.append("sync aborted: %s" % reason)
+            report.notes.append(SYNC_STOPPED_NOTE % reason)
             # This cycle stopped BEFORE a client existed, so it read nothing of
             # the destination. Without the marker the aborted preview reaches
             # the task wrapper as an ordinary dry run — is_dry_run=True,
@@ -2675,7 +2680,7 @@ async def run_sync(
         report = RestoreReport(
             is_dry_run=not confirm_apply, aborted_by_gate="destination_read"
         )
-        report.notes.append("sync aborted: %s" % unread_reason)
+        report.notes.append(SYNC_STOPPED_NOTE % unread_reason)
         _mark_destination_unread(report, unread_reason)
         _journal_sync_run(
             sync_target,

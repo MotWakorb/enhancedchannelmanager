@@ -548,6 +548,12 @@
     },
     {
       "executable": false,
+      "path": "backend/alembic/versions/20261225_1300_0070_m3u_account_baseline_server_changed.py",
+      "sha256": "0342ee719fa718a915d871d5058135fb14356f125f4d946cb5a5bb1709fe2546",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "backend/alert_methods.py",
       "sha256": "e274db679e2eb1a64a8a5ddaa84231bfb35cd53813a667d8aec67f774a2c7f6b",
       "type": "file"
@@ -567,7 +573,7 @@
     {
       "executable": false,
       "path": "backend/alert_methods_smtp.py",
-      "sha256": "6f809074476c0837e2c0793f3caf00693bf1ffcf43f41c483d77768f6f0a1ff6",
+      "sha256": "671db42ba4e28603952003c1eb62fe4dc8f686e0b68252b67ad434bd234d3ed3",
       "type": "file"
     },
     {
@@ -645,7 +651,7 @@
     {
       "executable": false,
       "path": "backend/auth/routes.py",
-      "sha256": "816563e5ad8163d0b07b885fb69f94c1c8a1946630cfd5ed633f6baa7394aed4",
+      "sha256": "9034041c882673aa924edf2035738dd76025ea926b8c5fd863dd19dfc3df9e0d",
       "type": "file"
     },
     {
@@ -789,13 +795,19 @@
     {
       "executable": false,
       "path": "backend/cloud_storage/gdrive_adapter.py",
-      "sha256": "d68036f58c4251a6be1e9ba697cbbe91d2b37da040c7fbad9722f270f4d7c874",
+      "sha256": "03ac5b306b3396c89d83e4d072730baa0c219b7b79d6cab069689ea291b0ff0a",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/cloud_storage/onedrive_adapter.py",
-      "sha256": "c8eccd2daaf1f381b892ec4c65019dddf2bacffb3ec163111bcb9f4b246b768d",
+      "sha256": "0d241d828ce88676bea732d5d9af72243319852b25a775928dd859713cb53d36",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "backend/cloud_storage/remote_path.py",
+      "sha256": "ebe4d5ae1d5f0f29fcc4a20efcc1920ad5b59838b6eb0d9f903f347b09add002",
       "type": "file"
     },
     {
@@ -837,7 +849,7 @@
     {
       "executable": false,
       "path": "backend/config.py",
-      "sha256": "c6bddde117dc993f2395510bedefe57b298217335f6bd198361b2b396dc937cd",
+      "sha256": "33809a203a2e027239e7833c97dabc2388d6b8af6da542f52f7931b40d14b854",
       "type": "file"
     },
     {
@@ -855,7 +867,7 @@
     {
       "executable": false,
       "path": "backend/credential_sentinel.py",
-      "sha256": "33575866a0f337c0c21cf9b2f24e7fdaaf741541dd990375cf0b85c39c32d9b2",
+      "sha256": "6fa806edbb6675b80eb3c39b6be31415c986324ab9d369ed6468fdcd821326fa",
       "type": "file"
     },
     {
@@ -1122,7 +1134,7 @@
     {
       "executable": false,
       "path": "backend/m3u_change_detector.py",
-      "sha256": "d3b09e5d905da97bbe1d21fe1938905a38cf5ffbb4d686b40cb3281e484eefaa",
+      "sha256": "5c43ab8abda7dc4af4dfd4701572e3ec5a25146ab9515d4ec307488850e086e8",
       "type": "file"
     },
     {
@@ -1140,7 +1152,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "688b5c3c52f2defe4892fb291a9d78a89ae6726cbaf39d906d14532863e994ed",
+      "sha256": "f99a8fdf6172d8e212044d37959ce4fc9d39c0198ef5362591f0a81b6f5f9ae8",
       "type": "file"
     },
     {
@@ -1164,7 +1176,7 @@
     {
       "executable": false,
       "path": "backend/models.py",
-      "sha256": "124e114ef6228ca2d1fb952edfb510eb2492658316b4535db6243159b85799fb",
+      "sha256": "01e9a707ebe0a8780bcd908a866bbba975a5fc72d834d4366f51ff03aee69932",
       "type": "file"
     },
     {
@@ -1314,7 +1326,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "caa276c3d44bd685eaa195097ba21c86f81a93be4d2cb016801dedd987f02b17",
+      "sha256": "868713ff7f1393470fa7c027af3b11614fbe94a7f41b25e49ddcb15a98a7f141",
       "type": "file"
     },
     {
@@ -1350,7 +1362,7 @@
     {
       "executable": false,
       "path": "backend/routers/cloud_targets.py",
-      "sha256": "b0b61dcb1f5cb9336736b75a4fe7089a44df8c958349f7486c072810208a203c",
+      "sha256": "97e00c0dccfe4713b3af720855639ea78913dd65fdb403954eeddb1b9354c639",
       "type": "file"
     },
     {
@@ -1404,7 +1416,7 @@
     {
       "executable": false,
       "path": "backend/routers/m3u.py",
-      "sha256": "8ebac94d6ceae272f9f8a3b59afd5e4dc4937c47bdff3bd495845d2a575f2d87",
+      "sha256": "988c23df19db805cb85e3e0504c0e2b75b7158e189a1c426ff3d744666505bc3",
       "type": "file"
     },
     {
@@ -1446,7 +1458,7 @@
     {
       "executable": false,
       "path": "backend/routers/settings.py",
-      "sha256": "ce27da0edd019047077f1fd28fee1d2de1f89af726d751e77882aa24098f623e",
+      "sha256": "00958bcbe9715a7b0dce9ace18c8fff18df640f86c5dcfb15a9233580da4b84e",
       "type": "file"
     },
     {
@@ -1476,7 +1488,7 @@
     {
       "executable": false,
       "path": "backend/routers/sync_targets.py",
-      "sha256": "458ac525cb648b98bb2be725e2d7ae92a6526f5d310111e59e896c8c2b817598",
+      "sha256": "7c3d29f90bb05e1f48be18ea183d5ddfb7445a58c5870f599a9e4eed3d3800d8",
       "type": "file"
     },
     {
@@ -1536,7 +1548,7 @@
     {
       "executable": false,
       "path": "backend/security/smtp_outbound.py",
-      "sha256": "1a5cc1b66b6940c0b81dc6ed69930c05d1c11a1b530a49dcd1a82a69ac34f4cf",
+      "sha256": "c50cc2b3b9fa4bb02d0665e4cad9f8d3beb3e47bb64627ecddd32a402916c357",
       "type": "file"
     },
     {
@@ -1800,13 +1812,13 @@
     {
       "executable": false,
       "path": "backend/tasks/cleanup.py",
-      "sha256": "009dde2d5dcea0215750c669331f4861585a0a525a42515e39a76f58829f83f7",
+      "sha256": "0dab4a60a4217aa7a64ebebd77c176a3ec8393ea980b01b54b1b8b33df19c929",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/tasks/dbas_backup.py",
-      "sha256": "1bbe8273182519e3c8501227261659a9ec68560f0818f6dfe7bfa972857ef393",
+      "sha256": "9028e1e58f23e2baa9ce2dbda31bf1b53c052048b7192e9be2222f10c396ce50",
       "type": "file"
     },
     {
@@ -1818,7 +1830,7 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_sync.py",
-      "sha256": "fa9f6cf5203a69fb971c2cbb9bddcee682d4a8f853c6ce86d5697ab9ecf4095b",
+      "sha256": "e505d194b2ef096d69ef8a5e89885a9f45a5c2d3fc49dcb13aa9a29d059cec5f",
       "type": "file"
     },
     {
@@ -1830,7 +1842,7 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_sync_engine.py",
-      "sha256": "df4fececcf8cd47ba673e0dc5012a1191988d4ea442b76bcf542e847a6efb1d5",
+      "sha256": "9e6334fd6e0528281ff03db5fa91efac04720824006fd4e27c1cb97ed1091f21",
       "type": "file"
     },
     {
@@ -1872,13 +1884,13 @@
     {
       "executable": false,
       "path": "backend/tasks/m3u_digest.py",
-      "sha256": "f8c585a28e8ac0f10d47e5972983665dd00d3c04245166362918dde66a19e7fe",
+      "sha256": "a3727e058f6ac147a8ac1a4314217c0c29308245b76986249fac7053b6b67cf1",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/tasks/m3u_refresh.py",
-      "sha256": "e40e0fe5ed96830c85c65098cd20815cfb586427284817ae52075668dae53c5a",
+      "sha256": "dcd7b94c26d5191f9aff9f69b19126be70c546814a485344578becfd3cb7b992",
       "type": "file"
     },
     {
@@ -2064,7 +2076,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "15081d555cc43f35120da5faa747789c5d6d0faf44e93aa1cc1594aefb68a187",
+      "sha256": "c9b6756bba70aa1877422bd6b11b05bdf5620adb222b8e2c6649461857804df8",
       "type": "file"
     },
     {
@@ -2699,8 +2711,14 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/DummyEPGProfileModal.test.tsx",
+      "sha256": "85cd54ea88ac61562caad480087a0214756828c406070859d97b764fff74ed63",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/DummyEPGProfileModal.tsx",
-      "sha256": "1314b3110b3a44785bdd4bc5de680eeca9554544b7a59b8042d746c1b52a886f",
+      "sha256": "4c6eb267a4169028cbef7f01b942426229dcf428460f6fe3ea361de4fae38ff6",
       "type": "file"
     },
     {
@@ -2711,8 +2729,14 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/DummyEPGSourceModal.test.tsx",
+      "sha256": "46baac671fa8b041e79e63b2ec169244ad5f9e6c8e35fb985e96c742f0342c26",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/DummyEPGSourceModal.tsx",
-      "sha256": "6538b3293783cd0f6b853a4a273071ef123570291f2f3031041ee5ea494e91b7",
+      "sha256": "e8857bc7fe42892c34d99bc9f33843462f63344e1132325025a4f24e694b910b",
       "type": "file"
     },
     {
@@ -3330,13 +3354,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/ProfileConflictReviewModal.test.tsx",
-      "sha256": "eb71a859a2da43b29dc94fe820eb1e987e84900d85bf24268efc116ac7a5371b",
+      "sha256": "03c9867526b42439df96c46e8afb39ade135ef3c396cb496eb67ea30e276de4f",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/ProfileConflictReviewModal.tsx",
-      "sha256": "aac843197f89435cb395a944e5cbfffbcf8d7b76c33bc91194989f9cf096937a",
+      "sha256": "66dac270e23fbae72a33d5efb86857d21f2a8fecb9ed4180adbded4bb24b608b",
       "type": "file"
     },
     {
@@ -4698,13 +4722,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/CloudTargetEditor.test.tsx",
-      "sha256": "75c31c7679eca08d5fa316499ce70d6fbed49ae582f6103cb97f01889b2390d9",
+      "sha256": "fc9a62af0d3fadf87529768a10edac9bf83972d997e4e59b1f1e95279d386929",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/CloudTargetEditor.tsx",
-      "sha256": "d961e3cbbfd21afa5e61359dc96701d12fc29bb897b5902f72d03957c78a47c5",
+      "sha256": "d94089402b19fc62b7c258e119a8580148bb6cedcd9bba881d0884a4b2b5c6f5",
       "type": "file"
     },
     {
@@ -4950,13 +4974,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/SyncTargetsCard.test.tsx",
-      "sha256": "a11a8366a77ff1cbeb83375d6308c34d0882babae47ede263f3fc257198e9736",
+      "sha256": "6a98da192a312428082e5784b64a8ddb896a396dd5eae459a936f9ff479acd60",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/SyncTargetsCard.tsx",
-      "sha256": "16867f121a242e964597790ad9a8e29130fa4eba50d8bdd2b518dd8989d94027",
+      "sha256": "f15370c0a37286d055b332e49e2b837f09726306f7cbb9a7dd4384e3aa7959bb",
       "type": "file"
     },
     {
@@ -5022,13 +5046,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/mcpToolCategories.test.ts",
-      "sha256": "f1b18134760879b3b3e21897e66fe65def53f9822e22d8622def1d0d60b42fef",
+      "sha256": "358d0a86d36e899d1faaf2185a199d25fd5368b08ba0ec1201e82cc9266beda1",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/mcpToolCategories.ts",
-      "sha256": "18452acae57cddf4405ba68b7cc11c55dc661a86c7245c4853e509dafc4d0bb4",
+      "sha256": "c782f48385e07baa7984e4d6600cc1e92cf9efb97d3835bc2dc69693ac2bb207",
       "type": "file"
     },
     {
@@ -5094,13 +5118,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/EPGManagerTab.test.tsx",
-      "sha256": "d14762e2a6725a9d402fc2a82d62988605635e941577b2c67648bed5bb699ac0",
+      "sha256": "bcf92fc8e7c871362b5037d98b8278c16b7da4ef20c31bb13f97861b84a67044",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/tabs/EPGManagerTab.tsx",
-      "sha256": "f52ce78c75a4bac6e43e423d4f62e58f72f4c6f98bb16b44a0da3bf1ac457fea",
+      "sha256": "ced16aa90af737d414add20223151f744d8b26750c93da5d6dbdb68f64ab2d6c",
       "type": "file"
     },
     {
@@ -6011,6 +6035,18 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/hooks/useResetWhenChanged.test.tsx",
+      "sha256": "cc412fa4f57271a4620a8f23084d288433804d2fe2bc7034cf8be04896b015cb",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/hooks/useResetWhenChanged.ts",
+      "sha256": "9f7de7a9d5a74d2bc82b3921b64b607238a3e30f8c50229208a84c2250acacba",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/hooks/useRestoreProgress.test.ts",
       "sha256": "34482e16a3a377bf5fb1631a23f2a22125d9b1d38ea4bf24d26ebd53bc537c05",
       "type": "file"
@@ -6289,6 +6325,12 @@
       "executable": false,
       "path": "frontend/src/test/setupNodeEnvironment.test.ts",
       "sha256": "8e24cd91a7d77ed2dd6d6854edaaa37cc5ddd731b4231a7cb981032c51548384",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/test/utils/dialogOpenRace.ts",
+      "sha256": "6cf6fa0b66f7563cc7cd253497b9bf4fe88629e058c2b92f3d2dfb935f0aeedc",
       "type": "file"
     },
     {
@@ -7196,7 +7238,7 @@
     {
       "executable": false,
       "path": "mcp-server/tests/test_g1aw4_sync_target_base_url_redaction.py",
-      "sha256": "ad69aa9fcf4767295317a8612fde25490bc4d1421abfbfde9e4cd6ef9ff83173",
+      "sha256": "1b207daa8f57222270d191c437d0e52e441e274a3206f45da655e29d6bf6a517",
       "type": "file"
     },
     {
@@ -7477,6 +7519,12 @@
     },
     {
       "executable": false,
+      "path": "mcp-server/tests/test_so7fl_sync_target_write_refusal.py",
+      "sha256": "9c48ef13e4d3e41f7aaf755ed65374a8a7e1f8a83bf007841ce267fd777ce8c9",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "mcp-server/tests/test_startup_warnings.py",
       "sha256": "668dec4233e828302bb6064aa0aef4c0b0dd05e3e39443572f64c635367ead24",
       "type": "file"
@@ -7579,6 +7627,12 @@
     },
     {
       "executable": false,
+      "path": "mcp-server/tools/_mcp_refusal.py",
+      "sha256": "7f7b7bd4865ca609e2b48a33467080d06a1d99485cd372c47021598bc7e82a37",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "mcp-server/tools/_safety_policy.py",
       "sha256": "792ec3236e499b5916c3e882f529cb92efbe22a5a2f3f964c8f1992b42e6d2d5",
       "type": "file"
@@ -7652,7 +7706,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/m3u.py",
-      "sha256": "26323c9e957da0a8ab34e5710b6c1c37451511932ad97aea50152c707a18cea0",
+      "sha256": "ae12127d9d2e1746c3fc964d74f59bc7535b9f99001c6d02cb943258eeb6ec1c",
       "type": "file"
     },
     {
@@ -7688,7 +7742,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/sync_targets.py",
-      "sha256": "c21dfa3d17978ab3ae52f2693409a1875e7e3e3944c7bc239a1de04d1604bb16",
+      "sha256": "ab22359b2b4c9f50e39e0a3762e0a4d335951ee43581d6176e403bb6c60db484",
       "type": "file"
     },
     {
@@ -12794,5 +12848,78 @@
     "previous_manifest_sha256": "f334a2f966d590fc0eb1e1326ee0f7c1a636a83116d1868ca182e6657106eb4f",
     "scope": "Outbound address ranges, cloud adapter pinning, log scrubbing, SMTP off the event loop, sync target moves, MCP account refusals and the restore report (beads xvtb4, ws3fa, ptzqs, 73dgw, uhk8o, ezpzc, nv4c0, mqxyj, wgxmj, iuq84, lpx5d, naqpa, 9bspb). backend/security/ssrf.py denies fd00:ec2::/32, 64:ff9b::/96, 64:ff9b:1::/48 and 2001::/32 by its own list and words a failed lookup as DNS resolution failed (no connection made). backend/cloud_storage/onedrive_adapter.py sends every request through SSRFPinnedTransport to the two fixed Microsoft hosts over https without redirects; upload_security.py, dropbox_adapter.py, gdrive_adapter.py, s3_adapter.py and webdav_adapter.py return the fixed failure categories and log delete and list failures with scrubbed detail; backend/tasks/dbas_backup.py changes two comments. backend/obfuscate.py and backend/media_connection_errors.py sweep known values before the URL rules; media_connection_errors.py adds media_server_origin, which takes no key and returns only a URL's scheme, host and port (log_utils.journal_url_origin), used by backend/emby_client.py, plex_client.py, jellyfin_client.py and backend/routers/settings.py for request and test-connection debug lines with the endpoint path as a constant; redact_media_diagnostic keeps its key sweep inline. backend/auth/routes.py scrubs password-reset SMTP failures and sends that email from a worker thread; backend/alert_methods_smtp.py and the routers/settings.py SMTP test run smtplib in a worker thread. backend/dispatcharr_client.py and backend/channel_stats_subscriber.py log an outbound refusal at WARNING once per refused state. backend/export_models.py adds SyncTarget.destination_unconfirmed (added Alembic revision 0069); backend/routers/sync_targets.py sets it on a base URL move, backend/tasks/dbas_sync.py refuses an apply while it is set, and mcp-server/tools/sync_targets.py and frontend/src/components/settings/SyncTargetsCard.tsx, SyncTargetsCard.css and frontend/src/services/api.ts show and confirm the new host. mcp-server/tools/m3u.py explains the MCP refusal of create_m3u_account and delete_m3u_account through the shared _is_mcp_refusal check; frontend/src/components/settings/mcpToolCategories.ts records it. backend/dbas/*, backend/credential_sentinel.py and backend/tasks/dbas_restore.py carry pre-flight refusals and failed destination reads as report fields and name ECM-settings skip rows; frontend/src/components/RestoreCompleteSummary.tsx and frontend/src/utils/restorePreview.ts show them with singular and plural counts. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). Three inventoried files are added: one Alembic revision and two MCP test files. Changed and added files are listed explicitly; backend/tests, docs, README.md and the changelog are not inventoried.",
     "version": "0.18.2-0279"
+  },
+  "m3u_history_smtp_close_sync_rebind_and_backup_paths": {
+    "added_files": [
+      "backend/alembic/versions/20261225_1300_0070_m3u_account_baseline_server_changed.py",
+      "backend/cloud_storage/remote_path.py",
+      "frontend/src/components/DummyEPGProfileModal.test.tsx",
+      "frontend/src/components/DummyEPGSourceModal.test.tsx",
+      "frontend/src/hooks/useResetWhenChanged.test.tsx",
+      "frontend/src/hooks/useResetWhenChanged.ts",
+      "frontend/src/test/utils/dialogOpenRace.ts",
+      "mcp-server/tests/test_so7fl_sync_target_write_refusal.py",
+      "mcp-server/tools/_mcp_refusal.py"
+    ],
+    "base_commit": "33d3c7156777287624fd4671197d213f47335976",
+    "beads": [
+      "enhancedchannelmanager-s9k0z",
+      "enhancedchannelmanager-rcp3k",
+      "enhancedchannelmanager-c6e0u",
+      "enhancedchannelmanager-kvrpd",
+      "enhancedchannelmanager-v6i92",
+      "enhancedchannelmanager-t68y7",
+      "enhancedchannelmanager-so7fl",
+      "enhancedchannelmanager-veo8w",
+      "enhancedchannelmanager-05lmu",
+      "enhancedchannelmanager-zq888",
+      "enhancedchannelmanager-v3h1u",
+      "enhancedchannelmanager-rd8id",
+      "enhancedchannelmanager-uzoii",
+      "enhancedchannelmanager-nk7se",
+      "enhancedchannelmanager-e5inp"
+    ],
+    "changed_files": {
+      "backend/alert_methods_smtp.py": "6f809074476c0837e2c0793f3caf00693bf1ffcf43f41c483d77768f6f0a1ff6",
+      "backend/auth/routes.py": "816563e5ad8163d0b07b885fb69f94c1c8a1946630cfd5ed633f6baa7394aed4",
+      "backend/cloud_storage/gdrive_adapter.py": "d68036f58c4251a6be1e9ba697cbbe91d2b37da040c7fbad9722f270f4d7c874",
+      "backend/cloud_storage/onedrive_adapter.py": "c8eccd2daaf1f381b892ec4c65019dddf2bacffb3ec163111bcb9f4b246b768d",
+      "backend/config.py": "c6bddde117dc993f2395510bedefe57b298217335f6bd198361b2b396dc937cd",
+      "backend/credential_sentinel.py": "33575866a0f337c0c21cf9b2f24e7fdaaf741541dd990375cf0b85c39c32d9b2",
+      "backend/m3u_change_detector.py": "d3b09e5d905da97bbe1d21fe1938905a38cf5ffbb4d686b40cb3281e484eefaa",
+      "backend/main.py": "688b5c3c52f2defe4892fb291a9d78a89ae6726cbaf39d906d14532863e994ed",
+      "backend/models.py": "124e114ef6228ca2d1fb952edfb510eb2492658316b4535db6243159b85799fb",
+      "backend/routers/backup.py": "caa276c3d44bd685eaa195097ba21c86f81a93be4d2cb016801dedd987f02b17",
+      "backend/routers/cloud_targets.py": "b0b61dcb1f5cb9336736b75a4fe7089a44df8c958349f7486c072810208a203c",
+      "backend/routers/m3u.py": "8ebac94d6ceae272f9f8a3b59afd5e4dc4937c47bdff3bd495845d2a575f2d87",
+      "backend/routers/settings.py": "ce27da0edd019047077f1fd28fee1d2de1f89af726d751e77882aa24098f623e",
+      "backend/routers/sync_targets.py": "458ac525cb648b98bb2be725e2d7ae92a6526f5d310111e59e896c8c2b817598",
+      "backend/security/smtp_outbound.py": "1a5cc1b66b6940c0b81dc6ed69930c05d1c11a1b530a49dcd1a82a69ac34f4cf",
+      "backend/tasks/cleanup.py": "009dde2d5dcea0215750c669331f4861585a0a525a42515e39a76f58829f83f7",
+      "backend/tasks/dbas_backup.py": "1bbe8273182519e3c8501227261659a9ec68560f0818f6dfe7bfa972857ef393",
+      "backend/tasks/dbas_sync.py": "fa9f6cf5203a69fb971c2cbb9bddcee682d4a8f853c6ce86d5697ab9ecf4095b",
+      "backend/tasks/dbas_sync_engine.py": "df4fececcf8cd47ba673e0dc5012a1191988d4ea442b76bcf542e847a6efb1d5",
+      "backend/tasks/m3u_digest.py": "f8c585a28e8ac0f10d47e5972983665dd00d3c04245166362918dde66a19e7fe",
+      "backend/tasks/m3u_refresh.py": "e40e0fe5ed96830c85c65098cd20815cfb586427284817ae52075668dae53c5a",
+      "frontend/package.json": "15081d555cc43f35120da5faa747789c5d6d0faf44e93aa1cc1594aefb68a187",
+      "frontend/src/components/DummyEPGProfileModal.tsx": "1314b3110b3a44785bdd4bc5de680eeca9554544b7a59b8042d746c1b52a886f",
+      "frontend/src/components/DummyEPGSourceModal.tsx": "6538b3293783cd0f6b853a4a273071ef123570291f2f3031041ee5ea494e91b7",
+      "frontend/src/components/ProfileConflictReviewModal.test.tsx": "eb71a859a2da43b29dc94fe820eb1e987e84900d85bf24268efc116ac7a5371b",
+      "frontend/src/components/ProfileConflictReviewModal.tsx": "aac843197f89435cb395a944e5cbfffbcf8d7b76c33bc91194989f9cf096937a",
+      "frontend/src/components/settings/CloudTargetEditor.test.tsx": "75c31c7679eca08d5fa316499ce70d6fbed49ae582f6103cb97f01889b2390d9",
+      "frontend/src/components/settings/CloudTargetEditor.tsx": "d961e3cbbfd21afa5e61359dc96701d12fc29bb897b5902f72d03957c78a47c5",
+      "frontend/src/components/settings/SyncTargetsCard.test.tsx": "a11a8366a77ff1cbeb83375d6308c34d0882babae47ede263f3fc257198e9736",
+      "frontend/src/components/settings/SyncTargetsCard.tsx": "16867f121a242e964597790ad9a8e29130fa4eba50d8bdd2b518dd8989d94027",
+      "frontend/src/components/settings/mcpToolCategories.test.ts": "f1b18134760879b3b3e21897e66fe65def53f9822e22d8622def1d0d60b42fef",
+      "frontend/src/components/settings/mcpToolCategories.ts": "18452acae57cddf4405ba68b7cc11c55dc661a86c7245c4853e509dafc4d0bb4",
+      "frontend/src/components/tabs/EPGManagerTab.test.tsx": "d14762e2a6725a9d402fc2a82d62988605635e941577b2c67648bed5bb699ac0",
+      "frontend/src/components/tabs/EPGManagerTab.tsx": "f52ce78c75a4bac6e43e423d4f62e58f72f4c6f98bb16b44a0da3bf1ac457fea",
+      "mcp-server/tests/test_g1aw4_sync_target_base_url_redaction.py": "ad69aa9fcf4767295317a8612fde25490bc4d1421abfbfde9e4cd6ef9ff83173",
+      "mcp-server/tools/m3u.py": "26323c9e957da0a8ab34e5710b6c1c37451511932ad97aea50152c707a18cea0",
+      "mcp-server/tools/sync_targets.py": "c21dfa3d17978ab3ae52f2693409a1875e7e3e3944c7bc239a1de04d1604bb16"
+    },
+    "previous_manifest_sha256": "775aa22f9be18ec78f999296aa30aaa5ad9b68b9a8618a2c260a53d7b03df243",
+    "scope": "M3U change history, legacy Dispatcharr logins, SMTP connection handling and logging, MCP sync-target refusals, moved sync-target schedules, sync and restore wording, cloud backup Upload Paths, settings saves, the restore upload copy, DBAS backup files and dialog resets (beads s9k0z, rcp3k, c6e0u, kvrpd, v6i92, t68y7, so7fl, veo8w, 05lmu, zq888, v3h1u, rd8id, uzoii, nk7se, e5inp). backend/tasks/cleanup.py and backend/routers/m3u.py remove the change-log rows of deleted accounts. backend/models.py adds M3UAccountBaseline.server_changed_at (added Alembic revision 0070); backend/routers/settings.py sets it on a Dispatcharr URL change instead of deleting M3U history, and backend/m3u_change_detector.py and backend/tasks/m3u_refresh.py compare the account name at the next capture. backend/auth/routes.py moves an account holding the legacy dispatcharr:<username> id to the real Dispatcharr user id at login, and backend/main.py runs a read-only startup audit of such accounts. backend/security/smtp_outbound.py adds close_smtp, the SMTP cancel scope, run_smtp_in_thread and smtp_failure_log_text; backend/alert_methods_smtp.py, backend/tasks/m3u_digest.py, backend/routers/settings.py and backend/auth/routes.py use them, so every send closes its connection, stops when cancelled and logs a server refusal by reply code. The added mcp-server/tools/_mcp_refusal.py holds the one MCP refusal check, used by mcp-server/tools/m3u.py and by mcp-server/tools/sync_targets.py, whose create, update and delete tools explain the refusal; backend/routers/sync_targets.py documents it and frontend/src/components/settings/mcpToolCategories.ts records it. backend/tasks/dbas_sync.py re-authorizes a moved target's apply schedules on a confirmed Apply; backend/tasks/dbas_sync_engine.py rewords a stopped sync's note and backend/credential_sentinel.py renames ten ECM setting labels. frontend/src/components/settings/SyncTargetsCard.tsx flags a base URL with a user name or password as it is typed. The added backend/cloud_storage/remote_path.py checks and normalizes Upload Paths; backend/cloud_storage/gdrive_adapter.py and onedrive_adapter.py upload inside them, backend/routers/cloud_targets.py refuses an invalid one on save, frontend/src/components/settings/CloudTargetEditor.tsx explains the field per provider, and backend/tasks/dbas_backup.py uploads to the normal form and writes each backup as .zip.partial until it is complete. backend/config.py replaces the live settings cache only on a save to the live settings file. backend/routers/backup.py locks the restore upload copy for its whole life. frontend/src/components/ProfileConflictReviewModal.tsx, DummyEPGSourceModal.tsx, DummyEPGProfileModal.tsx and tabs/EPGManagerTab.tsx reset during render through the added frontend/src/hooks/useResetWhenChanged.ts. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). Nine inventoried files are added: one Alembic revision, two modules, one MCP test file, one hook and its test, two modal tests and a test helper. Changed and added files are listed explicitly; backend/tests, docs, README.md and the changelog are not inventoried.",
+    "version": "0.18.2-0280"
   }
 }

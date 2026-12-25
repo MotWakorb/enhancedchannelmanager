@@ -3,7 +3,6 @@ import json
 import logging
 from typing import Annotated
 
-import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 from mcp.server.fastmcp import FastMCP
@@ -12,6 +11,7 @@ from _endpoint_contracts import ENDPOINTS
 from ecm_client import get_ecm_client
 from log_redaction import redact_url_credentials
 from tools import _guardrails
+from tools._mcp_refusal import is_mcp_refusal as _is_mcp_refusal
 
 logger = logging.getLogger(__name__)
 
@@ -30,22 +30,6 @@ def _shown_account_url(account: dict) -> str:
         return ""
     shown = redact_url_credentials(raw)
     return shown[:_SHOWN_URL_MAX] + ("..." if len(shown) > _SHOWN_URL_MAX else "")
-
-
-def _is_mcp_refusal(error: BaseException) -> bool:
-    """True when ``error`` is the backend's 403 to the MCP service key.
-
-    Used by create, update and delete (beads lp8jp, naqpa). ``ECMClient``
-    raises a ``RuntimeError`` whose cause is the ``httpx.HTTPStatusError``;
-    the status is read from that, not the text, so a reworded refusal is
-    still explained.
-    """
-    cause = error.__cause__
-    return (
-        isinstance(cause, httpx.HTTPStatusError)
-        and cause.response is not None
-        and cause.response.status_code == 403
-    )
 
 
 async def _account_label(client, account_id: int) -> str:

@@ -86,7 +86,7 @@ def test_every_setting_has_a_label():
     ("smtp_password", "SMTP password"),
     ("stats_poll_interval", "Stats poll interval (seconds)"),
     ("url", "Dispatcharr URL"),
-    ("league_delimiter_heal_applied", "League delimiter repair applied"),
+    ("league_delimiter_heal_applied", "One-time league name separator repair done"),
 ])
 def test_credential_and_other_settings_use_one_table(key, label):
     assert settings_field_label(key) == label

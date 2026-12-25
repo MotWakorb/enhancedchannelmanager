@@ -132,6 +132,12 @@ from pathlib import Path
 from typing import Optional
 
 from cloud_storage import SUPPORTED_PROVIDERS
+from cloud_storage.remote_path import (
+    RemotePathError,
+    normalize_upload_path,
+    split_remote_path,
+    upload_path_needed_normalizing,
+)
 from config import CONFIG_DIR
 from services.notification_service import create_notification_internal
 from task_registry import register_task
@@ -995,7 +1001,23 @@ class DbasBackupTask(TaskScheduler):
         if insecure:
             self._audit_insecure(target_id, target_name, provider)
 
-        zip_remote, sidecar_remote = self._remote_paths(upload_path, artifact)
+        try:
+            zip_remote, sidecar_remote = self._remote_paths(upload_path, artifact)
+        except RemotePathError as e:
+            reason = "the Upload Path of target '%s' is not valid: %s" % (target_name, e)  # stored-exception-text: RemotePathError is fixed text that never quotes the path (cloud_storage/remote_path.py)
+            await self._fail_target(target_id, target_name, reason, provider=provider)
+            _bump_upload_metric(provider, "failed")
+            return {"target_id": target_id, "success": False, "reason": reason}
+        # A row saved before the API normalised Upload Paths may hold a
+        # repeated slash or a "." segment: _remote_paths uploads to the
+        # normal form (bead v3h1u). Retention below still lists the stored
+        # path, as it always has.
+        if upload_path_needed_normalizing(upload_path):
+            logger.info(
+                "[DBAS_BACKUP] Target '%s': its Upload Path has a repeated slash "
+                "or a '.' folder name; uploading to '%s'",
+                target_name, normalize_upload_path(upload_path),
+            )
 
         # --- upload artifact + sidecar (each through the adapter) -----------
         try:
@@ -1084,7 +1106,15 @@ class DbasBackupTask(TaskScheduler):
 
     @staticmethod
     def _remote_paths(upload_path: str, artifact) -> tuple[str, str]:
-        prefix = (upload_path or "/").strip("/")
+        """Join the target's Upload Path to the artifact and sidecar names.
+
+        Raises:
+            RemotePathError: the stored Upload Path climbs out of the target's
+                root or is malformed (bead v3h1u). The API refuses such a path
+                on save; a row saved before that check is refused here. A
+                repeated slash or a ``.`` segment is normalised, not refused.
+        """
+        prefix = "/".join(split_remote_path(upload_path))
         zip_name = Path(artifact.zip_path).name
         sidecar_name = Path(artifact.sidecar_path).name
         if prefix:

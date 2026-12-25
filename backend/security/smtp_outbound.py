@@ -34,10 +34,13 @@ same way from Python 3.4 through 3.14;
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import smtplib
+import socket
 import ssl
-from typing import Optional
+import threading
+from typing import Callable, Optional, TypeVar
 
 from safe_detail import log_safe_detail
 from security import ssrf
@@ -46,6 +49,8 @@ logger = logging.getLogger(__name__)
 
 #: What the operator calls this destination, in refusal text.
 SMTP_HOST_SUBJECT = "The SMTP host"
+
+_T = TypeVar("_T")
 
 
 class _HostnamePinnedContext:
@@ -129,7 +134,8 @@ def open_smtp(
             checks here (blocking DNS).
 
     Returns:
-        A connected ``smtplib.SMTP`` (or ``SMTP_SSL``); the caller quits it.
+        A connected ``smtplib.SMTP`` (or ``SMTP_SSL``); the caller ends it
+        with :func:`close_smtp`.
 
     Raises:
         SSRFError: the host is refused or did not resolve; no connection made.
@@ -150,3 +156,153 @@ def open_smtp(
     # starttls() presents ``_host`` as the TLS server name (module docstring).
     server._host = target.hostname
     return server
+
+
+def smtp_failure_log_text(error: BaseException) -> Optional[str]:
+    """An SMTP server's refusal for the log, by reply code only (bead v6i92).
+
+    A server's reply text can quote the recipient address, the login it
+    rejected or more, and ``SMTPRecipientsRefused`` is keyed by the recipient
+    addresses. So a refusal is logged as its exception type and reply code,
+    without the reply text, the sender or the recipients.
+
+    Returns:
+        The log text, or ``None`` when ``error`` carries no server reply (a
+        timeout, a closed connection, an unsupported extension); the caller
+        then logs its usual scrubbed message, which ``smtplib`` writes itself.
+    """
+    try:
+        if isinstance(error, smtplib.SMTPRecipientsRefused):
+            codes = sorted({
+                str(reply[0]) for reply in error.recipients.values()
+                if isinstance(reply, tuple) and reply
+            })
+            count = len(error.recipients)
+            return "%s: the server refused %d recipient%s (reply %s)" % (
+                type(error).__name__, count, "" if count == 1 else "s",
+                ", ".join(codes) or "unknown",
+            )
+        if isinstance(error, smtplib.SMTPResponseException):
+            return "%s (reply %s)" % (type(error).__name__, error.smtp_code)
+    except Exception:  # noqa: BLE001 - a malformed exception must not abort the log line
+        return "%s (reply unavailable)" % type(error).__name__
+    return None
+
+
+def close_smtp(server: smtplib.SMTP) -> None:
+    """End an SMTP session on every path, never raising (bead kvrpd).
+
+    ``SMTP.quit`` sends QUIT and closes the socket only when the server
+    answers; on a connection a failed login or send left broken, it raises and
+    the socket stays open. Here a failed QUIT still closes the socket, and
+    nothing raised while closing replaces the error the caller is handling.
+    """
+    try:
+        server.quit()
+    except Exception:  # noqa: BLE001 - a failed QUIT must not mask the send's own error
+        try:
+            server.close()
+        except Exception:  # noqa: BLE001 - closing is best effort
+            pass
+
+
+class SMTPSendCancelled(Exception):
+    """The send was cancelled; the worker stopped before its next SMTP step."""
+
+
+class SMTPCancelScope:
+    """Stops an SMTP worker thread when the task awaiting it is cancelled (bead t68y7).
+
+    ``smtplib`` runs in a worker thread (bead iuq84). Cancelling the task that
+    awaits the thread does not stop the thread, which used to run on, through
+    login and the send, until the socket timeout (10 or 30 seconds). With a
+    scope, :func:`run_smtp_in_thread` cancels it, which:
+
+    * shuts the connection's socket down, so a STARTTLS, login or send blocked
+      on the server fails at once; a send cut off before its final ``.`` is
+      not delivered;
+    * makes :meth:`checkpoint`, which the worker calls before each step, and
+      :meth:`attach`, which it calls on the new connection, raise
+      :class:`SMTPSendCancelled`, so no step starts after the cancellation.
+
+    The connect itself cannot be interrupted (``smtplib`` opens the socket
+    inside its constructor), so a cancellation during the connect takes
+    effect when it returns, within the connect timeout, and nothing is sent.
+    The pinned address and TLS server name (:func:`open_smtp`) are unchanged.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._cancelled = False
+        self._server: Optional[smtplib.SMTP] = None
+
+    @property
+    def cancelled(self) -> bool:
+        return self._cancelled
+
+    def attach(self, server: smtplib.SMTP) -> smtplib.SMTP:
+        """Register the open connection; close it and raise if already cancelled."""
+        with self._lock:
+            if not self._cancelled:
+                self._server = server
+                return server
+        close_smtp(server)
+        raise SMTPSendCancelled()
+
+    def checkpoint(self) -> None:
+        """Raise :class:`SMTPSendCancelled` once the send was cancelled."""
+        if self._cancelled:
+            raise SMTPSendCancelled()
+
+    def cancel(self) -> None:
+        """Stop the worker: no further step starts, and blocked I/O fails now.
+
+        Runs on the event loop. ``socket.socket.shutdown`` is called on the
+        base class so an ``SSLSocket`` (implicit TLS or after STARTTLS) is shut
+        down at the TCP level without touching its TLS state, which the worker
+        thread may be using.
+        """
+        with self._lock:
+            self._cancelled = True
+            server = self._server
+        sock = getattr(server, "sock", None) if server is not None else None
+        if isinstance(sock, socket.socket):
+            try:
+                socket.socket.shutdown(sock, socket.SHUT_RDWR)
+            except OSError:
+                pass  # Already closed or never connected; the flag still stops the worker.
+
+
+async def run_smtp_in_thread(work: Callable[[SMTPCancelScope], _T]) -> _T:
+    """Run ``work(scope)`` in a worker thread, stopping it if this is cancelled.
+
+    ``work`` opens its connection with ``scope.attach(open_smtp(...))``, calls
+    ``scope.checkpoint()`` before STARTTLS, login and the send, and ends the
+    session with :func:`close_smtp`. See :class:`SMTPCancelScope`.
+    """
+    scope = SMTPCancelScope()
+
+    def run(current: SMTPCancelScope) -> _T:
+        _worker.scope = current
+        try:
+            return work(current)
+        finally:
+            _worker.scope = None
+
+    try:
+        return await asyncio.to_thread(run, scope)
+    except asyncio.CancelledError:
+        scope.cancel()
+        raise
+
+
+_worker = threading.local()
+
+
+def current_smtp_scope() -> Optional[SMTPCancelScope]:
+    """The scope of the :func:`run_smtp_in_thread` worker running this, or None.
+
+    For a send function whose callers pass it fixed arguments (the password
+    reset email), so it can stop on cancellation without a scope argument.
+    """
+    return getattr(_worker, "scope", None)
