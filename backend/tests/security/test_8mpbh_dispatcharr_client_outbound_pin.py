@@ -184,8 +184,9 @@ async def test_the_pool_limits_reach_the_socket_layer(monkeypatch, sockets, mode
         await client.close()
 
     limits = sockets.built[-1]["limits"]
+    # Keep-alive equals the connection cap (bead r7glh).
     assert (limits.max_connections, limits.max_keepalive_connections, limits.keepalive_expiry) == (
-        20, 5, 5.0,
+        20, 20, 5.0,
     )
 
 

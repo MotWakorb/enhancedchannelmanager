@@ -1133,10 +1133,15 @@ def _classify_logo_create_failure(response: httpx.Response) -> str:
 
 # The connection pool. httpx ignores ``AsyncClient(limits=...)`` once a
 # transport is passed, so these go to the socket-layer transport that
-# ``SSRFPinnedTransport`` builds (bead 8mpbh).
+# ``SSRFPinnedTransport`` builds (bead 8mpbh). Every connection the pool may
+# open is kept alive between requests: with fewer, each burst of concurrent
+# requests closed the extras on release and reopened them on the next burst,
+# about one TCP connection per request (bead r7glh). Idle ones still close
+# after ``keepalive_expiry``.
+_POOL_MAX_CONNECTIONS = 20
 _POOL_LIMITS = httpx.Limits(
-    max_connections=20,
-    max_keepalive_connections=5,
+    max_connections=_POOL_MAX_CONNECTIONS,
+    max_keepalive_connections=_POOL_MAX_CONNECTIONS,
     keepalive_expiry=5.0,
 )
 
