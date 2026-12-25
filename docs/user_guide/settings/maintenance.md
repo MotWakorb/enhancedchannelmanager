@@ -130,8 +130,7 @@ it still feeds the Framerate sort and the Low FPS flag. To refresh:
 
 1. Go to **Settings → Scheduled Tasks → Stream Probe** and click **Run Now**,
    or probe the affected streams from wherever your workflow starts a probe.
-2. After the probe finishes, check the stream's FPS badge or
-   `GET /api/stream-stats/{stream_id}`. It now shows the measured rate.
+2. After the probe finishes, check the stream's FPS badge. It now shows the measured rate.
 3. Run **Smart Sort** again on channels whose order depended on the old
    values. If **Automatically reorder streams in channels after probe
    completes** is on, the probe does this for you.
@@ -388,8 +387,8 @@ ECM](#refresh-frame-rates-stored-by-an-older-ecm). Run the Stream Probe
 task, or probe the affected streams. Then run Smart Sort again, unless
 automatic reordering after a probe is on. **Skip recently probed streams
 (hours)** delays this refresh in the same way. After a re-probe,
-`GET /api/stream-stats/{stream_id}` shows `download_throughput_bps` next
-to the media bitrates. A throughput far above `bitrate` means that
+the stream's stored stats show `download_throughput_bps` next
+to the media bitrates (an API-only field; see the field table above). A throughput far above `bitrate` means that
 provider bursts on connect.
 
 What a successful probe does to the stored bitrates:

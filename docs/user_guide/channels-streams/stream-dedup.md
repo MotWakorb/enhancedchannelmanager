@@ -24,7 +24,7 @@ This is the other half of the table, and it is the half that generates support q
 | A multi-stream selection or a multi-stream drop | The check runs on a single stream only. Bulk duplicate handling is the Pending Merges queue, which is fed by M3U refresh, not by the panel |
 | Dropping a stream onto an existing **channel row** | You have already told ECM which channel you mean, so there is nothing to disambiguate |
 | **Run Pipeline** and **Run Rule** (manual Channel Pipeline runs) | The dedup hook is gated to the M3U refresh trigger. A manual run reports itself as an API-triggered run, and the hook is bypassed for it entirely. Channels are created without a duplicate check |
-| CSV import (`POST /api/channels/import-csv`) | The import path never reaches the matcher |
+| **Import CSV** (in the Channel Manager menu) | The import path never reaches the matcher |
 
 The two interactive surfaces that *do* run the check now say so when the check did not produce a prompt. See [What ECM tells you when there is no prompt](#what-ecm-tells-you-when-there-is-no-prompt).
 

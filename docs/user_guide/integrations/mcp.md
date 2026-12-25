@@ -125,7 +125,7 @@ it outright.
     **If you believe the key leaked**, rotation is the first step, not the last:
 
     1. Rotate the key (below) and re-enter it in every configured client.
-    2. Read `GET /api/journal` for the exposure window to see what was changed.
+    2. Read the [Journal](../journal/index.md) for the exposure window to see what was changed.
     3. List your saved backups and delete any the attacker may have created.
        An artifact taken with **Include credentials** is a credential file.
     4. Re-verify channel, stream, EPG and Channel Pipeline configuration against

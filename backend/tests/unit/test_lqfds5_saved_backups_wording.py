@@ -39,7 +39,7 @@ def test_listing_section_names_every_producer():
     assert "still reads" not in section
     assert "lists the DBAS `.zip` artifacts that" not in section
     assert "DBAS Backup" in section
-    assert "POST /api/backup/save" in section
+    assert "`create_backup` MCP tool" in section
     assert "YAML Backup" in section
     assert "`.yaml`" in section
 
@@ -48,7 +48,7 @@ def test_listing_section_names_every_producer():
 def test_sidecar_is_not_claimed_for_every_zip():
     section = _section(TAKE_A_BACKUP.read_text(), "## Where backups are stored")
     assert "written alongside each `.zip`" not in section
-    assert "POST /api/backup/save" in section
+    assert "`create_backup` MCP tool" in section
 
 
 @pytest.mark.docs_content
