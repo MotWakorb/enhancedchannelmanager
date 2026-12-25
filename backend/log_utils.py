@@ -1333,10 +1333,17 @@ def validator_refusal_text(error: BaseException) -> str:
     while frame is not None and frame.tb_next is not None:
         frame = frame.tb_next
     if frame is not None:
-        try:
-            origin = Path(frame.tb_frame.f_code.co_filename).resolve()
-        except (OSError, ValueError):
-            origin = None
+        filename = frame.tb_frame.f_code.co_filename
+        origin = None
+        # Only an absolute path can be ECM's source. Exec'd or generated code
+        # reports a pseudo-filename such as ``<string>``, which resolve() would
+        # place under the working directory, and ECM runs from the backend
+        # directory.
+        if os.path.isabs(filename):
+            try:
+                origin = Path(filename).resolve()
+            except (OSError, ValueError):
+                origin = None
         if origin is not None and origin.is_relative_to(_BACKEND_ROOT) and not (
             _THIRD_PARTY_DIRS & set(origin.relative_to(_BACKEND_ROOT).parts)
         ):

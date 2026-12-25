@@ -371,6 +371,22 @@ def test_validator_refusal_text_maps_a_dependency_error(filename):
     assert text == "ValueError (see the server log for details)"
 
 
+@pytest.mark.parametrize("filename", ["<string>", "<frozen dep>", "dep/parse.py"])
+def test_validator_refusal_text_maps_a_pseudo_or_relative_filename_run_from_the_backend(
+    filename, monkeypatch
+):
+    """Production runs from the backend directory (``cd /app``), and so do the
+    gate and CI. A filename that is not absolute (exec'd or generated code
+    reports ``<string>``) must not resolve against that directory and pass
+    as ECM's own source."""
+    from log_utils import validator_refusal_text
+
+    monkeypatch.chdir(BACKEND)
+    text = validator_refusal_text(_raised_from(filename, f"bad {UNREGISTERED_URL}"))
+    _assert_clean(text)
+    assert text == "ValueError (see the server log for details)"
+
+
 def test_validator_refusal_text_maps_a_real_stdlib_parse_error():
     from log_utils import validator_refusal_text
 
