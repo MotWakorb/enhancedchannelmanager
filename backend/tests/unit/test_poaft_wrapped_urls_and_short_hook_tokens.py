@@ -22,7 +22,6 @@ tests/security/test_upstream_scrub_timing.py. The secrets are built from
 patterned parts (docs/pytest_conventions.md).
 """
 import re
-import time
 
 import pytest
 
@@ -31,6 +30,7 @@ import obfuscate
 import regex_lint
 from log_utils import redact_log_diagnostic, redact_stored_credentials
 from obfuscate import REDACTED, obfuscate_text, redact_text_url_credentials
+from tests._cpu_cost import cpu_seconds
 
 TEAM_ID = "T0" + "WRAP" + "7EAM"
 BOT_ID = "B0" + "WRAP" + "8OOK"
@@ -200,12 +200,6 @@ def test_new_patterns_pass_the_redos_lint(name):
     assert regex_lint.lint_pattern(pattern.pattern) == []
 
 
-def _cpu_seconds(call) -> float:
-    start = time.thread_time()
-    call()
-    return time.thread_time() - start
-
-
 _PATHOLOGICAL = [
     "https://h/hooks/x\nab12CD34ef56/\n" * 50_000,
     "a/\nb" * 100_000,
@@ -225,17 +219,61 @@ def _all_entry_points(text):
     )
 
 
+# Each join attempt scrubs at most three texts (the joined run, then the head
+# and the tail apart), and the result is scrubbed once more.
+_SCRUBS_PER_TEXT_BOUND = 3 * obfuscate._WRAPPED_URL_MAX_JOINS + 1
+
+
+def _most_scrubs_for_one_text(monkeypatch, text) -> int:
+    """The most one-text scrubs a single ``_redact_wrapped_urls`` call made
+    while every entry point handled ``text``."""
+    real = obfuscate._redact_wrapped_urls
+    most = 0
+
+    def counting(value, redact):
+        nonlocal most
+        calls = 0
+
+        def counted(piece):
+            nonlocal calls
+            calls += 1
+            return redact(piece)
+
+        try:
+            return real(value, counted)
+        finally:
+            most = max(most, calls)
+
+    monkeypatch.setattr(obfuscate, "_redact_wrapped_urls", counting)
+    _all_entry_points(text)
+    return most
+
+
+@pytest.mark.parametrize("text", _PATHOLOGICAL, ids=range(len(_PATHOLOGICAL)))
+def test_pathological_input_scrubs_each_text_a_bounded_number_of_times(text, monkeypatch):
+    """The join cap is the linear-time guarantee for a long multi-line text.
+    Counting the scrubs checks it exactly, where a CPU budget could only
+    separate the capped cost from the uncapped one by about three times,
+    which a loaded runner also produces (4.8 CPU s against a 3 s budget
+    in a full parallel gate run, 1.1 s on an idle host)."""
+    most = _most_scrubs_for_one_text(monkeypatch, text)
+    assert most <= _SCRUBS_PER_TEXT_BOUND
+
+
 @pytest.mark.parametrize("text", _PATHOLOGICAL, ids=range(len(_PATHOLOGICAL)))
 def test_pathological_input_is_within_the_cpu_budget(text):
-    spent = _cpu_seconds(lambda: _all_entry_points(text))
-    assert spent < 3.0, f"{spent:.3f} CPU s"
+    """A catastrophic bound only: a superlinear rule on these 0.6 to 1.5 MB
+    texts costs orders of magnitude more than 15 CPU s. The highest cost
+    measured is 1.1 CPU s idle and 4.8 CPU s in a full parallel gate run."""
+    spent = cpu_seconds(lambda: _all_entry_points(text))
+    assert spent < 15.0, f"{spent:.3f} CPU s"
 
 
-def test_budget_fails_when_the_join_cap_is_removed(monkeypatch):
+def test_scrub_bound_fails_when_the_join_cap_is_removed(monkeypatch):
     """Instrument check: without the per-text cap on join attempts, every line
-    of a long multi-line text is re-scrubbed three times and the budget is
-    crossed, so the budget above can fail on the thing it guards."""
+    of a multi-line text is re-scrubbed three times and the bound is crossed,
+    so the bound above can fail on the thing it guards."""
     monkeypatch.setattr(obfuscate, "_WRAPPED_URL_MAX_JOINS", 10**9)
-    text = "https://h/hooks/x\nab12CD34ef56/\n" * 100_000
-    spent = _cpu_seconds(lambda: log_utils._redact_persistent_string(text))
-    assert spent >= 3.0, f"{spent:.3f} CPU s"
+    text = "https://h/hooks/x\nab12CD34ef56/\n" * 1_000
+    most = _most_scrubs_for_one_text(monkeypatch, text)
+    assert most > _SCRUBS_PER_TEXT_BOUND
