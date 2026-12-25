@@ -266,6 +266,32 @@ class M3UGroupSettingsBody(_DispatcharrPassThroughBody):
     group_settings: list[M3UGroupSettingsRow] | None = None
 
 
+class M3UGroupSettingsSaveResponse(BaseModel):
+    """The 200 body of a group-settings save (bead nlea5).
+
+    Built by ECM, not passed through from Dispatcharr: its view answers
+    ``{"message": ...}``, and a reply that embedded the account would
+    otherwise reach the caller with the stored password and playlist URL
+    (the leak bead nqob0 closed on every other M3U account response).
+    ``message`` is Dispatcharr's text when it sent a string, else null.
+    ``ecm_profile_apply`` is the per-group channel-profile outcome the modal
+    warns on; ``journalRowsUnwritten`` is the ftidn count.
+    """
+
+    message: str | None = None
+    ecm_profile_apply: list[dict] = []
+    journalRowsUnwritten: int = 0
+
+
+def _group_settings_save_response(upstream, profile_apply_summary: list[dict]) -> dict:
+    """The fields of :class:`M3UGroupSettingsSaveResponse`, from Dispatcharr's reply."""
+    message = upstream.get("message") if isinstance(upstream, dict) else None
+    return {
+        "message": message if isinstance(message, str) else None,
+        "ecm_profile_apply": profile_apply_summary,
+    }
+
+
 # Polling configuration for manual refresh endpoints. The completion rule and
 # its 900s bound are shared with the scheduled task (bead hjtln.12).
 REFRESH_POLL_INTERVAL_SECONDS = 5
@@ -2037,7 +2063,9 @@ def _primary_clear_rejected_response(
     return HTTPException(status_code=status_code, detail=detail, headers=headers)
 
 
-@router.patch("/accounts/{account_id}/group-settings")
+@router.patch(
+    "/accounts/{account_id}/group-settings", response_model=M3UGroupSettingsSaveResponse,
+)
 async def update_m3u_group_settings(
     account_id: int, body: M3UGroupSettingsBody, _admin=RequireAdminIfEnabled,
 ):
@@ -2399,13 +2427,9 @@ async def update_m3u_group_settings(
         # #9: surface the per-group profile-apply outcome in the 200 body so the
         # modal can warn on an incomplete apply (partial_failure/degraded or a
         # cross-account conflict) instead of a plain success. Additive — never
-        # fails the PATCH; absent when no group carried a selection.
-        if isinstance(result, dict):
-            result = {**result, "ecm_profile_apply": profile_apply_summary}
-        else:
-            result = {"result": result, "ecm_profile_apply": profile_apply_summary}
+        # fails the PATCH; empty when no group carried a selection.
         return journal_residue.respond(
-            result, settings_journaled,
+            _group_settings_save_response(result, profile_apply_summary), settings_journaled,
             context=f"update group settings account {account_id}", log_tag="M3U",
         )
     except HTTPException:
