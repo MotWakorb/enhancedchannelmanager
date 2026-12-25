@@ -1425,6 +1425,10 @@ async def startup_event():
     # files, and the sweep skips anything locked. Never raises.
     from routers.backup import sweep_stale_backup_temps
     sweep_stale_backup_temps()
+    # Debug-bundle artifacts a killed process left in the temp directory
+    # (bead pdkke). Only files older than any live job's; never raises.
+    from routers.channel_pipeline import sweep_orphaned_debug_bundles
+    sweep_orphaned_debug_bundles()
 
     # Materialize the private sidecar projection before the backend becomes
     # healthy. The MCP container waits on that health check, so its very first
@@ -2127,6 +2131,16 @@ async def shutdown_event():
         logger.info("[MAIN] HTTPS server stopped")
     except Exception as e:
         logger.error("[MAIN] Error stopping HTTPS server: %s", redact_exception_text(e))
+
+    # Debug-bundle jobs live only in this process: delete their artifacts
+    # rather than leave them in the temp directory (bead pdkke).
+    try:
+        from routers.channel_pipeline import discard_debug_bundle_jobs
+        discard_debug_bundle_jobs()
+    except Exception as e:
+        logger.warning(
+            "[MAIN] Error discarding debug bundle jobs: %s", redact_exception_text(e)
+        )
 
     # Stop the update-availability check
     try:
