@@ -270,6 +270,94 @@ def test_equality_check_detects_a_changed_rule(mcp_redaction):
 
 
 # ---------------------------------------------------------------------------
+# 1b. The sync script (enhancedchannelmanager-f88y3.39)
+# ---------------------------------------------------------------------------
+
+SYNC_SCRIPT_PATH = TESTS_DIR.parents[1] / "scripts" / "sync_mcp_log_redaction.py"
+
+
+@pytest.fixture(scope="module")
+def sync_script():
+    spec = importlib.util.spec_from_file_location("ecm_sync_mcp_log_redaction", SYNC_SCRIPT_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_mcp_copy_is_what_the_sync_script_generates(sync_script):
+    """The check mode CI relies on: a stale copy is a one-command fix,
+    ``python scripts/sync_mcp_log_redaction.py``."""
+    current = MCP_MODULE_PATH.read_text(encoding="utf-8")
+    rendered = sync_script.render(current)
+    assert rendered == current, "run: python scripts/sync_mcp_log_redaction.py"
+
+
+def test_sync_script_walks_from_the_same_roots(sync_script):
+    assert {name for _module, name in sync_script.ROOTS} == {name for _module, name in ROOTS}
+    assert sync_script.MCP_OWN == MCP_OWN
+
+
+def _backend_copy(tmp_path):
+    for _name, relpath in [
+        ("credential_sentinel", "credential_sentinel.py"),
+        ("cloud_storage.upload_security", "cloud_storage/upload_security.py"),
+        ("obfuscate", "obfuscate.py"),
+        ("log_utils", "log_utils.py"),
+    ]:
+        target = tmp_path / relpath
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text((TESTS_DIR.parent / relpath).read_text(encoding="utf-8"), encoding="utf-8")
+    return tmp_path
+
+
+def test_sync_check_detects_a_changed_backend_rule(sync_script, tmp_path):
+    """Instrument check: a one-token edit to a copied backend function, and a
+    new rule the chain calls, both change what the script generates."""
+    backend = _backend_copy(tmp_path)
+    current = MCP_MODULE_PATH.read_text(encoding="utf-8")
+    assert sync_script.render(current, backend) == current
+    path = backend / "obfuscate.py"
+    source = path.read_text(encoding="utf-8")
+    mutated = source.replace("return REDACTED + netloc[last.start():]", "return netloc")
+    assert mutated != source
+    path.write_text(mutated, encoding="utf-8")
+    assert sync_script.render(current, backend) != current
+    path.write_text(source.replace(
+        "    if not text or (\"\\n\" not in text and \"\\r\" not in text):",
+        "    text = _poaft_probe(text)\n"
+        "    if not text or (\"\\n\" not in text and \"\\r\" not in text):",
+    ) + "\n\ndef _poaft_probe(text):\n    return text\n", encoding="utf-8")
+    rendered = sync_script.render(current, backend)
+    assert "def _poaft_probe(text):" in rendered
+
+
+def test_sync_check_refuses_a_name_the_mcp_module_does_not_import(sync_script, tmp_path):
+    backend = _backend_copy(tmp_path)
+    path = backend / "obfuscate.py"
+    source = path.read_text(encoding="utf-8")
+    path.write_text(source.replace(
+        "def _unfinished_head_part(head: str) -> int:\n",
+        "def _unfinished_head_part(head: str) -> int:\n    hashlib.sha256(b'')\n",
+    ), encoding="utf-8")
+    with pytest.raises(sync_script.SyncError, match="hashlib"):
+        sync_script.render(MCP_MODULE_PATH.read_text(encoding="utf-8"), backend)
+
+
+def test_sync_cli_check_mode_reports_a_stale_copy_and_writes_nothing(sync_script, tmp_path, monkeypatch):
+    stale = MCP_MODULE_PATH.read_text(encoding="utf-8").replace(
+        "_WRAPPED_URL_MAX_JOINS = 64", "_WRAPPED_URL_MAX_JOINS = 65", 1,
+    )
+    target = tmp_path / "log_redaction.py"
+    target.write_text(stale, encoding="utf-8")
+    monkeypatch.setattr(sync_script, "MCP_MODULE_PATH", target)
+    assert sync_script.main(["--check"]) == 1
+    assert target.read_text(encoding="utf-8") == stale
+    assert sync_script.main([]) == 0
+    assert target.read_text(encoding="utf-8") == MCP_MODULE_PATH.read_text(encoding="utf-8")
+    assert sync_script.main(["--check"]) == 0
+
+
+# ---------------------------------------------------------------------------
 # 2. Corpus
 # ---------------------------------------------------------------------------
 
