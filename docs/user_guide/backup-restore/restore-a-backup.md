@@ -237,7 +237,52 @@ A webhook or ntfy alert method is checked against this install's outbound addres
 
 ### Credentials to re-enter
 
-When a backup was made without credentials, the restore summary lists each item whose credentials have to be entered again, with the credentials named as their settings page names them (for example **Dispatcharr API key** or **SMTP password**) and where to enter them.
+When a backup was made without credentials, or a restore had to clear a saved secret, the restore summary shows a notice with a key icon above the outcome banner. It appears on the preview and on the result, and not at all when no credential needs re-entering.
+
+**The headline** counts the items. In the result it reads *"1 account needs credentials re-entered before it will work"* or *"3 accounts need credentials re-entered before they will work"*. In a preview it reads *"3 accounts will need credentials re-entered after this restore"*. It says **account** when every item is a Dispatcharr M3U account or EPG source, and **item** when any row comes from ECM's own settings or alert methods.
+
+**Each row** reads *name — credentials (re-enter in place)*. For example: *webhook alert method 'Home Assistant' — Authorization header (re-enter in ECM Settings, under Alert Methods)*. The row names each credential as the page where you enter it does, and says where that page is:
+
+| The row is for | Re-enter in | Credentials are named like |
+|-|-|-|
+| An ECM setting, such as the SMTP password or a media-server key | **ECM Settings** | **Dispatcharr password**, **Dispatcharr API key**, **SMTP password**, **SMTP username**, **MCP API key**, **Emby API key**, **Jellyfin API key**, **Plex token**, **Discord webhook URL**, **Telegram bot token**, **Telegram chat ID** |
+| An alert method | **ECM Settings, under Alert Methods** | **Password**, **Username**, **Bot token**, **Chat ID**, **Webhook URL**, **API key**, **Access token**, **Topic**, **Server URL**, **Recipients**; a Discord method's name field is **Post as**; a webhook header value is its header's name followed by **header**, for example **Authorization header** |
+| An M3U account or EPG source | **Dispatcharr** | **Password**, **Username**, **URL**, **Server URL**, **API key** |
+
+The ECM settings rows are named *ECM settings: &lt;what the backup changed&gt; changed by this backup*, for example *ECM settings: Emby base URL changed by this backup*. They appear when a backup moves a server address (SMTP host, Emby, Plex or Jellyfin base URL) without carrying the secret for it. See [A saved secret for a server the backup moves](#what-a-standard-backup-cannot-restore-and-how-ecm-tells-you).
+
+A credential in the backup that no screen lets you enter, such as the copy of a provider's login reply that Dispatcharr stores on an M3U account profile, is not listed: Dispatcharr rewrites it on the account's next refresh.
+
+### The Notes list
+
+Below the outcome banner, the summary shows a **Notes** list: one line for each thing the restore did or could not do that the category counts do not say. It appears on the preview and on the result, and it is left out when there are no notes. Each note is a plain sentence that names the item, never an internal ID.
+
+Two kinds of note are shown elsewhere, not in this list. When pre-flight refuses a backup, the reasons appear in the red **Restore not run: pre-flight refused this backup** banner (**Preview not run** for a preview). When ECM could not read the destination, the reason appears in the red **Restore incomplete: the destination could not be read safely** banner (**Preview incomplete** for a preview). A restore that failed and could not be fully rolled back shows its notes under **Manual cleanup required** instead of **Notes**.
+
+Notes you can meet, with the wording as ECM shows it (text in &lt;angle brackets&gt; is filled in):
+
+| Note | What it means |
+|-|-|
+| *The restore was not confirmed, so it ran as a preview: nothing was changed, and the counts show what it would do.* | The request did not confirm the apply. Nothing was written. |
+| *&lt;n&gt; &lt;category&gt; could not be restored. The rest of the restore was applied and nothing was rolled back.* | A category that does not roll the restore back (users, logos or upcoming recordings) had failures. The other categories stand. Expand the category's **Failed reasons**. |
+| *The restore stopped at &lt;category&gt; because one &lt;item&gt; could not be restored, so ECM removed what this restore had created.* | A failure in a category that does roll back. The next note says how the removal went. |
+| *&lt;n&gt; item(s) this restore created was/were removed.* | The rollback finished. |
+| *&lt;n&gt; item(s) this restore created could not be removed. Remove it/them by hand in Dispatcharr.* | The rollback did not finish. Remove the leftovers yourself. |
+| *&lt;n&gt; Dispatcharr setting(s) this restore changed was/were not undone: a settings change cannot be rolled back, so it stays/they stay as restored.* | Dispatcharr settings applied before a failure stay applied. |
+| *This restore failed because the backup has Dispatcharr settings this destination does not have, so retrying the same restore will fail the same way. Leave Dispatcharr settings out of the restore, or restore to a destination whose Dispatcharr version has those settings.* | A retry will not help; change what you restore. |
+| *The group and auto channel sync settings were applied to &lt;n&gt; M3U account(s).* | The M3U accounts' group and auto channel sync settings were applied after the accounts were created. |
+| *Applying the M3U accounts' group and auto channel sync settings failed; the restored items are intact. Check each restored M3U account's group settings.* | Open each restored M3U account and check its group settings. |
+| *Matching the restored channels to their provider streams failed. Check that each restored channel has a playable stream.* | Check the restored channels for a playable stream. |
+| *&lt;n&gt; channel(s) need a real stream attached, &lt;m&gt; of which have NO playable stream at all and cannot play. Attach a real stream to each channel the restore lists as needing one.* | The restore lists those channels in its own notice. |
+| *Channel '&lt;name&gt;' was given the stream whose name is closest to the backup's '&lt;stream&gt;', not an exact match. Check that it is the right stream.* | A stream was matched by name similarity. Verify it. |
+| *Channel '&lt;name&gt;' already existed, so its streams were put in the backup's order.* (or *were replaced with the backup's &lt;n&gt; stream(s), in the backup's order*) | The restore changed the stream list of an existing channel. |
+| *channel profile '&lt;name&gt;' was not restored on this destination, so its channel selection could not be re-applied.* | Re-apply that profile's channel selection yourself. |
+| *The &lt;type&gt; alert method '&lt;name&gt;' was not restored: its &lt;server or webhook&gt; URL is refused by the outbound address policy. Add it again under Settings > Notification Settings > Alert Methods once that address is allowed.* | See [Alert methods reported as "Destination refused"](#alert-methods-reported-as-destination-refused). In a preview it reads *would not be restored*. When the host does not resolve, it reads *its &lt;server or webhook&gt; host could not be resolved* instead. |
+| *This backup changes the &lt;Emby base URL, for example&gt; but does not carry the &lt;Emby API key&gt;, so the restore cleared the saved &lt;Emby API key&gt; instead of sending it to the new address. Enter the &lt;Emby API key&gt; again in Settings.* | A saved secret was cleared because the backup moves its server. A preview says *would clear*. |
+| *This backup turns off SMTP encryption (Security: None) but does not carry the &lt;SMTP password&gt;, so the restore cleared the saved &lt;SMTP password&gt; instead of sending it unencrypted. Enter the &lt;SMTP password&gt; again in Settings.* | The same, for the SMTP Security setting. |
+| *This backup was taken before Discord and Telegram moved to Alert Methods. A standard backup does not carry the &lt;Discord webhook or Telegram bot&gt;'s secret, and this instance has no destination of that type to keep. If the backed-up instance used one, add it again under Settings > Notification Settings > Alert Methods.* | Add the destination again if you used it. |
+| *ECM settings: the backup's timezone &lt;value&gt; is not a timezone this version accepts, so the timezone was restored as UTC. …* | The note ends *Choose one under Settings > General.* |
+| *&lt;EPG source&gt;: EPG data download did not finish within the bounded wait; channel EPG matching may be incomplete.* | Check that source's guide data and channel links after its next refresh. |
 
 ### How a logo is matched to one the destination already has
 
