@@ -20,6 +20,7 @@ from unittest.mock import AsyncMock
 import pytest
 import stream_prober
 
+from tests._virtual_clock import on_virtual_clock as _on_virtual_clock
 from tests.unit.test_black_screen_scan_fanout import (
     _YieldingSleepAsyncio,
     _counter,
@@ -325,7 +326,13 @@ async def test_task_cancellation_mid_run_joins_workers(run_env, kind):
 
 @pytest.mark.parametrize("kind", RUNS)
 async def test_two_saturated_accounts_do_not_stall_healthy_accounts(run_env, monkeypatch, kind):
-    """Two saturated accounts at the half-cap hold every overall slot; defer them after one window."""
+    """Two saturated accounts at the half-cap hold every overall slot; defer them after one window.
+
+    Runs on the virtual clock, which has one accepted blind spot: a blocking
+    stall (``time.sleep``) on the healthy accounts costs no virtual time, so
+    this bound cannot see it. A run that spins on ``asyncio.sleep(0)`` instead
+    of waiting fails fast with VirtualClockSpinError (bead wf6dq.16).
+    """
     prober, state, load = run_env
     prober.max_concurrent_probes = 16
     monkeypatch.setattr(stream_prober, "RAMP_INITIAL_LIMIT", 4)
@@ -394,40 +401,6 @@ async def test_backoff_wait_expiry_never_marks_an_account_saturated(run_env, mon
     assert len(backoff) == 6 and all(c["expired"] for c in backoff)
     assert not any(call["fast"] for call in state["calls"])
     _assert_released(prober)
-
-
-class _VirtualClockLoop(asyncio.SelectorEventLoop):
-    """An event loop whose clock moves only when no task can run.
-
-    When every task is waiting, time jumps straight to the next timer instead
-    of passing in real time. Deadlines, ``asyncio.sleep`` and
-    ``asyncio.timeout`` all read this one clock, so how long the host takes to
-    run each step (a loaded runner, a descheduled process) cannot move a
-    capacity window relative to the work done inside it (bead za6ta).
-    """
-
-    def __init__(self):
-        super().__init__()
-        self._virtual_now = 0.0
-        select = self._selector.select
-
-        def virtual_select(timeout=None):
-            events = select(0)
-            if not events and timeout:
-                self._virtual_now += timeout  # idle: jump to the next timer
-            elif not events and timeout is None:
-                events = select(0.01)  # no timer at all: wait for real I/O
-            return events
-
-        self._selector.select = virtual_select
-
-    def time(self):
-        return self._virtual_now
-
-
-async def _on_virtual_clock(scenario):
-    """Run ``scenario()`` on a _VirtualClockLoop, in a worker thread."""
-    return await asyncio.to_thread(asyncio.run, scenario(), loop_factory=_VirtualClockLoop)
 
 
 async def test_marked_account_is_not_deferred_by_ramp_after_the_viewer_leaves(run_env, monkeypatch):
