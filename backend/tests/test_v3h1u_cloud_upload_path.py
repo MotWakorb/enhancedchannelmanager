@@ -539,9 +539,12 @@ class TestGDriveUploadPath:
             "Z0": ("ecm-backup-0.zip", "ROOT", "file"),
         })
         adapter = gdrive(drive)
-        assert await adapter.list_files("ECM") == ["ecm-backup-1.zip"]
-        assert await adapter.list_files("/") == ["ECM", "ecm-backup-0.zip"]
-        assert await adapter.list_files("missing/deeper") == []
+        in_upload_path = await adapter.list_files("ECM")
+        assert in_upload_path == ["ecm-backup-1.zip"]
+        at_root = await adapter.list_files("/")
+        assert at_root == ["ECM", "ecm-backup-0.zip"]
+        in_missing = await adapter.list_files("missing/deeper")
+        assert in_missing == []
         assert drive.created == []
 
     @pytest.mark.asyncio
@@ -551,17 +554,20 @@ class TestGDriveUploadPath:
             "Z1": ("ecm-backup-1.zip", "F1", "file"),
             "Z0": ("ecm-backup-1.zip", "ROOT", "file"),
         })
-        assert await gdrive(drive).delete("ECM/ecm-backup-1.zip") is True
+        deleted = await gdrive(drive).delete("ECM/ecm-backup-1.zip")
+        assert deleted is True
         assert drive.deleted == ["Z1"]
 
     @pytest.mark.asyncio
     async def test_delete_in_a_missing_folder_deletes_nothing(self, gdrive):
         drive = _FakeDrive(folders={"Z0": ("ecm-backup-1.zip", "ROOT", "file")})
-        assert await gdrive(drive).delete("gone/ecm-backup-1.zip") is True
+        deleted = await gdrive(drive).delete("gone/ecm-backup-1.zip")
+        assert deleted is True
         assert drive.deleted == [] and drive.created == []
 
     @pytest.mark.asyncio
     async def test_delete_refuses_a_climbing_path(self, gdrive):
         drive = _FakeDrive(folders={"Z0": ("ecm-backup-1.zip", "ROOT", "file")})
-        assert await gdrive(drive).delete("../ecm-backup-1.zip") is False
+        deleted = await gdrive(drive).delete("../ecm-backup-1.zip")
+        assert deleted is False
         assert drive.deleted == [] and drive.queries == []
