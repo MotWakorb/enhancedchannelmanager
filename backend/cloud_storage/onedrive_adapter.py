@@ -1,22 +1,70 @@
 """
 OneDrive/SharePoint cloud storage adapter via Microsoft Graph API.
 Uses client credentials (app-only) OAuth2 flow.
+
+SSRF chokepoint (bead 73dgw). The adapter reaches two fixed Microsoft hosts,
+``login.microsoftonline.com`` for the token and ``graph.microsoft.com`` for
+the drive; the operator supplies only the tenant and drive IDs, which are
+shape-checked before they reach a URL path. Every request still goes through
+:class:`security.stream_outbound.SSRFPinnedTransport`: one lookup, every
+record checked under the live outbound mode, then a connection to the checked
+address with the host name kept for TLS and ``Host:``. So a poisoned resolver
+cannot send the client secret or the bearer token to a metadata or LAN
+address. Before that, :func:`_checked_url` refuses any URL that is not
+``https`` on one of the two hosts, and redirects are not followed (a 3xx is a
+failed request). The adapter downloads nothing: an upload's ``webUrl`` is
+stored for display, never fetched.
 """
 import logging
 import re
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
-import httpx
+import httpx  # ssrf-ok: every client is built on SSRFPinnedTransport, every URL on a fixed host (_checked_url)
 
 from cloud_storage.types import CloudStorageAdapter, UploadResult, ConnectionTestResult
-from cloud_storage.upload_security import provider_error_text
+from cloud_storage.upload_security import SSRFError, provider_error_text, refused_destination_text
 from log_utils import redact_exception
+from security.stream_outbound import SSRFPinnedTransport
 
 logger = logging.getLogger(__name__)
 
 GRAPH_BASE = "https://graph.microsoft.com/v1.0"
 TOKEN_URL = "https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token"
+
+# The only hosts the adapter reaches, over https on the default port.
+_ALLOWED_HOSTS = frozenset({"graph.microsoft.com", "login.microsoftonline.com"})
+# What a refusal names (bead 54kos).
+_REFUSAL_SUBJECT = "The OneDrive endpoint"
+
+
+def _checked_url(url: str) -> str:
+    """Return ``url`` if it is ``https`` on a fixed Microsoft host, else raise.
+
+    Raises:
+        SSRFError: another scheme, host, port or userinfo. Its message names
+            the host for the log; the operator sees fixed text.
+    """
+    parts = urlsplit(url)
+    try:
+        port = parts.port
+    except ValueError:
+        port = -1
+    host = (parts.hostname or "").lower()
+    if (
+        parts.scheme != "https" or host not in _ALLOWED_HOSTS
+        or port not in (None, 443) or parts.username or parts.password
+    ):
+        raise SSRFError(f"OneDrive request to {host or 'no host'} is not a fixed Microsoft host")
+    return url
+
+
+def _client(timeout: float) -> httpx.AsyncClient:
+    """An httpx client that checks and pins every request and follows no redirect."""
+    return httpx.AsyncClient(
+        timeout=timeout, follow_redirects=False, transport=SSRFPinnedTransport(),
+    )
 
 # Azure AD tenant IDs are either GUIDs (common.onmicrosoft.com case not permitted
 # for app-only flows) or verified domain names such as `contoso.onmicrosoft.com`.
@@ -117,8 +165,8 @@ class OneDriveAdapter(CloudStorageAdapter):
     async def _get_token(self) -> str:
         if self._token:
             return self._token
-        url = TOKEN_URL.format(tenant_id=self.tenant_id)
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        url = _checked_url(TOKEN_URL.format(tenant_id=self.tenant_id))
+        async with _client(10.0) as client:
             resp = await client.post(url, data={
                 "grant_type": "client_credentials",
                 "client_id": self.client_id,
@@ -131,8 +179,8 @@ class OneDriveAdapter(CloudStorageAdapter):
 
     def _drive_prefix(self) -> str:
         if self.drive_id:
-            return f"{GRAPH_BASE}/drives/{self.drive_id}"
-        return f"{GRAPH_BASE}/me/drive"
+            return _checked_url(f"{GRAPH_BASE}/drives/{self.drive_id}")
+        return _checked_url(f"{GRAPH_BASE}/me/drive")
 
     async def upload(self, local_path: Path, remote_path: str) -> UploadResult:
         start = time.time()
@@ -152,16 +200,23 @@ class OneDriveAdapter(CloudStorageAdapter):
                 "Content-Type": "application/octet-stream",
             }
 
-            async with httpx.AsyncClient(timeout=60.0) as client:
+            async with _client(60.0) as client:
                 with open(local_path, "rb") as f:
                     resp = await client.put(url, headers=headers, content=f.read())
                 resp.raise_for_status()
 
             data = resp.json()
             duration_ms = int((time.time() - start) * 1000)
+            # Display only: stored with the backup, never fetched.
             remote_url = data.get("webUrl", f"onedrive://{item_path}")
             logger.info("[ONEDRIVE] Uploaded %s (%s bytes, %sms)", filename, file_size, duration_ms)
             return UploadResult(success=True, remote_url=remote_url, file_size=file_size, duration_ms=duration_ms)
+        except SSRFError as e:
+            duration_ms = int((time.time() - start) * 1000)
+            return UploadResult(
+                success=False, error=refused_destination_text(_REFUSAL_SUBJECT, e),
+                duration_ms=duration_ms,
+            )
         except Exception as e:
             duration_ms = int((time.time() - start) * 1000)
             # The error is stored in the journal and the notification: the
@@ -176,7 +231,7 @@ class OneDriveAdapter(CloudStorageAdapter):
         try:
             token = await self._get_token()
             headers = {"Authorization": f"Bearer {token}"}
-            async with httpx.AsyncClient(timeout=10.0) as client:
+            async with _client(10.0) as client:
                 resp = await client.get(f"{self._drive_prefix()}/root", headers=headers)
                 resp.raise_for_status()
                 data = resp.json()
@@ -184,6 +239,10 @@ class OneDriveAdapter(CloudStorageAdapter):
                 success=True,
                 message=f"Connected to drive '{data.get('name', 'root')}'",
                 provider_info={"drive_name": data.get("name", ""), "drive_id": self.drive_id or "default"},
+            )
+        except SSRFError as e:
+            return ConnectionTestResult(
+                success=False, message=refused_destination_text(_REFUSAL_SUBJECT, e),
             )
         except Exception as e:
             logger.warning("[ONEDRIVE] Connection test failed: %s", redact_exception(e))
@@ -199,11 +258,15 @@ class OneDriveAdapter(CloudStorageAdapter):
                 item_path = filename
             url = f"{self._drive_prefix()}/root:/{item_path}"
             headers = {"Authorization": f"Bearer {token}"}
-            async with httpx.AsyncClient(timeout=10.0) as client:
+            async with _client(10.0) as client:
                 resp = await client.delete(url, headers=headers)
                 resp.raise_for_status()
             logger.info("[ONEDRIVE] Deleted %s", item_path)
             return True
+        except SSRFError as e:
+            # Logs the reason; delete reports only a bool.
+            refused_destination_text(_REFUSAL_SUBJECT, e)
+            return False
         except Exception as e:
             logger.warning("[ONEDRIVE] Delete failed: %s", e)
             return False
@@ -217,11 +280,15 @@ class OneDriveAdapter(CloudStorageAdapter):
             else:
                 url = f"{self._drive_prefix()}/root/children"
             headers = {"Authorization": f"Bearer {token}"}
-            async with httpx.AsyncClient(timeout=10.0) as client:
+            async with _client(10.0) as client:
                 resp = await client.get(url, headers=headers)
                 resp.raise_for_status()
                 data = resp.json()
             return [item["name"] for item in data.get("value", [])]
+        except SSRFError as e:
+            # Logs the reason; a listing reports only names.
+            refused_destination_text(_REFUSAL_SUBJECT, e)
+            return []
         except Exception as e:
             logger.warning("[ONEDRIVE] List files failed: %s", e)
             return []
