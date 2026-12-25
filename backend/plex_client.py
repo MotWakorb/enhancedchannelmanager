@@ -67,7 +67,7 @@ from datetime import datetime, timezone
 import httpx  # ssrf-ok: every request goes through security.stream_outbound.SSRFPinnedTransport
 
 from log_utils import redact_exception_text
-from media_connection_errors import outbound_refusal_message, redact_media_diagnostic, redact_media_url
+from media_connection_errors import media_server_origin, outbound_refusal_message, redact_media_diagnostic
 from security.ssrf import SSRFError
 from security.stream_outbound import SSRFPinnedTransport
 
@@ -527,7 +527,7 @@ class PlexClient:
         headers = {"X-Plex-Token": self.api_key}
 
         logger.debug(
-            "[PLEX] GET %s params=%s", redact_media_url(url, self.api_key), params,
+            "[PLEX] GET %s%s params=%s", media_server_origin(self.base_url), path, params,
         )
         try:
             response = await self._client.request(

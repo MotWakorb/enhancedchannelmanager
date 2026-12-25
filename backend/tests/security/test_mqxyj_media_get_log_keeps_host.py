@@ -6,8 +6,10 @@ replaces every host with ``example.com:80``. A base URL of
 ``http://url-user:url-pass@media.example.com:8096`` was logged as
 ``http://example.com:80/Sessions``, so the line could not say which server was
 called. The Settings test-connection debug lines did the same with the base
-URL the operator typed. They now log the real scheme, host, port and path, with
-the userinfo, the API key and registered values removed.
+URL the operator typed. They now log only the server's scheme, host and port
+(``media_server_origin``) plus the endpoint path the code requested; the
+userinfo, path, query and fragment of the URL are dropped, so no key, token or
+registered value can reach the line.
 
 Values are synthetic (docs/pytest_conventions.md).
 """
@@ -21,7 +23,7 @@ import httpx
 import pytest
 
 import log_utils
-from media_connection_errors import redact_media_url
+from media_connection_errors import media_server_origin
 
 USER = "mqxyjuser"
 PASSWORD = "mqxyjPass7Q"
@@ -55,30 +57,35 @@ def _assert_clean_with_host(line: str, path: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "url,path",
+    "url",
     [
-        (f"{BASE}/Sessions", "/Sessions"),
-        (f"http://{HOST}/Sessions?api_key={API_KEY}", "/Sessions"),
-        (f"http://{HOST}/Sessions?X-Plex-Token={API_KEY}", "/Sessions"),
-        (f"http://{HOST}/{REGISTERED}/Sessions", "/"),
-        (f"http://{USER}:{API_KEY}@{HOST}/library", "/library"),
+        f"{BASE}/Sessions",
+        f"http://{HOST}/Sessions?api_key={API_KEY}",
+        f"http://{HOST}/Sessions?X-Plex-Token={API_KEY}",
+        f"http://{HOST}/{REGISTERED}/Sessions",
+        f"http://{USER}:{API_KEY}@{HOST}/library#{API_KEY}",
     ],
     ids=["userinfo", "api-key-query", "plex-token-query", "registered-path", "key-as-password"],
 )
-def test_redact_media_url_keeps_the_server_and_drops_credentials(url, path):
-    _assert_clean_with_host(redact_media_url(url, API_KEY), path)
+def test_media_server_origin_keeps_only_scheme_host_and_port(url):
+    out = media_server_origin(url)
+    assert out == f"http://{HOST}"
+    _assert_clean_with_host(out, "")
 
 
-def test_redact_media_url_keeps_a_bracketed_ipv6_host():
-    out = redact_media_url(f"http://{USER}:{PASSWORD}@[fd00::5]:8096/Sessions", API_KEY)
-    url = _logged_url(out)
-    assert (url.hostname, url.port, url.path) == ("fd00::5", 8096, "/Sessions")
-    assert PASSWORD not in out and USER not in out
+def test_media_server_origin_keeps_a_bracketed_ipv6_host():
+    out = media_server_origin(f"http://{USER}:{PASSWORD}@[fd00::5]:8096/Sessions")
+    assert out == "http://[fd00::5]:8096"
 
 
-def test_redact_media_url_withholds_text_it_cannot_scrub():
-    with patch("log_utils.redact_stored_credentials", side_effect=RuntimeError("boom")):
-        assert redact_media_url(f"{BASE}/Sessions", API_KEY) == "***REDACTED***"
+@pytest.mark.parametrize("url", ["", "http://", f"http://{USER}:{PASSWORD}@bad host/x", "not a url at all"])
+def test_media_server_origin_withholds_a_url_it_cannot_parse(url):
+    assert media_server_origin(url) == "[URL withheld]"
+
+
+def test_media_server_origin_withholds_when_the_formatter_fails():
+    with patch("log_utils.journal_url_origin", side_effect=RuntimeError("boom")):
+        assert media_server_origin(f"{BASE}/Sessions") == "[URL withheld]"
 
 
 async def _get_lines(client, call, logger_name: str, prefix: str, caplog) -> list[str]:
