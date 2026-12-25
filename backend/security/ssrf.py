@@ -24,9 +24,10 @@ Design (per §9.4)
 * **Scheme allowlist** — only ``http`` / ``https``.
 * **Always-on denylist** (BOTH modes, no opt-out, no settings key, no
   allowlist): ``0.0.0.0/8``, ``169.254.0.0/16`` (incl. IMDS ``169.254.169.254``),
-  ``::``, the cloud metadata addresses inside ULA (AWS ``fd00:ec2::254`` and
-  ``fd00:ec2::23``, GCP ``fd20:ce::254``, Scaleway ``fd00:42::42``, Oracle
-  Cloud ``fd00:c1::a9fe:a9fe``, exact /128s; bead m1s9w),
+  ``::``, the cloud metadata addresses inside ULA (the AWS instance-service
+  range ``fd00:ec2::/32``, bead ws3fa; GCP ``fd20:ce::254``, Scaleway
+  ``fd00:42::42``, Oracle Cloud ``fd00:c1::a9fe:a9fe``, exact /128s; bead
+  m1s9w),
   ``fe80::/10`` (link-local), ``fec0::/10`` (site-local), IPv4-mapped IPv6
   ``::ffff:0:0/96`` (unwrapped + re-checked against the v4 rules), multicast
   (``224.0.0.0/4`` / ``ff00::/8``), and three cloud host-service addresses
@@ -243,8 +244,10 @@ _ALWAYS_ON_V6 = tuple(ipaddress.ip_network(c) for c in (
     # Cloud metadata services inside fc00::/7. ULA itself is the LAN band
     # (bead m1s9w); these exact /128s keep the metadata services denied in
     # both modes, as they were while the whole of fc00::/7 was.
-    "fd00:ec2::254/128",   # AWS IMDS over IPv6
-    "fd00:ec2::23/128",    # AWS EKS Pod Identity over IPv6
+    # AWS instance services over IPv6 (bead ws3fa): IMDS ::254, Route 53
+    # Resolver ::253, Time Sync ::123, EKS Pod Identity ::23. The whole /32,
+    # so a later AWS service address there is covered; AWS reserves fd00::/16.
+    "fd00:ec2::/32",
     "fd20:ce::254/128",    # GCP metadata over IPv6
     "fd00:42::42/128",     # Scaleway metadata over IPv6
     "fd00:c1::a9fe:a9fe/128",  # Oracle Cloud (OCI) IMDS over IPv6 (cloud-init DataSourceOracle)
