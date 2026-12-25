@@ -35,7 +35,9 @@ same way from Python 3.4 through 3.14;
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
+import re
 import smtplib
 import socket
 import ssl
@@ -51,6 +53,51 @@ logger = logging.getLogger(__name__)
 SMTP_HOST_SUBJECT = "The SMTP host"
 
 _T = TypeVar("_T")
+
+#: The EHLO name when neither a fully qualified host name nor the connection's
+#: local address is available: the loopback address literal, which is also
+#: ``smtplib``'s own last resort.
+FALLBACK_EHLO_NAME = "[127.0.0.1]"
+
+_HOST_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+_FQDN_RE = re.compile(r"%s(?:\.%s)+" % (_HOST_LABEL, _HOST_LABEL))
+
+
+def ehlo_name(sock) -> str:
+    """The name ECM gives itself in EHLO, chosen without any DNS lookup (bead ytst7).
+
+    RFC 5321 section 4.1.4 asks for the client's fully qualified domain name,
+    or an address literal when it has none. ``smtplib`` works that out with
+    ``socket.getfqdn()`` and then ``socket.gethostbyname()``, both lookups: in
+    a container whose host name does not resolve they wait out the resolver
+    timeout (5 s on musl) on every send. This makes the same choice with no
+    lookup:
+
+    * ``socket.gethostname()`` (the kernel's host name, not a lookup) when it
+      is already a dotted, valid host name;
+    * otherwise the address literal of ``sock``'s local address, which is the
+      address the server sees and what ``smtplib`` sent from a container whose
+      host name is a bare ID;
+    * otherwise :data:`FALLBACK_EHLO_NAME`.
+
+    Never raises.
+    """
+    try:
+        name = socket.gethostname()
+    except OSError:
+        name = ""
+    if len(name) <= 253 and _FQDN_RE.fullmatch(name):
+        return name
+    try:
+        local = sock.getsockname()
+        address = ipaddress.ip_address(local[0].split("%", 1)[0])
+    except (AttributeError, IndexError, OSError, TypeError, ValueError):
+        # No socket, a non-IP socket (a socket pair has a path, not an
+        # address) or one that is not connected: fall back to the constant.
+        return FALLBACK_EHLO_NAME
+    if address.version == 6:
+        return "[IPv6:%s]" % address.compressed
+    return "[%s]" % address
 
 
 class _HostnamePinnedContext:
@@ -148,11 +195,21 @@ def open_smtp(
             log_refusal("SMTP host", exc)
             raise
     address = str(target.ip)
+    # An explicit local_hostname keeps smtplib from looking up its own name
+    # (bead ytst7). The real EHLO name needs the connected socket, so it is
+    # set once the connection is open: by then smtplib has only read the
+    # greeting, and it sends EHLO later.
     if use_ssl:
         context = _HostnamePinnedContext(ssl.create_default_context(), target.hostname)
-        server = smtplib.SMTP_SSL(address, target.port, context=context, timeout=timeout)
+        server = smtplib.SMTP_SSL(
+            address, target.port, context=context, timeout=timeout,
+            local_hostname=FALLBACK_EHLO_NAME,
+        )
     else:
-        server = smtplib.SMTP(address, target.port, timeout=timeout)
+        server = smtplib.SMTP(
+            address, target.port, timeout=timeout, local_hostname=FALLBACK_EHLO_NAME,
+        )
+    server.local_hostname = ehlo_name(getattr(server, "sock", None))
     # starttls() presents ``_host`` as the TLS server name (module docstring).
     server._host = target.hostname
     return server

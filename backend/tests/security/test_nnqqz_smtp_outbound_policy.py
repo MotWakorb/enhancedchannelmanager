@@ -343,7 +343,9 @@ async def test_test_smtp_connects_a_public_host_at_its_checked_address(real_sett
         response = await _post(_test_body(HOST), path="/api/settings/test-smtp")
 
     assert response.json()["success"] is True, response.text
-    smtp.assert_called_once_with(PUBLIC, 587, timeout=10)
+    smtp.assert_called_once_with(
+        PUBLIC, 587, timeout=10, local_hostname=smtp_outbound.FALLBACK_EHLO_NAME,
+    )
     assert server._host == HOST
 
 
