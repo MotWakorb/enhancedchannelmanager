@@ -87,8 +87,8 @@ async def test_upload_error_carries_no_raw_exception_text(tmp_path, caplog, make
 
     assert result.success is False
     _assert_clean(result.error)
-    assert result.error.startswith(provider)
-    assert "RuntimeError" in result.error
+    # Fixed category text since bead uhk8o (was the exception type name).
+    assert result.error == f"{provider} request failed; see the server log for details"
     # The scrubbed chain is still logged.
     logged = "\n".join(r.getMessage() for r in caplog.records)
     assert "outer-marker" in logged
@@ -107,11 +107,14 @@ async def test_connection_test_message_carries_no_raw_exception_text(make, provi
 
 
 @pytest.mark.asyncio
-async def test_onedrive_http_error_keeps_only_the_status(tmp_path):
+async def test_onedrive_http_error_keeps_only_the_category(tmp_path):
     local = tmp_path / "artifact.zip"
     local.write_bytes(b"PK")
     result = await _onedrive(_http_401).upload(local, "/backups/artifact.zip")
-    assert result.error == "OneDrive returned HTTP 401; see the server log for details"
+    # A 401 is the credentials category since bead uhk8o (was the bare status).
+    assert result.error == (
+        "OneDrive did not accept the credentials; check them on the cloud target"
+    )
     _assert_clean(result.error)
 
 

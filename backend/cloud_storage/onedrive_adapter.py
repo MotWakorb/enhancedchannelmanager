@@ -24,7 +24,12 @@ from urllib.parse import urlsplit
 import httpx  # ssrf-ok: every client is built on SSRFPinnedTransport, every URL on a fixed host (_checked_url)
 
 from cloud_storage.types import CloudStorageAdapter, UploadResult, ConnectionTestResult
-from cloud_storage.upload_security import SSRFError, provider_error_text, refused_destination_text
+from cloud_storage.upload_security import (
+    SSRFError,
+    failure_log_text,
+    provider_failure_text,
+    refused_destination_text,
+)
 from log_utils import redact_exception
 from security.stream_outbound import SSRFPinnedTransport
 
@@ -37,6 +42,9 @@ TOKEN_URL = "https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token"
 _ALLOWED_HOSTS = frozenset({"graph.microsoft.com", "login.microsoftonline.com"})
 # What a refusal names (bead 54kos).
 _REFUSAL_SUBJECT = "The OneDrive endpoint"
+_PROVIDER = "OneDrive"
+# What a not-found failure names (bead uhk8o).
+_MISSING = "folder or file"
 
 
 def _checked_url(url: str) -> str:
@@ -219,12 +227,13 @@ class OneDriveAdapter(CloudStorageAdapter):
             )
         except Exception as e:
             duration_ms = int((time.time() - start) * 1000)
-            # The error is stored in the journal and the notification: the
-            # provider and HTTP status or error type only (f88y3.14 S8-3). The
-            # scrubbed chain goes to the log.
+            # The error is stored in the journal and the notification: fixed
+            # category text (f88y3.14 S8-3, bead uhk8o). The scrubbed chain
+            # goes to the log.
             logger.warning("[ONEDRIVE] Upload failed: %s", redact_exception(e))
             return UploadResult(
-                success=False, error=provider_error_text("OneDrive", e), duration_ms=duration_ms,
+                success=False, error=provider_failure_text(_PROVIDER, e, _MISSING),
+                duration_ms=duration_ms,
             )
 
     async def test_connection(self) -> ConnectionTestResult:
@@ -246,7 +255,9 @@ class OneDriveAdapter(CloudStorageAdapter):
             )
         except Exception as e:
             logger.warning("[ONEDRIVE] Connection test failed: %s", redact_exception(e))
-            return ConnectionTestResult(success=False, message=provider_error_text("OneDrive", e))
+            return ConnectionTestResult(
+                success=False, message=provider_failure_text(_PROVIDER, e, _MISSING),
+            )
 
     async def delete(self, remote_path: str) -> bool:
         try:
@@ -268,7 +279,10 @@ class OneDriveAdapter(CloudStorageAdapter):
             refused_destination_text(_REFUSAL_SUBJECT, e)
             return False
         except Exception as e:
-            logger.warning("[ONEDRIVE] Delete failed: %s", e)
+            logger.warning(
+                "[ONEDRIVE] Delete of %s failed: %s", Path(remote_path).name,
+                failure_log_text(_PROVIDER, e, _MISSING),
+            )
             return False
 
     async def list_files(self, remote_path: str = "") -> list[str]:
@@ -290,5 +304,8 @@ class OneDriveAdapter(CloudStorageAdapter):
             refused_destination_text(_REFUSAL_SUBJECT, e)
             return []
         except Exception as e:
-            logger.warning("[ONEDRIVE] List files failed: %s", e)
+            logger.warning(
+                "[ONEDRIVE] List files under %s failed: %s", remote_path or self.folder_path or "/",
+                failure_log_text(_PROVIDER, e, _MISSING),
+            )
             return []

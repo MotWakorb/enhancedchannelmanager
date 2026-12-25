@@ -203,6 +203,8 @@ _TIMEOUT_NAME_PARTS = ("Timeout", "timeout")
 _AUTH_ERROR_NAMES = frozenset({
     "NoCredentialsError", "PartialCredentialsError", "CredentialRetrievalError",
     "RefreshError", "DefaultCredentialsError",
+    # dropbox.exceptions (bead uhk8o)
+    "AuthError",
 })
 _NETWORK_ERROR_NAMES = frozenset({
     # botocore
@@ -244,8 +246,11 @@ def _failure_category(error: BaseException) -> str:
         status = (response.get("ResponseMetadata") or {}).get("HTTPStatusCode")
     elif "HTTPStatusError" in names:  # httpx
         status = getattr(response, "status_code", None)
-    elif "HttpError" in names:  # googleapiclient
+    elif "HttpError" in names:
+        # googleapiclient keeps the status on ``resp``; dropbox on the error.
         status = getattr(getattr(error, "resp", None), "status", None)
+        if status is None:
+            status = getattr(error, "status_code", None)
     if isinstance(status, str) and status.isdigit():
         status = int(status)
     if status == 401:
@@ -265,7 +270,9 @@ def _failure_category(error: BaseException) -> str:
 
 
 def provider_failure_text(provider: str, error: BaseException, missing: str) -> str:
-    """Fixed operator text for a failed S3, WebDAV or Google Drive call (bead 313r6).
+    """Fixed operator text for a failed cloud-provider call (beads 313r6, uhk8o).
+
+    Every adapter uses it: S3, WebDAV, Google Drive, Dropbox and OneDrive.
 
     For an ``UploadResult.error`` or ``ConnectionTestResult.message``, which
     a connection test shows and the DBAS backup task stores in its journal
@@ -288,6 +295,23 @@ def provider_failure_text(provider: str, error: BaseException, missing: str) -> 
     except Exception:  # noqa: BLE001 - fail closed to fixed text
         category = "provider"
     return _FAILURE_TEXT[category].format(provider=provider, missing=missing)
+
+
+def failure_log_text(
+    provider: str, error: BaseException, missing: str, *, detail: bool = True,
+) -> str:
+    """The log text for a failed call whose result carries no message (bead uhk8o).
+
+    For ``delete`` and ``list_files``, which return only a bool or names: the
+    :func:`provider_failure_text` category, then the exception type and, when
+    ``detail`` is True, :func:`exception_log_text`. Google Drive passes False,
+    as its upload path logs the type only. Never raises.
+    """
+    text = provider_failure_text(provider, error, missing)
+    name = type(error).__name__
+    if not detail:
+        return f"{text} ({name})"
+    return f"{text} ({name}: {exception_log_text(error)})"
 
 
 def exception_log_text(error: BaseException) -> str:

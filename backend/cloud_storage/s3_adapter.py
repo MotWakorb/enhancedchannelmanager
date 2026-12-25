@@ -33,6 +33,7 @@ from cloud_storage.types import CloudStorageAdapter, UploadResult, ConnectionTes
 from cloud_storage.upload_security import (
     SSRFError,
     exception_log_text,
+    failure_log_text,
     preresolve_endpoint,
     provider_failure_text,
     refused_destination_text,
@@ -179,8 +180,16 @@ class S3Adapter(CloudStorageAdapter):
             await asyncio.to_thread(client.delete_object, Bucket=self.bucket, Key=remote_path)
             logger.info("[S3] Deleted %s from %s", remote_path, self.bucket)
             return True
-        except Exception:
-            logger.warning("[S3] Delete of %s from bucket %s failed", remote_path, self.bucket)
+        except SSRFError as e:
+            # Logs the reason; delete reports only a bool.
+            refused_destination_text(_REFUSAL_SUBJECT, e)
+            return False
+        except Exception as e:
+            # The category and the scrubbed detail, in the log (bead uhk8o).
+            logger.warning(
+                "[S3] Delete of %s from bucket %s failed: %s", remote_path, self.bucket,
+                failure_log_text("S3", e, _MISSING),
+            )
             return False
 
     async def list_files(self, remote_path: str = "") -> list[str]:
@@ -204,6 +213,13 @@ class S3Adapter(CloudStorageAdapter):
                 if not token:
                     break
             return keys
-        except Exception:
-            logger.warning("[S3] List files under prefix %s in bucket %s failed", remote_path, self.bucket)
+        except SSRFError as e:
+            # Logs the reason; a listing reports only names.
+            refused_destination_text(_REFUSAL_SUBJECT, e)
+            return []
+        except Exception as e:
+            logger.warning(
+                "[S3] List files under prefix %s in bucket %s failed: %s", remote_path, self.bucket,
+                failure_log_text("S3", e, _MISSING),
+            )
             return []

@@ -33,6 +33,7 @@ from pathlib import Path
 from cloud_storage.types import CloudStorageAdapter, UploadResult, ConnectionTestResult
 from cloud_storage.upload_security import (
     SSRFError,
+    failure_log_text,
     preresolve_endpoint,
     provider_failure_text,
     refused_destination_text,
@@ -208,8 +209,17 @@ class GDriveAdapter(CloudStorageAdapter):
                 )
             logger.info("[GDRIVE] Deleted %s", filename)
             return True
-        except Exception:
-            logger.warning("[GDRIVE] Delete from folder %s failed", self.folder_id)
+        except SSRFError as e:
+            # Logs the reason; delete reports only a bool.
+            refused_destination_text(_REFUSAL_SUBJECT, e)
+            return False
+        except Exception as e:
+            # The category and the exception type, as the upload path logs
+            # (bead uhk8o).
+            logger.warning(
+                "[GDRIVE] Delete from folder %s failed: %s", self.folder_id,
+                failure_log_text("Google Drive", e, _MISSING, detail=False),
+            )
             return False
 
     async def list_files(self, remote_path: str = "") -> list[str]:
@@ -223,6 +233,13 @@ class GDriveAdapter(CloudStorageAdapter):
                 ).execute()
             )
             return [f["name"] for f in results.get("files", [])]
-        except Exception:
-            logger.warning("[GDRIVE] List files in folder %s failed", self.folder_id)
+        except SSRFError as e:
+            # Logs the reason; a listing reports only names.
+            refused_destination_text(_REFUSAL_SUBJECT, e)
+            return []
+        except Exception as e:
+            logger.warning(
+                "[GDRIVE] List files in folder %s failed: %s", self.folder_id,
+                failure_log_text("Google Drive", e, _MISSING, detail=False),
+            )
             return []

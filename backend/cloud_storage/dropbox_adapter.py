@@ -1,15 +1,24 @@
 """
 Dropbox cloud storage adapter.
+
+A failed upload or test returns fixed category text
+(:func:`cloud_storage.upload_security.provider_failure_text`, bead uhk8o); a
+failed delete or listing logs the category and the scrubbed detail
+(:func:`cloud_storage.upload_security.failure_log_text`).
 """
 import logging
 import time
 from pathlib import Path
 
 from cloud_storage.types import CloudStorageAdapter, UploadResult, ConnectionTestResult
-from cloud_storage.upload_security import provider_error_text
+from cloud_storage.upload_security import failure_log_text, provider_failure_text
 from log_utils import redact_exception
 
 logger = logging.getLogger(__name__)
+
+_PROVIDER = "Dropbox"
+# What a not-found failure names (bead uhk8o).
+_MISSING = "folder or file"
 
 
 class DropboxAdapter(CloudStorageAdapter):
@@ -63,12 +72,13 @@ class DropboxAdapter(CloudStorageAdapter):
             return UploadResult(success=True, remote_url=remote_url, file_size=file_size, duration_ms=duration_ms)
         except Exception as e:
             duration_ms = int((time.time() - start) * 1000)
-            # The error is stored in the journal and the notification: the
-            # provider and error type only (f88y3.14 S8-3). The scrubbed chain
+            # The error is stored in the journal and the notification: fixed
+            # category text (f88y3.14 S8-3, bead uhk8o). The scrubbed chain
             # goes to the log.
             logger.warning("[DROPBOX] Upload failed: %s", redact_exception(e))
             return UploadResult(
-                success=False, error=provider_error_text("Dropbox", e), duration_ms=duration_ms,
+                success=False, error=provider_failure_text(_PROVIDER, e, _MISSING),
+                duration_ms=duration_ms,
             )
 
     async def test_connection(self) -> ConnectionTestResult:
@@ -85,7 +95,9 @@ class DropboxAdapter(CloudStorageAdapter):
             )
         except Exception as e:
             logger.warning("[DROPBOX] Connection test failed: %s", redact_exception(e))
-            return ConnectionTestResult(success=False, message=provider_error_text("Dropbox", e))
+            return ConnectionTestResult(
+                success=False, message=provider_failure_text(_PROVIDER, e, _MISSING),
+            )
 
     async def delete(self, remote_path: str) -> bool:
         try:
@@ -96,7 +108,10 @@ class DropboxAdapter(CloudStorageAdapter):
             logger.info("[DROPBOX] Deleted %s", remote_path)
             return True
         except Exception as e:
-            logger.warning("[DROPBOX] Delete failed: %s", e)
+            logger.warning(
+                "[DROPBOX] Delete of %s failed: %s", remote_path,
+                failure_log_text(_PROVIDER, e, _MISSING),
+            )
             return False
 
     async def list_files(self, remote_path: str = "") -> list[str]:
@@ -107,5 +122,8 @@ class DropboxAdapter(CloudStorageAdapter):
             result = dbx.files_list_folder(remote_path)
             return [entry.name for entry in result.entries]
         except Exception as e:
-            logger.warning("[DROPBOX] List files failed: %s", e)
+            logger.warning(
+                "[DROPBOX] List files under %s failed: %s", remote_path,
+                failure_log_text(_PROVIDER, e, _MISSING),
+            )
             return []

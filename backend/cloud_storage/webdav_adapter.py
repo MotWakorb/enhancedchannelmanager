@@ -49,6 +49,7 @@ from cloud_storage.upload_security import (
     SSRFError,
     UPLOAD_TIMEOUT_SECONDS,
     exception_log_text,
+    failure_log_text,
     pinned_async_client,
     pinned_request_url,
     preresolve_endpoint,
@@ -219,8 +220,16 @@ class WebDAVAdapter(CloudStorageAdapter):
                 resp.raise_for_status()
             logger.info("[WEBDAV] Deleted %s", remote_path)
             return True
-        except Exception:
-            logger.warning("[WEBDAV] Delete of %s failed", remote_path)
+        except SSRFError as e:
+            # Logs the reason; delete reports only a bool.
+            refused_destination_text(_REFUSAL_SUBJECT, e)
+            return False
+        except Exception as e:
+            # The category and the scrubbed detail, in the log (bead uhk8o).
+            logger.warning(
+                "[WEBDAV] Delete of %s failed: %s", remote_path,
+                failure_log_text("WebDAV", e, _MISSING),
+            )
             return False
 
     async def list_files(self, remote_path: str = "") -> list[str]:
@@ -235,8 +244,15 @@ class WebDAVAdapter(CloudStorageAdapter):
                 resp.raise_for_status()
                 body = resp.text
             return _parse_propfind_names(body)
-        except Exception:
-            logger.warning("[WEBDAV] List files under %s failed", remote_path)
+        except SSRFError as e:
+            # Logs the reason; a listing reports only names.
+            refused_destination_text(_REFUSAL_SUBJECT, e)
+            return []
+        except Exception as e:
+            logger.warning(
+                "[WEBDAV] List files under %s failed: %s", remote_path,
+                failure_log_text("WebDAV", e, _MISSING),
+            )
             return []
 
 
