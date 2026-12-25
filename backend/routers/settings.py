@@ -224,6 +224,94 @@ _ADMIN_ONLY_PROTECTED_FIELDS: tuple[str, ...] = (
     "jellyfin_api_key",
     "smtp_password",
 )
+# Bead phnto: the fields a NON-admin may change, listed explicitly. The gate
+# is an allow-list: a field on neither this list nor the two admin lists
+# above (one added to ``SettingsRequest`` and never classified) is refused to
+# a non-admin, compared against the same-named stored attribute, rather than
+# silently writable. ``test_phnto_settings_allow_list.py`` fails until every
+# ``SettingsRequest`` field is on exactly one of the three lists.
+#
+# This list is exactly what a non-admin could change before the gate became
+# an allow-list (every field the deny-list did not name), so no caller loses
+# a write. Several of these are install-wide rather than personal; moving any
+# of them to ``_ADMIN_ONLY_SETTINGS_FIELDS`` is a product decision.
+_NON_ADMIN_SETTINGS_FIELDS: frozenset[str] = frozenset({
+    # Personal display preferences.
+    "theme",
+    "date_format",
+    "timezone_preference",
+    "vlc_open_behavior",
+    "stream_preview_mode",
+    "dedup_m3u_toast_suppressed",
+    "frontend_log_level",
+    "hide_auto_sync_groups",
+    "hide_ungrouped_streams",
+    "hide_m3u_urls",
+    "hide_epg_urls",
+    "show_stream_urls",
+    # Channel naming and numbering.
+    "auto_rename_channel_number",
+    "channel_number_separator",
+    "country_separator",
+    "include_channel_number_in_name",
+    "include_country_in_name",
+    "remove_country_prefix",
+    "custom_network_prefixes",
+    "custom_network_suffixes",
+    "normalize_on_channel_create",
+    "normalization_settings",
+    "default_channel_profile_ids",
+    "profile_distribution_strategy",
+    "gracenote_conflict_mode",
+    "epg_auto_match_threshold",
+    "dedup_threshold",
+    # Auto-creation exclusions and M3U account ordering.
+    "auto_creation_exclude_auto_sync_groups",
+    "auto_creation_excluded_groups",
+    "auto_creation_excluded_terms",
+    "linked_m3u_accounts",
+    "m3u_account_priorities",
+    "stream_fetch_page_limit",
+    # Stream probing and sorting.
+    "auto_reorder_after_probe",
+    "bitrate_sample_duration",
+    "black_screen_detection_enabled",
+    "black_screen_sample_duration",
+    "deprioritize_black_screen",
+    "deprioritize_failed_streams",
+    "deprioritize_low_bitrate",
+    "deprioritize_low_fps",
+    "deprioritize_stalled",
+    "deprioritize_unstable",
+    "failed_stream_sort_order",
+    "low_bitrate_threshold",
+    "low_fps_threshold",
+    "max_concurrent_probes",
+    "parallel_probing_enabled",
+    "probe_capacity_wait_timeout",
+    "probe_retry_count",
+    "probe_retry_delay",
+    "refresh_m3us_before_probe",
+    "skip_recently_probed_hours",
+    "stream_probe_schedule_time",
+    "stream_probe_timeout",
+    "stream_sort_enabled",
+    "stream_sort_point_rules",
+    "stream_sort_priority",
+    "stream_sort_strategy",
+    "stream_sort_tie_order",
+    "strike_threshold",
+    "use_resdet_for_resolution",
+    "playback_reconnect_threshold",
+    "playback_start_failure_threshold",
+    # Install-wide operational knobs a non-admin could already change.
+    "backend_log_level",
+    "stats_poll_interval",
+    "stream_user_agent",
+    "push_stream_stats_to_dispatcharr",
+    "telemetry_client_errors_enabled",
+    "trusted_media_networks",
+})
 # GH #1026 retired the shared Discord webhook and Telegram bot from this
 # contract: Discord and Telegram are Alert Methods rows now, behind the
 # human-admin gates in routers/alert_methods.py, so ``discord_webhook_url``,
@@ -273,18 +361,24 @@ def _assert_admin_for_changed_fields(
     current: DispatcharrSettings,
     is_admin: bool,
 ) -> None:
-    """Reject (403) a non-admin attempting to CHANGE any admin-only field.
+    """Reject (403) a non-admin attempting to CHANGE any field not on the allow-list.
 
-    No-op when ``is_admin`` is True. For a non-admin, compares each admin-only
-    field in the request against the stored value and raises 403 on the first
-    real change. Secret fields are change-attempts whenever a non-empty value
-    is supplied (preserve-on-omit makes an empty/omitted secret a no-op).
+    No-op when ``is_admin`` is True. For a non-admin, every request field that
+    is not in :data:`_NON_ADMIN_SETTINGS_FIELDS` (bead phnto: an allow-list,
+    so an unclassified field is refused too) is compared against the stored
+    value, and any real change is refused with 403. Secret fields are
+    change-attempts whenever a non-empty value is supplied (preserve-on-omit
+    makes an empty/omitted secret a no-op).
     """
     if is_admin:
         return
 
+    protected = set(_ADMIN_ONLY_PROTECTED_FIELDS)
     changed: list[str] = []
-    for req_field, attr in _ADMIN_ONLY_SETTINGS_FIELDS.items():
+    for req_field in type(request).model_fields:
+        if req_field in _NON_ADMIN_SETTINGS_FIELDS or req_field in protected:
+            continue
+        attr = _ADMIN_ONLY_SETTINGS_FIELDS.get(req_field, req_field)
         new_value = getattr(request, req_field)
         old_value = getattr(current, attr, None)
         if new_value == old_value:
