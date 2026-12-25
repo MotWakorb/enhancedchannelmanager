@@ -31,7 +31,7 @@ from sqlalchemy.orm import Session
 
 from config import get_public_base_url, get_settings
 from obfuscate import redact_text_url_credentials, scrub_credential_values
-from security.smtp_outbound import open_smtp
+from security.smtp_outbound import close_smtp, open_smtp
 from security.ssrf import SSRFError
 from tls.settings import (
     TLS_DIR,
@@ -293,7 +293,7 @@ Enhanced Channel Manager
             return True
 
         finally:
-            server.quit()
+            close_smtp(server)
 
     except SSRFError:
         logger.error(

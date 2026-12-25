@@ -23,7 +23,7 @@ from alert_methods import AlertMethod, AlertMessage, register_method
 from config import get_settings
 from log_utils import redact_exception, redact_exception_text
 from security import ssrf
-from security.smtp_outbound import SMTP_HOST_SUBJECT, open_smtp
+from security.smtp_outbound import SMTP_HOST_SUBJECT, close_smtp, open_smtp
 
 logger = logging.getLogger(__name__)
 
@@ -268,7 +268,7 @@ class SMTPMethod(AlertMethod):
                 logger.debug("[ALERTS-SMTP] SMTP method %s: Sending to %s recipient(s)", self.name, len(to_emails))
                 server.sendmail(from_email, to_emails, msg.as_string())
             finally:
-                server.quit()
+                close_smtp(server)
 
         try:
             # smtplib blocks for up to the timeout on a slow server; a worker
@@ -323,7 +323,7 @@ class SMTPMethod(AlertMethod):
                 if smtp_user and smtp_password:
                     server.login(smtp_user, smtp_password)
             finally:
-                server.quit()
+                close_smtp(server)
 
         try:
             # Connect and log in off the event loop (bead iuq84), then send
@@ -435,7 +435,7 @@ class SMTPMethod(AlertMethod):
                 logger.debug("[ALERTS-SMTP] SMTP method %s: Sending digest with %s alerts", self.name, len(messages))
                 server.sendmail(from_email, to_emails, msg.as_string())
             finally:
-                server.quit()
+                close_smtp(server)
 
         try:
             # Off the event loop, as in send() (bead iuq84).

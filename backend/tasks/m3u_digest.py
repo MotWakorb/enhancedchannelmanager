@@ -1010,7 +1010,7 @@ This is a test email from Enhanced Channel Manager.
         from email.mime.text import MIMEText
         from email.mime.multipart import MIMEMultipart
 
-        from security.smtp_outbound import open_smtp
+        from security.smtp_outbound import close_smtp, open_smtp
         from security.ssrf import SSRFError
 
         try:
@@ -1038,19 +1038,23 @@ This is a test email from Enhanced Channel Manager.
 
             # Bead nnqqz: refused hosts raise SSRFError before any socket.
             server = open_smtp(smtp_host, smtp_port, use_ssl=use_ssl, timeout=30)
-            if not use_ssl:
-                if use_tls:
-                    context = ssl.create_default_context()
-                    server.starttls(context=context)
+            # Bead kvrpd: a failed STARTTLS, login or send closes the
+            # connection too, not only a successful send.
+            try:
+                if not use_ssl:
+                    if use_tls:
+                        context = ssl.create_default_context()
+                        server.starttls(context=context)
 
-            # Authenticate if credentials provided
-            smtp_user = config.get("smtp_user")
-            smtp_password = config.get("smtp_password")
-            if smtp_user and smtp_password:
-                server.login(smtp_user, smtp_password)
+                # Authenticate if credentials provided
+                smtp_user = config.get("smtp_user")
+                smtp_password = config.get("smtp_password")
+                if smtp_user and smtp_password:
+                    server.login(smtp_user, smtp_password)
 
-            server.sendmail(from_email, recipients, msg.as_string())
-            server.quit()
+                server.sendmail(from_email, recipients, msg.as_string())
+            finally:
+                close_smtp(server)
 
             logger.info("[%s] Sent digest email to %s recipients", self.task_id, len(recipients))
             return True

@@ -2616,7 +2616,7 @@ async def test_smtp_connection(
     from email.mime.text import MIMEText
     from email.mime.multipart import MIMEMultipart
 
-    from security.smtp_outbound import SMTP_HOST_SUBJECT, open_smtp
+    from security.smtp_outbound import SMTP_HOST_SUBJECT, close_smtp, open_smtp
     from security.smtp_outbound import log_refusal as log_smtp_refusal
     from security.ssrf import SSRFError, refusal_operator_text
     from security.stream_outbound import validate_outbound_host_target
@@ -2739,7 +2739,7 @@ You can now use email features like M3U Digest reports.
 
                 server.sendmail(request.smtp_from_email, [request.to_email], msg.as_string())
             finally:
-                server.quit()
+                close_smtp(server)
 
         # smtplib blocks for up to the timeout on a slow server; a worker
         # thread keeps the event loop serving requests (bead iuq84).

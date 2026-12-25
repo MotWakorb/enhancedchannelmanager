@@ -129,7 +129,8 @@ def open_smtp(
             checks here (blocking DNS).
 
     Returns:
-        A connected ``smtplib.SMTP`` (or ``SMTP_SSL``); the caller quits it.
+        A connected ``smtplib.SMTP`` (or ``SMTP_SSL``); the caller ends it
+        with :func:`close_smtp`.
 
     Raises:
         SSRFError: the host is refused or did not resolve; no connection made.
@@ -150,3 +151,20 @@ def open_smtp(
     # starttls() presents ``_host`` as the TLS server name (module docstring).
     server._host = target.hostname
     return server
+
+
+def close_smtp(server: smtplib.SMTP) -> None:
+    """End an SMTP session on every path, never raising (bead kvrpd).
+
+    ``SMTP.quit`` sends QUIT and closes the socket only when the server
+    answers; on a connection a failed login or send left broken, it raises and
+    the socket stays open. Here a failed QUIT still closes the socket, and
+    nothing raised while closing replaces the error the caller is handling.
+    """
+    try:
+        server.quit()
+    except Exception:  # noqa: BLE001 - a failed QUIT must not mask the send's own error
+        try:
+            server.close()
+        except Exception:  # noqa: BLE001 - closing is best effort
+            pass
