@@ -35,8 +35,10 @@ def _shown_account_url(account: dict) -> str:
 def _is_mcp_refusal(error: BaseException) -> bool:
     """True when ``error`` is the backend's 403 to the MCP service key.
 
-    ``ECMClient`` raises a ``RuntimeError`` whose cause is the
-    ``httpx.HTTPStatusError``; the status is read from that, not the text.
+    Used by create, update and delete (beads lp8jp, naqpa). ``ECMClient``
+    raises a ``RuntimeError`` whose cause is the ``httpx.HTTPStatusError``;
+    the status is read from that, not the text, so a reworded refusal is
+    still explained.
     """
     cause = error.__cause__
     return (
@@ -263,7 +265,14 @@ def register(mcp: FastMCP):
         auto_enable_new_groups_vod: bool | None = None,
         auto_enable_new_groups_series: bool | None = None,
     ) -> str:
-        """Create a new M3U provider account.
+        """Create a new M3U provider account. NOT USABLE OVER MCP.
+
+        ECM refuses ``POST /api/m3u/accounts`` to the MCP key with HTTP 403
+        (it is on the backend's ``MCP_REFUSED_TOOL_ROUTES``): a new account
+        stores provider credentials and names an outbound address, which is a
+        human admin's decision. This tool says so, names the account, and
+        confirms nothing was changed. HUMAN PATH: an ECM admin adds the account
+        in M3U Manager. No argument changes the outcome.
 
         enhancedchannelmanager-yd6qh: expanded to the full field set Dispatcharr
         accepts (previously only name/url/server_type — most of the account
@@ -345,6 +354,13 @@ def register(mcp: FastMCP):
             rname = result.get("name", name) if isinstance(result, dict) else name
             return f"M3U account created: {rname} (id={aid}, type={resolved_type})"
         except Exception as e:
+            if _is_mcp_refusal(e):
+                logger.info("[MCP] create_m3u_account refused to the MCP key (403)")
+                return (
+                    f"ECM refused to add M3U account '{name}': the MCP key cannot add "
+                    "M3U accounts, because an account stores provider credentials. "
+                    "Nothing was changed. An ECM admin can add it in M3U Manager."
+                )
             logger.error("[MCP] create_m3u_account failed: %s", e)
             return f"Error creating M3U account: {e}"
 
@@ -474,13 +490,20 @@ def register(mcp: FastMCP):
 
     @mcp.tool()
     async def delete_m3u_account(account_id: int, confirm: bool = False) -> str:
-        """Delete an M3U provider account and all its streams.
+        """Delete an M3U provider account and all its streams. NOT USABLE OVER MCP.
+
+        ECM refuses ``DELETE /api/m3u/accounts/{id}`` to the MCP key with HTTP
+        403 (it is on the backend's ``MCP_REFUSED_TOOL_ROUTES``): removing a
+        provider and every stream it supplies is a human admin's decision.
+        With ``confirm=True`` this tool says so, names the account, and
+        confirms nothing was changed. HUMAN PATH: an ECM admin deletes the
+        account in M3U Manager.
 
         CONFIRM GATING (bd-onazy): this is a two-call operation and DESTRUCTIVE
         (it removes the account AND all its streams). The first call
         (``confirm=False``, the default) fetches the account and returns a
-        preview naming it, deleting NOTHING. Re-invoke with ``confirm=True`` to
-        actually delete.
+        preview naming it, deleting NOTHING. ``confirm=True`` sends the delete,
+        which ECM refuses as described above.
 
         Args:
             account_id: The M3U account ID to delete
@@ -493,14 +516,31 @@ def register(mcp: FastMCP):
                     ENDPOINTS["m3u_get_account"], path_args={"account_id": account_id}
                 )
                 name = acct.get("name", "?") if isinstance(acct, dict) else "?"
-                url = acct.get("url", "") if isinstance(acct, dict) else ""
                 return (
-                    f"M3U account {account_id} '{name}' ({url}) and ALL its streams "
-                    f"will be deleted — re-invoke with confirm=True to delete."
+                    f"M3U account {account_id} '{name}' and ALL its streams would be "
+                    "deleted with confirm=True, but ECM refuses this delete to the MCP "
+                    "key, so nothing would change. An ECM admin can delete it in M3U "
+                    "Manager."
                 )
             await client.call_endpoint(ENDPOINTS["m3u_delete_account"], path_args={"account_id": account_id})
             return f"M3U account {account_id} deleted."
         except Exception as e:
+            if confirm and _is_mcp_refusal(e):
+                logger.info("[MCP] delete_m3u_account refused to the MCP key (403)")
+                shown = f"M3U account {account_id}"
+                try:
+                    acct = await client.call_endpoint(
+                        ENDPOINTS["m3u_get_account"], path_args={"account_id": account_id}
+                    )
+                    if isinstance(acct, dict) and acct.get("name"):
+                        shown = f"M3U account '{acct['name']}' (id={account_id})"
+                except Exception:
+                    pass  # The id still names it; the refusal is the answer.
+                return (
+                    f"ECM refused to delete {shown}: the MCP key cannot delete M3U "
+                    "accounts. Nothing was changed. An ECM admin can delete it in "
+                    "M3U Manager."
+                )
             logger.error("[MCP] delete_m3u_account failed: %s", e)
             return f"Error deleting M3U account {account_id}: {e}"
 

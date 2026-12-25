@@ -1099,3 +1099,111 @@ describe('SyncTargetsCard', () => {
     expect(screen.getByRole('button', { name: 'Create target' })).toBeInTheDocument();
   });
 });
+
+/**
+ * Bead lpx5d: a target moved to another base URL pushes nothing until an
+ * Apply is confirmed for the new destination. The card says so on the row,
+ * the Apply confirmation names the host and the providers whose credentials
+ * go there (from the preview, names only), and the confirmed Apply carries
+ * the credential version the preview described.
+ */
+describe('SyncTargetsCard moved destination (lpx5d)', () => {
+  const MOVED: api.SyncTarget = {
+    ...TARGET,
+    base_url: 'https://***REDACTED***@c.example.net:8443/dispatcharr',
+    credential_version: 4,
+    destination_unconfirmed: true,
+  };
+  const PREVIEW = {
+    success: true,
+    message: 'Sync dry-run complete',
+    details: {
+      pending_destination: {
+        host: 'c.example.net:8443',
+        providers: ['Provider One', 'Guide (Sports)'],
+        credential_version: 4,
+      },
+    },
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  async function previewAndOpenApply(target: api.SyncTarget) {
+    (api.runTask as Mock).mockResolvedValue(PREVIEW);
+    await renderCard([target]);
+    await waitFor(() => expect(screen.getByText('Living Room B')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('sync-target-preview-7'));
+    fireEvent.click(await screen.findByTestId('sync-target-apply-7'));
+    return screen.getByRole('dialog', { name: 'Apply Sync' });
+  }
+
+  it('says on the row that nothing is sent to the new host until Apply is confirmed', async () => {
+    await renderCard([MOVED]);
+    const note = await screen.findByTestId('sync-target-move-pending-7');
+    expect(note).toHaveTextContent('c.example.net:8443');
+    expect(note).toHaveTextContent(/nothing is sent/i);
+    expect(note).not.toHaveTextContent('REDACTED');
+  });
+
+  it('shows no move note for a target that did not move', async () => {
+    await renderCard([TARGET]);
+    await waitFor(() => expect(screen.getByText('Living Room B')).toBeInTheDocument());
+    expect(screen.queryByTestId('sync-target-move-pending-7')).not.toBeInTheDocument();
+  });
+
+  it('names the host and the providers in the Apply confirmation, then confirms that version', async () => {
+    const dialog = await previewAndOpenApply(MOVED);
+
+    // The host is matched exactly, as its own element in the description.
+    const description = document.getElementById(dialog.getAttribute('aria-describedby') ?? '');
+    expect(description).not.toBeNull();
+    expect(
+      within(description as HTMLElement).getAllByText('c.example.net:8443', { selector: 'strong' }),
+    ).toHaveLength(1);
+    expect(dialog).toHaveAccessibleDescription(/Provider One, Guide \(Sports\)/);
+    fireEvent.change(within(dialog).getByLabelText(/Type .* to confirm/), {
+      target: { value: 'Living Room B' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Apply sync' }));
+
+    await waitFor(() => expect(api.runTask).toHaveBeenCalledTimes(2));
+    expect(api.runTask).toHaveBeenLastCalledWith('dbas_sync_7', undefined, {
+      sync_target_id: 7,
+      confirm_apply: true,
+      confirm_destination_version: 4,
+    });
+  });
+
+  it('says when the preview found no provider credentials to send', async () => {
+    (api.runTask as Mock).mockResolvedValue({
+      ...PREVIEW,
+      details: { pending_destination: { ...PREVIEW.details.pending_destination, providers: [] } },
+    });
+    await renderCard([MOVED]);
+    await waitFor(() => expect(screen.getByText('Living Room B')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('sync-target-preview-7'));
+    fireEvent.click(await screen.findByTestId('sync-target-apply-7'));
+
+    expect(screen.getByRole('dialog', { name: 'Apply Sync' })).toHaveAccessibleDescription(
+      /no provider credentials/i,
+    );
+  });
+
+  it('tells the operator after a saved move that nothing is sent until Apply', async () => {
+    (api.updateSyncTarget as Mock).mockResolvedValue({ ...TARGET, destination_unconfirmed: true });
+    await renderCard([TARGET]);
+    await waitFor(() => expect(screen.getByText('Living Room B')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('sync-target-edit-7'));
+    fireEvent.change(await screen.findByLabelText(/base url/i), {
+      target: { value: 'https://other-b.example.com' },
+    });
+    fireEvent.change(screen.getByLabelText(/username/i), { target: { value: 'admin' } });
+    fireEvent.change(screen.getByLabelText(/^password/i), { target: { value: 'secret-2' } });
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+
+    await waitFor(() => expect(notify.success).toHaveBeenCalledTimes(1));
+    expect(notify.success.mock.calls[0][0]).toMatch(/nothing is sent .* until you run a preview and confirm Apply/i);
+  });
+});

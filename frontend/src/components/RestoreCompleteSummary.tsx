@@ -202,20 +202,28 @@ function logoAmbiguityNote(report: RestoreReport, mode: RestoreSummaryMode): str
 }
 
 /**
- * The report notes the summary lists, without the ones a banner above already
- * shows: the pre-flight refusal reasons and the unreadable-destination reason.
+ * Every failed destination read, first one first. Older reports carry only
+ * `destination_unreadable` (bead 9bspb).
+ */
+function destinationReadFailures(report: RestoreReport): string[] {
+  if (report.destination_read_failures && report.destination_read_failures.length > 0) {
+    return report.destination_read_failures;
+  }
+  return report.destination_unreadable ? [report.destination_unreadable] : [];
+}
+
+/**
+ * The notes the summary lists. Pre-flight refusal reasons and failed
+ * destination reads are their own report fields (bead 9bspb), shown in the
+ * banners above, so nothing here is filtered by its wording. The read-failure
+ * banner is hidden when pre-flight refused, so those reads are listed here then.
  */
 function summaryNotes(report: RestoreReport): string[] {
-  // The unreadable-destination banner only renders when pre-flight did not refuse.
-  const unreadable =
-    !report.preflight_refused &&
-    report.destination_unreadable &&
-    `destination not read: ${report.destination_unreadable}`;
-  return report.notes.filter(
-    (note) =>
-      !(report.preflight_refused && note.startsWith('pre-flight refused: ')) &&
-      !(unreadable && note === unreadable),
-  );
+  if (!report.preflight_refused) return report.notes;
+  return [
+    ...report.notes,
+    ...destinationReadFailures(report).map((reason) => `The destination could not be read: ${reason}`),
+  ];
 }
 
 /** How many channel names a skip row lists before summarising the rest. */
@@ -464,7 +472,9 @@ export function RestoreCompleteSummary({ report, mode, bannerSlot }: RestoreComp
               the destination is reachable.
             </span>
             <ul className="rcs-residue-list">
-              <li>{report.destination_unreadable}</li>
+              {destinationReadFailures(report).map((reason, i) => (
+                <li key={i}>{reason}</li>
+              ))}
             </ul>
           </div>
         </div>

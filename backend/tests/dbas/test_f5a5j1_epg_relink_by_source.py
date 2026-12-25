@@ -457,4 +457,4 @@ def test_run_summary_counts_corrected_links():
 
     suffix = DbasRestoreTask._credential_reentry_suffix(report)
 
-    assert "1 channel(s) moved to the EPG source they use on the source" in suffix
+    assert "1 channel moved to the EPG source it uses on the source" in suffix

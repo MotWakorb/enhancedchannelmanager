@@ -1024,9 +1024,8 @@ class DbasBackupTask(TaskScheduler):
         _bump_upload_metric(provider, "success" if ok else "failed")
 
         if not ok:
-            # Every adapter's ``error`` is fixed text now: Dropbox and OneDrive
-            # return provider_error_text, and S3, Google Drive and WebDAV
-            # provider_failure_text (bead 313r6). Scrubbed again anyway before
+            # Every adapter's ``error`` is fixed text now: provider_failure_text
+            # (beads 313r6 and uhk8o). Scrubbed again anyway before
             # the journal row and the notification store it (f88y3.14 S8-3).
             err = redact_log_diagnostic(
                 zip_res.error or sidecar_res.error or "unknown upload error"
@@ -1158,7 +1157,7 @@ class DbasBackupTask(TaskScheduler):
         msg = "DBAS backup upload to target id=%s failed — %s" % (target_id, reason)
         # The logger receives ONLY the safe target id, never `reason`/`msg`:
         # `reason` can carry an adapter error or SDK-exception string, scrubbed
-        # by the caller (provider_error_text in the Dropbox/OneDrive adapters,
+        # by the caller (provider_failure_text in every adapter,
         # redact_log_diagnostic in _upload_one_target). That detail reaches the
         # operator via the journal description and the notification message
         # below (non-logging sinks that are stored/displayed, not logged).

@@ -100,7 +100,7 @@ from __future__ import annotations
 import logging
 
 from config import get_settings, save_settings
-from credential_sentinel import is_redaction_sentinel
+from credential_sentinel import is_redaction_sentinel, settings_field_label
 from notification_migration import LEGACY_NOTIFICATION_FIELDS
 from operator_time import restored_timezone_note
 from dbas.restore_contracts import (
@@ -460,10 +460,14 @@ def _restorable_user_timezone(value, report: RestoreReport) -> str:
     return ""
 
 
-def _skip(cat, reason: SkipReason, label: str, is_dry_run: bool) -> None:
-    """Record a skip in both the count and the reasoned detail list."""
+def _skip(cat, reason: SkipReason, key: str, is_dry_run: bool) -> None:
+    """Record a skip in both the count and the reasoned detail list.
+
+    The row names the setting as the Settings page does (bead 9bspb), not by
+    its key; a key this version does not know keeps its name.
+    """
     if is_dry_run:
         cat.would_skip += 1
     else:
         cat.skipped += 1
-    cat.skip_details.append(SkipDetail(reason=reason, label=label))
+    cat.skip_details.append(SkipDetail(reason=reason, label=settings_field_label(key)))

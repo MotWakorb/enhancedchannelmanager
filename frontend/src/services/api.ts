@@ -3295,6 +3295,8 @@ export async function runTask(taskId: string, scheduleId?: number, parameters?: 
   success_count: number;
   failed_count: number;
   skipped_count: number;
+  /** Task-specific detail; a sync preview of a moved target carries `pending_destination`. */
+  details?: Record<string, unknown>;
 }> {
   const body: Record<string, unknown> = {};
   if (scheduleId) body.schedule_id = scheduleId;
@@ -5008,8 +5010,18 @@ export interface RestoreReport {
    * (status code + error class); never a URL, body or credential.
    */
   destination_unreadable?: string | null;
-  /** True when pre-flight refused the plan before any importer ran; the reasons are in `notes`. */
+  /**
+   * Every failed destination read, in order; the first is also
+   * `destination_unreadable` (bead 9bspb). Sanitized, never a credential.
+   */
+  destination_read_failures?: string[];
+  /** True when pre-flight refused the plan before any importer ran; the reasons are in `preflight_refusal_reasons`. */
   preflight_refused?: boolean;
+  /**
+   * Each reason pre-flight refused the plan for (bead 9bspb). These used to be
+   * notes with a "pre-flight refused: " prefix that the UI matched on.
+   */
+  preflight_refusal_reasons?: string[];
   /**
    * Which cross-instance sync gate aborted the cycle before any plan or write
    * (enhancedchannelmanager-xyfdv). Such a run's outcome is `aborted` in both
@@ -5864,6 +5876,12 @@ export interface SyncTarget {
    * Schedules Direct EPG sources on every cycle so it is never typed twice.
    */
   has_schedules_direct_password: boolean;
+  /**
+   * Bead lpx5d: the base URL moved and no Apply has been confirmed for the new
+   * destination yet, so ECM sends it nothing until one is. Absent on older
+   * backends, which read as false.
+   */
+  destination_unconfirmed?: boolean;
   credential_version: number;
   token_revoked_at?: string | null;
   last_full_sync_at?: string | null;

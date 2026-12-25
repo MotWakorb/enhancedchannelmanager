@@ -103,6 +103,128 @@ SETTINGS_CREDENTIAL_LABELS: dict[str, str] = {
     "telegram_bot_token": "Telegram bot token",
     "telegram_chat_id": "Telegram chat ID",
 }
+# The operator's name for every other ECM setting (bead 9bspb), so a restore's
+# ECM-settings skip rows can name a setting as the Settings page does instead
+# of printing its key. Credential settings keep their label in
+# SETTINGS_CREDENTIAL_LABELS above; settings_field_label() reads both.
+# tests/dbas/test_9bspb_restore_text.py fails if a settings model field has
+# no label in either table.
+SETTINGS_FIELD_LABELS: dict[str, str] = {
+    "allow_multi_provider_auto_sync": "Allow multi-provider auto-sync on shared groups",
+    "auth_method": "Dispatcharr authentication method",
+    "auto_creation_exclude_auto_sync_groups": "Exclude streams in auto channel sync groups",
+    "auto_creation_excluded_groups": "Channel Pipeline excluded groups",
+    "auto_creation_excluded_terms": "Channel Pipeline excluded terms",
+    "auto_creation_run_on_refresh_disabled": "Skip the Channel Pipeline after an M3U refresh",
+    "auto_creation_snapshot_days": "Channel Pipeline snapshot retention (days)",
+    "auto_creation_snapshot_max": "Channel Pipeline snapshots kept",
+    "auto_rename_channel_number": "Auto-rename channel when number changes",
+    "auto_reorder_after_probe": "Auto-reorder streams after probe",
+    "backend_log_file_backup_count": "Backend log files kept",
+    "backend_log_file_max_bytes": "Backend log file size limit",
+    "backend_log_level": "Backend log level",
+    "bitrate_sample_duration": "Bitrate measurement duration",
+    "black_screen_detection_enabled": "Black screen detection",
+    "black_screen_sample_duration": "Black screen sample duration (seconds)",
+    "channel_number_separator": "Channel number separator",
+    "country_separator": "Country prefix separator",
+    "custom_network_prefixes": "Custom network prefixes",
+    "custom_network_suffixes": "Custom network suffixes",
+    "custom_normalization_tags": "Custom normalization tags",
+    "date_format": "Date format",
+    "dedup_m3u_toast_suppressed": "Suppress pending-merges toast after M3U refresh",
+    "dedup_threshold": "Dedup confidence threshold",
+    "default_channel_profile_ids": "Default profiles for new channels",
+    "deprioritize_black_screen": "Deprioritize black screen streams",
+    "deprioritize_failed_streams": "Deprioritize failed streams",
+    "deprioritize_low_bitrate": "Deprioritize low bitrate streams",
+    "deprioritize_low_fps": "Deprioritize low FPS streams",
+    "deprioritize_stalled": "Deprioritize stalled streams",
+    "deprioritize_unstable": "Deprioritize unstable streams",
+    "disabled_builtin_tags": "Disabled built-in tags",
+    "emby_base_url": "Emby base URL",
+    "emby_enabled": "Emby user attribution enabled",
+    "epg_auto_match_threshold": "EPG auto-match confidence threshold",
+    "event_sync_team_aliases": "Event sync team aliases",
+    "failed_stream_sort_order": "Failed stream ordering",
+    "frontend_log_level": "Frontend log level",
+    "gracenote_conflict_mode": "Gracenote ID conflict handling",
+    "hide_auto_sync_groups": "Hide auto-sync groups by default",
+    "hide_epg_urls": "Hide EPG URLs",
+    "hide_m3u_urls": "Hide M3U URLs",
+    "hide_ungrouped_streams": "Hide ungrouped streams",
+    "include_channel_number_in_name": "Include channel number in name",
+    "include_country_in_name": "Normalize country prefix format",
+    "jellyfin_base_url": "Jellyfin base URL",
+    "jellyfin_enabled": "Jellyfin user attribution enabled",
+    "last_auto_creation_consumed_refresh_at": "Last M3U refresh the Channel Pipeline used",
+    "last_m3u_refresh_completed_at": "Last M3U refresh time",
+    "league_delimiter_heal_applied": "League delimiter repair applied",
+    "linked_m3u_accounts": "Linked M3U accounts",
+    "low_bitrate_threshold": "Low bitrate threshold",
+    "low_fps_threshold": "Low FPS threshold",
+    "m3u_account_priorities": "M3U account priorities",
+    "m3u_change_log_days": "M3U change log retention (days)",
+    "m3u_snapshot_days": "M3U snapshot retention (days)",
+    "max_auto_created_channels_per_run": "Channels the Channel Pipeline creates per run",
+    "max_auto_creation_log_entries": "Channel Pipeline log entries kept per run",
+    "max_concurrent_probes": "Max concurrent probes",
+    "mcp_bulk_delete_hard_cap": "Bulk delete hard limit (MCP)",
+    "mcp_bulk_delete_soft_cap": "Bulk delete warning limit (MCP)",
+    "mcp_bulk_merge_hard_cap": "Bulk merge hard limit (MCP)",
+    "mcp_bulk_merge_soft_cap": "Bulk merge warning limit (MCP)",
+    "mcp_clear_auto_created_group_soft_cap": "Clear auto-created group warning limit (MCP)",
+    "normalize_on_channel_create": "Normalize by default when creating channels",
+    "parallel_probing_enabled": "Enable parallel probing",
+    "playback_reconnect_threshold": "Playback reconnect threshold",
+    "playback_start_failure_threshold": "Playback start-failure threshold",
+    "plex_base_url": "Plex base URL",
+    "plex_enabled": "Plex user attribution enabled",
+    "probe_capacity_wait_timeout": "Capacity wait timeout (seconds)",
+    "probe_retry_count": "Probe retry count",
+    "probe_retry_delay": "Probe retry delay (seconds)",
+    "profile_distribution_strategy": "Profile distribution strategy",
+    "public_base_url": "Public base URL",
+    "push_stream_stats_to_dispatcharr": "Reflect stream stats to Dispatcharr",
+    "refresh_m3us_before_probe": "Refresh M3Us before probing",
+    "remove_country_prefix": "Remove country prefix from names",
+    "show_stream_urls": "Show stream URLs in the UI",
+    "skip_recently_probed_hours": "Skip recently probed streams (hours)",
+    "smtp_from_email": "SMTP from email",
+    "smtp_from_name": "SMTP from name",
+    "smtp_host": "SMTP host",
+    "smtp_port": "SMTP port",
+    "smtp_use_ssl": "SMTP security: SSL",
+    "smtp_use_tls": "SMTP security: TLS (STARTTLS)",
+    "ssrf_outbound_mode": "Outbound address policy",
+    "stats_poll_interval": "Stats poll interval (seconds)",
+    "stream_fetch_page_limit": "Stream fetch page limit",
+    "stream_preview_mode": "Browser playback mode",
+    "stream_probe_schedule_time": "Scheduled probe time",
+    "stream_probe_timeout": "Probe timeout (seconds)",
+    "stream_provider_cache_ttl": "Stream provider cache lifetime",
+    "stream_sort_enabled": "Smart Sort criteria enabled",
+    "stream_sort_point_rules": "Smart Sort point rules",
+    "stream_sort_priority": "Smart Sort criteria order",
+    "stream_sort_strategy": "Smart Sort strategy",
+    "stream_sort_tie_order": "Smart Sort tie order",
+    "stream_user_agent": "Stream user-agent",
+    "strike_threshold": "Strike threshold",
+    "telemetry_client_errors_enabled": "Client error telemetry enabled",
+    "telemetry_write_interval": "Telemetry write interval",
+    "theme": "Theme",
+    "timezone_preference": "Default timezone for regional channel variants",
+    "trusted_media_networks": "Trusted media networks",
+    "unique_client_connection_days": "Client connection history retention (days)",
+    "url": "Dispatcharr URL",
+    "use_resdet_for_resolution": "Use resdet for resolution detection",
+    "use_ws_channel_stats": "Use WebSocket channel stats",
+    "user_timezone": "Timezone",
+    "user_username_cache_ttl": "Username cache lifetime",
+    "username": "Dispatcharr username",
+    "vlc_open_behavior": "Open in VLC behavior",
+    "ws_suppress_poll_when_healthy": "Pause polling while WebSocket is healthy",
+}
 _ALERT_METHOD_FIELD_LABELS: dict[str, str] = {
     "password": "Password",
     "username": "Username",
@@ -151,6 +273,17 @@ def credential_field_label(entity_type: object, field: str, *, method_type: str 
         typed = _ALERT_METHOD_TYPE_FIELD_LABELS.get((method_type or "", field))
         return typed or _ALERT_METHOD_FIELD_LABELS.get(field, field)
     return _DISPATCHARR_FIELD_LABELS.get(field, field)
+
+
+def settings_field_label(key: str) -> str:
+    """The Settings page's name for one ECM setting (bead 9bspb).
+
+    Credential settings first (:data:`SETTINGS_CREDENTIAL_LABELS`, the table
+    re-entry rows use), then every other setting
+    (:data:`SETTINGS_FIELD_LABELS`). A key neither table knows, such as one a
+    newer version's backup carries, is returned as it is: it has no page.
+    """
+    return SETTINGS_CREDENTIAL_LABELS.get(key) or SETTINGS_FIELD_LABELS.get(key, key)
 
 
 def credential_field_labels(

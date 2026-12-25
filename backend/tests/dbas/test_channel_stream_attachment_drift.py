@@ -216,7 +216,7 @@ async def test_drifted_rewrite_says_the_streams_were_replaced():
     notes = [n for n in report.notes if "Recorded lineup" in n]
     assert notes == [
         "Channel 'Recorded lineup' already existed, so its streams were replaced with "
-        "the backup's 2 stream(s), in the backup's order."
+        "the backup's 2 streams, in the backup's order."
     ]
 
 

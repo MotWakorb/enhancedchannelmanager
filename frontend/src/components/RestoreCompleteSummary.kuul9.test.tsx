@@ -68,39 +68,78 @@ describe('RestoreCompleteSummary: notes on every restore', () => {
     expect(screen.queryByTestId('rcs-notes')).not.toBeInTheDocument();
   });
 
-  it('does not repeat the pre-flight refusal reasons its banner already lists', () => {
+  it('lists the pre-flight refusal reasons in its banner and keeps the notes separate (bead 9bspb)', () => {
     render(
       <RestoreCompleteSummary
         report={report({
           outcome: null,
           preflight_refused: true,
-          notes: ["pre-flight refused: Duplicate channel_group name in archive: 'News'.", CLEARED_NOTE],
+          preflight_refusal_reasons: ["Duplicate channel_group name in archive: 'News'."],
+          notes: [CLEARED_NOTE],
         })}
       />,
     );
 
+    expect(screen.getByTestId('rcs-preflight-refused')).toHaveTextContent(
+      "Duplicate channel_group name in archive: 'News'.",
+    );
     const items = within(screen.getByTestId('rcs-notes')).getAllByRole('listitem');
     expect(items.map((li) => li.textContent)).toEqual([CLEARED_NOTE]);
   });
 
-  it('does not repeat the unreadable-destination reason its banner shows, but keeps later read failures', () => {
+  it('lists every failed destination read in its banner, and none of them as notes (bead 9bspb)', () => {
     render(
       <RestoreCompleteSummary
         report={report({
           is_dry_run: true,
           outcome: null,
           destination_unreadable: 'HTTP 401 from the destination',
-          notes: [
-            'destination not read: HTTP 401 from the destination',
-            'destination not read: HTTP 503 from the destination',
-          ],
+          destination_read_failures: ['HTTP 401 from the destination', 'HTTP 503 from the destination'],
+          notes: [CLEARED_NOTE],
         })}
       />,
     );
 
-    expect(screen.getByTestId('rcs-destination-unreadable')).toHaveTextContent('HTTP 401 from the destination');
+    const banner = screen.getByTestId('rcs-destination-unreadable');
+    expect(within(banner).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'HTTP 401 from the destination',
+      'HTTP 503 from the destination',
+    ]);
     const items = within(screen.getByTestId('rcs-notes')).getAllByRole('listitem');
-    expect(items.map((li) => li.textContent)).toEqual(['destination not read: HTTP 503 from the destination']);
+    expect(items.map((li) => li.textContent)).toEqual([CLEARED_NOTE]);
+  });
+
+  it('falls back to the single unreadable reason when a report has no read-failure list', () => {
+    render(
+      <RestoreCompleteSummary
+        report={report({ is_dry_run: true, outcome: null, destination_unreadable: 'HTTP 401 from the destination' })}
+      />,
+    );
+
+    const banner = screen.getByTestId('rcs-destination-unreadable');
+    expect(within(banner).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'HTTP 401 from the destination',
+    ]);
+  });
+
+  it('still shows failed destination reads when pre-flight refused and the read banner is hidden', () => {
+    render(
+      <RestoreCompleteSummary
+        report={report({
+          outcome: null,
+          preflight_refused: true,
+          preflight_refusal_reasons: ['too many channels'],
+          destination_unreadable: 'HTTP 401 from the destination',
+          destination_read_failures: ['HTTP 401 from the destination'],
+        })}
+      />,
+    );
+
+    expect(screen.queryByTestId('rcs-destination-unreadable')).not.toBeInTheDocument();
+    const items = within(screen.getByTestId('rcs-notes')).getAllByRole('listitem');
+    expect(items.map((li) => li.textContent)).toEqual([
+      'The destination could not be read: HTTP 401 from the destination',
+    ]);
   });
 });
 

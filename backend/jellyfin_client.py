@@ -46,7 +46,7 @@ from dataclasses import dataclass
 import httpx  # ssrf-ok: every request goes through security.stream_outbound.SSRFPinnedTransport
 
 from log_utils import redact_exception_text, redact_stored_credentials
-from media_connection_errors import outbound_refusal_message, redact_media_diagnostic
+from media_connection_errors import media_server_origin, outbound_refusal_message, redact_media_diagnostic
 from security.ssrf import SSRFError
 from security.stream_outbound import SSRFPinnedTransport
 
@@ -200,7 +200,7 @@ class JellyfinClient:
         """
         url = f"{self.base_url}/Sessions"
 
-        logger.debug("[JELLYFIN] GET %s", redact_media_diagnostic(url, self.api_key))
+        logger.debug("[JELLYFIN] GET %s/Sessions", media_server_origin(self.base_url))
         try:
             response = await self._client.request("GET", url)
         except SSRFError as exc:

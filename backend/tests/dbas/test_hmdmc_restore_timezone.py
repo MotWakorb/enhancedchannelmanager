@@ -106,7 +106,7 @@ async def test_invalid_archived_timezone_onto_utc_is_a_skip_with_a_note(monkeypa
     cat = report.category(EntityType.ECM_SETTINGS)
     assert cat.updated == 1  # stats_poll_interval only
     assert any(
-        d.label == "user_timezone" and d.reason == SkipReason.ALREADY_EXISTS_IDENTICAL
+        d.label == "Timezone" and d.reason == SkipReason.ALREADY_EXISTS_IDENTICAL
         for d in cat.skip_details
     )
     assert len(_timezone_notes(report)) == 1

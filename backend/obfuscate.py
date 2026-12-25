@@ -463,7 +463,13 @@ def obfuscate_url(
 
     ``secrets`` and ``identities`` default to empty, which disables layer 1
     only — every existing caller keeps working and gains layers 2 and 3.
+
+    The known values are swept from the whole URL before it is parsed. A
+    value holding ``&``, ``=`` or ``/`` would otherwise be cut at that
+    character by the query or authority split, and the later layers would
+    mask only its head (enhancedchannelmanager-ezpzc).
     """
+    url = scrub_credential_values(url, secrets, identities)
     try:
         parsed = urlparse(url)
     except Exception:
@@ -605,14 +611,19 @@ def obfuscate_text(
 
     - URLs run through :func:`obfuscate_url`
     - IP addresses replaced with ``[REDACTED_IP]``
-    - Any remaining literal occurrence of a known credential value replaced with
-      :data:`REDACTED` (:func:`scrub_credential_values`)
+    - Every literal occurrence of a known credential value replaced with
+      :data:`REDACTED` (:func:`scrub_credential_values`), before the URL rules
 
-    The last step is not redundant with the first. A log line can name a
+    The sweep is not redundant with the URL rules. A log line can name a
     credential without putting it in a URL (``auth rejected for user=… pass=…``),
-    and ``_URL_RE`` is blind to that by construction.
+    and ``_URL_RE`` is blind to that by construction. It runs first because a
+    URL rule stops at ``&``, ``=``, ``/`` or a space: run last, it would find
+    only the tail of a value holding one, and leave it
+    (enhancedchannelmanager-ezpzc).
     """
-    # Replace URLs first (they contain IPs that we don't want double-replaced)
+    text = scrub_credential_values(text, secrets, identities)
+
+    # Replace URLs next (they contain IPs that we don't want double-replaced)
     def _replace_url(match):
         return obfuscate_url(match.group(0), secrets, identities)
 
@@ -620,8 +631,5 @@ def obfuscate_text(
 
     # Replace any remaining bare IP addresses
     text = _IP_RE.sub("[REDACTED_IP]", text)
-
-    # Anything the URL rule could not see, because it was never in a URL.
-    text = scrub_credential_values(text, secrets, identities)
 
     return text

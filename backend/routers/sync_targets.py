@@ -276,6 +276,9 @@ class SyncTargetResponse(BaseModel):
     # (``credentials_provisioned_at`` / ``destination_credential_observed_at``)
     # were dropped in migration 0047 along with the gate that read them.
     has_schedules_direct_password: bool = False
+    # Bead lpx5d: the base URL moved and no apply has been confirmed for the
+    # new destination yet, so no apply runs until an admin confirms one.
+    destination_unconfirmed: bool = False
     created_at: Optional[str] = None
     updated_at: Optional[str] = None
 
@@ -774,6 +777,12 @@ async def update_sync_target(
                 raise HTTPException(status_code=409, detail=f"Sync target with name '{req.name}' already exists")
             target.name = req.name
 
+        if _base_url_moves(target, req):
+            # Bead lpx5d: the next apply would push every harvested provider
+            # credential to the new host, so the target waits for the same
+            # confirmed Apply a new target needs. Only a confirmed manual
+            # Apply clears it (tasks.dbas_sync); no edit here does.
+            target.destination_unconfirmed = True
         if req.base_url is not None:
             target.base_url = req.base_url
         if req.enabled is not None:

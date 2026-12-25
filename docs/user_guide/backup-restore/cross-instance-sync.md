@@ -147,6 +147,19 @@ a different path can be a different Dispatcharr. A trailing slash, or the letter
 case of `http`/`https` or of the host name, is not a new address and needs
 nothing.
 
+**A moved target sends nothing until you confirm an Apply.** Every apply sends
+this instance's provider credentials to the target, so after you save a new
+address ECM treats the target like a new one. The row says which host it now
+points at and that nothing is sent there yet. No apply runs, and that includes
+the scheduled ones, until you click **Sync now (preview)** and then confirm
+**Apply**. The preview names the providers whose credentials an apply would
+send, and the **Apply Sync** dialog repeats the host and those provider names
+before you type the target's name. A scheduled run before then is skipped with
+a notification that says why; nothing is sent. Once the Apply has been
+confirmed, re-save the target's schedule under **Settings → Scheduled Tasks**
+so scheduled runs apply again (the move also invalidated the schedule's saved
+authorization).
+
 **Removing the Schedules Direct password.** Edit the target and tick **Remove the
 stored Schedules Direct password**, then **Save changes**. A blank password box
 keeps the stored one; this checkbox is the only way to remove it without deleting

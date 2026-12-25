@@ -117,8 +117,10 @@ def test_cloud_metadata_inside_ula_stays_refused(mode, address):
             validate_outbound_url("http://metadata.example/", mode)
 
 
-@pytest.mark.parametrize("address", ["fd00:ec2::253", "fd00:ec2::1", "fd20:ce::1"])
+@pytest.mark.parametrize("address", ["fd00:ec3::1", "fd00:ec1:ffff::1", "fd20:ce::1"])
 def test_neighbours_of_the_metadata_addresses_follow_the_toggle(address):
+    # fd00:ec2::253 and fd00:ec2::1 were here; bead ws3fa denies all of
+    # fd00:ec2::/32 (tests/security/test_ws3fa_aws_ec2_service_range.py).
     assert validate_outbound_url(f"http://[{address}]/", SSRFMode.LAN_FRIENDLY) is not None
     with pytest.raises(SSRFError):
         validate_outbound_url(f"http://[{address}]/", SSRFMode.PUBLIC_ONLY)

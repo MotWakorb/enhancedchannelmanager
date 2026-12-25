@@ -183,6 +183,22 @@
   font-size: var(--icon-badge);
 }
 
+/* A moved target that no Apply has confirmed yet (bead lpx5d). Amber like the
+   certificate badge: the icon and the sentence carry the meaning, not the
+   colour alone (WCAG 1.4.1). */
+.sync-targets-card .stc-move-pending {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.375rem;
+  margin: 0.25rem 0 0;
+  color: var(--warning, #f59e0b);
+  font-size: var(--type-meta-size);
+}
+
+.sync-targets-card .stc-move-pending .material-icons {
+  font-size: var(--icon-badge);
+}
+
 /* --- Per-target actions --- */
 .sync-targets-card .stc-target-actions {
   display: flex;

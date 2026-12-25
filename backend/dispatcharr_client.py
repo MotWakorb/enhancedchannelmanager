@@ -1101,6 +1101,10 @@ class DispatcharrClient:
         self._last_pool_self_heal: Optional[float] = None
         # Set by close(): a swap must not build a pool nobody will close.
         self._closing = False
+        # True from a connect-time outbound refusal until a request passes the
+        # policy again: the bandwidth poll would otherwise log a WARNING per
+        # request for as long as the address is refused (bead wgxmj).
+        self._outbound_refused = False
         http = self._build_http_client()
         self._client = http
         # The client and transport this object built. Self-heal only rebuilds a
@@ -1176,7 +1180,7 @@ class DispatcharrClient:
                 self._release_lease(http)
 
         try:
-            return await _run_cancel_safe(exchange)
+            result = await _run_cancel_safe(exchange)
         except httpx.PoolTimeout:
             self._note_pool_timeout(http)
             raise
@@ -1184,18 +1188,33 @@ class DispatcharrClient:
             raise
         except SSRFError as exc:
             raise self._outbound_refusal(exc) from exc
+        if self._outbound_refused:
+            self._outbound_refused = False
+            logger.info(
+                "[DISPATCHARR] Requests are no longer refused by the outbound address policy"
+            )
+        return result
 
     def _outbound_refusal(self, exc: SSRFError) -> OutboundRefusedError:
         """Log a connect-time outbound-policy refusal; return the error to raise.
 
         The log keeps the chokepoint's reason (host and address) for the
         operator, scrubbed of registered credentials; the raised message is
-        fixed text (bead 8mpbh).
+        fixed text (bead 8mpbh). The first refusal of a run is a WARNING and
+        the repeats are DEBUG, until a request succeeds (bead wgxmj).
         """
-        logger.warning(
-            "[DISPATCHARR] Request refused before connecting: %s",
-            redact_exception_text(exc),
-        )
+        if self._outbound_refused:
+            logger.debug(
+                "[DISPATCHARR] Request refused before connecting again: %s",
+                redact_exception_text(exc),
+            )
+        else:
+            self._outbound_refused = True
+            logger.warning(
+                "[DISPATCHARR] Request refused before connecting: %s "
+                "(repeats are logged at debug level until a request succeeds)",
+                redact_exception_text(exc),
+            )
         return OutboundRefusedError("Dispatcharr", exc)
 
     def _note_slot_granted(self, http: httpx.AsyncClient) -> None:

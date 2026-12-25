@@ -169,7 +169,7 @@ run the Channel Pipeline to create channels, then roll it back cleanly.
 > playlist: the live Channel Pipeline step creates real channels (then rolls back).
 
 **Steps**
-1. *"Add an M3U account 'MCPTEST_Provider' with url <a small test m3u8>."*: `create_m3u_account`.
+1. *"Add an M3U account 'MCPTEST_Provider' with url <a small test m3u8>."*: `create_m3u_account`. **Seam:** ECM refuses this to the MCP key (`403`, by design); the tool names 'MCPTEST_Provider', says nothing was changed and points to M3U Manager. Add the account there as an admin, then continue.
 2. *"Show me the 'MCPTEST_Provider' account details."*: `get_m3u_account`. **Seam:** Streams count + URL render real values (not 0 / N/A) once refreshed.
 3. *"Refresh 'MCPTEST_Provider'."*: `refresh_m3u`; then re-check `get_m3u_account` until stream count > 0.
 4. *"List the streams from 'MCPTEST_Provider'."*: `list_streams(provider_id=…)`. **Seam:** provider id from #1 filters correctly; count matches step 2's reported total.
@@ -180,7 +180,7 @@ run the Channel Pipeline to create channels, then roll it back cleanly.
 9. *"Run it for real."*: `run_channel_pipeline(dry_run=False)`. **Seam:** the live "created" count should match the dry-run "would be created" count.
 10. *"Show me the last few Channel Pipeline runs."*: `list_channel_pipeline_executions`. **Seam:** the live run from #9 is the most recent, status completed, with a real id.
 11. *"Roll back that last live execution."*: `rollback_channel_pipeline(execution_id)`. **Seam:** the execution id from #10 feeds the rollback; the deleted-channel count equals the created count from #9.
-12. *"Confirm those channels are gone, then delete 'MCPTEST_Rule' and the 'MCPTEST_Provider' account."*: `list_channels` + `delete_channel_pipeline_rule` + `delete_m3u_account`.
+12. *"Confirm those channels are gone, then delete 'MCPTEST_Rule' and the 'MCPTEST_Provider' account."*: `list_channels` + `delete_channel_pipeline_rule` + `delete_m3u_account`. **Seam:** the delete preview names 'MCPTEST_Provider'; the confirmed delete is refused to the MCP key (`403`, by design) and says nothing was changed. Delete the account in M3U Manager as an admin.
 
 **Expected end-state:** post-rollback the created channels are gone; rule + provider deleted; stream catalog back to baseline.
 **Seam checks:** dry-count == live-count == rollback-count (the three numbers must agree); execution id is stable across run→list→rollback; deleting the provider cascades its streams/groups without orphaning the Channel Pipeline-created channels (already rolled back).

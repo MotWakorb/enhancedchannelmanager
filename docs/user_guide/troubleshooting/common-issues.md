@@ -174,7 +174,7 @@ settings:
   cloud host-service addresses outside those ranges: `100.100.100.200`
   (Alibaba Cloud), `168.63.129.16` (Azure) and `192.0.0.192` (Oracle
   Cloud), and the IPv6 cloud metadata addresses inside the unique-local
-  range (`fd00:ec2::254`, `fd00:ec2::23`, `fd20:ce::254`, `fd00:42::42`,
+  range (all of AWS's `fd00:ec2::/32`, `fd20:ce::254`, `fd00:42::42`,
   `fd00:c1::a9fe:a9fe`). The rest of `100.64.0.0/10`, Tailscale's
   `100.100.100.100` included, and the rest of `fc00::/7` follow the setting.
 

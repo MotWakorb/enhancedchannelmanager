@@ -24,10 +24,11 @@ Design (per §9.4)
 * **Scheme allowlist** — only ``http`` / ``https``.
 * **Always-on denylist** (BOTH modes, no opt-out, no settings key, no
   allowlist): ``0.0.0.0/8``, ``169.254.0.0/16`` (incl. IMDS ``169.254.169.254``),
-  ``::``, the cloud metadata addresses inside ULA (AWS ``fd00:ec2::254`` and
-  ``fd00:ec2::23``, GCP ``fd20:ce::254``, Scaleway ``fd00:42::42``, Oracle
-  Cloud ``fd00:c1::a9fe:a9fe``, exact /128s; bead m1s9w),
-  ``fe80::/10`` (link-local), ``fec0::/10`` (site-local), IPv4-mapped IPv6
+  ``::``, the cloud metadata addresses inside ULA (the AWS instance-service
+  range ``fd00:ec2::/32``, bead ws3fa; GCP ``fd20:ce::254``, Scaleway
+  ``fd00:42::42``, Oracle Cloud ``fd00:c1::a9fe:a9fe``, exact /128s; bead
+  m1s9w), NAT64 ``64:ff9b::/96`` and ``64:ff9b:1::/48`` and Teredo
+  ``2001::/32`` (bead ptzqs), ``fe80::/10`` (link-local), ``fec0::/10`` (site-local), IPv4-mapped IPv6
   ``::ffff:0:0/96`` (unwrapped + re-checked against the v4 rules), multicast
   (``224.0.0.0/4`` / ``ff00::/8``), and three cloud host-service addresses
   outside ``169.254/16`` (bead v4ed6): ``100.100.100.200/32`` (Alibaba Cloud
@@ -243,11 +244,21 @@ _ALWAYS_ON_V6 = tuple(ipaddress.ip_network(c) for c in (
     # Cloud metadata services inside fc00::/7. ULA itself is the LAN band
     # (bead m1s9w); these exact /128s keep the metadata services denied in
     # both modes, as they were while the whole of fc00::/7 was.
-    "fd00:ec2::254/128",   # AWS IMDS over IPv6
-    "fd00:ec2::23/128",    # AWS EKS Pod Identity over IPv6
+    # AWS instance services over IPv6 (bead ws3fa): IMDS ::254, Route 53
+    # Resolver ::253, Time Sync ::123, EKS Pod Identity ::23. The whole /32,
+    # so a later AWS service address there is covered; AWS reserves fd00::/16.
+    "fd00:ec2::/32",
     "fd20:ce::254/128",    # GCP metadata over IPv6
     "fd00:42::42/128",     # Scaleway metadata over IPv6
     "fd00:c1::a9fe:a9fe/128",  # Oracle Cloud (OCI) IMDS over IPv6 (cloud-init DataSourceOracle)
+    # NAT64 and Teredo (bead ptzqs). The stdlib refused these only by its
+    # is_reserved / is_global tables. Denied whole, not by the embedded IPv4
+    # address: a NAT64 gateway decides where 64:ff9b::a9fe:a9fe goes, the
+    # RFC 8215 prefix embeds IPv4 at an operator-chosen length, and nothing
+    # ECM talks to is served from a Teredo address.
+    "64:ff9b::/96",        # NAT64 well-known prefix (RFC 6052)
+    "64:ff9b:1::/48",      # NAT64 local-use prefix (RFC 8215)
+    "2001::/32",           # Teredo (RFC 4380)
     "fe80::/10",           # link-local
     "fec0::/10",           # site-local (deprecated, still denied)
     "ff00::/8",            # multicast
@@ -441,10 +452,17 @@ class InvalidRedirectError(SSRFError):
 
 
 class DNSResolutionError(SSRFError):
-    """A failed lookup, distinct from a destination-policy refusal."""
+    """A failed lookup, distinct from a destination-policy refusal.
+
+    Raised for every caller of the chokepoint (streams, Dispatcharr, the media
+    servers, alert methods, cloud targets), so :attr:`MESSAGE` names none of
+    them (bead xvtb4). It keeps the words "DNS resolution failed".
+    """
+
+    MESSAGE = "DNS resolution failed (no connection made)"
 
     def __init__(self, *, transient: bool = False):
-        super().__init__("Stream DNS resolution failed (no connection made)")
+        super().__init__(self.MESSAGE)
         self.transient = transient
 
 

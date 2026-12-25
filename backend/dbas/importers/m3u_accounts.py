@@ -842,12 +842,13 @@ def stale_account_message(existing_acc: dict) -> str:
     :func:`_sanitize_failure`). Only the account's own name and the two
     structural facts cross.
     """
+    streams = existing_acc.get("stream_count", 0) or 0
     return (
-        "Replicated provider account '%s' is in status 'error' with %s stream(s). "
+        "Replicated provider account '%s' is in status 'error' with %s %s. "
         "If this target was provisioned with provider credentials, the credential "
         "has most likely stopped working. Re-run the provisioning action to push "
         "the current value — ECM never re-pushes on a schedule."
-        % (_account_label(existing_acc), existing_acc.get("stream_count", 0) or 0)
+        % (_account_label(existing_acc), streams, "stream" if streams == 1 else "streams")
     )
 
 

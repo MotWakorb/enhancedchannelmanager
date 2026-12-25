@@ -3,6 +3,7 @@ Authentication API endpoints.
 
 Provides login, logout, token refresh, and password management.
 """
+import asyncio
 import ipaddress
 import logging
 import os
@@ -29,6 +30,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from config import get_public_base_url, get_settings
+from obfuscate import redact_text_url_credentials, scrub_credential_values
 from security.smtp_outbound import open_smtp
 from security.ssrf import SSRFError
 from tls.settings import (
@@ -298,15 +300,53 @@ Enhanced Channel Manager
             "[AUTH] Password reset email not sent: SMTP host refused by the outbound address policy"
         )
         return False
+    # A server reply can quote the login it rejected, a relay password or a
+    # URL with credentials, so it is scrubbed before it is logged
+    # (enhancedchannelmanager-nv4c0).
     except smtplib.SMTPAuthenticationError as e:
-        logger.error("[AUTH] SMTP authentication failed: %s", e)
+        logger.error(
+            "[AUTH] SMTP authentication failed: %s",
+            _smtp_failure_text(e, smtp_password, (smtp_user, to_email)),
+        )
+        return False
+    except smtplib.SMTPRecipientsRefused as e:
+        # Keyed by the subscriber's address, which this helper never logs.
+        codes = sorted({str(reply[0]) for reply in e.recipients.values()})
+        logger.error(
+            "[AUTH] Password reset email not sent: the SMTP server refused the recipient (reply %s)",
+            ", ".join(codes) or "unknown",
+        )
         return False
     except smtplib.SMTPException as e:
-        logger.error("[AUTH] SMTP error sending password reset email: %s", e)
+        logger.error(
+            "[AUTH] SMTP error sending password reset email: %s",
+            _smtp_failure_text(e, smtp_password, (smtp_user, to_email)),
+        )
         return False
     except Exception as e:
-        logger.exception("[AUTH] Failed to send password reset email: %s", e)
+        logger.error(
+            "[AUTH] Failed to send password reset email: %s: %s",
+            type(e).__name__, _smtp_failure_text(e, smtp_password, (smtp_user, to_email)),
+        )
         return False
+
+
+def _smtp_failure_text(error: BaseException, secret: Optional[str], identities: tuple) -> str:
+    """One SMTP failure's message for the log, scrubbed, never raising.
+
+    The relay password, the login, the recipient and any URL credentials are
+    removed. ``log_utils.redact_exception_text`` is not used here: importing
+    ``log_utils`` from this module would close an import cycle, and the values
+    this message can quote are the ones the caller holds. Every log sink still
+    sweeps the registered values as well.
+    """
+    try:
+        text = str(error)
+    except Exception:  # noqa: BLE001 - an unprintable exception must not abort the log line
+        return "%s (message unavailable)" % type(error).__name__
+    secrets_ = frozenset({secret}) if isinstance(secret, str) and secret else frozenset()
+    named = frozenset(value for value in identities if isinstance(value, str) and value)
+    return redact_text_url_credentials(scrub_credential_values(text, secrets_, named))
 
 
 # Create router with auth tag
@@ -1903,8 +1943,12 @@ async def forgot_password(
         ).delete(synchronize_session=False)
         session.commit()
 
-        # Send the password reset email
-        email_sent = send_password_reset_email(user.email, raw_token, base_url)
+        # Send the password reset email. smtplib blocks for up to the connect
+        # timeout on a slow server, so it runs in a worker thread and the event
+        # loop keeps serving requests (bead iuq84).
+        email_sent = await asyncio.to_thread(
+            send_password_reset_email, user.email, raw_token, base_url,
+        )
         if email_sent:
             # NEVER log user.email here. This is the same log operators paste
             # into GitHub issues, and a subscriber's address is PII that the

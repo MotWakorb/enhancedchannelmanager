@@ -111,7 +111,13 @@ _PROVIDER_FETCH_MODULES = ("routers/m3u.py", "routers/epg.py")
 # ``stream_request`` call may pass only that as its transport, and every
 # WebSocket connect must pass ``host=`` (the checked address); anything else
 # would resolve the name and connect by itself.
-_PINNED_CLIENT_MODULES = _MEDIA_CLIENTS + _DISPATCHARR_CLIENTS + _PROVIDER_FETCH_MODULES
+#
+# The OneDrive adapter (bead 73dgw) reaches two fixed Microsoft hosts with an
+# httpx client; it is held to the same rule.
+_PINNED_CLOUD_ADAPTERS = ("cloud_storage/onedrive_adapter.py",)
+_PINNED_CLIENT_MODULES = (
+    _MEDIA_CLIENTS + _DISPATCHARR_CLIENTS + _PROVIDER_FETCH_MODULES + _PINNED_CLOUD_ADAPTERS
+)
 
 # Known pre-.8 baseline: modules that still make raw outbound calls today and
 # are scheduled to be migrated onto the chokepoint in bead .8. The guard
@@ -122,9 +128,9 @@ _PINNED_CLIENT_MODULES = _MEDIA_CLIENTS + _DISPATCHARR_CLIENTS + _PROVIDER_FETCH
 # now carry the `# ssrf-ok:` tag because the endpoint is pre-validated via
 # security.ssrf before the SDK call). onedrive/dropbox were DEFERRED to a
 # v0.18.x follow-up (policy decision of 2026-06-17 — drop them from v0.18.0), so they
-# keep their raw outbound calls and remain on the baseline.
+# keep their raw outbound calls and remain on the baseline. Bead 73dgw moved
+# onedrive onto SSRFPinnedTransport and off the baseline.
 _PRE_8_BASELINE = {
-    "onedrive_adapter.py",  # DEFERRED (v0.18.x) — raw httpx, not migrated
     "dropbox_adapter.py",   # DEFERRED (v0.18.x) — raw dropbox SDK, not migrated
 }
 
@@ -411,6 +417,20 @@ class TestCloudStorageChokepointGuard:
         """The Emby, Plex and Jellyfin clients are scanned (bead cl8z5)."""
         scanned = {p.name for p in _adapter_modules()}
         assert set(_MEDIA_CLIENTS) <= scanned
+
+    def test_onedrive_is_scanned_and_off_the_baseline(self):
+        """Bead 73dgw: no exemption, and its httpx use is checked too."""
+        scanned = set(_adapter_modules())
+        assert CLOUD_DIR / "onedrive_adapter.py" in scanned
+        assert "onedrive_adapter.py" not in _PRE_8_BASELINE
+        assert set(_PINNED_CLOUD_ADAPTERS) <= set(_PINNED_CLIENT_MODULES)
+
+    def test_onedrive_fails_once_its_transport_is_dropped(self):
+        source = (CLOUD_DIR / "onedrive_adapter.py").read_text()
+        assert "transport=SSRFPinnedTransport(" in source
+        unpinned = source.replace("transport=SSRFPinnedTransport(", "_unpinned=SSRFPinnedTransport(")
+        assert _unpinned_outbound(unpinned)
+        assert _forbidden_outbound_nodes(source.replace("# ssrf-ok:", "# (tag removed):"))
 
     def test_dispatcharr_clients_are_in_scope(self):
         """The Dispatcharr REST, login and WebSocket clients are scanned (bead 8mpbh)."""

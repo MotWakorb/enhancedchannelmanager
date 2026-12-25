@@ -414,7 +414,9 @@ describe('RestoreCompleteSummary — tri-state outcome banner', () => {
         preflight_refused: true,
         notes: [
           'apply not confirmed (confirm_apply=False) — produced a counts-only dry-run; no mutation performed.',
-          "pre-flight refused: Duplicate channel_group name in archive: 'News'. Names must be unique within this category.",
+        ],
+        preflight_refusal_reasons: [
+          "Duplicate channel_group name in archive: 'News'. Names must be unique within this category.",
         ],
       });
       render(<RestoreCompleteSummary report={refused} mode={mode} />);

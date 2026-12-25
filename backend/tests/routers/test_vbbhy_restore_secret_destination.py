@@ -938,7 +938,7 @@ async def test_dbas_non_string_destination_is_refused_and_keeps_the_secret(monke
     assert saved["stats_poll_interval"] == 37
     cat = report.category(EntityType.ECM_SETTINGS)
     assert any(
-        d.label == "emby_base_url" and d.reason == SkipReason.UNSUPPORTED_IN_THIS_VERSION
+        d.label == "Emby base URL" and d.reason == SkipReason.UNSUPPORTED_IN_THIS_VERSION
         for d in cat.skip_details
     )
     assert _note_texts(report.notes, "Emby") == []

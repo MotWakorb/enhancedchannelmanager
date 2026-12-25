@@ -88,4 +88,10 @@ describe('MCP tool grid backup wording', () => {
     expect(tool?.desc).not.toMatch(/YAML backup file/);
     expect(tool?.desc).toMatch(/\.zip/);
   });
+
+  // Bead naqpa: ECM refuses both routes to the MCP key, so the grid says so.
+  it.each(['create_m3u_account', 'delete_m3u_account'])('says %s is not usable over MCP', (name) => {
+    const tool = MCP_TOOL_CATEGORIES.flatMap(c => c.tools).find(t => t.name === name);
+    expect(tool?.desc).toMatch(/not usable over MCP \((add|delete) it in M3U Manager\)/);
+  });
 });

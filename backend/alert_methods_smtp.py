@@ -9,6 +9,7 @@ Every connection goes through :func:`security.smtp_outbound.open_smtp`, which
 holds the SMTP host to the outbound address policy and connects to the address
 it checked (bead nnqqz).
 """
+import asyncio
 import logging
 import smtplib
 import ssl
@@ -249,8 +250,7 @@ class SMTPMethod(AlertMethod):
         use_tls = smtp_config["use_tls"]
         use_ssl = smtp_config["use_ssl"]
 
-        try:
-            # Connect to SMTP server
+        def deliver() -> None:
             # Bead nnqqz: refused hosts raise SSRFError before any socket.
             server = open_smtp(smtp_host, smtp_port, use_ssl=use_ssl, timeout=10)
 
@@ -267,11 +267,15 @@ class SMTPMethod(AlertMethod):
 
                 logger.debug("[ALERTS-SMTP] SMTP method %s: Sending to %s recipient(s)", self.name, len(to_emails))
                 server.sendmail(from_email, to_emails, msg.as_string())
-                logger.info("[ALERTS-SMTP] SMTP method %s: Email sent to %s recipient(s)", self.name, len(to_emails))
-                return True
-
             finally:
                 server.quit()
+
+        try:
+            # smtplib blocks for up to the timeout on a slow server; a worker
+            # thread keeps the event loop serving requests (bead iuq84).
+            await asyncio.to_thread(deliver)
+            logger.info("[ALERTS-SMTP] SMTP method %s: Email sent to %s recipient(s)", self.name, len(to_emails))
+            return True
 
         except ssrf.SSRFError:
             logger.error(
@@ -308,7 +312,7 @@ class SMTPMethod(AlertMethod):
         smtp_user = smtp_config["smtp_user"]
         smtp_password = smtp_config["smtp_password"]
 
-        try:
+        def probe() -> None:
             # Bead nnqqz: refused hosts raise SSRFError before any socket.
             server = open_smtp(smtp_host, smtp_port, use_ssl=use_ssl, timeout=10)
 
@@ -318,24 +322,27 @@ class SMTPMethod(AlertMethod):
 
                 if smtp_user and smtp_password:
                     server.login(smtp_user, smtp_password)
-
-                # Send test message
-                test_message = AlertMessage(
-                    title="Connection Test",
-                    message="This is a test message from Enhanced Channel Manager. "
-                            "If you see this, your email alert is configured correctly!",
-                    notification_type="info",
-                    source="ECM Alert Test",
-                )
-
-                success = await self.send(test_message)
-                if success:
-                    return True, f"Test email sent to {', '.join(to_emails)}"
-                else:
-                    return False, "Connected but failed to send test email"
-
             finally:
                 server.quit()
+
+        try:
+            # Connect and log in off the event loop (bead iuq84), then send
+            # the test message through send(), which opens its own connection.
+            await asyncio.to_thread(probe)
+
+            test_message = AlertMessage(
+                title="Connection Test",
+                message="This is a test message from Enhanced Channel Manager. "
+                        "If you see this, your email alert is configured correctly!",
+                notification_type="info",
+                source="ECM Alert Test",
+            )
+
+            success = await self.send(test_message)
+            if success:
+                return True, f"Test email sent to {', '.join(to_emails)}"
+            else:
+                return False, "Connected but failed to send test email"
 
         except ssrf.SSRFError as exc:
             return False, f"{ssrf.refusal_operator_text(SMTP_HOST_SUBJECT, exc)}."
@@ -414,7 +421,7 @@ class SMTPMethod(AlertMethod):
         smtp_user = smtp_config["smtp_user"] or None
         smtp_password = smtp_config["smtp_password"] or None
 
-        try:
+        def deliver() -> None:
             # Bead nnqqz: refused hosts raise SSRFError before any socket.
             server = open_smtp(smtp_host, smtp_port, use_ssl=use_ssl, timeout=10)
 
@@ -427,11 +434,14 @@ class SMTPMethod(AlertMethod):
 
                 logger.debug("[ALERTS-SMTP] SMTP method %s: Sending digest with %s alerts", self.name, len(messages))
                 server.sendmail(from_email, to_emails, msg.as_string())
-                logger.info("[ALERTS-SMTP] SMTP method %s: Digest sent with %s alerts", self.name, len(messages))
-                return True
-
             finally:
                 server.quit()
+
+        try:
+            # Off the event loop, as in send() (bead iuq84).
+            await asyncio.to_thread(deliver)
+            logger.info("[ALERTS-SMTP] SMTP method %s: Digest sent with %s alerts", self.name, len(messages))
+            return True
 
         except ssrf.SSRFError:
             logger.error(

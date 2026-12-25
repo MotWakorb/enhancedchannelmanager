@@ -403,8 +403,9 @@ async def test_dbas_sync_failure_stores_no_raw_exception_text(test_engine, monke
         async def execute(self):
             return await sync._execute_once()
 
-    with patch.object(DbasSyncTask, "_check_credential_freshness",
-                      return_value=(MagicMock(name="target"), None)), \
+    with patch.object(DbasSyncTask, "_destination_move_gate", return_value=(None, None)), \
+            patch.object(DbasSyncTask, "_check_credential_freshness",
+                         return_value=(MagicMock(name="target"), None)), \
             patch("tasks.dbas_sync.run_sync", new=AsyncMock(side_effect=_error())), \
             patch("database.get_session", return_value=MagicMock()):
         result, stored, history = await _run_through_engine(test_engine, monkeypatch, _Sync)

@@ -185,7 +185,7 @@ async def test_preflight_failure_refuses_with_zero_mutation(tmp_path):
     assert called["n"] == 0  # zero mutation
     assert out.outcome is None  # nothing applied → no realized outcome
     assert ledger.entries == []
-    assert any("pre-flight refused" in note for note in out.notes)
+    assert out.preflight_refusal_reasons  # bead 9bspb: a field, not a note
 
 
 # ---------------------------------------------------------------------------

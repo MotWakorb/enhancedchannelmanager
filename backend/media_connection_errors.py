@@ -17,6 +17,7 @@ from security.ssrf import SSRFError, outbound_refusal_message
 
 __all__ = [
     "media_connection_error",
+    "media_server_origin",
     "outbound_refusal_message",
     "redact_media_diagnostic",
 ]
@@ -36,9 +37,12 @@ def redact_media_diagnostic(text: str, api_key: str) -> str:
     Header dumps are untrusted: discard the rest of their physical line, not
     just the first word (MediaBrowser carries quoted token parameters). Short
     keys are covered structurally, never swept out of unrelated prose.
-    Process-registered credentials are swept last, as ``redact_log_diagnostic``
-    sweeps them.
+    Process-registered credentials are swept first, as ``redact_log_diagnostic``
+    sweeps them: a URL or ``key=value`` rule stops at ``&``, ``=`` or a space,
+    and run before the sweep it would leave the tail of a value holding one
+    (enhancedchannelmanager-ezpzc).
     """
+    text = _sweep_registered_values(text)
     text = _MEDIA_HEADER.sub(lambda match: match[1] + REDACTED, text)
     if len(api_key) >= 4:
         # Literal characters or UTF-8 percent bytes, with case-insensitive hex
@@ -57,7 +61,40 @@ def redact_media_diagnostic(text: str, api_key: str) -> str:
     text = "\n".join(
         redact_secret_values(line, (api_key,)) for line in text.split("\n")
     )
-    return _sweep_registered_values(text)
+    return text
+
+
+MEDIA_URL_WITHHELD = "[URL withheld]"
+
+
+def media_server_origin(url: str) -> str:
+    """``scheme://host[:port]`` of a media server URL, for the ECM log.
+
+    :func:`redact_media_diagnostic` goes through the debug-bundle obfuscator,
+    which replaces every host with ``example.com``, so a request line logged
+    through it cannot say which server was called
+    (enhancedchannelmanager-mqxyj). This keeps only where the URL points:
+    the userinfo, path, query and fragment are dropped, not masked, so no
+    part of the logged text can carry a key or token. The caller adds the
+    endpoint path it requested as a constant. Takes no key: nothing derived
+    from a credential reaches the log line. Uses
+    ``log_utils.journal_url_origin``; fails closed.
+
+    Args:
+        url: A request URL or an operator-typed base URL.
+
+    Returns:
+        The origin, or ``"[URL withheld]"`` when the URL does not parse.
+    """
+    try:
+        from log_utils import JOURNAL_URL_UNPARSEABLE, journal_url_origin
+
+        origin = journal_url_origin(url)
+    except Exception:  # noqa: BLE001 - a diagnostic must fail closed, not leak
+        return MEDIA_URL_WITHHELD
+    if not isinstance(origin, str) or not origin or origin == JOURNAL_URL_UNPARSEABLE:
+        return MEDIA_URL_WITHHELD
+    return origin
 
 
 def _sweep_registered_values(text: str) -> str:

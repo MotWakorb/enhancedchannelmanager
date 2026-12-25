@@ -1152,11 +1152,16 @@ async def _rebind_from_archive(
         # is also what ``channels_needing_stream_reattach`` counts — so it stays
         # true of all three shapes: a leftover placeholder beside real streams, a
         # channel on nothing but placeholders, and a channel holding nothing.
+        needing = len(result.still_placeholder)
+        unplayable = len(result.unplayable)
         note = (
-            "%d channel(s) need a real stream attached, %d of which have NO "
-            "playable stream at all and cannot play. Attach a real stream to "
-            "each channel the restore lists as needing one."
-            % (len(result.still_placeholder), len(result.unplayable))
+            "%d %s a real stream attached, %d of which %s NO playable stream at "
+            "all and cannot play. Attach a real stream to each channel the "
+            "restore lists as needing one."
+            % (
+                needing, "channel needs" if needing == 1 else "channels need",
+                unplayable, "has" if unplayable == 1 else "have",
+            )
         )
         if still_referenced:
             note += (
