@@ -21,7 +21,7 @@
  *   - Confidence is rendered as a whole-percent badge (0.92 → "92%").
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StreamDedupModal, type DedupCandidate } from './StreamDedupModal';
 
@@ -242,6 +242,103 @@ describe('StreamDedupModal — async merge error (ADR-008 §D1)', () => {
       expect(screen.getByText('flaky network')).toBeInTheDocument();
     });
     expect(merge).not.toBeDisabled();
+  });
+});
+
+/**
+ * Bead tkqg0: the modal's reset on re-open or on a new candidate used to set
+ * `submitting` false while a merge request was still pending, so Merge came
+ * back enabled and a second click sent a second merge. The buttons now stay
+ * disabled until every request in flight has settled.
+ */
+describe('StreamDedupModal — request in flight across a reset (tkqg0)', () => {
+  const NEXT_CANDIDATE: DedupCandidate = {
+    channel_id: 'channel-uuid-next',
+    channel_name: 'CNN HD',
+    confidence: 0.9,
+  };
+
+  function deferred() {
+    let resolve!: () => void;
+    const promise = new Promise<void>((r) => {
+      resolve = r;
+    });
+    return { promise, resolve };
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('keeps Merge disabled when the candidate changes while a merge is pending', async () => {
+    const pending = deferred();
+    const onMerge = vi.fn().mockReturnValue(pending.promise);
+    const props = makeProps({ onMerge });
+    const { rerender } = render(<StreamDedupModal {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: /^merge$/i }));
+
+    rerender(<StreamDedupModal {...props} candidate={NEXT_CANDIDATE} />);
+
+    const merge = screen.getByRole('button', { name: /^merging\.\.\.$/i });
+    expect(merge).toBeDisabled();
+    fireEvent.click(merge);
+    expect(onMerge).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      pending.resolve();
+      await pending.promise;
+    });
+    expect(screen.getByRole('button', { name: /^merge$/i })).not.toBeDisabled();
+  });
+
+  it('keeps Merge disabled when the modal re-opens while a merge is pending', async () => {
+    const pending = deferred();
+    const onMerge = vi.fn().mockReturnValue(pending.promise);
+    const props = makeProps({ onMerge });
+    const { rerender } = render(<StreamDedupModal {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: /^merge$/i }));
+
+    rerender(<StreamDedupModal {...props} isOpen={false} />);
+    rerender(<StreamDedupModal {...props} candidate={NEXT_CANDIDATE} />);
+
+    expect(screen.getByRole('button', { name: /^merging\.\.\.$/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^create new$/i })).toBeDisabled();
+
+    await act(async () => {
+      pending.resolve();
+      await pending.promise;
+    });
+    expect(screen.getByRole('button', { name: /^merge$/i })).not.toBeDisabled();
+  });
+
+  it('keeps Merge disabled while a Create New request is pending across a reset', async () => {
+    const pending = deferred();
+    const onCreateNew = vi.fn().mockReturnValue(pending.promise);
+    const onMerge = vi.fn().mockResolvedValue(undefined);
+    const props = makeProps({ onCreateNew, onMerge });
+    const { rerender } = render(<StreamDedupModal {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: /^create new$/i }));
+
+    rerender(<StreamDedupModal {...props} candidate={NEXT_CANDIDATE} />);
+    fireEvent.click(screen.getByRole('button', { name: /^merging\.\.\.$/i }));
+
+    expect(onMerge).not.toHaveBeenCalled();
+    await act(async () => {
+      pending.resolve();
+      await pending.promise;
+    });
+  });
+
+  it('still clears a stale error when the candidate changes', async () => {
+    const onMerge = vi.fn().mockRejectedValue(new Error('flaky network'));
+    const props = makeProps({ onMerge });
+    const { rerender } = render(<StreamDedupModal {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: /^merge$/i }));
+    await waitFor(() => expect(screen.getByText('flaky network')).toBeInTheDocument());
+
+    rerender(<StreamDedupModal {...props} candidate={NEXT_CANDIDATE} />);
+
+    expect(screen.queryByText('flaky network')).not.toBeInTheDocument();
   });
 });
 
