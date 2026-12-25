@@ -391,25 +391,53 @@ def test_nit_validators_refuse_a_trailing_newline():
     assert not is_valid_discord_webhook(DISCORD_WEBHOOK + " extra")
 
 
-@pytest.mark.parametrize("value", [
-    "0" * 50_000,
-    "0" * 50_000 + ":",
-    "1" * 25 + ":" + "a" * 50_000,
-    "https://discord.com/api/webhooks/" + "0" * 50_000,
-    "https://discord.com/api/webhooks/" + "0" * 50_000 + " ",
+@pytest.mark.parametrize("build", [
+    lambda n: "0" * n,
+    lambda n: "0" * n + ":",
+    lambda n: "1" * 25 + ":" + "a" * n,
+    lambda n: "https://discord.com/api/webhooks/" + "0" * n,
+    lambda n: "https://discord.com/api/webhooks/" + "0" * n + " ",
 ], ids=["zeros", "zeros-colon", "long-secret", "webhook-zeros", "webhook-zeros-space"])
-def test_codeql_validators_reject_long_adversarial_input_in_linear_time(value):
+def test_codeql_validators_reject_long_adversarial_input_in_linear_time(build, monkeypatch):
     """CodeQL py/polynomial-redos: the validator patterns are bounded, and an
-    over-long value is refused before any regex runs."""
+    over-long value is refused before any regex runs.
+
+    Bead joe9v: both halves are checked without a CPU budget (0.5 s, single
+    shot). The refusal is counted: neither pattern is applied to the value.
+    The bounded patterns are checked by growth: with the length refusal
+    lifted, quadrupling the value must not multiply the CPU cost by about
+    sixteen, as an unbounded, unanchored rule would."""
+    import notification_validation
     from notification_validation import is_valid_discord_webhook, is_valid_telegram_bot_token
 
-    from tests._cpu_cost import cpu_seconds
+    from tests._cpu_cost import assert_linear_growth
 
-    assert not is_valid_telegram_bot_token(value)
-    assert not is_valid_discord_webhook(value)
-    # CPU time on this thread, not wall clock (bead ip0eg).
-    elapsed = cpu_seconds(lambda: (is_valid_telegram_bot_token(value), is_valid_discord_webhook(value)))
-    assert elapsed < 0.5, f"{elapsed:.3f}s CPU"
+    value = build(50_000)
+    applied = []
+
+    class Spy:
+        def __init__(self, real):
+            self._real = real
+
+        def fullmatch(self, text, *args, **kwargs):
+            applied.append(len(text))
+            return self._real.fullmatch(text, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        for name in ("DISCORD_WEBHOOK_RE", "TELEGRAM_BOT_TOKEN_RE"):
+            patch.setattr(notification_validation, name, Spy(getattr(notification_validation, name)))
+        assert not is_valid_telegram_bot_token(value)
+        assert not is_valid_discord_webhook(value)
+    assert applied == []
+
+    monkeypatch.setattr(notification_validation, "_TELEGRAM_BOT_TOKEN_MAX_LEN", 10**9)
+    monkeypatch.setattr(notification_validation, "_DISCORD_WEBHOOK_MAX_LEN", 10**9)
+
+    def call(n):
+        scaled = build(n)
+        return lambda: (is_valid_telegram_bot_token(scaled), is_valid_discord_webhook(scaled))
+
+    assert_linear_growth(call, 50_000, label=value[:40])
 
 
 def test_codeql_validator_bounds_keep_real_shapes_and_refuse_oversize():

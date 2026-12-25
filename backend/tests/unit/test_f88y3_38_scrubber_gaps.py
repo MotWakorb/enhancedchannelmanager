@@ -18,8 +18,6 @@ Every secret here is unregistered, so a pass proves the structural rule
 caught it. The secrets are built from patterned parts
 (docs/pytest_conventions.md).
 """
-import time
-
 import pytest
 
 import log_utils
@@ -32,6 +30,7 @@ from obfuscate import (
     redact_text_url_credentials,
     redact_url_credentials,
 )
+from tests._cpu_cost import assert_linear_growth
 
 NTFY_TOPIC = "alerts" + "Fk7" * 4
 GOTIFY_KEY = "Gk" * 7 + "Q"
@@ -180,30 +179,31 @@ def test_ordinary_headers_are_kept(text):
     assert redact_secrets(text) == text
 
 
+# (build, repeats): each input is built from a repeat count, so the same shape
+# is measured at two sizes; the count given is the one this guard always used.
 _ADVERSARIAL = [
-    "https://ntfy.sh/" + "a/" * 100_000,
-    "https://ntfy." + "a." * 50_000 + "sh/topic",
-    "https://h/" + "webhook/" * 30_000,
-    "https://h/" + "webhook-test/" * 20_000 + N8N_ID,
-    "https://h/api/x?" + "code=1&" * 30_000,
-    "X" + "-a" * 60_000 + "-key: v",
-    ("x" + "-abc" * 5) * 20_000 + "-key",
+    (lambda r: "https://ntfy.sh/" + "a/" * r, 100_000),
+    (lambda r: "https://ntfy." + "a." * r + "sh/topic", 50_000),
+    (lambda r: "https://h/" + "webhook/" * r, 30_000),
+    (lambda r: "https://h/" + "webhook-test/" * r + N8N_ID, 20_000),
+    (lambda r: "https://h/api/x?" + "code=1&" * r, 30_000),
+    (lambda r: "X" + "-a" * r + "-key: v", 60_000),
+    (lambda r: ("x" + "-abc" * 5) * r + "-key", 20_000),
 ]
 
 
-def _cpu_seconds(call) -> float:
-    start = time.thread_time()
-    call()
-    return time.thread_time() - start
+@pytest.mark.parametrize("build, repeats", _ADVERSARIAL, ids=range(len(_ADVERSARIAL)))
+def test_rules_are_linear_on_adversarial_input(build, repeats):
+    """Bead joe9v: CPU-time growth from a quarter of the input to all of it,
+    not a single 2 CPU s budget, which a loaded runner can cross and a fast
+    host can keep a quadratic rule under."""
+    def call(r):
+        text = build(r)
+        return lambda: (
+            redact_url_credentials(text),
+            obfuscate_url(text),
+            redact_secrets(text),
+            log_utils._redact_persistent_string(text),
+        )
 
-
-@pytest.mark.parametrize("text", _ADVERSARIAL, ids=range(len(_ADVERSARIAL)))
-def test_rules_are_linear_on_adversarial_input(text):
-    """Budget in thread CPU seconds, as tests/security/test_upstream_scrub_timing.py."""
-    spent = _cpu_seconds(lambda: (
-        redact_url_credentials(text),
-        obfuscate_url(text),
-        redact_secrets(text),
-        log_utils._redact_persistent_string(text),
-    ))
-    assert spent < 2.0, f"{spent:.3f} CPU s"
+    assert_linear_growth(call, repeats, label=build(2))

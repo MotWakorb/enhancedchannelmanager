@@ -46,6 +46,7 @@ from hypothesis import strategies as st
 
 import safe_regex
 from normalization_engine import NormalizationEngine, RuleMatch
+from tests._safe_regex_spy import HANG_GUARD_SECONDS, recording_safe_regex
 from tests.fixtures.factories import (
     create_normalization_rule,
     create_normalization_rule_group,
@@ -66,50 +67,17 @@ from tests.fixtures.unicode_fixtures import ALL_FIXTURES
 _EVIL_PATTERN_ALT = r"(a|aa)+b"
 _EVIL_INPUT_ALT = "a" * 50 + "!"
 
-# Wall-clock ceiling for adversarial assertions. 500 ms is generous for
-# safe_regex's 100 ms default (plus Python overhead + test fixture
-# setup); anything above suggests the timeout plumbing didn't engage.
-# Matches bd-eio04.15's ``_MAX_ADVERSARIAL_SECONDS`` for parity.
-#
-# The budget is measured in THREAD CPU seconds (``time.thread_time()``), not
-# wall-clock. Backtracking is CPU work, so a catastrophic pattern burns CPU
-# and still trips the bound, but being descheduled while other heavy test runs
-# share the machine does not count against the call: the wall-clock version
-# failed once at 1.269s on a call that does microseconds of work
-# (bead enhancedchannelmanager-wf6dq.1; trade-off: CPU time over
-# step counts or a baseline, because the regex library exposes no step counter
-# and a same-process baseline is itself subject to the same load skew).
-# ``TestCpuBudgetMeasure`` proves the instrument can fail.
-_MAX_ADVERSARIAL_SECONDS = 0.5
-
-
-class TestCpuBudgetMeasure:
-    """The instrument behind every adversarial bound in this file must be able
-    to fail on the thing it guards, and must not fail on load alone."""
-
-    def test_catastrophic_backtracking_exceeds_the_budget(self):
-        """Stdlib ``re`` has no timeout, so ``(a|aa)+b`` against a growing
-        ``a`` run is genuinely catastrophic. Its CPU time must cross the bound
-        the other tests assert on, or those bounds could never fail."""
-        spent = 0.0
-        for run_length in range(28, 40, 2):
-            start = time.thread_time()
-            re.search(_EVIL_PATTERN_ALT, "a" * run_length + "!")
-            spent = time.thread_time() - start
-            if spent >= _MAX_ADVERSARIAL_SECONDS:
-                break
-        assert spent >= _MAX_ADVERSARIAL_SECONDS, (
-            f"catastrophic backtracking only cost {spent:.3f} CPU seconds"
-        )
-
-    def test_being_descheduled_does_not_count_against_the_budget(self):
-        """Sleeping stands in for losing the CPU to other processes: wall-clock
-        advances, thread CPU time does not."""
-        wall_start = time.perf_counter()
-        cpu_start = time.thread_time()
-        time.sleep(_MAX_ADVERSARIAL_SECONDS + 0.2)
-        assert time.perf_counter() - wall_start > _MAX_ADVERSARIAL_SECONDS
-        assert time.thread_time() - cpu_start < _MAX_ADVERSARIAL_SECONDS
+# Bead joe9v: the adversarial assertions were a single 0.5 s thread-CPU
+# budget per call (bead wf6dq.1 moved them off the wall clock after a
+# 1.269 s failure on a call doing microseconds of work). A single absolute
+# budget still measures the host; what it stood for is that the safe_regex
+# timeout engaged. That is now counted (tests/_safe_regex_spy.py): exactly one
+# 100 ms timeout per evaluation of the genuine fixture, or, where the pattern
+# is benign after ``re.escape``, an evaluation under the timeout at all.
+# tests/unit/test_timing_instruments.py checks the counter itself on a
+# timing-out and a non-timing-out pattern. HANG_GUARD_SECONDS is the only
+# time bound, catastrophic only.
+_ONE_TIMEOUT = [safe_regex.DEFAULT_TIMEOUT_MS]
 
 
 # Benign pattern/text strategy for property-based equivalence tests.
@@ -240,17 +208,15 @@ class TestMatchSingleConditionRegex:
 
     def test_adversarial_pattern_falls_back_to_no_match(self, engine, caplog):
         """ReDoS-style pattern must return RuleMatch(matched=False)
-        within the wall-clock budget and emit a [SAFE_REGEX] WARN."""
-        start = time.thread_time()
-        with caplog.at_level(logging.WARNING, logger="safe_regex"):
+        once the safe_regex timeout fires and emit a [SAFE_REGEX] WARN."""
+        start = time.monotonic()
+        with caplog.at_level(logging.WARNING, logger="safe_regex"), recording_safe_regex() as record:
             result = engine._match_single_condition(
                 _EVIL_INPUT_ALT, "regex", _EVIL_PATTERN_ALT,
             )
-        elapsed = time.thread_time() - start
-        assert elapsed < _MAX_ADVERSARIAL_SECONDS, (
-            f"adversarial regex took {elapsed:.3f}s — safe_regex timeout "
-            f"did not engage"
-        )
+        elapsed = time.monotonic() - start
+        assert record.timeouts == _ONE_TIMEOUT, "safe_regex timeout did not engage"
+        assert elapsed < HANG_GUARD_SECONDS
         assert result.matched is False
         # Proxy for timeout-counter emission: [SAFE_REGEX] WARN present.
         assert any("[SAFE_REGEX]" in m for m in caplog.messages), (
@@ -352,17 +318,16 @@ class TestMatchTagGroupContains:
         # actual meta characters, and the alt class in the search
         # pattern does the work.
         tg_id = self._mk_tag_group(test_session, ["a" * 40])
-        start = time.thread_time()
-        with caplog.at_level(logging.WARNING, logger="safe_regex"):
+        start = time.monotonic()
+        with caplog.at_level(logging.WARNING, logger="safe_regex"), recording_safe_regex() as record:
             result = engine._match_tag_group("a" * 200, tg_id, "contains")
-        elapsed = time.thread_time() - start
+        elapsed = time.monotonic() - start
         # Even if no [SAFE_REGEX] WARN fires (the pattern is benign after
-        # re.escape), the CPU-time guard still holds.
-        assert elapsed < _MAX_ADVERSARIAL_SECONDS, (
-            f"tag-group contains call took {elapsed:.3f} CPU seconds"
-        )
-        # Either matched or unmatched is acceptable here — the CPU-time
-        # bound is the invariant.
+        # re.escape), the tag value is searched under the safe_regex timeout.
+        assert record.guarded >= 1, record
+        assert elapsed < HANG_GUARD_SECONDS
+        # Either matched or unmatched is acceptable here — evaluation under
+        # the timeout is the invariant.
         assert isinstance(result, RuleMatch)
 
 
@@ -432,13 +397,12 @@ class TestApplyActionRegexReplace:
             action_value="",
         )
         match = RuleMatch(matched=True, match_start=0, match_end=0)
-        start = time.thread_time()
-        with caplog.at_level(logging.WARNING, logger="safe_regex"):
+        start = time.monotonic()
+        with caplog.at_level(logging.WARNING, logger="safe_regex"), recording_safe_regex() as record:
             out = engine._apply_action(_EVIL_INPUT_ALT, rule, match)
-        elapsed = time.thread_time() - start
-        assert elapsed < _MAX_ADVERSARIAL_SECONDS, (
-            f"adversarial regex_replace took {elapsed:.3f}s"
-        )
+        elapsed = time.monotonic() - start
+        assert record.timeouts == _ONE_TIMEOUT, record
+        assert elapsed < HANG_GUARD_SECONDS
         assert out == _EVIL_INPUT_ALT
         assert any("[SAFE_REGEX]" in m for m in caplog.messages)
 
@@ -509,13 +473,12 @@ class TestApplyElseActionRegexReplace:
             test_session, pattern=_EVIL_PATTERN_ALT, action_type="remove",
             else_action_type="regex_replace", else_action_value="",
         )
-        start = time.thread_time()
-        with caplog.at_level(logging.WARNING, logger="safe_regex"):
+        start = time.monotonic()
+        with caplog.at_level(logging.WARNING, logger="safe_regex"), recording_safe_regex() as record:
             out = engine._apply_else_action(_EVIL_INPUT_ALT, rule)
-        elapsed = time.thread_time() - start
-        assert elapsed < _MAX_ADVERSARIAL_SECONDS, (
-            f"adversarial else_action regex_replace took {elapsed:.3f}s"
-        )
+        elapsed = time.monotonic() - start
+        assert record.timeouts == _ONE_TIMEOUT, record
+        assert elapsed < HANG_GUARD_SECONDS
         assert out == _EVIL_INPUT_ALT
         assert any("[SAFE_REGEX]" in m for m in caplog.messages)
 

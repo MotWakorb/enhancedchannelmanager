@@ -25,7 +25,6 @@ tests/security/test_upstream_scrub_timing.py. The secrets are built from
 patterned parts (docs/pytest_conventions.md).
 """
 import json
-import time
 from urllib.parse import quote
 
 import pytest
@@ -40,6 +39,7 @@ from obfuscate import (
     redact_text_url_credentials,
     redact_url_credentials,
 )
+from tests._cpu_cost import assert_linear_growth
 
 TEAM_ID = "T0" + "NEST" + "7EAM"
 BOT_ID = "B0" + "NEST" + "8OOK"
@@ -152,30 +152,32 @@ def test_ordinary_text_is_kept(text):
     assert log_utils._redact_persistent_string(text) == text
 
 
-def _cpu_seconds(call) -> float:
-    start = time.thread_time()
-    call()
-    return time.thread_time() - start
-
-
+# (build, repeats): each input is built from a repeat count, so the same shape
+# is measured at two sizes; the count given is the one this guard always used.
 _PATHOLOGICAL = [
     # Nesting far past the bound, raw and encoded.
-    "https://h/?n=" * 20_000,
-    "https://h/?n=" + "https%3A%2F%2Fh%2F%3Fn%3D" * 20_000,
-    "https%3A%2F%2F" * 50_000,
-    "https:\\/\\/" * 50_000,
+    (lambda r: "https://h/?n=" * r, 20_000),
+    (lambda r: "https://h/?n=" + "https%3A%2F%2Fh%2F%3Fn%3D" * r, 20_000),
+    (lambda r: "https%3A%2F%2F" * r, 50_000),
+    (lambda r: "https:\\/\\/" * r, 50_000),
     # Scheme-less candidates with no secret.
-    "a.b/" * 100_000,
-    "hooks.slack.com%2F" * 50_000,
-    "x/services/" * 50_000,
+    (lambda r: "a.b/" * r, 100_000),
+    (lambda r: "hooks.slack.com%2F" * r, 50_000),
+    (lambda r: "x/services/" * r, 50_000),
 ]
 
 
-@pytest.mark.parametrize("text", _PATHOLOGICAL, ids=range(len(_PATHOLOGICAL)))
-def test_pathological_input_is_within_the_cpu_budget(text):
-    spent = _cpu_seconds(lambda: (
-        log_utils._redact_persistent_string(text),
-        obfuscate_text(text),
-        redact_text_url_credentials(text),
-    ))
-    assert spent < 3.0, f"{spent:.3f} CPU s"
+@pytest.mark.parametrize("build, repeats", _PATHOLOGICAL, ids=range(len(_PATHOLOGICAL)))
+def test_pathological_input_cost_grows_linearly(build, repeats):
+    """Bead joe9v: CPU-time growth from a quarter of the input to all of it,
+    not a single 3 CPU s budget (0.9 CPU s was measured on a loaded host, a
+    three-fold margin a busier runner can cross)."""
+    def call(r):
+        text = build(r)
+        return lambda: (
+            log_utils._redact_persistent_string(text),
+            obfuscate_text(text),
+            redact_text_url_credentials(text),
+        )
+
+    assert_linear_growth(call, repeats, label=build(1)[:40])
