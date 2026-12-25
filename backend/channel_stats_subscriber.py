@@ -100,6 +100,10 @@ class ChannelStatsSubscriber:
         # Wall-clock not used for the watchdog — monotonic avoids clock skew.
         self._last_event_at: float = 0.0
         self._backoff_attempt = 0
+        # True from a connect-time outbound refusal until a connect passes the
+        # policy again; the refusal is logged at WARNING once per run, not on
+        # every reconnect (bead wgxmj). Kept apart from the REST client's.
+        self._outbound_refused = False
 
         # Observability counters (§D7) — read by tests and future metrics.
         self.events_received = 0
@@ -280,6 +284,9 @@ class ChannelStatsSubscriber:
                     await self._connect_and_read()
                 except asyncio.CancelledError:
                     raise
+                except OutboundRefusedError:
+                    # _connect_and_read logged the refusal (once per run).
+                    pass
                 except Exception as e:  # noqa: BLE001 — any failure -> backoff+reconnect
                     logger.warning("[WS] connection error: %s", redact_exception_text(e))
 
@@ -288,7 +295,8 @@ class ChannelStatsSubscriber:
                 # On any disconnect ws is not healthy; the poll re-engages.
                 self._ws_healthy = False
                 delay = self._next_backoff()
-                logger.info(
+                logger.log(
+                    logging.DEBUG if self._outbound_refused else logging.INFO,
                     "[WS] reconnecting in %.1fs (attempt #%s, cap %.0fs)",
                     delay,
                     self._backoff_attempt,
@@ -320,10 +328,22 @@ class ChannelStatsSubscriber:
         try:
             target = await validate_outbound_target(self.client.base_url)
         except SSRFError as exc:
-            logger.warning(
-                "[WS] connection refused before connecting: %s", redact_exception_text(exc),
-            )
+            if self._outbound_refused:
+                logger.debug(
+                    "[WS] connection refused before connecting again: %s",
+                    redact_exception_text(exc),
+                )
+            else:
+                self._outbound_refused = True
+                logger.warning(
+                    "[WS] connection refused before connecting: %s (repeats are "
+                    "logged at debug level until a connect passes the policy)",
+                    redact_exception_text(exc),
+                )
             raise OutboundRefusedError("Dispatcharr", exc) from exc
+        if self._outbound_refused:
+            self._outbound_refused = False
+            logger.info("[WS] Dispatcharr is no longer refused by the outbound address policy")
         logger.info("[WS] connecting to %s", safe_url)
         watchdog_task: Optional[asyncio.Task] = None
         try:
