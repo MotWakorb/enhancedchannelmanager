@@ -1088,28 +1088,12 @@ def _open_private_binary(path: Path, *, exclusive: bool = False):
         raise
 
 
-def _allocate_backup_file(path: Path) -> tuple[Path, BinaryIO]:
-    """Reserve a generated ZIP name and retain its private writable handle.
-
-    O_EXCL arbitrates simultaneous producers, including legacy POST /save.
-    Collisions keep the UTC timestamp plus eight lowercase hex characters.
-    Existing sidecars/encryption temporaries also reserve their basename; no
-    operator file is renamed or overwritten. This allocates generated names,
-    not user paths — endpoint validation remains inline at its sinks.
-    """
-    canonical = path
-    for _ in range(100):
-        if not any(os.path.lexists(str(path) + suffix) for suffix in (".sha256", ".enc")):
-            try:
-                return path, _open_private_binary(path, exclusive=True)
-            except FileExistsError:
-                pass
-        path = canonical.with_name(canonical.stem + "-" + secrets.token_hex(4) + ".zip")
-    raise FileExistsError("Could not allocate a unique backup filename")
-
-
 def _allocate_partial_backup_file(path: Path) -> tuple[Path, BinaryIO]:
-    """Create ``<path>.partial`` for ``POST /save`` to write, mode 0600, locked.
+    """Create ``<path>.partial`` for a backup producer to write, mode 0600, locked.
+
+    Both producers use it: ``POST /save`` and, since bead nk7se,
+    :func:`build_backup_artifact` (the DBAS backup). This allocates generated
+    names, not user paths; endpoint validation remains inline at its sinks.
 
     The final name appears only when :func:`_publish_partial_backup` links the
     finished file to it, so a write killed partway leaves a ``.partial`` that
@@ -1146,10 +1130,10 @@ def _publish_partial_backup(partial: Path, path: Path) -> Path:
 
     ``os.link`` fails if the name exists, so a backup another producer took in
     the meantime (the DBAS task, a second ``/save``) is never replaced; the
-    name then gains the usual eight-hex suffix, as in
-    :func:`_allocate_backup_file`. Where hard links are not supported, the
-    final name is reserved with ``O_EXCL`` and the partial renamed over that
-    empty reservation. Returns the final path.
+    name then gains the usual eight-hex suffix. An existing ``.sha256`` or
+    ``.enc`` sibling also reserves its basename. Where hard links are not
+    supported, the final name is reserved with ``O_EXCL`` and the partial
+    renamed over that empty reservation. Returns the final path.
     """
     canonical = path
     for attempt in range(100):
@@ -1444,8 +1428,10 @@ _STALE_UPLOAD_RE = re.compile(r"ecm-restore-up-[a-z0-9_]{8}\.zip")
 _SAVED_RESTORE_DIR_RE = re.compile(r"ecm-saved-restore-[a-z0-9_]{8}")
 # POST /save's in-progress file (review F5): the final name plus ".partial".
 _SAVE_PARTIAL_SUFFIX = ".partial"
+# The DBAS producer writes the same .partial, and an encrypted build also a
+# .zip.enc.partial beside it (bead nk7se).
 _STALE_SAVE_PARTIAL_RE = re.compile(
-    r"ecm-backup-[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{6}(?:-[0-9a-f]{8})?\.zip\.partial"
+    r"ecm-backup-[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{6}(?:-[0-9a-f]{8})?\.zip(?:\.enc)?\.partial"
 )
 
 
@@ -4035,9 +4021,11 @@ async def build_backup_artifact(
 ) -> BackupArtifact:
     """Build the new-format DBAS backup artifact (0i2vt.7 + u81kh).
 
-    Streams a redacted, sealed ZIP to a temp file under ``dest_dir`` (defaults
-    to a temp dir on the CONFIG partition), then writes a SHA-256 sidecar
-    computed by streaming the finished file. Returns a :class:`BackupArtifact`.
+    Streams a redacted, sealed ZIP to a locked ``<name>.zip.partial`` under
+    ``dest_dir`` (default: the CONFIG partition), fsyncs it, links it to its
+    final ``ecm-backup-<ts>.zip`` name only once complete (bead nk7se), then
+    writes a SHA-256 sidecar computed by streaming the finished file. Returns
+    a :class:`BackupArtifact`.
 
     Redaction is non-bypassable: there is no plaintext switch. The redacted
     bytes are produced as a clean stream.
@@ -4100,7 +4088,7 @@ async def build_backup_artifact(
     _sweep_orphaned_logo_spools(dest_dir)
     # Bead nh5gb: every volume this build writes to, before it writes. An
     # encrypted artifact holds the plaintext ZIP and its encrypted copy side by
-    # side until the swap; the journal.db copy goes to the temp directory, which
+    # side until the plaintext is removed; the journal.db copy goes to the temp directory, which
     # is often another volume (a Kubernetes emptyDir) and sometimes this one.
     artifact_bytes = _estimate_artifact_source_bytes(include_credentials=include_credentials)
     space_needs = [(
@@ -4139,6 +4127,7 @@ async def build_backup_artifact(
     ) = _gather_logo_binary_subtree(source_logo_index=source_logo_index)
 
     zip_handle: Optional[BinaryIO] = None
+    enc_handle: Optional[BinaryIO] = None
     owned_paths: list[Path] = []
     scrubbed_db_path: Optional[Path] = None
     logo_spool_dir: Optional[Path] = None
@@ -4164,9 +4153,18 @@ async def build_backup_artifact(
         # Reserve BEFORE the next await: concurrent builds cannot share an inode
         # or encryption temporary. Register cleanup immediately on allocation;
         # the opener itself owns failures before it returns (0m06f.3.1).
-        zip_path, zip_handle = _allocate_backup_file(dest_dir / _get_backup_filename())
-        owned_paths.append(zip_path)
-        sidecar_path = Path(str(zip_path) + ".sha256")
+        #
+        # Bead nk7se: the ZIP is written as <name>.zip.partial under an
+        # exclusive lock held by zip_handle, and only a finished, fsynced file
+        # is linked to a final name (_publish_partial_backup, as POST /save
+        # does). A build killed partway leaves a .partial that listing and
+        # retention never match and the startup sweep removes, never a
+        # truncated ecm-backup-*.zip.
+        partial_path, zip_handle = _allocate_partial_backup_file(
+            dest_dir / _get_backup_filename()
+        )
+        owned_paths.append(partial_path)
+        final_name = dest_dir / partial_path.name[: -len(_SAVE_PARTIAL_SUFFIX)]
 
         # Dispatcharr-hosted logo bytes (bead …-xb58a). Fetched into a spool dir
         # BEFORE the ZIP is opened, so a fetch problem never leaves a
@@ -4268,66 +4266,74 @@ async def build_backup_artifact(
             )
 
         # Open the ZIP on a writable FILE HANDLE (NamedTemporaryFile-class temp
-        # path), NOT io.BytesIO — the artifact is streamed to disk (D8).
-        with zip_handle as zfh:
-            with zipfile.ZipFile(zfh, "w", zipfile.ZIP_DEFLATED) as zf:
-                # Per-category redacted YAML.
-                for name, yaml_text in categories.items():
-                    _writestr_hashed(
-                        zf,
-                        "%s/%s" % (ARTIFACT_CATEGORY_DIR, name),
-                        yaml_text.encode("utf-8"),
-                    )
-
-                # journal.db — scrubbed copy (alert_methods.config creds redacted,
-                # unless the cred-carrying migration opt-in preserves them).
-                if JOURNAL_DB_FILE.exists():
-                    scrubbed_db_path = _scrub_journal_db_to_temp(
-                        JOURNAL_DB_FILE, include_credentials=include_credentials
-                    )
-                    _write_hashed(zf, scrubbed_db_path, "journal.db")
-
-                # Binary subtree: metadata + url-mappings + per-image logo files.
+        # path), NOT io.BytesIO — the artifact is streamed to disk (D8). The
+        # handle stays open after the ZipFile closes (ZipFile never closes a
+        # file object it was given): it holds the .partial's lock until the
+        # file is published (bead nk7se).
+        with zipfile.ZipFile(zip_handle, "w", zipfile.ZIP_DEFLATED) as zf:
+            # Per-category redacted YAML.
+            for name, yaml_text in categories.items():
                 _writestr_hashed(
                     zf,
-                    ARTIFACT_BINARY_METADATA,
-                    json.dumps(logo_metadata, indent=2).encode("utf-8"),
+                    "%s/%s" % (ARTIFACT_CATEGORY_DIR, name),
+                    yaml_text.encode("utf-8"),
                 )
-                _writestr_hashed(
-                    zf,
-                    ARTIFACT_BINARY_URL_MAPPINGS,
-                    json.dumps(url_mappings, indent=2).encode("utf-8"),
-                )
-                for src_path, arcname in logo_entries:
-                    _write_hashed(zf, src_path, arcname)
 
-                # Manifest LAST so it can carry every member's hash. For a
-                # PLAINTEXT artifact this is the cleartext header (schema_version
-                # readable pre-decrypt); for an ENCRYPTED artifact it is sealed
-                # inside the ciphertext, and the envelope's format_version is the
-                # pre-decrypt version gate instead (checklist 30).
-                manifest = _build_artifact_manifest(
-                    BACKUP_SCHEMA_VERSION, file_hashes, redacted=not include_credentials
+            # journal.db — scrubbed copy (alert_methods.config creds redacted,
+            # unless the cred-carrying migration opt-in preserves them).
+            if JOURNAL_DB_FILE.exists():
+                scrubbed_db_path = _scrub_journal_db_to_temp(
+                    JOURNAL_DB_FILE, include_credentials=include_credentials
                 )
-                # The manifest itself is not in file_hashes (it hashes the others).
-                zf.writestr(ARTIFACT_MANIFEST_NAME, json.dumps(manifest, indent=2))
+                _write_hashed(zf, scrubbed_db_path, "journal.db")
+
+            # Binary subtree: metadata + url-mappings + per-image logo files.
+            _writestr_hashed(
+                zf,
+                ARTIFACT_BINARY_METADATA,
+                json.dumps(logo_metadata, indent=2).encode("utf-8"),
+            )
+            _writestr_hashed(
+                zf,
+                ARTIFACT_BINARY_URL_MAPPINGS,
+                json.dumps(url_mappings, indent=2).encode("utf-8"),
+            )
+            for src_path, arcname in logo_entries:
+                _write_hashed(zf, src_path, arcname)
+
+            # Manifest LAST so it can carry every member's hash. For a
+            # PLAINTEXT artifact this is the cleartext header (schema_version
+            # readable pre-decrypt); for an ENCRYPTED artifact it is sealed
+            # inside the ciphertext, and the envelope's format_version is the
+            # pre-decrypt version gate instead (checklist 30).
+            manifest = _build_artifact_manifest(
+                BACKUP_SCHEMA_VERSION, file_hashes, redacted=not include_credentials
+            )
+            # The manifest itself is not in file_hashes (it hashes the others).
+            zf.writestr(ARTIFACT_MANIFEST_NAME, json.dumps(manifest, indent=2))
+        zip_handle.flush()
+        os.fsync(zip_handle.fileno())
+        finished_path = partial_path
 
         # Optional whole-artifact passphrase encryption (ADR-012 D12 / u81kh).
-        # The sealed plaintext ZIP is encrypted OFF the event loop to a sibling
-        # temp, then atomically swapped into zip_path so the artifact on disk is
-        # the encrypted envelope. The plaintext is destroyed by the replace.
+        # The sealed plaintext ZIP is encrypted OFF the event loop into
+        # <name>.zip.enc.partial, locked like the plaintext one, so the
+        # plaintext never carries a final name (bead nk7se). The plaintext
+        # .partial is removed once the encrypted copy is complete.
         if encrypt:
-            enc_path = Path(str(zip_path) + ".enc")
+            enc_path = final_name.with_name(final_name.name + ".enc" + _SAVE_PARTIAL_SUFFIX)
             # A sibling may have appeared since ZIP allocation. Reserve it
             # exclusively before the worker can truncate it; only our files
             # participate in cleanup, including submission/allocation failures.
-            with _open_private_binary(enc_path, exclusive=True):
-                owned_paths.append(enc_path)
+            enc_handle = _open_private_binary(enc_path, exclusive=True)
+            owned_paths.append(enc_path)
+            if not _lock_new_temp(enc_handle.fileno(), enc_path):
+                raise FileExistsError("The encrypted backup temporary was removed while it was created")
             loop = asyncio.get_running_loop()
             worker = loop.run_in_executor(
                 None,
                 artifact_crypto.encrypt_file,
-                zip_path, passphrase, enc_path,
+                partial_path, passphrase, enc_path,
             )
             try:
                 await asyncio.shield(worker)
@@ -4350,15 +4356,27 @@ async def build_backup_artifact(
                 except BaseException:
                     pass
                 raise
-            os.replace(enc_path, zip_path)  # plaintext ZIP -> encrypted bytes
-            owned_paths.remove(enc_path)
+            # encrypt_file wrote through its own descriptor; fsync the inode.
+            os.fsync(enc_handle.fileno())
+            partial_path.unlink()  # the plaintext ZIP
+            owned_paths.remove(partial_path)
+            finished_path = enc_path
 
         # SHA-256 of the FINISHED artifact (encrypted bytes if encrypted),
-        # computed by streaming the file.
-        artifact_sha = _compute_sha256_streaming(zip_path)
+        # computed by streaming the file before it is published.
+        artifact_sha = _compute_sha256_streaming(finished_path)
+        # The final name appears only now, linked to the complete file, and
+        # never over an existing backup (bead nk7se).
+        zip_path = _publish_partial_backup(finished_path, final_name)
+        owned_paths.remove(finished_path)
+        owned_paths.append(zip_path)
+        sidecar_path = Path(str(zip_path) + ".sha256")
         with _open_private_binary(sidecar_path, exclusive=True) as sidecar:
             owned_paths.append(sidecar_path)
             sidecar.write(("%s  %s\n" % (artifact_sha, zip_path.name)).encode("utf-8"))
+            sidecar.flush()
+            os.fsync(sidecar.fileno())
+        _fsync_directory_best_effort(dest_dir)
 
         logger.info(
             "[BACKUP] Built artifact %s (schema_version=%d, %d members, "
@@ -4399,9 +4417,13 @@ async def build_backup_artifact(
             raise _out_of_space_error([dest_dir, Path(tempfile.gettempdir())]) from exc
         raise
     finally:
-        if zip_handle is not None:
+        # Closing releases the .partial locks, only after the final name exists
+        # or the partials are removed.
+        for handle in (zip_handle, enc_handle):
+            if handle is None:
+                continue
             try:
-                zip_handle.close()
+                handle.close()
             except OSError as exc:
                 logger.warning("[BACKUP] Failed to close partial artifact: %s", type(exc).__name__)
         if scrubbed_db_path is not None:

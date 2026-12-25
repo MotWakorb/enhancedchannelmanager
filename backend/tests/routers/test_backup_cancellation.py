@@ -45,7 +45,8 @@ async def test_logo_coroutine_cancel_preserves_valid_retention(producer, monkeyp
     before = _snapshot(saved)
     entered = asyncio.Event()
     handles = []
-    real_allocate = backup._allocate_backup_file
+    # The producer writes <name>.zip.partial and publishes it (bead nk7se).
+    real_allocate = backup._allocate_partial_backup_file
 
     def allocate(path):
         result = real_allocate(path)
@@ -58,7 +59,7 @@ async def test_logo_coroutine_cancel_preserves_valid_retention(producer, monkeyp
 
     with monkeypatch.context() as scoped:
         scoped.setattr(backup, "_get_backup_filename", lambda: CANONICAL)
-        scoped.setattr(backup, "_allocate_backup_file", allocate)
+        scoped.setattr(backup, "_allocate_partial_backup_file", allocate)
         client = backup.get_client()
         scoped.setattr(client, "get_all_logos_paginated", _logos)
         scoped.setattr(client, "fetch_logo_image", fetch)
@@ -101,7 +102,8 @@ def journal_temps(producer, monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("suffix", ["", ".sha256", ".enc"])
+# The ZIP's .partial, the sidecar, and an encrypted build's .enc.partial (bead nk7se).
+@pytest.mark.parametrize("suffix", [".partial", ".sha256", ".enc.partial"])
 @pytest.mark.parametrize("fault", ["fchmod", "fdopen"])
 async def test_exclusive_open_fault_cleans_owned_files_and_descriptors(
     producer, monkeypatch, suffix, fault,
@@ -129,7 +131,7 @@ async def test_exclusive_open_fault_cleans_owned_files_and_descriptors(
     monkeypatch.setattr(os, "open", record_open)
     monkeypatch.setattr(os, fault, fail)
     with pytest.raises(OSError) as caught:
-        await build("allocation fault", encrypted=bool(suffix))
+        await build("allocation fault", encrypted=suffix != ".partial")
     assert caught.value is error
     assert opened
     for fd in opened:
@@ -173,6 +175,11 @@ def test_exclusive_opener_preserves_initial_exception(tmp_path, monkeypatch, cle
 async def test_late_operator_sibling_is_not_overwritten_or_cleaned(
     producer, monkeypatch, suffix, symlink,
 ):
+    """A sibling of the final name appearing mid-build moves the publish aside.
+
+    The final name is chosen at publish time (bead nk7se), so the build takes
+    the next free name instead of failing, and the sibling is untouched.
+    """
     saved, build = producer
     sibling = saved / (CANONICAL + suffix)
     victim = saved.parent / "operator-file"
@@ -186,9 +193,40 @@ async def test_late_operator_sibling_is_not_overwritten_or_cleaned(
         return [], [], {}, []
 
     monkeypatch.setattr(backup, "_gather_dispatcharr_logo_payloads", plant)
+    art = await build("late sibling", encrypted=True)
+    assert art.zip_path.name != CANONICAL
+    assert art.zip_path.name.startswith(CANONICAL[: -len(".zip")] + "-")
+    _assert_private_intact(art)
+    assert sorted(_snapshot(saved)) == sorted(
+        [sibling.name, art.zip_path.name, art.sidecar_path.name]
+    )
+    assert sibling.is_symlink() is symlink
+    if not symlink:
+        assert sibling.read_bytes() == b"operator bytes"
+    assert victim.read_bytes() == b"operator bytes"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("symlink", [False, True])
+async def test_late_sibling_at_the_encryption_temporary_fails_without_touching_it(
+    producer, monkeypatch, symlink,
+):
+    saved, build = producer
+    sibling = saved / (CANONICAL + ".enc.partial")
+    victim = saved.parent / "operator-file"
+    victim.write_bytes(b"operator bytes")
+
+    async def plant(*args, **kwargs):
+        if symlink:
+            sibling.symlink_to(victim)
+        else:
+            sibling.write_bytes(b"operator bytes")
+        return [], [], {}, []
+
+    monkeypatch.setattr(backup, "_gather_dispatcharr_logo_payloads", plant)
     with pytest.raises(FileExistsError):
         await build("late sibling", encrypted=True)
-    assert _snapshot(saved) == {sibling.name: b"operator bytes"}
+    assert sorted(_snapshot(saved)) == [sibling.name]
     assert sibling.is_symlink() is symlink
     assert victim.read_bytes() == b"operator bytes"
 
@@ -266,7 +304,9 @@ async def test_encryption_coroutine_cancel_joins_worker_before_cleanup_and_reuse
             try:
                 await asyncio.wait_for(submitted.wait(), 5)
                 await asyncio.wait_for(entered.wait(), 5)
-                assert backup.zipfile.is_zipfile(saved / CANONICAL)
+                # The plaintext is only ever a .partial (bead nk7se).
+                assert backup.zipfile.is_zipfile(saved / (CANONICAL + ".partial"))
+                assert not (saved / CANONICAL).exists()
                 assert not (saved / (CANONICAL + ".sha256")).exists()
                 assert list(journal_temps.glob("ecm-backup-journal-*.db"))
                 if phase == "writing":
@@ -280,7 +320,7 @@ async def test_encryption_coroutine_cancel_joins_worker_before_cleanup_and_reuse
                     task.cancel("repeated cancellation")
                     await asyncio.sleep(0)
                     assert not task.done()
-                    assert (saved / CANONICAL).exists()
+                    assert (saved / (CANONICAL + ".partial")).exists()
                 release.set()
                 with pytest.raises(asyncio.CancelledError, match="original encryption cancellation"):
                     await asyncio.wait_for(task, 5)
@@ -308,7 +348,8 @@ async def test_encryption_coroutine_cancel_joins_worker_before_cleanup_and_reuse
         # The failed middle build must not consume the retention floor.
         await _retention_sequence(saved, build, monkeypatch, older)
         assert not (saved / CANONICAL).exists()
-        assert not (saved / (CANONICAL + ".enc")).exists()
+        assert not (saved / (CANONICAL + ".partial")).exists()
+        assert not (saved / (CANONICAL + ".enc.partial")).exists()
         assert not list(saved.glob(backup._LOGO_SPOOL_PREFIX + "*"))
         # Reuse the SAME generated name only after termination. A late worker
         # must not truncate, replace or remove this next valid encrypted build.
@@ -385,7 +426,7 @@ async def test_real_crypto_error_and_coincident_cancel_preserve_primary_exceptio
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure", ["submit", "replace", "checksum", "sidecar-write"])
+@pytest.mark.parametrize("failure", ["submit", "publish", "checksum", "sidecar-write"])
 async def test_encrypted_producer_fault_has_no_plaintext_fallback(
     producer, monkeypatch, journal_temps, failure,
 ):
@@ -399,8 +440,9 @@ async def test_encrypted_producer_fault_has_no_plaintext_fallback(
 
     if failure == "submit":
         monkeypatch.setattr(asyncio.get_running_loop(), "run_in_executor", fail)
-    elif failure == "replace":
-        monkeypatch.setattr(os, "replace", fail)
+    elif failure == "publish":
+        # The finished .partial is linked to its final name (bead nk7se).
+        monkeypatch.setattr(os, "link", fail)
     elif failure == "checksum":
         monkeypatch.setattr(backup, "_compute_sha256_streaming", fail)
     else:
