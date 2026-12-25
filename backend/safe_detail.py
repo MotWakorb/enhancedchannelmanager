@@ -97,6 +97,8 @@ OPERATOR_SAFE_EXCEPTION_TYPES: tuple = (
     # (security.ssrf.FixedTextRefusalError), so a report shows each by name.
     _ssrf.MissingHostnameError,
     _ssrf.PolicyNotLoadedError,
+    _ssrf.InvalidOutboundHostError,  # bead nnqqz: the SMTP host check
+    _ssrf.InvalidOutboundPortError,
     _stream_outbound.IsolatedTransportRequiredError,
     _stream_outbound.UnparsableStreamURLError,
     _stream_outbound.StreamURLFragmentError,

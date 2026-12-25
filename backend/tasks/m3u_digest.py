@@ -1006,10 +1006,12 @@ This is a test email from Enhanced Channel Manager.
         plain_content: str,
     ) -> bool:
         """Blocking smtplib send — runs in a worker thread, never on the loop."""
-        import smtplib
         import ssl
         from email.mime.text import MIMEText
         from email.mime.multipart import MIMEMultipart
+
+        from security.smtp_outbound import open_smtp
+        from security.ssrf import SSRFError
 
         try:
             smtp_host = config.get("smtp_host")
@@ -1034,11 +1036,9 @@ This is a test email from Enhanced Channel Manager.
             use_ssl = config.get("use_ssl", False)
             use_tls = config.get("use_tls", True)
 
-            if use_ssl:
-                context = ssl.create_default_context()
-                server = smtplib.SMTP_SSL(smtp_host, smtp_port, context=context, timeout=30)
-            else:
-                server = smtplib.SMTP(smtp_host, smtp_port, timeout=30)
+            # Bead nnqqz: refused hosts raise SSRFError before any socket.
+            server = open_smtp(smtp_host, smtp_port, use_ssl=use_ssl, timeout=30)
+            if not use_ssl:
                 if use_tls:
                     context = ssl.create_default_context()
                     server.starttls(context=context)
@@ -1055,6 +1055,12 @@ This is a test email from Enhanced Channel Manager.
             logger.info("[%s] Sent digest email to %s recipients", self.task_id, len(recipients))
             return True
 
+        except SSRFError:
+            logger.error(
+                "[%s] Digest email not sent: SMTP host refused by the outbound address policy",
+                self.task_id,
+            )
+            return False
         except Exception as e:
             logger.error("[%s] SMTP error: %s", self.task_id, redact_exception_text(e))
             return False

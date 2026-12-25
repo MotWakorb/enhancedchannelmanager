@@ -74,7 +74,8 @@ class TestS3Adapter:
             result = await adapter.upload(test_file, "exports/test.m3u")
 
         assert result.success is False
-        assert "Access denied" in result.error
+        # Bead 313r6: fixed text, never the exception's own message.
+        assert result.error == "S3 request failed; see the server log for details"
 
     @pytest.mark.asyncio
     async def test_test_connection_success(self):

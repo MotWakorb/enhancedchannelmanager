@@ -36,6 +36,9 @@ import config
 from auth.routes import send_password_reset_email
 from config import DispatcharrSettings
 
+# Bead nnqqz: the SMTP host is checked, and must resolve, before smtplib connects.
+pytestmark = pytest.mark.usefixtures("smtp_host_resolves")
+
 TOKEN = "aveo9TokenAbc_123-xyz"
 SMTP_HOST = "smtp.aveo9-mail.example.com"
 SMTP_FROM_EMAIL = "ecm@example.com"

@@ -1963,7 +1963,7 @@ class TestTestSMTP:
         assert response.json()["success"] is False
 
     @pytest.mark.asyncio
-    async def test_falls_back_to_stored_password_when_omitted(self, async_client):
+    async def test_falls_back_to_stored_password_when_omitted(self, async_client, smtp_host_resolves):
         """gh-380: an empty smtp_password reuses the saved one so the test
         authenticates instead of failing with 530 Authentication Required.
 
@@ -1997,7 +1997,7 @@ class TestTestSMTP:
         mock_server.sendmail.assert_called_once()
 
     @pytest.mark.asyncio
-    async def test_uses_request_password_over_stored(self, async_client):
+    async def test_uses_request_password_over_stored(self, async_client, smtp_host_resolves):
         """A password typed into the test form takes precedence over the
         stored one (operator validating credentials before saving)."""
         mock = _mock_settings(smtp_user="user@example.com", smtp_password="stored-secret")

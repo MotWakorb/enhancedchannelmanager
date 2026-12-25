@@ -561,7 +561,7 @@
     {
       "executable": false,
       "path": "backend/alert_methods_smtp.py",
-      "sha256": "4156d7dc9b139bbc230f65a84a34f9b8f0f0d924b72a0cfd5a542bde54e13db9",
+      "sha256": "42ff37e8abc22081b7ecc7828fc83c9e46872de69f6e67b6aefa4bbae2e9677f",
       "type": "file"
     },
     {
@@ -639,7 +639,7 @@
     {
       "executable": false,
       "path": "backend/auth/routes.py",
-      "sha256": "bc0711af3b0c3a49fa6393e745904957dd8bde3ef38eac3d1e968729eb1efc62",
+      "sha256": "5299965ed9f44db7310e74fe4c8488fca03fa93420764eb1a73ab8b2b6d2998e",
       "type": "file"
     },
     {
@@ -783,7 +783,7 @@
     {
       "executable": false,
       "path": "backend/cloud_storage/gdrive_adapter.py",
-      "sha256": "7c36320900608834b5312f709a74192d6251ca09e32eeab7bcc6ce5b9088bbb0",
+      "sha256": "d86cb16d4750d3d8d6d916a48ed6b97b7e00f45f42142cb7dc1b7fabfd88989a",
       "type": "file"
     },
     {
@@ -795,7 +795,7 @@
     {
       "executable": false,
       "path": "backend/cloud_storage/s3_adapter.py",
-      "sha256": "fcfeeae675e27c4f3ec521b9498e473be1d89029aa52066b08fecf6aad4f76fe",
+      "sha256": "f92a1334d47a74755b41a4a3e1ec2856a73841fb0c2135d6946493f375230b1f",
       "type": "file"
     },
     {
@@ -807,13 +807,13 @@
     {
       "executable": false,
       "path": "backend/cloud_storage/upload_security.py",
-      "sha256": "4e8f596737c66656cc49a6ecbbe1c447138d26247c6bb0f214f29e05ec0216ca",
+      "sha256": "62b897cf321cf5756ae2c974b57e883c178ccc34bfabb34b98a42089c4ec1f7d",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/cloud_storage/webdav_adapter.py",
-      "sha256": "9866fe0cf6388198373b3c6e24680693c73ca591dd028c94c43124327f04c857",
+      "sha256": "b9ef8a6456c61805fef5d9158c9bb679749bb7ce5a07232be213565f2cd303ac",
       "type": "file"
     },
     {
@@ -1134,7 +1134,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "15b98bb462953091b8e0c6eab44d0b680a0324620f2b98278a3e7a94d4482554",
+      "sha256": "0d9431762253685e653e336bdc5f654d2b72f088b9c3fa1e98885c2592fe4fcb",
       "type": "file"
     },
     {
@@ -1308,7 +1308,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "8f53c026991b80020fa34bd360bbaf8b171e9e770f1fa729e0f8e54b126f2147",
+      "sha256": "4e8782733bb852ba8b68b582df431d726f74989747d2914535b56483782e26ed",
       "type": "file"
     },
     {
@@ -1326,7 +1326,7 @@
     {
       "executable": false,
       "path": "backend/routers/channel_pipeline.py",
-      "sha256": "7af8c40abc90b70be9cf546acbfce919bf2af7870c6b5f3ef1a33fa28f153ea2",
+      "sha256": "dde1785e956205686aff1e512386250087b7e00c600a9cc33a0a9f565388e4c1",
       "type": "file"
     },
     {
@@ -1362,7 +1362,7 @@
     {
       "executable": false,
       "path": "backend/routers/epg.py",
-      "sha256": "b47bab382c2017ac7ddca44e071ca3b292db78c7c8fb68d8ebb6932cb3855529",
+      "sha256": "ade03f2e889fa9b14192ca9975fed0b4e548c8963b735d74bf176d8fc1998752",
       "type": "file"
     },
     {
@@ -1398,7 +1398,7 @@
     {
       "executable": false,
       "path": "backend/routers/m3u.py",
-      "sha256": "7a228bb4e378a9c147448e83fd7ebabd4c39989bb4cc149cb3efd0bb663101aa",
+      "sha256": "505eac7d290be5b94575a2c69954cc4db4d0b20c3b09a29b9eec668c091ebfb4",
       "type": "file"
     },
     {
@@ -1440,7 +1440,7 @@
     {
       "executable": false,
       "path": "backend/routers/settings.py",
-      "sha256": "f8b89a278ca2678a8a9a88e7112cdc67d125173ab744f405b7d6b62086c1ff0d",
+      "sha256": "f08f5b73daa4c5083c72dd06e369c3e8c55438c2cc2cd01157581fde439f836b",
       "type": "file"
     },
     {
@@ -1494,7 +1494,7 @@
     {
       "executable": false,
       "path": "backend/safe_detail.py",
-      "sha256": "cddb7d57b3510ab497aa851fede50c854f0ae88f6aeacf9a0e8e7326822e226a",
+      "sha256": "631a6aca6c4408203c58b4e1a839ab20086f07ff51607e60dc1818de60d7784c",
       "type": "file"
     },
     {
@@ -1529,14 +1529,20 @@
     },
     {
       "executable": false,
+      "path": "backend/security/smtp_outbound.py",
+      "sha256": "1a5cc1b66b6940c0b81dc6ed69930c05d1c11a1b530a49dcd1a82a69ac34f4cf",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "backend/security/ssrf.py",
-      "sha256": "d3d3b4eb96c709d493337b1d31d817cb6cb09f8c2d67ec6608bffa4238ebb28b",
+      "sha256": "752620da5836811dee1b11a8a0464434eb57323d1eda000632c6579a1d6056e5",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/security/stream_outbound.py",
-      "sha256": "b670444228ab1430b05f5b37b65e3aa7321deeb74d864c42a2d7a1c403206e25",
+      "sha256": "2faf27fb6d064f2c3db249332befb8efa6d29f79579e723f14d2c59367886701",
       "type": "file"
     },
     {
@@ -1560,7 +1566,7 @@
     {
       "executable": false,
       "path": "backend/services/bounded_body.py",
-      "sha256": "11794fe0f433eb10455fca959e864caec95e31d7464404307001d2150052bdb5",
+      "sha256": "9a8123352892f210c857c9c37f1f0ebcb23f909a6f0182ab39bda7dfd0da13c0",
       "type": "file"
     },
     {
@@ -1794,7 +1800,7 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_backup.py",
-      "sha256": "22307e0211124af08b396717dc5ebab4cd8e654ed8694f997fab9d8db436c500",
+      "sha256": "c083109d1e0ed5ac792a6e747bac48088328daf05415f29d97bf1c0977d01622",
       "type": "file"
     },
     {
@@ -1860,7 +1866,7 @@
     {
       "executable": false,
       "path": "backend/tasks/m3u_digest.py",
-      "sha256": "7c7cd3bc2ec3efb9589690749192057e4cc439fd2d615763aa1af795fd6550e5",
+      "sha256": "f8c585a28e8ac0f10d47e5972983665dd00d3c04245166362918dde66a19e7fe",
       "type": "file"
     },
     {
@@ -2052,7 +2058,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "caa662c4d8d999232c9787f57e6cb43462bee273b4e71ebbf4bd7f35a94aee42",
+      "sha256": "158f6529c59001b4e4ac41df4125cd1a0063108aadfc8f630a0c80a87681f21e",
       "type": "file"
     },
     {
@@ -12618,5 +12624,41 @@
     "previous_manifest_sha256": "a16513aa027195a8cc029ee59d74c7fbf2f78b7c06625da50c734ab1e782ca96",
     "scope": "Restore wording and refusal text (beads 5z0l7, dyxdz, lbkez, 54kos, with sfmql's operator-safe list). backend/security/ssrf.py adds refusal_operator_text: fixed text for a base SSRFError, the MESSAGE of a FixedTextRefusalError, and a lookup failure said as one. backend/safe_detail.py (added) is a leaf module importing only the standard library, security.ssrf and security.stream_outbound, which import no other ECM module at any level; it now holds OPERATOR_SAFE_EXCEPTION_TYPES, SSRF_REFUSAL_OPERATOR_TEXT, log_safe_detail, operator_safe_detail and the four probe exception classes on that list, moved unchanged from backend/stream_prober.py, which imports the module and binds them as the same objects, and StreamUserAgentError, moved unchanged from backend/stream_user_agent.py, which imports it; backend/tasks/playback_probe.py and backend/tasks/black_screen_scan.py import them from safe_detail at module top. backend/alert_methods_webhook.py and backend/alert_methods_ntfy.py add destination_refusal, which logs the refusal through safe_detail.log_safe_detail and returns it, and validate_config answers refusal_operator_text; backend/cloud_storage/upload_security.py adds refused_destination_text, which backend/cloud_storage/s3_adapter.py, webdav_adapter.py and gdrive_adapter.py return from test_connection and upload for an SSRFError. backend/credential_sentinel.py adds SETTINGS_CREDENTIAL_LABELS and credential_field_label(s); backend/routers/settings.py reads its secret-destination labels from that table; backend/dbas/restore_contracts.py adds CredentialReentryDetail.field_labels, written by record_credential_reentry, SkipReason.DESTINATION_REFUSED and entity_type_name. backend/dbas/importers/alert_methods.py skips a well-formed webhook or ntfy row whose destination_refusal is set with DESTINATION_REFUSED and a note naming the method, and keeps a check_shape failure fatal. backend/dbas/restore_orchestrator.py, backend/dbas/preflight.py, backend/dbas/placeholder_rebind.py and backend/dbas/importers/channels.py rewrite their notes as operator text. frontend/src/services/api.ts mirrors field_labels and destination_refused; frontend/src/components/RestoreCompleteSummary.tsx labels the reason and frontend/src/components/CredentialReentryNotice.tsx shows the labels; one frontend test file is added. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). Two inventoried files are added. Changed and added files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0276"
+  },
+  "outbound_upload_hardening": {
+    "added_files": [
+      "backend/security/smtp_outbound.py"
+    ],
+    "base_commit": "12af28e9513848e86cca83c62b3c8b647f15ca41",
+    "beads": [
+      "enhancedchannelmanager-nnqqz",
+      "enhancedchannelmanager-313r6",
+      "enhancedchannelmanager-w6nrx",
+      "enhancedchannelmanager-hdhms"
+    ],
+    "changed_files": {
+      "backend/alert_methods_smtp.py": "4156d7dc9b139bbc230f65a84a34f9b8f0f0d924b72a0cfd5a542bde54e13db9",
+      "backend/auth/routes.py": "bc0711af3b0c3a49fa6393e745904957dd8bde3ef38eac3d1e968729eb1efc62",
+      "backend/cloud_storage/gdrive_adapter.py": "7c36320900608834b5312f709a74192d6251ca09e32eeab7bcc6ce5b9088bbb0",
+      "backend/cloud_storage/s3_adapter.py": "fcfeeae675e27c4f3ec521b9498e473be1d89029aa52066b08fecf6aad4f76fe",
+      "backend/cloud_storage/upload_security.py": "4e8f596737c66656cc49a6ecbbe1c447138d26247c6bb0f214f29e05ec0216ca",
+      "backend/cloud_storage/webdav_adapter.py": "9866fe0cf6388198373b3c6e24680693c73ca591dd028c94c43124327f04c857",
+      "backend/main.py": "15b98bb462953091b8e0c6eab44d0b680a0324620f2b98278a3e7a94d4482554",
+      "backend/routers/backup.py": "8f53c026991b80020fa34bd360bbaf8b171e9e770f1fa729e0f8e54b126f2147",
+      "backend/routers/channel_pipeline.py": "7af8c40abc90b70be9cf546acbfce919bf2af7870c6b5f3ef1a33fa28f153ea2",
+      "backend/routers/epg.py": "b47bab382c2017ac7ddca44e071ca3b292db78c7c8fb68d8ebb6932cb3855529",
+      "backend/routers/m3u.py": "7a228bb4e378a9c147448e83fd7ebabd4c39989bb4cc149cb3efd0bb663101aa",
+      "backend/routers/settings.py": "f8b89a278ca2678a8a9a88e7112cdc67d125173ab744f405b7d6b62086c1ff0d",
+      "backend/safe_detail.py": "cddb7d57b3510ab497aa851fede50c854f0ae88f6aeacf9a0e8e7326822e226a",
+      "backend/security/ssrf.py": "d3d3b4eb96c709d493337b1d31d817cb6cb09f8c2d67ec6608bffa4238ebb28b",
+      "backend/security/stream_outbound.py": "b670444228ab1430b05f5b37b65e3aa7321deeb74d864c42a2d7a1c403206e25",
+      "backend/services/bounded_body.py": "11794fe0f433eb10455fca959e864caec95e31d7464404307001d2150052bdb5",
+      "backend/tasks/dbas_backup.py": "22307e0211124af08b396717dc5ebab4cd8e654ed8694f997fab9d8db436c500",
+      "backend/tasks/m3u_digest.py": "7c7cd3bc2ec3efb9589690749192057e4cc439fd2d615763aa1af795fd6550e5",
+      "frontend/package.json": "caa662c4d8d999232c9787f57e6cb43462bee273b4e71ebbf4bd7f35a94aee42"
+    },
+    "previous_manifest_sha256": "0d59ffba094be6f65c3a615f4910f186f45e47ef4e978a7f8d1017e8223132de",
+    "scope": "Outbound and upload hardening (beads nnqqz, 313r6, w6nrx, hdhms). backend/security/ssrf.py splits the host check out of _validate_parsed into _validate_host and adds validate_outbound_host, which applies the outbound policy to a host and port, with InvalidOutboundHostError and InvalidOutboundPortError for a value that is not a host or a TCP port; backend/safe_detail.py lists both as operator-safe. backend/security/stream_outbound.py adds validate_outbound_host_target, the off-loop bounded lookup. backend/security/smtp_outbound.py (added) imports only the standard library, safe_detail and security.ssrf; open_smtp checks the host under the live mode, connects smtplib to the checked address and keeps the host name for STARTTLS and SMTP_SSL certificate and SNI checks. backend/alert_methods_smtp.py, backend/auth/routes.py and backend/tasks/m3u_digest.py open SMTP through it; backend/routers/settings.py refuses a changed smtp_host on save, uses it in test-smtp, holds a refused smtp_host on restore with the live host and password, and counts a configured SMTP server in the outbound mode lockout check. backend/cloud_storage/upload_security.py adds provider_failure_text, six fixed failure categories, and exception_log_text; backend/cloud_storage/s3_adapter.py, webdav_adapter.py and gdrive_adapter.py return that text and log the detail; backend/tasks/dbas_backup.py changes a comment. backend/routers/channel_pipeline.py gates rules/analyze/from-bundle with RequireAdminIfEnabled. backend/services/bounded_body.py adds fetch_deadline and fetch_deadline_seconds; backend/routers/epg.py and backend/routers/m3u.py put a wall-clock deadline over each source fetch. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). One inventoried file is added. Changed and added files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0277"
   }
 }

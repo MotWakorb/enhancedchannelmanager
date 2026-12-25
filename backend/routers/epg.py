@@ -51,7 +51,15 @@ from services.epg_migration import (
 )
 from security.ssrf import SSRFError, outbound_source_refusal_message
 from security.stream_outbound import stream_request
-from services.bounded_body import BodyDecodeError, BodyTooLargeError, read_bounded
+from services.bounded_body import (
+    BodyDecodeError,
+    BodyTooLargeError,
+    FetchDeadlineError,
+    deadline_text,
+    fetch_deadline,
+    fetch_deadline_seconds,
+    read_bounded,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +80,9 @@ EPG_FETCH_TIMEOUT = httpx.Timeout(120.0, connect=10.0)
 _XMLTV_HEADER_MAX_DOWNLOAD = 25 * 1024 * 1024
 _XMLTV_HEADER_MAX_DECOMPRESSED = 30 * 1024 * 1024
 _MiB = 1024 * 1024
+# The read timeout above is per read; this is the whole fetch (bead hdhms):
+# 160 s, the download cap at the floor rate plus the start allowance.
+EPG_FETCH_DEADLINE_SECONDS = fetch_deadline_seconds(_XMLTV_HEADER_MAX_DOWNLOAD)
 
 
 async def _read_xmltv_header(url: str, source_text: str) -> bytes:
@@ -95,36 +106,50 @@ async def _read_xmltv_header(url: str, source_text: str) -> bytes:
             the name did not resolve, or the redirect chain cannot be followed.
         httpx.HTTPError: the request failed or the source answered an error.
         HTTPException: 413 when a cap is passed, 422 when the body does not
-            inflate; the detail names the source.
+            inflate, 504 when the fetch runs past
+            :data:`EPG_FETCH_DEADLINE_SECONDS` (bead hdhms); the detail names
+            the source.
     """
-    async with stream_request(
-        url,
-        headers={"Accept-Encoding": "gzip"},
-        timeout=EPG_FETCH_TIMEOUT,
-        refuse_public_to_lan_redirect=True,
-    ) as response:
-        response.raise_for_status()
-        try:
-            return await read_bounded(
-                response,
-                max_download=_XMLTV_HEADER_MAX_DOWNLOAD,
-                max_output=_XMLTV_HEADER_MAX_DECOMPRESSED,
-                stop_at=b"<programme",
-            )
-        except BodyTooLargeError as exc:
-            what = "inflates to" if exc.inflated else "is"
-            raise HTTPException(
-                status_code=413,
-                detail=(
-                    f"The channel header of {source_text} {what} more than "
-                    f"{exc.limit // _MiB} MB, so ECM stopped reading it."
-                ),
-            ) from None
-        except BodyDecodeError:
-            raise HTTPException(
-                status_code=422,
-                detail=f"{source_text} sent a compressed file ECM could not read.",
-            ) from None
+    try:
+        # The deadline covers the connect, the headers and the body; leaving
+        # stream_request on it closes the connection.
+        async with fetch_deadline(EPG_FETCH_DEADLINE_SECONDS), stream_request(
+            url,
+            headers={"Accept-Encoding": "gzip"},
+            timeout=EPG_FETCH_TIMEOUT,
+            refuse_public_to_lan_redirect=True,
+        ) as response:
+            response.raise_for_status()
+            try:
+                return await read_bounded(
+                    response,
+                    max_download=_XMLTV_HEADER_MAX_DOWNLOAD,
+                    max_output=_XMLTV_HEADER_MAX_DECOMPRESSED,
+                    stop_at=b"<programme",
+                )
+            except BodyTooLargeError as exc:
+                what = "inflates to" if exc.inflated else "is"
+                raise HTTPException(
+                    status_code=413,
+                    detail=(
+                        f"The channel header of {source_text} {what} more than "
+                        f"{exc.limit // _MiB} MB, so ECM stopped reading it."
+                    ),
+                ) from None
+            except BodyDecodeError:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"{source_text} sent a compressed file ECM could not read.",
+                ) from None
+    except FetchDeadlineError as exc:
+        logger.warning("[EPG] XMLTV fetch passed its %s s deadline", exc.seconds)
+        raise HTTPException(
+            status_code=504,
+            detail=(
+                f"{source_text} took longer than {deadline_text(exc.seconds)} to send "
+                "its channel header, so ECM stopped reading it."
+            ),
+        ) from None
 
 
 def _closed_xmltv_header(header: bytes) -> bytes:

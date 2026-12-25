@@ -183,6 +183,130 @@ def provider_error_text(provider: str, error: BaseException) -> str:
     return "%s request failed (%s); see the server log for details" % (provider, name)
 
 
+# Bead 313r6: the fixed text for each failure category. ``{provider}`` is the
+# provider's display name and ``{missing}`` what it stores ("bucket or object").
+_FAILURE_TEXT = {
+    "auth": "{provider} did not accept the credentials; check them on the cloud target",
+    "permission": (
+        "{provider} refused access with these credentials; check the account's permissions"
+    ),
+    "not_found": "{provider} could not find the {missing}; check the cloud target settings",
+    "network": "ECM could not reach {provider}; check the network and the endpoint",
+    "timeout": "{provider} did not answer in time; try again later",
+    "provider": "{provider} request failed; see the server log for details",
+}
+
+# Exception class names, matched anywhere in the class's MRO. Recognised by
+# name, not by import: this module must not import an outbound client (see
+# provider_error_text), and the Google libraries are optional.
+_TIMEOUT_NAME_PARTS = ("Timeout", "timeout")
+_AUTH_ERROR_NAMES = frozenset({
+    "NoCredentialsError", "PartialCredentialsError", "CredentialRetrievalError",
+    "RefreshError", "DefaultCredentialsError",
+})
+_NETWORK_ERROR_NAMES = frozenset({
+    # botocore
+    "EndpointConnectionError", "ConnectionClosedError", "ProxyConnectionError",
+    # httpx (TransportError also names google.auth's own transport error)
+    "TransportError", "NetworkError", "ConnectError", "RemoteProtocolError",
+    "ProtocolError",
+    # httplib2, under googleapiclient
+    "ServerNotFoundError", "HttpLib2Error",
+    # the stdlib
+    "ConnectionError", "gaierror",
+})
+# S3 error codes (botocore ClientError ``Error.Code``).
+_S3_AUTH_CODES = frozenset({
+    "InvalidAccessKeyId", "SignatureDoesNotMatch", "AuthorizationHeaderMalformed",
+    "ExpiredToken", "InvalidToken", "TokenRefreshRequired", "InvalidSecurity",
+    "AuthFailure", "401",
+})
+_S3_PERMISSION_CODES = frozenset({"AccessDenied", "AllAccessDisabled", "AccountProblem", "403"})
+_S3_NOT_FOUND_CODES = frozenset({"NoSuchBucket", "NoSuchKey", "NotFound", "404"})
+
+
+def _failure_category(error: BaseException) -> str:
+    """One of the :data:`_FAILURE_TEXT` keys for ``error`` (may raise)."""
+    names = {cls.__name__ for cls in type(error).__mro__}
+    if any(part in name for name in names for part in _TIMEOUT_NAME_PARTS):
+        return "timeout"
+
+    status = None
+    response = getattr(error, "response", None)
+    if isinstance(response, dict):  # botocore ClientError
+        code = str((response.get("Error") or {}).get("Code") or "")
+        if code in _S3_AUTH_CODES:
+            return "auth"
+        if code in _S3_PERMISSION_CODES:
+            return "permission"
+        if code in _S3_NOT_FOUND_CODES:
+            return "not_found"
+        status = (response.get("ResponseMetadata") or {}).get("HTTPStatusCode")
+    elif "HTTPStatusError" in names:  # httpx
+        status = getattr(response, "status_code", None)
+    elif "HttpError" in names:  # googleapiclient
+        status = getattr(getattr(error, "resp", None), "status", None)
+    if isinstance(status, str) and status.isdigit():
+        status = int(status)
+    if status == 401:
+        return "auth"
+    if status == 403:
+        return "permission"
+    if status == 404:
+        return "not_found"
+    if isinstance(status, int):
+        return "provider"
+
+    if names & _AUTH_ERROR_NAMES:
+        return "auth"
+    if names & _NETWORK_ERROR_NAMES:
+        return "network"
+    return "provider"
+
+
+def provider_failure_text(provider: str, error: BaseException, missing: str) -> str:
+    """Fixed operator text for a failed S3, WebDAV or Google Drive call (bead 313r6).
+
+    For an ``UploadResult.error`` or ``ConnectionTestResult.message``, which
+    a connection test shows and the DBAS backup task stores in its journal
+    row and notification. ``str(error)`` can carry the bucket, the endpoint
+    host, a path or the provider's own message, so the text is one of six
+    fixed categories: the credentials, permission, not found, the network, a
+    timeout, or another provider error. The caller logs
+    :func:`exception_log_text` for the detail. Never raises.
+
+    Args:
+        provider: the provider's display name, such as ``"S3"``.
+        error: the exception the SDK or the HTTP client raised.
+        missing: what the not-found text names, such as ``"bucket or object"``.
+
+    Returns:
+        One clause, without a final full stop.
+    """
+    try:
+        category = _failure_category(error)
+    except Exception:  # noqa: BLE001 - fail closed to fixed text
+        category = "provider"
+    return _FAILURE_TEXT[category].format(provider=provider, missing=missing)
+
+
+def exception_log_text(error: BaseException) -> str:
+    """An adapter exception's message for the ECM log, scrubbed, never raising.
+
+    :func:`redact_secrets` over ``str(error)``, with control characters
+    replaced so one exception is one log line; the type name when the
+    message cannot be rendered or is empty. Kept here, not in ``log_utils``,
+    so the adapters add no import into the ``log_utils`` cycle. ECM's log
+    handlers scrub the record again.
+    """
+    try:
+        text = str(error)
+    except Exception:  # noqa: BLE001 - an unprintable exception must not abort the log line
+        return type(error).__name__
+    text = "".join(char if char.isprintable() else " " for char in text).strip()
+    return redact_secrets(text) if text else type(error).__name__
+
+
 def refused_destination_text(subject: str, error: SSRFError) -> str:
     """Operator-safe text for a refused cloud endpoint; the detail goes to the log.
 

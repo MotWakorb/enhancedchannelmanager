@@ -1024,11 +1024,10 @@ class DbasBackupTask(TaskScheduler):
         _bump_upload_metric(provider, "success" if ok else "failed")
 
         if not ok:
-            # An adapter's ``error`` is not uniformly safe: Dropbox and OneDrive
-            # now return provider_error_text, but S3, Google Drive and WebDAV
-            # return ``redact_secrets(str(e))``, which keeps registered secrets
-            # and URL credentials. Scrub again before the journal row and the
-            # notification store it (f88y3.14 S8-3).
+            # Every adapter's ``error`` is fixed text now: Dropbox and OneDrive
+            # return provider_error_text, and S3, Google Drive and WebDAV
+            # provider_failure_text (bead 313r6). Scrubbed again anyway before
+            # the journal row and the notification store it (f88y3.14 S8-3).
             err = redact_log_diagnostic(
                 zip_res.error or sidecar_res.error or "unknown upload error"
             )

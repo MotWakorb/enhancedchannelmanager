@@ -302,6 +302,9 @@ _PIPELINE_AUTOMATION = {
         ("POST", f"{prefix}/import/yaml"),
         ("POST", f"{prefix}/reset-circuit-breaker"),
         ("POST", f"{prefix}/rules"),
+        # w6nrx: a debug-bundle upload the server spools and inflates. No UI
+        # calls it; the MCP analyze_channel_pipeline_rules tool does.
+        ("POST", f"{prefix}/rules/analyze/from-bundle"),
         ("POST", f"{prefix}/rules/bulk-update"),
         ("POST", f"{prefix}/rules/reorder"),
         ("PUT", f"{prefix}/rules/yaml"),

@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1262
+    assert len(manifest["files"]) == 1263
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -505,6 +505,75 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+OUTBOUND_UPLOAD_HARDENING_ADDED_FILES = frozenset(
+    {"backend/security/smtp_outbound.py"}
+)
+OUTBOUND_UPLOAD_HARDENING_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/alert_methods_smtp.py",
+        "backend/auth/routes.py",
+        "backend/cloud_storage/gdrive_adapter.py",
+        "backend/cloud_storage/s3_adapter.py",
+        "backend/cloud_storage/upload_security.py",
+        "backend/cloud_storage/webdav_adapter.py",
+        "backend/routers/channel_pipeline.py",
+        "backend/routers/epg.py",
+        "backend/routers/m3u.py",
+        "backend/routers/settings.py",
+        "backend/safe_detail.py",
+        "backend/security/ssrf.py",
+        "backend/security/stream_outbound.py",
+        "backend/services/bounded_body.py",
+        "backend/tasks/dbas_backup.py",
+        "backend/tasks/m3u_digest.py",
+    }
+)
+
+
+def _before_outbound_upload_hardening(manifest):
+    key = "outbound_upload_hardening"
+    update = manifest[key]
+    assert update["base_commit"] == "12af28e9513848e86cca83c62b3c8b647f15ca41"
+    assert update["beads"] == [
+        "enhancedchannelmanager-nnqqz",
+        "enhancedchannelmanager-313r6",
+        "enhancedchannelmanager-w6nrx",
+        "enhancedchannelmanager-hdhms",
+    ]
+    assert update["version"] == "0.18.2-0277"
+    assert update["previous_manifest_sha256"] == (
+        "0d59ffba094be6f65c3a615f4910f186f45e47ef4e978a7f8d1017e8223132de"
+    )
+    assert set(update["added_files"]) == OUTBOUND_UPLOAD_HARDENING_ADDED_FILES
+    assert set(update["changed_files"]) == OUTBOUND_UPLOAD_HARDENING_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1262
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_outbound_upload_hardening_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_outbound_upload_hardening(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["outbound_upload_hardening"] == manifest["outbound_upload_hardening"]
+
+
 RESTORE_WORDING_AND_REFUSAL_TEXT_ADDED_FILES = frozenset(
     {
         "backend/safe_detail.py",
@@ -541,6 +610,7 @@ RESTORE_WORDING_AND_REFUSAL_TEXT_CHANGED_FILES = frozenset(
 
 
 def _before_restore_wording_and_refusal_text(manifest):
+    manifest = _before_outbound_upload_hardening(manifest)
     key = "restore_wording_and_refusal_text"
     update = manifest[key]
     assert update["base_commit"] == "ecb238900cc3fba3720bcfa5d5026c650c8a1f16"

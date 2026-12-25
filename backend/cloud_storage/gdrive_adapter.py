@@ -16,12 +16,13 @@ Security (bead 0i2vt.8):
 * **Stream from disk.** ``MediaFileUpload(..., resumable=True)`` streams the
   artifact from the on-disk path in chunks — it never reads the whole file
   into RAM (HARD AC #2).
-* **Credential masking.** Error strings surfaced via the non-logging
-  :class:`UploadResult.error` / :class:`ConnectionTestResult.message` sinks pass
-  through :func:`cloud_storage.upload_security.redact_secrets` so bearer tokens are
-  redacted; the logger itself only ever receives known-safe fields (provider,
-  filename, folder id, byte count, duration) so no credential-derived or
-  SDK-exception string reaches the logs (HARD AC #5).
+* **Credential masking.** A failure surfaced via the non-logging
+  :class:`UploadResult.error` / :class:`ConnectionTestResult.message` sinks is
+  fixed category text (:func:`cloud_storage.upload_security.provider_failure_text`,
+  bead 313r6), never the SDK exception's own text; the logger itself only ever
+  receives known-safe fields (provider, filename, folder id, byte count,
+  duration, exception type) so no credential-derived or SDK-exception string
+  reaches the logs (HARD AC #5).
 """
 import asyncio
 import json
@@ -33,12 +34,14 @@ from cloud_storage.types import CloudStorageAdapter, UploadResult, ConnectionTes
 from cloud_storage.upload_security import (
     SSRFError,
     preresolve_endpoint,
-    redact_secrets,
+    provider_failure_text,
     refused_destination_text,
 )
 
 # What a refusal names (bead 54kos): the Drive API host or the token endpoint.
 _REFUSAL_SUBJECT = "The Google Drive endpoint"
+# What a not-found failure names (bead 313r6).
+_MISSING = "folder or file"
 
 logger = logging.getLogger(__name__)
 
@@ -150,8 +153,15 @@ class GDriveAdapter(CloudStorageAdapter):
             )
         except Exception as e:
             duration_ms = int((time.time() - start) * 1000)
-            logger.warning("[GDRIVE] Upload to folder %s failed", self.folder_id)
-            return UploadResult(success=False, error=redact_secrets(str(e)), duration_ms=duration_ms)
+            # Fixed category text in the result (bead 313r6). The log keeps
+            # its known-safe fields and the exception type, not its text.
+            logger.warning(
+                "[GDRIVE] Upload to folder %s failed: %s", self.folder_id, type(e).__name__,
+            )
+            return UploadResult(
+                success=False, error=provider_failure_text("Google Drive", e, _MISSING),
+                duration_ms=duration_ms,
+            )
 
     async def test_connection(self) -> ConnectionTestResult:
         try:
@@ -173,8 +183,13 @@ class GDriveAdapter(CloudStorageAdapter):
                 success=False, message=refused_destination_text(_REFUSAL_SUBJECT, e),
             )
         except Exception as e:
-            logger.warning("[GDRIVE] Connection test to folder %s failed", self.folder_id)
-            return ConnectionTestResult(success=False, message=redact_secrets(str(e)))
+            logger.warning(
+                "[GDRIVE] Connection test to folder %s failed: %s",
+                self.folder_id, type(e).__name__,
+            )
+            return ConnectionTestResult(
+                success=False, message=provider_failure_text("Google Drive", e, _MISSING),
+            )
 
     async def delete(self, remote_path: str) -> bool:
         try:

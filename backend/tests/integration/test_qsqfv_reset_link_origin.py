@@ -143,6 +143,8 @@ def _emitted_link(captured: dict) -> tuple[str, str]:
     return matches[0]
 
 
+# Bead nnqqz: the SMTP host is checked, and must resolve, before smtplib connects.
+@pytest.mark.usefixtures("smtp_host_resolves")
 class TestEmittedResetLink:
     """End-to-end: POST /api/auth/forgot-password, read the emitted message."""
 

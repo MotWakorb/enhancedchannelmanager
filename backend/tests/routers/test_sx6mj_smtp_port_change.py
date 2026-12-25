@@ -198,7 +198,7 @@ async def test_smtp_test_on_another_port_does_not_send_the_stored_password(real_
 
 
 @pytest.mark.asyncio
-async def test_smtp_test_on_another_port_uses_a_typed_password(real_settings, async_client):
+async def test_smtp_test_on_another_port_uses_a_typed_password(real_settings, async_client, smtp_host_resolves):
     _install()
     server = MagicMock()
 
@@ -210,7 +210,9 @@ async def test_smtp_test_on_another_port_uses_a_typed_password(real_settings, as
 
 
 @pytest.mark.asyncio
-async def test_smtp_test_on_the_stored_port_uses_the_stored_password(real_settings, async_client):
+async def test_smtp_test_on_the_stored_port_uses_the_stored_password(
+    real_settings, async_client, smtp_host_resolves,
+):
     _install()
     server = MagicMock()
 

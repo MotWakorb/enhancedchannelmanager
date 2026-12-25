@@ -355,6 +355,34 @@ def _validate_outbound_base_url_on_save(field_label: str, raw_url: str) -> str:
     return sanitized
 
 
+def _smtp_host_save_error(host: str, mode: Any = None, subject: str = "the address") -> Optional[str]:
+    """Why the save or a restore refuses ``host`` as the SMTP host, or None (bead nnqqz).
+
+    The outbound address policy, as for the base URLs above
+    (:func:`security.smtp_outbound.smtp_host_refusal`): the always-on denylist
+    in every mode, the LAN band only under ``lan_friendly``, and a name that
+    does not resolve passes (every connection checks again and fails closed).
+    The port does not change the policy, so it is not part of this check.
+
+    Args:
+        host: the SMTP host the save or the restore would store.
+        mode: the :class:`security.ssrf.SSRFMode` to apply; ``None`` means the
+            live one. A restore passes the mode it leaves in place.
+        subject: how the text names the host.
+
+    Returns:
+        Fixed operator text (:func:`security.ssrf.refusal_operator_text`),
+        never the host or an address, or ``None`` when the host may be stored.
+    """
+    from security.smtp_outbound import smtp_host_refusal
+    from security.ssrf import refusal_operator_text
+
+    refusal = smtp_host_refusal(host, 25, mode)
+    if refusal is None:
+        return None
+    return refusal_operator_text(subject, refusal)
+
+
 def _validate_user_timezone_on_save(name: str) -> None:
     """Reject (400) a ``user_timezone`` the backend and browser would not agree on.
 
@@ -1378,7 +1406,8 @@ _RESTORE_OUTBOUND_URLS: tuple[tuple[str, tuple[str, ...], tuple[str, ...], str],
         destination_label,
     )
     for destination, groups, destination_label in _RESTORE_SECRET_DESTINATIONS
-    if destination in _BASE_URL_DESTINATIONS
+    # Bead nnqqz: the SMTP host too, checked as a host rather than a URL.
+    if destination in _BASE_URL_DESTINATIONS or destination == "smtp_host"
 )
 
 # How strict each outbound-policy mode is, and its name on the Settings page.
@@ -1456,7 +1485,9 @@ def check_restored_outbound_settings(
     Dispatcharr, Emby, Plex and Jellyfin URL the restore changes, non-empty, is
     checked as :func:`update_settings` checks it (:func:`_sanitize_base_url`,
     same DNS lookup and same pass for a host that does not resolve), under the
-    mode in effect after the restore. An accepted URL is stored as the save
+    mode in effect after the restore. The SMTP host the restore changes is
+    checked as the save checks it too (:func:`_smtp_host_save_error`, bead
+    nnqqz). An accepted URL is stored as the save
     stores it. A refused one is not: the live URL and the live secrets of that
     service are kept, so a secret the archive brought for the refused address
     is not taken. A restore never refuses as a whole.
@@ -1489,10 +1520,15 @@ def check_restored_outbound_settings(
         if isinstance(value, str):
             if not value or value == stored.get(destination):
                 continue
-            sanitized, err = _sanitize_base_url(value, mode=mode)
-            if err is None and sanitized is not None:
-                restored[destination] = sanitized
-                continue
+            if destination == "smtp_host":
+                err = _smtp_host_save_error(value, mode)
+                if err is None:
+                    continue
+            else:
+                sanitized, err = _sanitize_base_url(value, mode=mode)
+                if err is None and sanitized is not None:
+                    restored[destination] = sanitized
+                    continue
         else:
             # Review B1: anything but text is refused, never left for the model
             # to coerce after this check (pydantic's lax str mode turns YAML
@@ -1657,6 +1693,11 @@ async def update_settings(
         request.plex_base_url = _validate_outbound_base_url_on_save("Plex base URL", request.plex_base_url)
     if request.jellyfin_base_url and request.jellyfin_base_url != current_settings.jellyfin_base_url:
         request.jellyfin_base_url = _validate_outbound_base_url_on_save("Jellyfin base URL", request.jellyfin_base_url)
+    # Bead nnqqz: the SMTP host meets the same policy, on change only.
+    if request.smtp_host and request.smtp_host != current_settings.smtp_host:
+        smtp_error = _smtp_host_save_error(request.smtp_host, subject="The SMTP host")
+        if smtp_error is not None:
+            raise HTTPException(status_code=400, detail=f"{smtp_error}.")
 
     # Bead ivxuv: a stored secret never follows its destination to a new host
     # unless the same request sends the secret. After the URL normalization
@@ -2575,6 +2616,11 @@ async def test_smtp_connection(
     from email.mime.text import MIMEText
     from email.mime.multipart import MIMEMultipart
 
+    from security.smtp_outbound import SMTP_HOST_SUBJECT, open_smtp
+    from security.smtp_outbound import log_refusal as log_smtp_refusal
+    from security.ssrf import SSRFError, refusal_operator_text
+    from security.stream_outbound import validate_outbound_host_target
+
     logger.debug("[SETTINGS-TEST] POST /api/settings/test-smtp - host=%s:%s", request.smtp_host, request.smtp_port)
 
     if not request.smtp_host:
@@ -2670,12 +2716,18 @@ You can now use email features like M3U Digest reports.
                 ),
             }
 
-        # Connect and send
-        if request.smtp_use_ssl:
-            context = ssl.create_default_context()
-            server = smtplib.SMTP_SSL(request.smtp_host, request.smtp_port, context=context, timeout=10)
-        else:
-            server = smtplib.SMTP(request.smtp_host, request.smtp_port, timeout=10)
+        # Bead nnqqz: the outbound address policy, off the event loop, and the
+        # connection goes to the address it checked. The refusal names no
+        # host or address; the log has the detail.
+        try:
+            target = await validate_outbound_host_target(request.smtp_host, request.smtp_port)
+        except SSRFError as exc:
+            log_smtp_refusal("SMTP test host", exc)
+            return {"success": False, "message": f"{refusal_operator_text(SMTP_HOST_SUBJECT, exc)}."}
+        server = open_smtp(
+            request.smtp_host, request.smtp_port,
+            use_ssl=request.smtp_use_ssl, timeout=10, target=target,
+        )
 
         try:
             if request.smtp_use_tls and not request.smtp_use_ssl:
@@ -3637,7 +3689,9 @@ async def _servers_cut_off_by_mode(settings, current, wanted) -> list[str]:
     it can cut ECM off from a server it uses, Dispatcharr login included. The
     Dispatcharr login provider uses the same saved Dispatcharr URL, so it has
     no address of its own to check. A disabled integration makes no
-    connections and is not checked.
+    connections and is not checked. The SMTP host counts too while email is
+    configured (bead nnqqz): every send checks it against the live mode, and
+    password reset needs it.
 
     A name that does not resolve now (in either mode) does not count: ECM
     cannot know what it will answer later, and the per-connection check
@@ -3648,7 +3702,7 @@ async def _servers_cut_off_by_mode(settings, current, wanted) -> list[str]:
         Display names, in a fixed order, of the servers that would be cut off.
     """
     from security.ssrf import DNSResolutionError, SSRFError
-    from security.stream_outbound import validate_outbound_target
+    from security.stream_outbound import validate_outbound_host_target, validate_outbound_target
 
     candidates = [("Dispatcharr", settings.url)]
     for name, enabled, url in (
@@ -3659,23 +3713,32 @@ async def _servers_cut_off_by_mode(settings, current, wanted) -> list[str]:
         if enabled and url:
             candidates.append((name, url))
     candidates = [(name, url) for name, url in candidates if url]
+    # Bead nnqqz: the SMTP server, when email is configured. It carries
+    # password reset, so cutting it off can leave a user with no way back in.
+    smtp_configured = settings.is_smtp_configured()
 
     async def refused(url: str, mode) -> Optional[bool]:
         """True if ``mode`` refuses ``url``, False if it allows it, None if unknown.
 
-        The lookup is bounded (bead 2of26); one that times out is unknown.
+        ``url`` is ``None`` for the SMTP host, checked as a host. The lookup
+        is bounded (bead 2of26); one that times out is unknown.
         """
         try:
-            await validate_outbound_target(url, mode)
+            if url is None:
+                await validate_outbound_host_target(settings.smtp_host, 25, mode)
+            else:
+                await validate_outbound_target(url, mode)
         except DNSResolutionError:
             return None
         except SSRFError:
             return True
         return False
 
-    async def is_cut_off(url: str) -> bool:
+    async def is_cut_off(url: Optional[str]) -> bool:
         return await refused(url, wanted) is True and await refused(url, current) is False
 
+    if smtp_configured:
+        candidates.append(("the SMTP server", None))
     # Concurrently, so a slow resolver costs one lookup budget, not one per server.
     results = await asyncio.gather(*(is_cut_off(url) for _, url in candidates))
     cut_off = [name for (name, _), hit in zip(candidates, results) if hit]

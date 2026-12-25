@@ -76,6 +76,7 @@ from security.ssrf import (
     check_redirect_depth,
     get_ssrf_mode,
     is_lan_band,
+    validate_outbound_host,
     validate_outbound_url,
     validate_redirect,
 )
@@ -341,6 +342,30 @@ async def validate_outbound_target(
     """
     return await _validate_with_dns_retry(
         validate_outbound_url, url, mode or get_ssrf_mode(), lookup_timeout=lookup_timeout,
+    )
+
+
+async def validate_outbound_host_target(
+    host: str,
+    port: int,
+    mode: SSRFMode | None = None,
+    *,
+    lookup_timeout: float = DEFAULT_LOOKUP_TIMEOUT,
+) -> ResolvedTarget:
+    """:func:`validate_outbound_target` for a host and a port (bead nnqqz).
+
+    For a non-HTTP client such as ``smtplib``
+    (:func:`security.ssrf.validate_outbound_host`), checked off the event loop
+    with the same bounded retries.
+
+    Raises:
+        SSRFError: the host or port is malformed, the address is refused, or
+            (``DNSResolutionError``) the name did not resolve within
+            ``lookup_timeout``.
+    """
+    return await _validate_with_dns_retry(
+        validate_outbound_host, host, port, mode or get_ssrf_mode(),
+        lookup_timeout=lookup_timeout,
     )
 
 
