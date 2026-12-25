@@ -135,9 +135,11 @@ async def test_delete_and_list_are_refused_before_any_socket(
     install_resolver(monkeypatch, [METADATA])
     adapter = _adapter(token="synthetic-graph-token")
     if operation == "delete":
-        assert await adapter.delete("backups/a.zip") is False
+        deleted = await adapter.delete("backups/a.zip")
+        assert deleted is False
     else:
-        assert await adapter.list_files() == []
+        listed = await adapter.list_files()
+        assert listed == []
     assert sockets.requests == []
 
 
