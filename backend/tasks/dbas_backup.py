@@ -1004,7 +1004,7 @@ class DbasBackupTask(TaskScheduler):
         try:
             zip_remote, sidecar_remote = self._remote_paths(upload_path, artifact)
         except RemotePathError as e:
-            reason = "the Upload Path of target '%s' is not valid: %s" % (target_name, e)
+            reason = "the Upload Path of target '%s' is not valid: %s" % (target_name, e)  # stored-exception-text: RemotePathError is fixed text that never quotes the path (cloud_storage/remote_path.py)
             await self._fail_target(target_id, target_name, reason, provider=provider)
             _bump_upload_metric(provider, "failed")
             return {"target_id": target_id, "success": False, "reason": reason}
