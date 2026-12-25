@@ -482,9 +482,12 @@ def _inventory_unsafe_to_diff(account: dict) -> Optional[str]:
 
 def _journal_baseline_reestablished(
     account_id: int, account_name: Optional[str], groups: list, total_streams: int,
+    *, identity_unconfirmed: bool = False,
 ) -> None:
     """Tell the operator, once, that a lost change baseline was re-established
-    instead of logging the whole listing as added (bead eq3sx).
+    instead of logging the whole listing as added (bead eq3sx), or that one
+    was after a Dispatcharr URL change left the account unconfirmed (bead
+    rcp3k).
 
     Best-effort: the snapshot is already committed, so a journal failure is
     logged and the capture still succeeds.
@@ -492,6 +495,12 @@ def _journal_baseline_reestablished(
     import journal
 
     label = f"'{account_name}'" if account_name else UNNAMED_M3U_ACCOUNT
+    reason = (
+        "the Dispatcharr URL changed and ECM could not confirm this is the "
+        "account it captured before"
+        if identity_unconfirmed
+        else "ECM had no earlier listing to compare with"
+    )
     try:
         journal.log_entry(
             category="m3u",
@@ -499,10 +508,9 @@ def _journal_baseline_reestablished(
             entity_id=account_id,
             entity_name=account_name or UNNAMED_M3U_ACCOUNT,
             description=(
-                f"Re-established the M3U change baseline for {label}: ECM "
-                "had no earlier listing to compare with, so this listing of "
-                f"{len(groups)} groups and {total_streams} streams was stored "
-                "without logging it as added"
+                f"Re-established the M3U change baseline for {label}: {reason}, "
+                f"so this listing of {len(groups)} groups and {total_streams} "
+                "streams was stored without logging it as added"
             ),
             user_initiated=False,
         )
@@ -686,6 +694,7 @@ async def _capture_m3u_changes_locked(
     if change_set.baseline_reestablished:
         _journal_baseline_reestablished(
             account_id, usable_name(after_pull.get("name")), current_groups, total_streams,
+            identity_unconfirmed=change_set.identity_unconfirmed,
         )
 
     if not change_set.has_changes:

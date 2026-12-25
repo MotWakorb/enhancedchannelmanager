@@ -2104,15 +2104,15 @@ async def update_settings(
 
         # Also clear all data tied to the old server
         from models import (
-            M3UAccountBaseline, M3UChangeLog, M3USnapshot, ChannelWatchStats,
+            ChannelWatchStats,
             HiddenChannelGroup, ChannelBandwidth, ChannelPopularityScore,
-            UniqueClientConnection, SessionTelemetry,
+            UniqueClientConnection, SessionTelemetry, mark_dispatcharr_server_changed,
         )
         with get_session() as db:
-            changes_deleted = db.query(M3UChangeLog).delete()
-            snapshots_deleted = db.query(M3USnapshot).delete()
-            # The old server's account ids; a new server's are all new.
-            db.query(M3UAccountBaseline).delete()
+            # M3U change history is kept (bead rcp3k): most URL changes reach
+            # the same server. Each account's next capture checks by name
+            # that it is the same account before diffing.
+            baselines_flagged = mark_dispatcharr_server_changed(db)
             # Legacy aggregate (no longer written post bd-skqln.3 step (d))
             # — kept here so reset semantics still purge any pre-cutover rows.
             watch_stats_deleted = db.query(ChannelWatchStats).delete()
@@ -2123,15 +2123,14 @@ async def update_settings(
             telemetry_deleted = db.query(SessionTelemetry).delete()
             db.commit()
             logger.info(
-                "[SETTINGS] Dispatcharr URL changed - cleared all server-specific data: "
-                "%s M3U changes, %s snapshots, "
+                "[SETTINGS] Dispatcharr URL changed - cleared server-specific data: "
                 "%s watch stats, %s hidden groups, "
                 "%s bandwidth records, %s popularity scores, "
-                "%s client connections, %s session_telemetry rows",
-                changes_deleted, snapshots_deleted,
+                "%s client connections, %s session_telemetry rows; "
+                "kept M3U change history, %s accounts to confirm on their next capture",
                 watch_stats_deleted, hidden_groups_deleted,
                 bandwidth_deleted, popularity_deleted,
-                connections_deleted, telemetry_deleted
+                connections_deleted, telemetry_deleted, baselines_flagged,
             )
 
     # Apply backend log level immediately

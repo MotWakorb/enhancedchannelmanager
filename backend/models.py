@@ -1172,17 +1172,24 @@ class M3UAccountBaseline(Base):
     captured, whose first listing is logged as added, from one whose
     baseline was lost, whose listing is stored quietly as the new baseline
     (bead eq3sx). This row is that evidence. Retention never prunes it.
-    ECM's account delete, the Dispatcharr URL-change purge and Database
-    Cleanup (for accounts no longer in Dispatcharr) remove it.
+    ECM's account delete removes it. Database Cleanup keeps it for accounts
+    no longer in Dispatcharr.
 
     ``account_name`` is the name at the latest capture, kept so operator
-    text can name an account after Dispatcharr has forgotten it.
+    text can name an account after Dispatcharr has forgotten it, and so the
+    first capture after a Dispatcharr URL change can tell whether the account
+    is the same one.
+
+    ``server_changed_at`` is set when the Dispatcharr URL changes and cleared
+    by the account's next capture, which first compares names (bead rcp3k;
+    see ``M3UChangeDetector.detect_changes``).
     """
     __tablename__ = "m3u_account_baselines"
 
     m3u_account_id = Column(Integer, primary_key=True, autoincrement=False)
     first_captured_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     account_name = Column(String(255), nullable=True)
+    server_changed_at = Column(DateTime, nullable=True)
 
     __table_args__ = (
         CheckConstraint("m3u_account_id > 0", name="ck_m3u_account_baseline_account"),
@@ -1190,6 +1197,42 @@ class M3UAccountBaseline(Base):
 
     def __repr__(self):
         return f"<M3UAccountBaseline(m3u_account_id={self.m3u_account_id})>"
+
+
+def mark_dispatcharr_server_changed(db) -> int:
+    """Flag every M3U account's baseline for an identity check (bead rcp3k).
+
+    Called when the Dispatcharr URL changes. Snapshots, change-log rows and
+    markers are all kept: most URL changes reach the same server, and
+    Dispatcharr has no instance id that would prove it. Each account's next
+    capture compares names before diffing (see
+    ``M3UChangeDetector.detect_changes``). An account with a snapshot but no
+    marker gets one, without a name, so its next capture is checked too.
+
+    Returns the number of markers flagged. The caller commits.
+    """
+    from sqlalchemy import func
+
+    now = datetime.utcnow()
+    unmarked = (
+        db.query(M3USnapshot.m3u_account_id, func.min(M3USnapshot.snapshot_time))
+        .filter(
+            M3USnapshot.m3u_account_id > 0,
+            ~M3USnapshot.m3u_account_id.in_(
+                db.query(M3UAccountBaseline.m3u_account_id)
+            ),
+        )
+        .group_by(M3USnapshot.m3u_account_id)
+        .all()
+    )
+    for account_id, first_seen in unmarked:
+        db.add(M3UAccountBaseline(
+            m3u_account_id=account_id, first_captured_at=first_seen or now,
+        ))
+    db.flush()
+    return db.query(M3UAccountBaseline).update(
+        {M3UAccountBaseline.server_changed_at: now}, synchronize_session="fetch",
+    )
 
 
 class M3UChangeExclusion(Base):

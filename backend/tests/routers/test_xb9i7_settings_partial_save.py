@@ -418,15 +418,24 @@ async def test_api_key_install_changing_the_url_with_the_key_is_saved(real_setti
 
 
 @pytest.mark.asyncio
-async def test_a_changed_url_purges_the_m3u_baseline_markers(real_settings, test_session):
-    """Bead eq3sx: the markers name the old server's account ids. Left in
-    place, a different server's account with a colliding id would have its
-    first listing treated as a lost baseline and not logged."""
+async def test_a_changed_url_keeps_m3u_history_and_flags_the_markers(real_settings, test_session):
+    """Bead rcp3k: a URL change used to delete every M3U snapshot, change row
+    and baseline marker, so every provider's next refresh logged its whole
+    listing as added. They are kept, and each marker is flagged so the
+    account's next capture checks it is the same account (eq3sx's concern,
+    a different server reusing the id, is handled there)."""
     from datetime import datetime
-    from models import M3UAccountBaseline
+    from models import M3UAccountBaseline, M3UChangeLog, M3USnapshot
 
     _api_key_install()
-    test_session.add(M3UAccountBaseline(m3u_account_id=3, first_captured_at=datetime.utcnow()))
+    test_session.add(M3UAccountBaseline(
+        m3u_account_id=3, first_captured_at=datetime.utcnow(), account_name="Alpha TV",
+    ))
+    test_session.add(M3USnapshot(m3u_account_id=3, snapshot_time=datetime.utcnow(), total_streams=1))
+    test_session.add(M3UChangeLog(
+        m3u_account_id=3, change_time=datetime.utcnow(),
+        change_type="group_added", group_name="Sports", count=1,
+    ))
     test_session.commit()
 
     with patch("routers.settings.get_session", return_value=test_session), \
@@ -440,7 +449,10 @@ async def test_a_changed_url_purges_the_m3u_baseline_markers(real_settings, test
         })
 
     test_session.expire_all()
-    assert test_session.query(M3UAccountBaseline).count() == 0
+    [marker] = test_session.query(M3UAccountBaseline).all()
+    assert marker.server_changed_at is not None
+    assert test_session.query(M3USnapshot).count() == 1
+    assert test_session.query(M3UChangeLog).count() == 1
 
 
 @pytest.mark.asyncio

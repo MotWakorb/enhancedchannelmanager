@@ -15,6 +15,11 @@ from models import M3UAccountBaseline, M3USnapshot, M3UChangeLog
 
 logger = logging.getLogger(__name__)
 
+# Outcomes of the identity check after a Dispatcharr URL change (bead rcp3k).
+_IDENTITY_SAME = "same"
+_IDENTITY_DIFFERENT = "different"
+_IDENTITY_UNCONFIRMED = "unconfirmed"
+
 
 @dataclass
 class GroupChange:
@@ -61,6 +66,11 @@ class M3UChangeSet:
     # the listing was stored as the new baseline and nothing was logged as
     # added (bead eq3sx).
     baseline_reestablished: bool = False
+
+    # True when the baseline was re-established because, after a Dispatcharr
+    # URL change, ECM could not confirm by name that this is the account it
+    # captured before (bead rcp3k). Implies ``baseline_reestablished``.
+    identity_unconfirmed: bool = False
 
     @property
     def has_changes(self) -> bool:
@@ -220,6 +230,51 @@ class M3UChangeDetector:
             .exists()
         ).scalar()
 
+    def _check_identity_after_server_change(
+        self, m3u_account_id: int, account_name: Optional[str],
+    ) -> Optional[str]:
+        """Settle a pending Dispatcharr URL change for this account (bead rcp3k).
+
+        Returns None when no change is pending. Otherwise compares
+        Dispatcharr's account name with the one recorded at the last capture:
+
+        - equal: ``_IDENTITY_SAME``; the flag is cleared and the listing is
+          diffed as usual;
+        - both present and different: ``_IDENTITY_DIFFERENT``; this id now
+          names another account, so the old account's snapshots, change rows
+          and marker are removed and the listing is a new provider's;
+        - either missing: ``_IDENTITY_UNCONFIRMED``; the flag is cleared and
+          the caller stores the listing quietly, keeping the old rows.
+
+        A rename in Dispatcharr between the last capture and the URL change
+        reads as a different account. Nothing is committed here.
+        """
+        marker = self.db.get(M3UAccountBaseline, m3u_account_id)
+        if marker is None or marker.server_changed_at is None:
+            return None
+        recorded = marker.account_name
+        if not (recorded and recorded.strip() and account_name and account_name.strip()):
+            marker.server_changed_at = None
+            return _IDENTITY_UNCONFIRMED
+        if recorded == account_name:
+            marker.server_changed_at = None
+            return _IDENTITY_SAME
+        changes = self.db.query(M3UChangeLog).filter(
+            M3UChangeLog.m3u_account_id == m3u_account_id,
+        ).delete(synchronize_session=False)
+        snapshots = self.db.query(M3USnapshot).filter(
+            M3USnapshot.m3u_account_id == m3u_account_id,
+        ).delete(synchronize_session=False)
+        self.db.delete(marker)
+        self.db.flush()
+        logger.warning(
+            "[M3U-CHANGE] Account %s is now named %r, not %r as before the "
+            "Dispatcharr URL changed; treating it as a new provider and removing "
+            "the old account's %s snapshots and %s change-log rows",
+            m3u_account_id, account_name, recorded, snapshots, changes,
+        )
+        return _IDENTITY_DIFFERENT
+
     def get_latest_snapshot(self, m3u_account_id: int) -> Optional[M3USnapshot]:
         """Get the most recent snapshot for an M3U account."""
         return (
@@ -261,6 +316,12 @@ class M3UChangeDetector:
         as the new baseline, nothing is recorded as added, and the change set
         says ``baseline_reestablished`` (bead eq3sx).
 
+        The first capture after a Dispatcharr URL change checks the account
+        by name first (:meth:`_check_identity_after_server_change`, bead
+        rcp3k): the same account is diffed as usual, a different one is a new
+        provider, and an unconfirmed one is stored quietly like a lost
+        baseline, with ``identity_unconfirmed`` set.
+
         Args:
             m3u_account_id: The M3U account ID
             current_groups: List of dicts with 'name' and 'stream_count'
@@ -274,10 +335,17 @@ class M3UChangeDetector:
         Returns:
             M3UChangeSet with all detected changes
         """
+        # Before anything is read: a different account's rows are removed here.
+        identity = self._check_identity_after_server_change(m3u_account_id, account_name)
+
         # Get previous snapshot
         previous_snapshot = self.get_latest_snapshot(m3u_account_id)
         # Read before create_snapshot, which records the baseline marker.
         baseline_lost = previous_snapshot is None and self.baseline_was_stored(m3u_account_id)
+        identity_unconfirmed = identity == _IDENTITY_UNCONFIRMED
+        if identity_unconfirmed and previous_snapshot is not None:
+            # Do not diff against a snapshot that may be another account's.
+            baseline_lost = True
 
         # Create new snapshot for current state (include stream names for future removal tracking)
         current_snapshot = self.create_snapshot(
@@ -299,6 +367,17 @@ class M3UChangeDetector:
 
         if baseline_lost:
             change_set.baseline_reestablished = True
+            change_set.identity_unconfirmed = identity_unconfirmed
+            if identity_unconfirmed:
+                logger.warning(
+                    "[M3U-CHANGE] Account %s (%s): the Dispatcharr URL changed and "
+                    "the account name could not confirm it is the account captured "
+                    "before; stored %s groups and %s streams as the new baseline "
+                    "without recording them as added",
+                    m3u_account_id, account_name or "unnamed", len(current_groups),
+                    current_total_streams,
+                )
+                return change_set
             logger.warning(
                 "[M3U-CHANGE] Account %s (%s) had no previous snapshot although ECM "
                 "captured it before; stored %s groups and %s streams as the new "
