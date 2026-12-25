@@ -8,15 +8,18 @@ imports. They now import it from ``safe_detail`` at module top, and
 """
 
 import ast
+import sys
 from pathlib import Path
 
 import pytest
 
 BACKEND = Path(__file__).resolve().parents[2]
 
-# What the leaf may import from the backend: the outbound policy modules and
-# the user-agent error. Anything else could reach back into a caller.
-LEAF_ALLOWED_BACKEND_IMPORTS = {"security", "security.ssrf", "security.stream_outbound", "stream_user_agent"}
+# A leaf imports the standard library and the security package, nothing else:
+# any other ECM module reaches config, and config reaches the callers. CodeQL
+# counts an import inside a function as an edge too, so the walk below does.
+LEAF_MODULES = ("safe_detail.py", "security/ssrf.py", "security/stream_outbound.py")
+THIRD_PARTY_ALLOWED = {"anyio", "httpx", "aiohttp"}
 
 CALLERS = (
     "alert_methods_webhook.py",
@@ -41,17 +44,41 @@ def _imports(path: Path) -> list[tuple[str, list[str], bool]]:
     return found
 
 
-def _backend_module(name: str) -> bool:
-    first = name.split(".")[0]
-    return (BACKEND / f"{first}.py").is_file() or (BACKEND / first).is_dir()
+@pytest.mark.parametrize("relative", LEAF_MODULES)
+def test_leaf_imports_only_the_standard_library_and_the_security_package(relative):
+    stdlib = set(sys.stdlib_module_names) | {"__future__"}
+    outside = sorted(
+        module
+        for module, _names, _top in _imports(BACKEND / relative)
+        if module.split(".")[0] not in stdlib | THIRD_PARTY_ALLOWED
+        and module.split(".")[0] != "security"
+    )
+    assert outside == [], outside
+    # Third-party packages are not ECM modules, so they cannot close a cycle;
+    # safe_detail itself needs none.
+    if relative == "safe_detail.py":
+        assert not [
+            m for m, _names, _top in _imports(BACKEND / relative)
+            if m.split(".")[0] in THIRD_PARTY_ALLOWED
+        ]
 
 
-def test_safe_detail_imports_only_the_outbound_policy_and_user_agent_modules():
-    backend_imports = {
-        module for module, _names, _top in _imports(BACKEND / "safe_detail.py")
-        if _backend_module(module)
-    }
-    assert backend_imports <= LEAF_ALLOWED_BACKEND_IMPORTS, backend_imports
+def test_the_walk_sees_an_import_inside_a_function():
+    # stream_user_agent reads config only inside a function; a top-level-only
+    # walk would miss the edge that made the first safe_detail cyclic.
+    nested = [
+        module for module, _names, top in _imports(BACKEND / "stream_user_agent.py")
+        if module == "config" and not top
+    ]
+    assert nested == ["config"]
+
+
+def test_stream_user_agent_error_is_the_leaf_class():
+    import safe_detail
+    import stream_user_agent
+
+    assert stream_user_agent.StreamUserAgentError is safe_detail.StreamUserAgentError
+    assert safe_detail.StreamUserAgentError in safe_detail.OPERATOR_SAFE_EXCEPTION_TYPES
 
 
 @pytest.mark.parametrize("relative", CALLERS)

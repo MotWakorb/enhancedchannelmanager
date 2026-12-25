@@ -1,9 +1,10 @@
 """Which exception text an operator surface or the ECM log may carry.
 
-A leaf module: it imports only ``security.ssrf``, ``security.stream_outbound``
-and ``stream_user_agent``, so the alert methods, the cloud adapters and the
-probe tasks can import it at module top without an import cycle through
-``stream_prober``. ``stream_prober`` re-exports every name here.
+A leaf module: it imports only the standard library and ``security.ssrf`` and
+``security.stream_outbound``, which import no other ECM module, not even inside
+a function. So the alert methods, the cloud adapters, ``stream_user_agent``
+and the probe tasks can import it at module top without an import cycle.
+``stream_prober`` keeps every name here as the same object.
 """
 
 from __future__ import annotations
@@ -20,7 +21,13 @@ from security.ssrf import (
     SchemeDowngradeError,
     SSRFError,
 )
-from stream_user_agent import StreamUserAgentError
+
+
+class StreamUserAgentError(RuntimeError):
+    """Configuration could not be resolved; messages contain only fixed safe text.
+
+    Raised by ``stream_user_agent``, which imports it from here.
+    """
 
 
 class ProbeNetworkRouteError(RuntimeError):

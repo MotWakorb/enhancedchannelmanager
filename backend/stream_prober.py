@@ -55,19 +55,6 @@ from models import StreamStats
 from resdet_lock import RESDET_PIPELINE_LOCK_PATH, ResdetLockError, ResdetPipelineLock
 from stream_user_agent import StreamUserAgentError, StreamUserAgentResolver
 import safe_detail as _safe_detail
-from safe_detail import (
-    ProbeNetworkRouteError,
-    ProbeRelayPolicyError,
-    ProbeStreamContentError,
-    ResolutionDetectionError,
-    log_safe_detail,
-    operator_safe_detail,
-)
-
-# Defined here before they moved to the leaf module safe_detail; callers and
-# tests still read them from stream_prober, so they stay as the same objects.
-OPERATOR_SAFE_EXCEPTION_TYPES = _safe_detail.OPERATOR_SAFE_EXCEPTION_TYPES
-SSRF_REFUSAL_OPERATOR_TEXT = _safe_detail.SSRF_REFUSAL_OPERATOR_TEXT
 from smart_sort_evaluator import (
     DEFAULT_FAILED_STREAM_SORT_ORDER,
     TIE_ORDER_CURRENT,
@@ -82,6 +69,19 @@ from smart_sort_evaluator import (
 )
 
 logger = logging.getLogger(__name__)
+
+# The operator-safe exception list, its probe exception classes and the two
+# detail helpers were defined here before they moved to the leaf module
+# safe_detail. This module uses them, and callers and tests still read them
+# from stream_prober, so they are bound here as the same objects.
+OPERATOR_SAFE_EXCEPTION_TYPES = _safe_detail.OPERATOR_SAFE_EXCEPTION_TYPES
+SSRF_REFUSAL_OPERATOR_TEXT = _safe_detail.SSRF_REFUSAL_OPERATOR_TEXT
+ProbeNetworkRouteError = _safe_detail.ProbeNetworkRouteError
+ProbeRelayPolicyError = _safe_detail.ProbeRelayPolicyError
+ProbeStreamContentError = _safe_detail.ProbeStreamContentError
+ResolutionDetectionError = _safe_detail.ResolutionDetectionError
+log_safe_detail = _safe_detail.log_safe_detail
+operator_safe_detail = _safe_detail.operator_safe_detail
 
 PROBE_NETWORK_ROUTE_GUIDANCE = (
     "Provider connection failed from the ECM container. Raw stream probes do "
@@ -273,10 +273,6 @@ PROBE_DEFERRED_REASON = "Probe deferred: provider capacity was unavailable or co
 # checks remain enforced by tests/security/test_probe_scheme_downgrade.py.
 PROBE_SCHEME_DOWNGRADE = SchemeDowngrade.ALLOW_STREAM_PROBE
 
-
-# The operator-safe exception list, SSRF_REFUSAL_OPERATOR_TEXT, log_safe_detail
-# and operator_safe_detail live in the leaf module safe_detail, so modules that
-# need them do not import this one; they are imported above and re-exported.
 
 
 def _served_url(response, requested: str) -> str:
