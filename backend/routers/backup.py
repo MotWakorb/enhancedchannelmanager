@@ -10360,16 +10360,19 @@ async def delete_saved_backup(filename: str, _admin=RequireAdminIfEnabled):
     # allowlisted filename plus a fixed suffix. A missing one is not an error.
     # A symlink in its place is left alone: unlinking the resolved path would
     # delete whatever it points to, so the resolved path must equal the
-    # literal one under the (already resolved) root.
+    # literal one under the resolved root. The containment check is the
+    # realpath + startswith(root + os.sep) form, inline at the unlink, which
+    # CodeQL py/path-injection recognises as a barrier.
     sidecar_name = filename + ".sha256"
-    try:
-        sidecar = (BACKUPS_DIR / sidecar_name).resolve()
-        sidecar.relative_to(safe_root)
-    except (ValueError, OSError):
-        sidecar = None
-    if sidecar is not None and sidecar == safe_root / sidecar_name:
+    sidecar_root = os.path.realpath(BACKUPS_DIR)
+    sidecar = os.path.realpath(os.path.join(sidecar_root, sidecar_name))
+    if sidecar.startswith(sidecar_root + os.sep) and sidecar == os.path.join(
+        sidecar_root, sidecar_name
+    ):
         try:
-            sidecar.unlink(missing_ok=True)
+            os.unlink(sidecar)
+        except FileNotFoundError:
+            pass
         except OSError as e:
             logger.warning(
                 "[BACKUP] Failed to delete checksum file '%s': %s",
