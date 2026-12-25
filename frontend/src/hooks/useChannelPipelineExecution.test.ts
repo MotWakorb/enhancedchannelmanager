@@ -322,6 +322,90 @@ describe('useChannelPipelineExecution', () => {
       expect(inList).toBeDefined();
       expect(inList!.status).toBe('completed');
     });
+
+    // Bead 7vyvv: the poller honoured an AbortSignal, but runPipeline never
+    // passed one, so an unmounted Channel Pipeline tab kept polling every
+    // second for up to 30 minutes and then refetched the list and set state.
+    // Unmounting stops the client watching; the server-side run is unaffected.
+    describe('unmount mid-run (bead 7vyvv)', () => {
+      /** Requests a handler is holding, released (terminal) by the test's end. */
+      const held: Array<() => void> = [];
+      afterEach(() => { held.splice(0).forEach(release => release()); });
+
+      const holdUntilAbortOrRelease = (signal: AbortSignal) => new Promise<boolean>(resolve => {
+        held.push(() => resolve(false));
+        signal.addEventListener('abort', () => resolve(true), { once: true });
+      });
+
+      it('aborts the in-flight poll, resolves undefined and refetches nothing', async () => {
+        const exe = createMockChannelPipelineExecution({ status: 'running', mode: 'execute' });
+        let pollSignal: AbortSignal | undefined;
+        let polls = 0;
+        let listFetches = 0;
+        server.use(
+          http.post('/api/channel-pipeline/run', () => {
+            mockDataStore.channelPipelineExecutions.unshift(exe);
+            return HttpResponse.json({ execution_id: exe.id, status: 'running', message: 'started' }, { status: 202 });
+          }),
+          http.get('/api/channel-pipeline/executions/:id', async ({ request }) => {
+            polls += 1;
+            pollSignal = request.signal;
+            await holdUntilAbortOrRelease(request.signal);
+            return HttpResponse.json({ ...exe, status: 'completed' });
+          }),
+          http.get('/api/channel-pipeline/executions', () => {
+            listFetches += 1;
+            return HttpResponse.json({ executions: [], total: 0 });
+          }),
+        );
+        const { result, unmount } = renderHook(() => useChannelPipelineExecution());
+        let run!: Promise<RunPipelineResponse | undefined>;
+        act(() => { run = result.current.runPipeline({ dryRun: false }); });
+        await vi.waitFor(() => expect(polls).toBe(1));
+
+        unmount();
+
+        expect(pollSignal?.aborted).toBe(true);
+        expect(await run).toBeUndefined();
+        expect(polls).toBe(1);
+        expect(listFetches).toBe(0);
+      });
+
+      it('aborts a held enqueue request and ignores whatever it would have returned', async () => {
+        let postSignal: AbortSignal | undefined;
+        let polls = 0;
+        let listFetches = 0;
+        server.use(
+          http.post('/api/channel-pipeline/run', async ({ request }) => {
+            postSignal = request.signal;
+            await holdUntilAbortOrRelease(request.signal);
+            const exe = createMockChannelPipelineExecution({ status: 'completed', mode: 'execute' });
+            mockDataStore.channelPipelineExecutions.unshift(exe);
+            return HttpResponse.json({ execution_id: exe.id, status: 'running', message: 'started' }, { status: 202 });
+          }),
+          http.get('/api/channel-pipeline/executions/:id', ({ params }) => {
+            polls += 1;
+            const found = mockDataStore.channelPipelineExecutions.find(e => e.id === Number(params.id));
+            return HttpResponse.json(found);
+          }),
+          http.get('/api/channel-pipeline/executions', () => {
+            listFetches += 1;
+            return HttpResponse.json({ executions: [], total: 0 });
+          }),
+        );
+        const { result, unmount } = renderHook(() => useChannelPipelineExecution());
+        let run!: Promise<RunPipelineResponse | undefined>;
+        act(() => { run = result.current.runPipeline({ dryRun: false }); });
+        await vi.waitFor(() => expect(postSignal).toBeDefined());
+
+        unmount();
+
+        expect(postSignal?.aborted).toBe(true);
+        expect(await run).toBeUndefined();
+        expect(polls).toBe(0);
+        expect(listFetches).toBe(0);
+      });
+    });
   });
 
   describe('rollback', () => {

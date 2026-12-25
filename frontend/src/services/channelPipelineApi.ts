@@ -250,9 +250,12 @@ export async function runChannelPipeline(options?: {
   ruleIds?: number[];
   /** Dry run only: predict AS the unattended M3U refresh (dpwds, GH #1018). */
   previewTrigger?: 'm3u_refresh';
+  /** Abandons the request client-side; a run the server already queued still runs. */
+  signal?: AbortSignal;
 }): Promise<RunPipelineEnqueuedResponse> {
   return fetchJson<RunPipelineEnqueuedResponse>(`${API_BASE}/channel-pipeline/run`, {
     method: 'POST',
+    signal: options?.signal,
     body: JSON.stringify({
       dry_run: options?.dryRun ?? false,
       rule_ids: options?.ruleIds,
@@ -265,9 +268,12 @@ export async function runChannelPipeline(options?: {
 export async function runSelectedChannelPipelineRules(options: {
   ruleIds: number[];
   dryRun?: boolean;
+  /** Abandons the request client-side; a run the server already queued still runs. */
+  signal?: AbortSignal;
 }): Promise<RunPipelineEnqueuedResponse> {
   return fetchJson<RunPipelineEnqueuedResponse>(`${API_BASE}/channel-pipeline/run-selected`, {
     method: 'POST',
+    signal: options.signal,
     body: JSON.stringify({
       dry_run: options.dryRun ?? false,
       rule_ids: options.ruleIds,
@@ -309,8 +315,8 @@ export async function getChannelPipelineExecutions(params?: {
 /**
  * Get a single execution by ID.
  */
-export async function getChannelPipelineExecution(id: number): Promise<ChannelPipelineExecution> {
-  return fetchJson<ChannelPipelineExecution>(`${API_BASE}/channel-pipeline/executions/${id}`);
+export async function getChannelPipelineExecution(id: number, signal?: AbortSignal): Promise<ChannelPipelineExecution> {
+  return fetchJson<ChannelPipelineExecution>(`${API_BASE}/channel-pipeline/executions/${id}`, signal ? { signal } : undefined);
 }
 
 /**
