@@ -228,6 +228,8 @@ async def test_a_preview_of_a_moved_target_runs_and_says_what_goes_where(_wire_d
         "host": "c.example.net:8443",
         "providers": ["Provider One", "Guide (Sports)"],
         "credential_version": 3,
+        # The schedules a confirmed Apply would re-authorize (bead uue87).
+        "schedules": [],
     }
     assert NEW_HOST in _named_hosts(result.message)
     assert "Provider One, Guide (Sports)" in result.message

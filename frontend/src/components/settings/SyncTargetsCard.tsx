@@ -94,20 +94,28 @@ interface PendingDestination {
   host: string;
   providers: string[];
   credentialVersion: number;
+  /**
+   * Names of the apply schedules a confirmed Apply re-enables for the new
+   * host (bead uue87). Empty when there are none, or the preview predates it.
+   */
+  schedules: string[];
+}
+
+function stringsOf(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
 }
 
 /** The `pending_destination` a sync preview returned, or null. */
 function pendingDestinationOf(details: Record<string, unknown> | undefined): PendingDestination | null {
   const raw = details?.pending_destination;
   if (!raw || typeof raw !== 'object') return null;
-  const { host, providers, credential_version: version } = raw as Record<string, unknown>;
+  const { host, providers, credential_version: version, schedules } = raw as Record<string, unknown>;
   if (typeof host !== 'string' || typeof version !== 'number') return null;
   return {
     host,
-    providers: Array.isArray(providers)
-      ? providers.filter((p): p is string => typeof p === 'string')
-      : [],
+    providers: stringsOf(providers),
     credentialVersion: version,
+    schedules: stringsOf(schedules),
   };
 }
 
@@ -1167,11 +1175,16 @@ function MovedDestinationNotice({
   if (!pending) sent = 'the provider credentials listed in the preview';
   else if (pending.providers.length === 0) sent = 'no provider credentials';
   else sent = `the provider credentials for ${pending.providers.join(', ')}`;
+  const schedules = pending?.schedules ?? [];
+  const shown = schedules.map((name) => `'${name}'`).join(', ');
+  let rebound = '';
+  if (schedules.length === 1) rebound = ` The scheduled sync ${shown} applies to ${host} again.`;
+  else if (schedules.length > 1) rebound = ` The scheduled syncs ${shown} apply to ${host} again.`;
   return (
     <>
       {' '}
       <strong>{target.name}</strong> now points at <strong>{host}</strong>, and nothing has been
-      sent there yet. Confirming sends {sent} to {host}.
+      sent there yet. Confirming sends {sent} to {host}.{rebound}
     </>
   );
 }

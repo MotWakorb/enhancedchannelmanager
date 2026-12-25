@@ -1246,6 +1246,48 @@ describe('SyncTargetsCard moved destination (lpx5d)', () => {
     );
   });
 
+  // Bead uue87: the preview names the schedules a confirmed Apply re-enables,
+  // and the confirmation lists them before the admin confirms.
+  async function openApplyWithSchedules(schedules: unknown) {
+    (api.runTask as Mock).mockResolvedValue({
+      ...PREVIEW,
+      details: { pending_destination: { ...PREVIEW.details.pending_destination, schedules } },
+    });
+    await renderCard([MOVED]);
+    await waitFor(() => expect(screen.getByText('Living Room B')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('sync-target-preview-7'));
+    fireEvent.click(await screen.findByTestId('sync-target-apply-7'));
+    return screen.getByRole('dialog', { name: 'Apply Sync' });
+  }
+
+  it('names the schedules confirming re-enables in the Apply confirmation', async () => {
+    const dialog = await openApplyWithSchedules(['Nightly', 'Every 6 hours']);
+
+    expect(dialog).toHaveAccessibleDescription(
+      /scheduled syncs 'Nightly', 'Every 6 hours' apply to c\.example\.net:8443 again/,
+    );
+  });
+
+  it('names a single schedule in the singular', async () => {
+    const dialog = await openApplyWithSchedules(['Nightly']);
+
+    expect(dialog).toHaveAccessibleDescription(
+      /scheduled sync 'Nightly' applies to c\.example\.net:8443 again/,
+    );
+  });
+
+  it('says nothing about schedules when the preview names none', async () => {
+    const dialog = await openApplyWithSchedules([]);
+
+    expect(dialog).not.toHaveAccessibleDescription(/scheduled sync/i);
+  });
+
+  it('says nothing about schedules for a preview from before the field existed', async () => {
+    const dialog = await previewAndOpenApply(MOVED);
+
+    expect(dialog).not.toHaveAccessibleDescription(/scheduled sync/i);
+  });
+
   it('tells the operator after a saved move that nothing is sent until Apply', async () => {
     (api.updateSyncTarget as Mock).mockResolvedValue({ ...TARGET, destination_unconfirmed: true });
     await renderCard([TARGET]);

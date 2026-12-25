@@ -37,6 +37,7 @@ from security.smtp_outbound import (
     current_smtp_scope,
     open_smtp,
     run_smtp_in_thread,
+    smtp_failure_log_text,
 )
 from security.ssrf import SSRFError
 from tls.settings import (
@@ -324,27 +325,28 @@ Enhanced Channel Manager
             "[AUTH] Password reset email not sent: SMTP host refused by the outbound address policy"
         )
         return False
-    # A server reply can quote the login it rejected, a relay password or a
-    # URL with credentials, so it is scrubbed before it is logged
-    # (enhancedchannelmanager-nv4c0).
+    # A server reply can quote the login it rejected, the recipient, a relay
+    # password or a URL with credentials, so a refusal is logged by its type
+    # and reply code only, as the other SMTP paths do (beads v6i92, uue87).
+    # An error without a reply keeps its scrubbed message (bead nv4c0).
     except smtplib.SMTPAuthenticationError as e:
         logger.error(
             "[AUTH] SMTP authentication failed: %s",
-            _smtp_failure_text(e, smtp_password, (smtp_user, to_email)),
+            smtp_failure_log_text(e)
+            or _smtp_failure_text(e, smtp_password, (smtp_user, to_email)),
         )
         return False
     except smtplib.SMTPRecipientsRefused as e:
         # Keyed by the subscriber's address, which this helper never logs.
-        codes = sorted({str(reply[0]) for reply in e.recipients.values()})
         logger.error(
-            "[AUTH] Password reset email not sent: the SMTP server refused the recipient (reply %s)",
-            ", ".join(codes) or "unknown",
+            "[AUTH] Password reset email not sent: %s", smtp_failure_log_text(e),
         )
         return False
     except smtplib.SMTPException as e:
         logger.error(
             "[AUTH] SMTP error sending password reset email: %s",
-            _smtp_failure_text(e, smtp_password, (smtp_user, to_email)),
+            smtp_failure_log_text(e)
+            or _smtp_failure_text(e, smtp_password, (smtp_user, to_email)),
         )
         return False
     except Exception as e:
