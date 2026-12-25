@@ -68,8 +68,8 @@ const dryRunReport = {
   categories: [], logo_misses: 0, notes: [],
 };
 
-const PREFLIGHT_NOTE =
-  'pre-flight refused: m3u_account count 1 exceeds the maximum of 0; refusing as a likely-malformed archive.';
+const PREFLIGHT_REASON =
+  'm3u_account count 1 exceeds the maximum of 0; refusing as a likely-malformed archive.';
 
 // A dry-run report that WOULD replace guide data on channels the operator
 // already has — the state whose remedy copy has to name a reachable control.
@@ -302,7 +302,7 @@ describe('DbasRestoreSavedModal', () => {
   // renders on. These drive the real modal to the dry-run results step.
 
   it.each([
-    ['pre-flight refused', { preflight_refused: true, notes: [PREFLIGHT_NOTE] }, 'RESTORE_PREFLIGHT_REFUSED'],
+    ['pre-flight refused', { preflight_refused: true, preflight_refusal_reasons: [PREFLIGHT_REASON] }, 'RESTORE_PREFLIGHT_REFUSED'],
     [
       'could not read the destination',
       { destination_unreadable: 'HTTP 401 from the destination' },

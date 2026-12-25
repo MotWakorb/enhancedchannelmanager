@@ -338,7 +338,7 @@ async def test_the_summary_names_the_lost_address_and_the_lost_links(tmp_path):
     message = DbasSyncTask._summary_message(report, False, report.outcome.value)
 
     # The channels that arrived without guide data.
-    assert "1 channel(s) restored without an EPG link" in message
+    assert "1 channel restored without an EPG link" in message
     # And WHY, phrased as the action the operator can actually take: there is no
     # password field to fill in, the ADDRESS is what is missing.
     assert "1 source(s) need their URL re-entered" in message

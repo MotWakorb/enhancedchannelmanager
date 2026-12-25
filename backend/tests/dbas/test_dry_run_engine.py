@@ -478,7 +478,7 @@ async def test_dry_run_preflight_refusal_still_zero_mutation(tmp_path):
     client = _client()
     out = await run_dry_run(plan=plan, client=client, ledger_dir=tmp_path)
     assert out.outcome is None
-    assert any("pre-flight refused" in n for n in out.notes)
+    assert out.preflight_refusal_reasons  # bead 9bspb: a field, not a note
     _assert_no_mutations(client)
 
 

@@ -34,16 +34,17 @@ describe('canApplyRestorePreview (bead lfv4g)', () => {
 });
 
 describe('preflightRefusalReasons', () => {
-  it('returns only the pre-flight reasons, without their prefix', () => {
+  it('reads the structured reasons, not the notes (bead 9bspb)', () => {
     const reasons = preflightRefusalReasons(
       report({
-        notes: [
-          'apply not confirmed (confirm_apply=False)',
-          'pre-flight refused: first reason',
-          'pre-flight refused: second reason',
-        ],
+        notes: ['apply not confirmed (confirm_apply=False)', 'Pre-flight refused: a note'],
+        preflight_refusal_reasons: ['first reason', 'second reason'],
       }),
     );
     expect(reasons).toEqual(['first reason', 'second reason']);
+  });
+
+  it('is empty for a report that has no reasons field', () => {
+    expect(preflightRefusalReasons(report({ notes: ['pre-flight refused: old'] }))).toEqual([]);
   });
 });

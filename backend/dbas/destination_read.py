@@ -116,10 +116,10 @@ async def destination_read_reason(client) -> Optional[str]:
 
 
 def mark_destination_unread(report: RestoreReport, reason: str) -> None:
-    """Record the first failed read and retain each failure as an operator note."""
+    """Record the first failed read, and every failure in ``destination_read_failures``."""
     if report.destination_unreadable is None:
         report.destination_unreadable = reason
-    report.notes.append("destination not read: %s" % reason)
+    report.destination_read_failures.append(reason)
 
 
 class ReadObservingClient:

@@ -21,10 +21,10 @@ export function canApplyRestorePreview(report: RestoreReport): boolean {
   return report.is_dry_run && !report.preflight_refused && !report.destination_unreadable;
 }
 
-/** The refusal reasons pre-flight recorded in `notes`, without their prefix. */
+/**
+ * The reasons pre-flight refused the plan for. A structured field since bead
+ * 9bspb; they used to be notes found by their "pre-flight refused: " prefix.
+ */
 export function preflightRefusalReasons(report: RestoreReport): string[] {
-  const prefix = 'pre-flight refused: ';
-  return report.notes
-    .filter((note) => note.startsWith(prefix))
-    .map((note) => note.slice(prefix.length));
+  return report.preflight_refusal_reasons ?? [];
 }

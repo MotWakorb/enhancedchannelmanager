@@ -900,12 +900,14 @@ async def _attach_streams(
             if sorted(ordered_ids) == sorted(plan.current_stream_ids):
                 change = "were put in the backup's order"
             else:
-                change = "were replaced with the backup's %d stream(s), in the backup's order" % (
-                    len(ordered_ids)
+                change = "were replaced with the backup's %d %s, in the backup's order" % (
+                    len(ordered_ids), "stream" if len(ordered_ids) == 1 else "streams",
                 )
             note = "Channel '%s' already existed, so its streams %s." % (plan.label, change)
             if unresolved:
-                note += " %d stream(s) in the backup could not be attached." % unresolved
+                note += " %d %s in the backup could not be attached." % (
+                    unresolved, "stream" if unresolved == 1 else "streams",
+                )
             report.notes.append(note)
 
 

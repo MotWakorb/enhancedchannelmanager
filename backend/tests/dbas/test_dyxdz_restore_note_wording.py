@@ -275,7 +275,7 @@ async def test_the_rebind_note_does_not_name_a_report_field():
 
     [note] = [n for n in report.notes if "real stream" in n]
     assert note.startswith(
-        "1 channel(s) need a real stream attached, 1 of which have NO playable stream at "
+        "1 channel needs a real stream attached, 1 of which has NO playable stream at "
         "all and cannot play. Attach a real stream to each channel the restore lists as "
         "needing one."
     )

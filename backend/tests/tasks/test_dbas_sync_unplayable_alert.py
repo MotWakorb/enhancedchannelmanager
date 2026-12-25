@@ -288,7 +288,7 @@ class TestSyncDegradedNotFailed:
 
         result = await _run_sync_task(target_id, _unplayable_apply_report())
 
-        assert "1 channel(s) have NO playable stream" in result.message
+        assert "1 channel has NO playable stream" in result.message
 
     async def test_a_leftover_placeholder_is_not_called_unplayable(self, _wire_db):
         session = _wire_db()

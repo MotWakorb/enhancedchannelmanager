@@ -1594,14 +1594,24 @@ class RestoreReport(BaseModel):
     # unread. Sanitized (status code + error class, never a URL, body or
     # credential). ADDITIVE optional — no CONTRACT_VERSION bump.
     # Pre-flight refused the plan, so nothing ran and no outcome exists. The
-    # refusal reasons are in ``notes``; this is the structured signal callers
-    # map to an error code. Additive and optional, so no CONTRACT_VERSION bump.
+    # reasons are in ``preflight_refusal_reasons``; this is the structured
+    # signal callers map to an error code. Additive and optional, so no
+    # CONTRACT_VERSION bump.
     preflight_refused: bool = Field(
         default=False,
         description=(
             "True when pre-flight refused the plan before any importer ran. "
-            "The outcome stays null and the reasons are in notes."
+            "The outcome stays null and the reasons are in "
+            "preflight_refusal_reasons."
         ),
+    )
+    # Bead 9bspb: the reasons themselves, as a field. They used to be notes
+    # with a "pre-flight refused: " prefix that the task summary and the
+    # restore summary page found by prefix matching, which tied the wording of
+    # a note to three matchers. Additive and optional.
+    preflight_refusal_reasons: list[str] = Field(
+        default_factory=list,
+        description="Each reason pre-flight refused the plan for. Operator text, no secrets.",
     )
     destination_unreadable: str | None = Field(
         default=None,
@@ -1610,6 +1620,16 @@ class RestoreReport(BaseModel):
             "describe (auth rejected, rate-limited, unreachable, or aborted "
             "before any read). A report carrying this is never a success, and "
             "its counts describe the source, not the destination. No secrets."
+        ),
+    )
+    # Bead 9bspb: every failed destination read, in order; the first is also
+    # ``destination_unreadable``. They used to be "destination not read: "
+    # notes the restore summary page found by matching. Additive and optional.
+    destination_read_failures: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Each failed destination read, in order (the first is also "
+            "destination_unreadable). Sanitized, no secrets."
         ),
     )
 

@@ -179,7 +179,7 @@ async def test_restore_apply_refused_by_preflight_is_not_labelled_a_preview(
         result = await task.execute()
 
     restore_report = result.details["restore_report"]
-    assert any(n.startswith("pre-flight refused") for n in restore_report["notes"])
+    assert restore_report["preflight_refusal_reasons"]  # bead 9bspb
     assert restore_report["outcome"] is None
     assert result.details["is_dry_run"] is False
     assert result.success is False

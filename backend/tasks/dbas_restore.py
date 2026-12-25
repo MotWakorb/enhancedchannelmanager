@@ -134,6 +134,13 @@ class RestoreCounts(NamedTuple):
     skipped_count: int
 
 
+def _channels(count: int, singular_verb: str, plural_verb: str) -> str:
+    """``"1 channel has"`` / ``"2 channels have"`` (bead 9bspb)."""
+    if count == 1:
+        return "1 channel %s" % singular_verb
+    return "%d channels %s" % (count, plural_verb)
+
+
 @register_task
 class DbasRestoreTask(TaskScheduler):
     """Run a new-format DBAS artifact restore as an async, progress-emitting task.
@@ -721,7 +728,7 @@ class DbasRestoreTask(TaskScheduler):
         refusal. A refused run has an empty report, so the usual summary would
         read "would create 0 ... across 0 categories", which is what a preview
         that found nothing to change says (bead lfv4g). Only the first reason
-        is quoted; the report's ``notes`` carry every one.
+        is quoted; ``preflight_refusal_reasons`` carries every one.
 
         Args:
             report: The ``RestoreReport`` with ``preflight_refused`` set.
@@ -730,8 +737,7 @@ class DbasRestoreTask(TaskScheduler):
         Returns:
             One operator-facing sentence.
         """
-        prefix = "pre-flight refused: "
-        reasons = [n[len(prefix):] for n in report.notes if n.startswith(prefix)]
+        reasons = list(getattr(report, "preflight_refusal_reasons", None) or [])
         if not reasons:
             because = ""
         elif len(reasons) == 1:
@@ -769,13 +775,15 @@ class DbasRestoreTask(TaskScheduler):
         holding = getattr(report, "channels_needing_stream_reattach", 0) or 0
         if unplayable and holding > unplayable:
             return [
-                "%d channel(s) have NO playable stream (of %d still holding a "
-                "placeholder stream)" % (unplayable, holding)
+                "%s NO playable stream (of %d still holding a placeholder stream)"
+                % (_channels(unplayable, "has", "have"), holding)
             ]
         if unplayable:
-            return ["%d channel(s) have NO playable stream" % unplayable]
+            return ["%s NO playable stream" % _channels(unplayable, "has", "have")]
         if holding:
-            return ["%d channel(s) still hold a placeholder stream" % holding]
+            return [
+                "%s a placeholder stream" % _channels(holding, "still holds", "still hold")
+            ]
         return []
 
     @staticmethod
@@ -806,19 +814,20 @@ class DbasRestoreTask(TaskScheduler):
         details = getattr(report, "channel_group_drift_details", None) or []
         moved = sum(1 for d in details if getattr(d, "moved", False))
         if moved >= total:
+            moved_verb = ("would be moved", "would be moved") if is_preview else ("was moved", "were moved")
             return [
-                "%d channel(s) %s into the group the backup assigns them"
-                % (total, "would be moved" if is_preview else "were moved")
+                "%s into the group the backup assigns %s"
+                % (_channels(total, *moved_verb), "it" if total == 1 else "them")
             ]
         if moved:
             return [
-                "%d channel(s) are in a different group than the backup "
+                "%s in a different group than the backup "
                 "(%d %s, the rest left as they are)"
-                % (total, moved, "would be moved" if is_preview else "moved")
+                % (_channels(total, "is", "are"), moved, "would be moved" if is_preview else "moved")
             ]
         return [
-            "%d channel(s) are in a different group than the backup; left as they are"
-            % total
+            "%s in a different group than the backup; left as %s"
+            % (_channels(total, "is", "are"), "it is" if total == 1 else "they are")
         ]
 
     # Post-restore action items, as ``(attribute, apply_template,
@@ -828,7 +837,8 @@ class DbasRestoreTask(TaskScheduler):
     # prediction as "N profile membership(s) corrected" reads as though the
     # restore already happened — which is exactly the trust the preview exists
     # to earn. The counters and the summary structure are identical either way;
-    # only the verb moves.
+    # only the verb moves. A template may be a ``(singular, plural)`` pair, so
+    # a count of one reads "1 channel" (bead 9bspb).
     _ACTION_ITEM_TEMPLATES = (
         (
             "logo_misses",
@@ -860,16 +870,20 @@ class DbasRestoreTask(TaskScheduler):
         ),
         (
             "epg_links_unrestored",
-            "%d channel(s) restored without an EPG link",
-            "%d channel(s) would be restored without an EPG link",
+            ("%d channel restored without an EPG link",
+             "%d channels restored without an EPG link"),
+            ("%d channel would be restored without an EPG link",
+             "%d channels would be restored without an EPG link"),
         ),
         # INFORMATIONAL, not a loss: the channel was linked to a guide entry in
         # a different EPG source than the one it uses on the source instance,
         # and now matches. The detail rows name each channel and both sources.
         (
             "epg_links_corrected",
-            "%d channel(s) moved to the EPG source they use on the source",
-            "%d channel(s) would be moved to the EPG source they use on the source",
+            ("%d channel moved to the EPG source it uses on the source",
+             "%d channels moved to the EPG source they use on the source"),
+            ("%d channel would be moved to the EPG source it uses on the source",
+             "%d channels would be moved to the EPG source they use on the source"),
         ),
         # Bead …-msqf7. An Xtream Codes stream URL carries the provider's
         # username and password in its PATH, so the address cannot be carried
@@ -880,10 +894,14 @@ class DbasRestoreTask(TaskScheduler):
         # is not the same clause.
         (
             "stream_urls_redacted",
-            "%d stream(s) restored without a playable URL "
-            "(it carried the provider's credentials)",
-            "%d stream(s) would be restored without a playable URL "
-            "(it carried the provider's credentials)",
+            ("%d stream restored without a playable URL "
+             "(it carried the provider's credentials)",
+             "%d streams restored without a playable URL "
+             "(they carried the provider's credentials)"),
+            ("%d stream would be restored without a playable URL "
+             "(it carried the provider's credentials)",
+             "%d streams would be restored without a playable URL "
+             "(they carried the provider's credentials)"),
         ),
         (
             "profile_membership_drift",
@@ -1026,7 +1044,10 @@ class DbasRestoreTask(TaskScheduler):
         for attribute, applied, predicted in DbasRestoreTask._ACTION_ITEM_TEMPLATES:
             count = getattr(report, attribute, 0) or 0
             if count > 0:
-                parts.append((predicted if is_preview else applied) % count)
+                template = predicted if is_preview else applied
+                if isinstance(template, tuple):
+                    template = template[0] if count == 1 else template[1]
+                parts.append(template % count)
         if not parts:
             return ""
         return "; " + "; ".join(parts)

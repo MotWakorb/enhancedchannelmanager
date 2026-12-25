@@ -79,9 +79,9 @@ def test_a_preview_uses_the_future_tense_for_every_action_item():
     preview = DbasRestoreTask._credential_reentry_suffix(report, is_preview=True)
 
     assert "11 logo(s) would not be reinstated" in preview
-    assert "12 channel(s) would be restored without an EPG link" in preview
+    assert "12 channels would be restored without an EPG link" in preview
     assert "could not be reinstated" not in preview
-    assert "channel(s) restored without" not in preview
+    assert "channels restored without" not in preview
 
 
 def test_an_apply_is_unchanged_for_every_action_item():
@@ -91,7 +91,7 @@ def test_an_apply_is_unchanged_for_every_action_item():
     applied = DbasRestoreTask._credential_reentry_suffix(report)
 
     assert "11 logo(s) could not be reinstated" in applied
-    assert "12 channel(s) restored without an EPG link" in applied
+    assert "12 channels restored without an EPG link" in applied
     assert "would" not in applied
 
 
