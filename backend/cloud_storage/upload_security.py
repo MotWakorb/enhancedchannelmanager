@@ -117,9 +117,15 @@ _AWS_AKID_RE = re.compile(r"\b((?:AKIA|ASIA)[A-Z0-9]{8,})\b")
 # Accepted cost: a key with no value on its line masks the first word of the
 # next line (``password:\nChannel 100 moved`` loses ``Channel``); the value
 # branches still stop at ``\n``, so the rest of that line survives.
+#
+# Any ``X-...-Key`` header name is a key too (enhancedchannelmanager-f88y3.38):
+# ``X-Gotify-Key``, Azure Functions' ``x-functions-key`` and the like carry the
+# whole credential. Each name part is a bounded run without ``-``, so the
+# alternative cannot backtrack more than four parts deep.
 _KV_KEYS = (
     r"secret_access_key|aws_secret_access_key|access_key_id|client_secret|"
-    r"access_token|secret|password|passwd|api_key|x-api-key|api-key|apikey|token"
+    r"access_token|secret|password|passwd|api_key|x(?:-[a-z0-9]{1,32}){1,4}-key|"
+    r"x-api-key|api-key|apikey|token"
 )
 _KV_DQ = r"\"(?:[^\"\\\n]|\\[^\n])*\"?"
 _KV_SQ = r"'(?:[^'\\\n]|\\[^\n])*'?"

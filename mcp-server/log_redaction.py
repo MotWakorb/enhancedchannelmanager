@@ -79,7 +79,8 @@ _AMZ_SECURITY_TOKEN_RE = re.compile(r"(?i)(X-Amz-Security-Token=)([^&\s'\"]+)")
 _AWS_AKID_RE = re.compile(r"\b((?:AKIA|ASIA)[A-Z0-9]{8,})\b")
 _KV_KEYS = (
     r"secret_access_key|aws_secret_access_key|access_key_id|client_secret|"
-    r"access_token|secret|password|passwd|api_key|x-api-key|api-key|apikey|token"
+    r"access_token|secret|password|passwd|api_key|x(?:-[a-z0-9]{1,32}){1,4}-key|"
+    r"x-api-key|api-key|apikey|token"
 )
 _KV_DQ = r"\"(?:[^\"\\\n]|\\[^\n])*\"?"
 _KV_SQ = r"'(?:[^'\\\n]|\\[^\n])*'?"
@@ -253,7 +254,47 @@ _SLACK_BOT_ID_RE = re.compile(r"B[A-Z0-9]{6,20}")
 _SLACK_APP_ID_RE = re.compile(r"A[A-Z0-9]{6,20}")
 _HOOK_TOKEN_MIN_LENGTH = 16
 _HOOK_TOKEN_RE = re.compile(r"[A-Za-z0-9]{%d,}" % _HOOK_TOKEN_MIN_LENGTH)
+_N8N_WEBHOOK_ID_RE = re.compile(
+    r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
+)
 _PATH_TOKEN_HINTS = ("webhook", "hooks", "services", "triggers", "workflows", "/key/")
+_NTFY_PUBLIC_HOST = "ntfy.sh"
+_NTFY_HOST_LABEL = "ntfy"
+_NTFY_TOPIC_RE = re.compile(r"[-_A-Za-z0-9]{1,64}")
+_NTFY_ROUTE_SEGMENTS = frozenset({
+    "_matrix", "account", "app", "docs", "file", "login", "pricing", "settings",
+    "signup", "static", "v1",
+})
+_AZURE_FUNCTIONS_HOST_SUFFIX = ".azurewebsites.net"
+_AZURE_FUNCTIONS_PATH_PREFIX = "/api/"
+_AZURE_FUNCTIONS_QUERY_KEYS = frozenset({"code"})
+
+
+def _redact_host_tied_path(hostname, path: str) -> str:
+    """Mask the ntfy topic of ``path`` when ``hostname`` is an ntfy server."""
+    if not path or not hostname:
+        return path
+    host = hostname.lower().rstrip(".")
+    if host != _NTFY_PUBLIC_HOST and host.split(".", 1)[0] != _NTFY_HOST_LABEL:
+        return path
+    segments = path.split("/", 2)
+    if len(segments) < 2:
+        return path
+    topic = segments[1]
+    if topic.lower() in _NTFY_ROUTE_SEGMENTS or not _NTFY_TOPIC_RE.fullmatch(topic):
+        return path
+    segments[1] = REDACTED
+    return "/".join(segments)
+
+
+def _host_tied_query_keys(hostname, path: str) -> frozenset:
+    """Extra query names to mask by name for this host and path."""
+    host = (hostname or "").lower().rstrip(".")
+    if host.endswith(_AZURE_FUNCTIONS_HOST_SUFFIX) or path.lower().startswith(
+        _AZURE_FUNCTIONS_PATH_PREFIX
+    ):
+        return _AZURE_FUNCTIONS_QUERY_KEYS
+    return frozenset()
 
 
 def _is_webhook_root(segments: list, idx: int) -> bool:
@@ -347,8 +388,10 @@ def _webhook_secret_segments(segments: list, idx: int) -> tuple:
             idx + 1 + offset for offset in range(2)
             if _HOOK_TOKEN_RE.fullmatch(after[offset])
         )
-    elif name == "webhook":
-        if idx >= 1 and segments[idx - 1].lower() == "api" and after[0]:
+    elif name in ("webhook", "webhook-test"):
+        if name == "webhook" and idx >= 1 and segments[idx - 1].lower() == "api" and after[0]:
+            return (idx + 1,)
+        if _N8N_WEBHOOK_ID_RE.fullmatch(after[0]):
             return (idx + 1,)
     elif name == "key":
         if idx >= 1 and segments[idx - 1].lower() == "with" and after[0]:
@@ -440,7 +483,9 @@ def redact_url_credentials(url: str, extra_query_keys: frozenset = frozenset()) 
     replacement: userinfo becomes :data:`REDACTED` (delimited by the last
     ``@`` or encoded ``@``; :func:`_redact_authority_userinfo`), a Telegram bot or Discord
     webhook token in the path is masked (:func:`_redact_token_path_segments`),
-    an Xtream Codes path loses its pair (layer 2) and credential-named query
+    as are the host-tied ntfy topic and Azure Functions ``code``
+    (:func:`_redact_host_tied_path`, :func:`_host_tied_query_keys`), an
+    Xtream Codes path loses its pair (layer 2) and credential-named query
     values are masked (layer 3). Scheme, host, port, the rest of the path and the fragment are
     kept, so a log line still says which server failed. A URL with nothing
     to redact comes back byte-identical.
@@ -460,9 +505,12 @@ def redact_url_credentials(url: str, extra_query_keys: frozenset = frozenset()) 
     if not parts.scheme:
         return url
     netloc = _redact_authority_userinfo(parts.netloc)
-    path = _redact_xc_path_shape(_redact_token_path_segments(parts.path))
+    path = _redact_xc_path_shape(_redact_token_path_segments(
+        _redact_host_tied_path(parts.hostname, parts.path)
+    ))
     query = _redact_query_credentials(
-        parts.query, frozenset(), frozenset(), extra_keys=extra_query_keys
+        parts.query, frozenset(), frozenset(),
+        extra_keys=extra_query_keys | _host_tied_query_keys(parts.hostname, parts.path),
     )
     if (netloc, path, query) == (parts.netloc, parts.path, parts.query):
         return url

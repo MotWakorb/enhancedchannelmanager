@@ -133,7 +133,8 @@ QUERY_SHAPES = {
     "ntfy auth query": (
         "https://ntfy.example.com/alerts?auth=" + NTFY_AUTH,
         [NTFY_AUTH],
-        ["ntfy.example.com/alerts"],
+        # The topic (``alerts``) is masked too since f88y3.38.
+        ["ntfy.example.com/"],
     ),
 }
 

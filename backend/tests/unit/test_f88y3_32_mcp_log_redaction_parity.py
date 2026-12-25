@@ -70,6 +70,7 @@ CORPUS_MODULES = (
     "unit/test_f88y3_26_outbound_scrub.py",
     "unit/test_f88y3_29_log_sink_redaction.py",
     "unit/test_f88y3_34_webhook_secret_shapes.py",
+    "unit/test_f88y3_38_scrubber_gaps.py",
     "unit/test_jnxki_partial_encoding.py",
     "unit/test_log_diagnostic_redaction.py",
     "unit/test_webhook_path_token_redaction.py",
