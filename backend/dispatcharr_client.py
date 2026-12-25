@@ -692,7 +692,7 @@ def validate_stop_identifier(identifier: int | str) -> str:
 # (see scripts/record_dispatcharr_openapi_manifest.py and docs/dispatcharr_api.md).
 # Entries are MAJOR.MINOR *series*, not full versions: Dispatcharr is 0.x, so
 # the MINOR is its breaking-change axis, and a patch release must never nag.
-TESTED_DISPATCHARR_SERIES = ("0.28",)
+TESTED_DISPATCHARR_SERIES = ("0.28", "0.35")
 
 _VERSION_SERIES_RE = re.compile(r"^v?(\d+)\.(\d+)")
 
