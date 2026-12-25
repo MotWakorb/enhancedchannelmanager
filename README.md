@@ -511,9 +511,9 @@ If running ECM locally, use `localhost` as your host. If the MCP container is on
 | **M3U** | |
 | `list_m3u_accounts` | List all M3U provider accounts |
 | `get_m3u_account` | Get detailed account info |
-| `create_m3u_account` | Create a new M3U account |
+| `create_m3u_account` | Create a new M3U account. **Not usable over MCP**: ECM refuses the MCP service key with `403`, by design, and the tool says so and names the account. An admin adds it in M3U Manager |
 | `update_m3u_account` | Update account name, server URL, password or active flag. ECM refuses it to the MCP key; an admin makes the change in the M3U Manager tab |
-| `delete_m3u_account` | Delete an M3U account |
+| `delete_m3u_account` | Delete an M3U account. **Not usable over MCP**: ECM refuses the MCP service key with `403`, by design; the preview names the account and the tool says nothing was changed. An admin deletes it in M3U Manager |
 | `refresh_m3u` | Refresh a specific M3U account |
 | `refresh_all_m3u` | Refresh all M3U accounts |
 | `update_m3u_group_settings` | Enable/disable stream groups on an account |
