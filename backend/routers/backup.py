@@ -5619,6 +5619,13 @@ def _merge_alert_method_creds_after_restore(
                 continue
 
             cfg.pop(_NTFY_DESTINATION_HMAC_KEY, None)
+            # A local row of another type is not this destination: its
+            # ``webhook_url`` (a generic webhook's, say, matched by id to an
+            # archived Discord row) must not become this row's.
+            if prior_type is not None and method_type is not None and prior_type != method_type:
+                prior_cfg = {}
+            elif prior_type == "webhook" and method_type != "webhook":
+                prior_cfg = {}
             changed = False
             for key in _ALERT_METHOD_PROTECTED_KEYS:
                 if cfg.get(key) == REDACTED and prior_cfg.get(key) not in (None, "", REDACTED):

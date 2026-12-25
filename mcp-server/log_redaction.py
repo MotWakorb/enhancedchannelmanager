@@ -490,6 +490,20 @@ def _redact_query_credentials(
     return urlencode(out, safe="*")
 
 
+_URL_LEADING_STRIP = "".join(chr(code) for code in range(0x21))
+
+
+def _scheme_as_written(url: str, scheme: str) -> str:
+    """``scheme`` spelled as ``url`` spells it.
+
+    ``urlsplit`` lowercases the scheme, and a URL match in free text can
+    take letters glued to the front (``Seehttp://...``) as part of it, so a
+    rebuilt URL would otherwise lowercase the operator's own words.
+    """
+    written = url.lstrip(_URL_LEADING_STRIP)[:len(scheme)]
+    return written if written.lower() == scheme else scheme
+
+
 _LOG_EXTRA_QUERY_KEYS = frozenset({"u", "p"})
 _AUTHORITY_DELIMITER_RE = re.compile(r"@|%(?:25)*40")
 _TRAILING_IPV6_HOST_RE = re.compile(r"\[[^\[\]@]*\](?::[0-9]*)?\Z")
@@ -562,7 +576,7 @@ def redact_url_credentials(
     fragment = _nested(parts.fragment) if "://" in parts.fragment else parts.fragment
     if (netloc, path, query, fragment) == (parts.netloc, parts.path, parts.query, parts.fragment):
         return url
-    return urlunsplit((parts.scheme, netloc, path, query, fragment))
+    return urlunsplit((_scheme_as_written(url, parts.scheme), netloc, path, query, fragment))
 
 
 def redact_text_url_credentials(text: str, extra_query_keys: frozenset = _LOG_EXTRA_QUERY_KEYS) -> str:

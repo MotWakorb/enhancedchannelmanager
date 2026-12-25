@@ -539,6 +539,21 @@ def _redact_query_credentials(
     return urlencode(out, safe="*")
 
 
+# What ``urlsplit`` strips from the front of a URL before it reads the scheme.
+_URL_LEADING_STRIP = "".join(chr(code) for code in range(0x21))
+
+
+def _scheme_as_written(url: str, scheme: str) -> str:
+    """``scheme`` spelled as ``url`` spells it.
+
+    ``urlsplit`` lowercases the scheme, and a URL match in free text can
+    take letters glued to the front (``Seehttp://...``) as part of it, so a
+    rebuilt URL would otherwise lowercase the operator's own words.
+    """
+    written = url.lstrip(_URL_LEADING_STRIP)[:len(scheme)]
+    return written if written.lower() == scheme else scheme
+
+
 def obfuscate_url(
     url: str,
     secrets: frozenset = frozenset(),
@@ -620,7 +635,9 @@ def obfuscate_url(
     )
     fragment = _nested(parsed.fragment) if "://" in parsed.fragment else parsed.fragment
 
-    return urlunparse((parsed.scheme, netloc, path, parsed.params, query, fragment))
+    return urlunparse((
+        _scheme_as_written(url, parsed.scheme), netloc, path, parsed.params, query, fragment,
+    ))
 
 
 # Short query names a provider URL uses for its credential pair (``?u=…&p=…``).
@@ -716,7 +733,7 @@ def redact_url_credentials(
     fragment = _nested(parts.fragment) if "://" in parts.fragment else parts.fragment
     if (netloc, path, query, fragment) == (parts.netloc, parts.path, parts.query, parts.fragment):
         return url
-    return urlunsplit((parts.scheme, netloc, path, query, fragment))
+    return urlunsplit((_scheme_as_written(url, parts.scheme), netloc, path, query, fragment))
 
 
 def redact_text_url_credentials(text: str, extra_query_keys: frozenset = _LOG_EXTRA_QUERY_KEYS) -> str:

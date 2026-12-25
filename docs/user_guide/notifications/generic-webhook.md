@@ -9,7 +9,7 @@ A webhook destination is an alert method like Discord or Telegram: it has its ow
 1. Go to **Settings → Notification Settings → Alert Methods** and click **Add Discord, Telegram or webhook**.
 2. Enter a **Name**, for example `Home Assistant`, and set **Type** to **Generic webhook (JSON)**.
 3. Paste the receiver's URL into **Webhook URL**.
-4. Optional: click **Add header** for each HTTP header the receiver needs, for example `Authorization` with the value `Bearer <token>`. Headers need an `https://` URL.
+4. Optional: click **Add header** for each HTTP header the receiver needs, for example `Authorization` with the value `Bearer <token>`. Headers need an `https://` URL. ECM sets the framing headers itself (`Host`, `Content-Type`, `Content-Length` and the like), and refuses the proxy-forwarding headers `Forwarded`, `X-Real-IP` and any `X-Forwarded-*`. A `User-Agent` header you add replaces ECM's own.
 5. Optional: change **Timeout (seconds)** (1 to 30, default 10). This is the limit for the whole delivery, from connecting to reading the answer; a receiver that has not finished by then counts as a failed delivery.
 6. Choose **Severities** and **Alert categories** ([how these work](index.md#choose-what-each-destination-receives)) and leave **Enabled** ticked.
 7. Click **Add destination**, then use the row's send icon to send a test alert.
@@ -55,10 +55,12 @@ This is an M3U refresh alert:
 | `category` | string | The alert category: `epg_refresh`, `m3u_refresh`, `probe_failures`, `task_results`, `channel_pipeline`, `dbas_backup`, `dbas_sync`, `emby`, `profile_conflicts`, `other`; or `digest`, `m3u_digest` or `test` (below) |
 | `source` | string or null | The name of the one item the alert is about (see below). Credentials in it are masked. `null` when there is no single item |
 | `entity_id` | string or null | That item's id, as a string. `null` when there is no single item |
-| `title` | string | Short headline; may be empty |
-| `message` | string | The alert text, plain text with line breaks |
+| `title` | string | Short headline; may be empty. Credentials inside URLs are masked |
+| `message` | string | The alert text, plain text with line breaks. Credentials inside URLs are masked |
 | `metadata` | object | Extra context, which varies by category. Credential-named keys carry `***REDACTED***`, and credentials inside URLs are masked |
 | `ecm_version` | string | The ECM build that sent it, or `unknown` |
+
+A text value (`title`, `message`, `source`, `entity_id` or a string in `metadata`) longer than 4,096 characters is cut and ends in `…`. A whole number too large to write out (more than about 4,200 digits) is sent as `null`.
 
 **`source` and `entity_id`.** ECM fills these only from values the alert already carries, and the same values stay in `metadata`:
 
@@ -176,7 +178,7 @@ The **Webhook URL** and every **header value** are stored as secrets:
 - The list and the API return them as `********`; header names stay visible.
 - When you edit the destination, the URL box and each header value start empty. Leave a box empty to keep the saved value. If you change the URL, type the header values again: a saved header value is only ever sent to the URL it was entered for.
 - A standard backup stores `***REDACTED***` instead; a restore onto this instance fills them back in for the same destination (same URL). Otherwise they are not restored: after a DBAS restore the destination comes back switched off and the restore result lists the fields to re-enter (`webhook_url`, `headers.<Name>`); after a ZIP restore the destination refuses to send until you edit it and re-enter them. A saved header value is never paired with a URL from a backup that differs from this instance's.
-- The URL, and any header value that looks like a credential, are written to the log as `***REDACTED***`. A header counts as a credential when its name is `Authorization` or `Cookie` or contains `token`, `key`, `secret`, `auth`, `signature` or `password`, or when its value is 16 characters or longer. Short ordinary values such as `Priority: 4` are left alone, so they do not blank out matching text elsewhere in the log. Values are only registered once the destination has been saved.
+- The URL, and any header value that looks like a credential, are written to the log as `***REDACTED***`. A header counts as a credential when its name is `Authorization` or `Cookie` or contains `token`, `key`, `secret`, `auth`, `signature`, `pass`, `api` or `client-id` and its value is at least 4 characters, or when its value is 16 characters or longer. Short ordinary values such as `Priority: 4` are left alone, so they do not blank out matching text elsewhere in the log. Values are only registered once the destination has been saved.
 
 ## Per-task toggles
 

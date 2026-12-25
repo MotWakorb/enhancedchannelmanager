@@ -31,6 +31,7 @@ from obfuscate import (  # noqa: F401 - _PERCENT_ENCODED_URL_RE / _JSON_ESCAPED_
     _PERCENT_ENCODED_URL_RE,
     _redact_reencoded_urls,
     _redact_schemeless_url_paths,
+    _scheme_as_written,
 )
 
 _ORIGINAL_FACTORY = logging.getLogRecordFactory()
@@ -704,9 +705,10 @@ def _mask_unregistered_url_shapes(url: str) -> str:
         fragment = REDACTION_SENTINEL
     if masked_segments == segments and fragment == parts.fragment:
         return url
-    return urlunsplit(
-        (parts.scheme, parts.netloc, "/".join(masked_segments), parts.query, fragment)
-    )
+    return urlunsplit((
+        _scheme_as_written(url, parts.scheme), parts.netloc, "/".join(masked_segments),
+        parts.query, fragment,
+    ))
 
 
 def _redact_unregistered_credential_shapes(text: str) -> str:

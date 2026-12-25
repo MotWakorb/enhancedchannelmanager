@@ -410,11 +410,17 @@ def credential_is_present(value: object) -> bool:
 
 # Generic webhook header names whose value is a credential however short it
 # is. Exact names, then substrings (``X-Auth-Token``, ``X-Api-Key``,
-# ``X-Hub-Signature``). Proxy-Authorization is a forbidden webhook header.
+# ``X-Hub-Signature``, ``X-Pass``, ``X-Api``, ``X-Client-Id``).
+# Proxy-Authorization is a forbidden webhook header.
 _WEBHOOK_SECRET_HEADER_NAMES = frozenset({"authorization", "cookie"})
 _WEBHOOK_SECRET_HEADER_PARTS = (
-    "token", "key", "secret", "auth", "signature", "password", "apikey",
+    "token", "key", "secret", "auth", "signature", "pass", "api", "client-id",
+    "client_id", "clientid",
 )
+# A name match alone does not register a value this short: the persistent
+# sweep has no length floor of its own, and a substring match also catches
+# ``X-Monkey: 1`` or ``X-Token-Type: v2``, whose values are routine data.
+WEBHOOK_NAMED_HEADER_MIN_LENGTH = 4
 # Trade-off: a header value at least this
 # long is treated as a credential whatever its name. Shorter values under an
 # ordinary name (``Priority: 4``, ``Tags: warning``) are routine data, and
@@ -434,7 +440,7 @@ def webhook_header_value_is_secret(name: object, value: object) -> bool:
     if lowered in _WEBHOOK_SECRET_HEADER_NAMES or any(
         part in lowered for part in _WEBHOOK_SECRET_HEADER_PARTS
     ):
-        return True
+        return len(value) >= WEBHOOK_NAMED_HEADER_MIN_LENGTH
     return len(value) >= WEBHOOK_SECRET_HEADER_MIN_LENGTH
 
 
