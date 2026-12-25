@@ -19,6 +19,7 @@ __all__ = [
     "media_connection_error",
     "outbound_refusal_message",
     "redact_media_diagnostic",
+    "redact_media_url",
 ]
 from tls.redaction import redact_secret_values
 
@@ -43,17 +44,7 @@ def redact_media_diagnostic(text: str, api_key: str) -> str:
     """
     text = _sweep_registered_values(text)
     text = _MEDIA_HEADER.sub(lambda match: match[1] + REDACTED, text)
-    if len(api_key) >= 4:
-        # Literal characters or UTF-8 percent bytes, with case-insensitive hex
-        # only. Repeated URL quoting adds "25" at each percent, at any depth.
-        # Escape every literal: a credential must never supply regex syntax.
-        pattern = "".join(
-            "(?:" + re.escape(char) + "|" + "".join(
-                rf"%(?:25)*(?i:{re.escape(f'{byte:02x}')})" for byte in char.encode("utf-8")
-            ) + ")"
-            for char in api_key
-        )
-        text = re.sub(pattern, lambda match: REDACTED, text)
+    text = _sweep_api_key(text, api_key)
     text = obfuscate_text(text, secrets=frozenset({api_key}) - {""})
     # The shared Authorization sweep otherwise consumes subsequent traceback
     # lines as part of an unquoted header. Keep that sweep line-local here.
@@ -61,6 +52,52 @@ def redact_media_diagnostic(text: str, api_key: str) -> str:
         redact_secret_values(line, (api_key,)) for line in text.split("\n")
     )
     return text
+
+
+def redact_media_url(url: str, api_key: str) -> str:
+    """A media server URL for the ECM log: the real server, no credentials.
+
+    :func:`redact_media_diagnostic` goes through the debug-bundle obfuscator,
+    which replaces every host with ``example.com``, so a request line logged
+    through it cannot say which server was called
+    (enhancedchannelmanager-mqxyj). This keeps the scheme, host, port and path.
+    The API key in any spelling, the userinfo, credential-named query values,
+    an Xtream Codes path pair and every registered value are masked
+    (``log_utils.redact_stored_credentials``, the rule the ECM log uses for a
+    URL it keeps). Fails closed.
+
+    Args:
+        url: A request URL or an operator-typed base URL.
+        api_key: The media server key or token the URL is used with.
+
+    Returns:
+        The URL with its credentials masked, or :data:`REDACTED`.
+    """
+    try:
+        from log_utils import redact_stored_credentials
+
+        return redact_stored_credentials(_sweep_api_key(url, api_key))
+    except Exception:  # noqa: BLE001 - a diagnostic must fail closed, not leak
+        return REDACTED
+
+
+def _sweep_api_key(text: str, api_key: str) -> str:
+    """Mask ``api_key`` literally or percent-encoded at any depth.
+
+    Keys shorter than four characters are left to the structural rules.
+    """
+    if len(api_key) < 4:
+        return text
+    # Literal characters or UTF-8 percent bytes, with case-insensitive hex
+    # only. Repeated URL quoting adds "25" at each percent, at any depth.
+    # Escape every literal: a credential must never supply regex syntax.
+    pattern = "".join(
+        "(?:" + re.escape(char) + "|" + "".join(
+            rf"%(?:25)*(?i:{re.escape(f'{byte:02x}')})" for byte in char.encode("utf-8")
+        ) + ")"
+        for char in api_key
+    )
+    return re.sub(pattern, lambda match: REDACTED, text)
 
 
 def _sweep_registered_values(text: str) -> str:

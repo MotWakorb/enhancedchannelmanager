@@ -24,7 +24,7 @@ from dataclasses import dataclass
 import httpx  # ssrf-ok: every request goes through security.stream_outbound.SSRFPinnedTransport
 
 from log_utils import redact_exception
-from media_connection_errors import outbound_refusal_message, redact_media_diagnostic
+from media_connection_errors import outbound_refusal_message, redact_media_diagnostic, redact_media_url
 from security.ssrf import SSRFError
 from security.stream_outbound import SSRFPinnedTransport
 
@@ -186,7 +186,7 @@ class EmbyClient:
         url = f"{self.base_url}/Sessions"
         headers = {"X-Emby-Token": self.api_key}
 
-        logger.debug("[EMBY] GET %s", redact_media_diagnostic(url, self.api_key))
+        logger.debug("[EMBY] GET %s", redact_media_url(url, self.api_key))
         try:
             response = await self._client.request("GET", url, headers=headers)
         except SSRFError as exc:

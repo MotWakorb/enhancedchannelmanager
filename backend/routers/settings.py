@@ -68,6 +68,7 @@ from media_connection_errors import (
     media_connection_error,
     outbound_refusal_message,
     redact_media_diagnostic,
+    redact_media_url,
 )
 from cache import get_cache
 from database import get_session
@@ -3108,7 +3109,7 @@ async def test_emby_connection(
     """
     logger.debug(
         "[SETTINGS-TEST] POST /api/settings/emby/test-connection - base_url=%s",
-        redact_media_diagnostic(request.base_url, request.api_key),
+        redact_media_url(request.base_url, request.api_key),
     )
     base_url, err = _sanitize_base_url(request.base_url, request.api_key)
     if err is not None:
@@ -3154,7 +3155,7 @@ async def test_plex_connection(
     """
     logger.debug(
         "[SETTINGS-TEST] POST /api/settings/plex/test-connection - base_url=%s",
-        redact_media_diagnostic(request.base_url, request.token),
+        redact_media_url(request.base_url, request.token),
     )
     base_url, err = _sanitize_base_url(request.base_url, request.token)
     if err is not None:
@@ -3195,7 +3196,7 @@ async def test_jellyfin_connection(
     """
     logger.debug(
         "[SETTINGS-TEST] POST /api/settings/jellyfin/test-connection - base_url=%s",
-        redact_media_diagnostic(request.base_url, request.api_key),
+        redact_media_url(request.base_url, request.api_key),
     )
     base_url, err = _sanitize_base_url(request.base_url, request.api_key)
     if err is not None:
