@@ -7146,7 +7146,7 @@ async def _run_debug_bundle_job(job_id: str) -> None:
             await asyncio.shield(asyncio.to_thread(
                 _write_debug_bundle_file, descriptor, artifact_path, payload,
             ))
-        except BaseException:
+        except (Exception, asyncio.CancelledError):
             try:
                 os.unlink(artifact_path)
             except FileNotFoundError:
