@@ -350,7 +350,7 @@ preferences. User-agent and server-group links point to B's matching records, no
 | `status` | B's own account health is not replaced by A's status. B can still change it when applying a setting, for example when an account is disabled. |
 | `last_message` | B keeps its own account diagnostic instead of receiving A's message. |
 | `filters` | Read-only filter details on the account response. Sync does not replicate the underlying filter records through the account update. |
-| `profiles` | Read-only M3U account-profile details. Sync does not replicate these child records; they are different from the channel and stream profiles listed above. |
+| `profiles` | Read-only M3U account-profile details. Sync does not replicate these child records; they are different from the channel and stream profiles listed above. A DBAS or YAML restore does bring them back (see [M3U account profiles](restore-a-backup.md#m3u-account-profiles)), but a scheduled sync does not: set up B's profiles on B. |
 | `earliest_expiration` | A calculated summary of B's profile expiration dates, not a setting copied from A. |
 | `all_expirations` | A calculated list from B's profiles, not a setting copied from A. The separate default-profile expiration setting does follow A when exposed by Dispatcharr. |
 | `locked` | B's lock state is not copied from A. |

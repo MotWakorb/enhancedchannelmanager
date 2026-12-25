@@ -71,7 +71,7 @@ If the preview looks correct:
 
 The restore applies categories in a fixed order determined by their dependencies. You cannot change this order:
 
-1. **M3U accounts**: must exist before channels, since channels reference their provider.
+1. **M3U accounts**: must exist before channels, since channels reference their provider. Each account's profiles are restored right after it; see [M3U account profiles](#m3u-account-profiles).
 2. **EPG sources**: must exist before channels, since channels can reference EPG sources.
 3. **Channel groups, channel profiles, stream profiles**: must exist before channels, since channels reference them.
 4. **User agents, core settings**: applied alongside other config.
@@ -115,6 +115,23 @@ When you opt in to restoring users:
 - **A standard backup does not carry a user's XC password.** Dispatcharr does return the **XC Password** set on a user's form, so a standard backup replaces it with `***REDACTED***`. The restore never writes that placeholder: the account is created with no XC password, and the **Credentials to re-enter** notice names it by username, for example *zz-viewer — XC password (re-enter in Dispatcharr)*. A backup taken before ECM redacted this field still carries the real XC password, and restoring it brings the password back as it was. An encrypted backup with **Include credentials** carries it too.
 - **Restored accounts arrive without privileges.** Superuser, staff, and user-level flags in the backup are dropped, and every restored account is created non-privileged. Re-grant what you need by hand.
 - **A user's channel-profile limits are re-pointed at the destination's own profiles.** Dispatcharr numbers channel profiles per instance, so the backup's numbering means nothing on the destination. Each limit is translated to the destination's matching profile rather than sent as-is, which used to attach the restored account to whichever profiles happened to hold those numbers. Two things follow if a profile in the backup is missing on the destination. If the account had other profiles that do exist, it is restored with only those, and the report names it so you can re-assign the rest. If **none** of its profiles exist, the account is **not restored at all** and the report says why: Dispatcharr treats a user with no channel profiles as having unrestricted access, so creating it would widen that account's reach rather than restore it. Restore the channel-profile category first, then re-run the user category.
+
+## M3U account profiles
+
+An M3U account's profiles (the extra logins or connection limits you set up under **Manage Account Profiles**) are restored with the account. After each account is created or found on the destination, the restore adds the profiles it is missing and updates the ones it already has. Profiles are matched by name, ignoring letter case and surrounding spaces. The preview lists the same work, in its own **M3U account profiles** row.
+
+- **Extra profiles** come back with their name, connection limit, active setting and URL patterns.
+- **The default profile** gets its name and URL patterns from the backup. Its connection limit is the account's own **Max Streams**, which the account restore carries, and Dispatcharr keeps it active.
+- **Not restored:** the provider details Dispatcharr caches on a profile (it reads them again on the account's next refresh) and a profile's own expiration date. The account's expiration date is restored with the account.
+
+Some profiles are not restored, and the report names each one by account and profile, for example *Provider / Second login*, with a note saying what to do:
+
+- **The patterns hold the account's login, and the backup does not carry it.** A standard backup replaces the account's own login inside its profiles' patterns with a placeholder (see [M3U account profile patterns](backup-overview.md#what-a-standard-backup-does-not-carry)). The restore fills it in from the login an encrypted backup with **Include credentials** carries, and from nothing else. When the login is not there, the profile is listed under **URL patterns not restored** and nothing is sent to Dispatcharr. Enter the account's login, then add the profile again.
+- **The account already exists here, and the backup does not carry its login.** The restore does not change an existing account's login, so a pattern from the backup would be applied to the login this instance already has. That could send it somewhere else, so the restore writes the backup's patterns to an existing account only when the backup carries the same login, or when the patterns are Dispatcharr's default `^(.*)$` and `$1` or already match. Otherwise the profile is listed under **URL patterns not restored**. Its other settings, such as its connection limit, are still updated.
+- **The search pattern is not a valid regular expression**, or a pattern is longer than the 255 characters Dispatcharr stores. Dispatcharr would save it and fail when a stream plays, so ECM checks first. The profile is listed under **Failed reasons** and not sent.
+- **Another profile on the account already has the name.** Listed under **Failed reasons**.
+
+A profile that fails does not roll the restore back: the outcome is **completed with failures** and everything else stays. If the restore rolls back for another reason, the profiles it created are removed with their accounts. A profile it updated on an existing account keeps the backup's settings, and a note says so.
 
 ---
 
@@ -272,6 +289,10 @@ Notes you can meet, with the wording as ECM shows it (text in &lt;angle brackets
 | *&lt;n&gt; item(s) this restore created could not be removed. Remove it/them by hand in Dispatcharr.* | The rollback did not finish. Remove the leftovers yourself. |
 | *&lt;n&gt; Dispatcharr setting(s) this restore changed was/were not undone: a settings change cannot be rolled back, so it stays/they stay as restored.* | Dispatcharr settings applied before a failure stay applied. |
 | *This restore failed because the backup has Dispatcharr settings this destination does not have, so retrying the same restore will fail the same way. Leave Dispatcharr settings out of the restore, or restore to a destination whose Dispatcharr version has those settings.* | A retry will not help; change what you restore. |
+| *&lt;n&gt; existing M3U account profile(s) this restore changed was/were not undone, so it keeps/they keep the backup's settings.* | Profiles updated on an existing account before a failure stay updated. Profiles the restore created were removed. |
+| *M3U account '&lt;account&gt;', profile '&lt;profile&gt;': its URL patterns hold the account's login, which this backup does not carry, so the profile was not added. …* | Enter the account's login, then set the profile up again. On the default profile, or one that already exists, it reads *its URL patterns were not changed*. A preview says *will not be*. See [M3U account profiles](#m3u-account-profiles). |
+| *M3U account '&lt;account&gt;', profile '&lt;profile&gt;': the account already exists here with a login this backup does not carry, and the backup's URL patterns would be applied to that login, so the profile was not added. …* | Check the patterns, then set them up on the account in Dispatcharr. |
+| *M3U account '&lt;account&gt;', profile '&lt;profile&gt;': its search pattern is not a valid regular expression, so the profile was not added. …* | Fix the pattern and add the profile again. |
 | *The group and auto channel sync settings were applied to &lt;n&gt; M3U account(s).* | The M3U accounts' group and auto channel sync settings were applied after the accounts were created. |
 | *Applying the M3U accounts' group and auto channel sync settings failed; the restored items are intact. Check each restored M3U account's group settings.* | Open each restored M3U account and check its group settings. |
 | *Matching the restored channels to their provider streams failed. Check that each restored channel has a playable stream.* | Check the restored channels for a playable stream. |
