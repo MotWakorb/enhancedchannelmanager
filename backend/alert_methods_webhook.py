@@ -391,13 +391,35 @@ class WebhookMethod(AlertMethod):
         ok, error = cls.check_shape(config)
         if not ok:
             return ok, error
+        refusal = cls.destination_refusal(config)
+        if refusal is None:
+            return True, ""
+        if isinstance(refusal, ssrf.DNSResolutionError):
+            return False, "The webhook host could not be resolved; check the URL"
+        return False, ssrf.refusal_operator_text("The webhook URL", refusal)
+
+    # The destination in a restore note (bead lbkez): "its webhook URL".
+    destination_noun = "webhook"
+
+    @classmethod
+    def destination_refusal(cls, config: Dict[str, Any]) -> Optional[ssrf.SSRFError]:
+        """The outbound policy's refusal of a shape-checked config, or None.
+
+        Resolves DNS (blocking). The refusal's own message names the host and
+        address, so it goes to the log only (bead 54kos); callers show
+        :func:`security.ssrf.refusal_operator_text`.
+        """
         try:
             ssrf.validate_outbound_url(config["webhook_url"], ssrf.get_ssrf_mode())
-        except ssrf.DNSResolutionError:
-            return False, "The webhook host could not be resolved; check the URL"
         except ssrf.SSRFError as exc:
-            return False, f"The webhook URL is refused by the outbound address policy: {exc}"
-        return True, ""
+            from stream_prober import log_safe_detail
+
+            logger.info(
+                "[ALERTS-WEBHOOK] Webhook destination refused by the outbound policy: %s",
+                log_safe_detail(exc) or type(exc).__name__,
+            )
+            return exc
+        return None
 
     def _headers(self) -> Dict[str, str]:
         headers = dict(self.config.get("headers") or {})

@@ -475,6 +475,34 @@ class PolicyNotLoadedError(FixedTextRefusalError):
     MESSAGE = "Outbound address policy is not loaded"
 
 
+def refusal_operator_text(subject: str, exc: SSRFError) -> str:
+    """The text an API response or a stored result shows for a refused destination.
+
+    Bead 54kos, the same split bead sfmql made for probe reports: a base
+    :class:`SSRFError` names the host and the address it resolved to, so the
+    operator text is fixed and the caller logs the detail
+    (``stream_prober.log_safe_detail``); a :class:`FixedTextRefusalError`
+    keeps its own fixed :attr:`~FixedTextRefusalError.MESSAGE`, which names no
+    value; a failed lookup says so.
+
+    Args:
+        subject: what was refused, as the operator knows it, such as
+            ``"The webhook URL"`` or ``"The S3 endpoint"``.
+        exc: the refusal raised by this module's chokepoint.
+
+    Returns:
+        One clause, without a final full stop.
+    """
+    if isinstance(exc, DNSResolutionError):
+        return (
+            f"{subject} could not be resolved, so no connection was made; check the "
+            "address and DNS"
+        )
+    if isinstance(exc, FixedTextRefusalError):
+        return f"{subject} is refused by the outbound address policy: {exc.MESSAGE}"
+    return f"{subject} is refused by the outbound address policy; the ECM log has the reason"
+
+
 def outbound_refusal_message(server: str, exc: SSRFError) -> str:
     """The operator-facing text for a connect-time outbound-policy refusal.
 

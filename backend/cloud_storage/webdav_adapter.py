@@ -50,7 +50,11 @@ from cloud_storage.upload_security import (
     pinned_async_client,
     pinned_request_url,
     preresolve_endpoint,
+    refused_destination_text,
 )
+
+# What a refusal names (bead 54kos).
+_REFUSAL_SUBJECT = "The WebDAV server URL"
 
 logger = logging.getLogger(__name__)
 
@@ -148,10 +152,13 @@ class WebDAVAdapter(CloudStorageAdapter):
             )
         except SSRFError as e:
             duration_ms = int((time.time() - start) * 1000)
-            # Masked detail goes only to UploadResult.error (non-logging sink);
-            # the logger gets generic safe text so no sensitive source reaches it.
+            # Fixed text in the result; the refusal's host and address only in
+            # the log (bead 54kos).
             logger.warning("[WEBDAV] Upload of %s refused by SSRF policy", local_path.name)
-            return UploadResult(success=False, error=redact_secrets(str(e)), duration_ms=duration_ms)
+            return UploadResult(
+                success=False, error=refused_destination_text(_REFUSAL_SUBJECT, e),
+                duration_ms=duration_ms,
+            )
         except Exception as e:
             duration_ms = int((time.time() - start) * 1000)
             logger.warning("[WEBDAV] Upload of %s failed", local_path.name)
@@ -176,7 +183,9 @@ class WebDAVAdapter(CloudStorageAdapter):
             )
         except SSRFError as e:
             logger.warning("[WEBDAV] Connection refused by SSRF policy")
-            return ConnectionTestResult(success=False, message=redact_secrets(str(e)))
+            return ConnectionTestResult(
+                success=False, message=refused_destination_text(_REFUSAL_SUBJECT, e),
+            )
         except Exception as e:
             logger.warning("[WEBDAV] Connection test failed")
             return ConnectionTestResult(success=False, message=redact_secrets(str(e)))

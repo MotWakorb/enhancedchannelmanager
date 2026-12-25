@@ -27,9 +27,17 @@ import time
 from pathlib import Path
 
 from cloud_storage.types import CloudStorageAdapter, UploadResult, ConnectionTestResult
-from cloud_storage.upload_security import SSRFError, redact_secrets, preresolve_endpoint
+from cloud_storage.upload_security import (
+    SSRFError,
+    preresolve_endpoint,
+    redact_secrets,
+    refused_destination_text,
+)
 
 logger = logging.getLogger(__name__)
+
+# What a refusal names (bead 54kos).
+_REFUSAL_SUBJECT = "The S3 endpoint"
 
 CONTENT_TYPES = {
     ".m3u": "audio/x-mpegurl",
@@ -111,11 +119,13 @@ class S3Adapter(CloudStorageAdapter):
             return UploadResult(success=True, remote_url=remote_url, file_size=file_size, duration_ms=duration_ms)
         except SSRFError as e:
             duration_ms = int((time.time() - start) * 1000)
-            # Log only safe fields (provider + remote path); the masked detail
-            # is surfaced via UploadResult.error (a non-logging sink) so no
-            # credential-derived string reaches the logger.
+            # Fixed text in the result; the refusal's host and address only in
+            # the log (bead 54kos).
             logger.warning("[S3] Upload to bucket %s refused by SSRF policy", self.bucket)
-            return UploadResult(success=False, error=redact_secrets(str(e)), duration_ms=duration_ms)
+            return UploadResult(
+                success=False, error=refused_destination_text(_REFUSAL_SUBJECT, e),
+                duration_ms=duration_ms,
+            )
         except Exception as e:
             duration_ms = int((time.time() - start) * 1000)
             logger.warning("[S3] Upload to bucket %s path %s failed", self.bucket, remote_path)
@@ -135,7 +145,9 @@ class S3Adapter(CloudStorageAdapter):
             )
         except SSRFError as e:
             logger.warning("[S3] Connection to bucket %s refused by SSRF policy", self.bucket)
-            return ConnectionTestResult(success=False, message=redact_secrets(str(e)))
+            return ConnectionTestResult(
+                success=False, message=refused_destination_text(_REFUSAL_SUBJECT, e),
+            )
         except Exception as e:
             logger.warning("[S3] Connection test to bucket %s failed", self.bucket)
             return ConnectionTestResult(success=False, message=redact_secrets(str(e)))

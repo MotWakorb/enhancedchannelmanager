@@ -17,7 +17,7 @@ policy the generic webhook URL is (bead tr6mh):
 import asyncio
 import logging
 import re
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 from urllib.parse import urlsplit
 
 # The only outbound path here is the SSRF-pinned transport built by
@@ -100,13 +100,35 @@ class NtfyMethod(AlertMethod):
         ok, error = cls.check_shape(config)
         if not ok:
             return ok, error
+        refusal = cls.destination_refusal(config)
+        if refusal is None:
+            return True, ""
+        if isinstance(refusal, ssrf.DNSResolutionError):
+            return False, "The ntfy server host could not be resolved; check the server URL"
+        return False, ssrf.refusal_operator_text("The ntfy server URL", refusal)
+
+    # The destination in a restore note (bead lbkez): "its server URL".
+    destination_noun = "server"
+
+    @classmethod
+    def destination_refusal(cls, config: Dict[str, Any]) -> Optional[ssrf.SSRFError]:
+        """The outbound policy's refusal of a shape-checked config, or None.
+
+        Resolves DNS (blocking). The refusal's own message names the host and
+        address, so it goes to the log only (bead 54kos); callers show
+        :func:`security.ssrf.refusal_operator_text`.
+        """
         try:
             ssrf.validate_outbound_url(config["server_url"], ssrf.get_ssrf_mode())
-        except ssrf.DNSResolutionError:
-            return False, "The ntfy server host could not be resolved; check the server URL"
         except ssrf.SSRFError as exc:
-            return False, f"The ntfy server URL is refused by the outbound address policy: {exc}"
-        return True, ""
+            from stream_prober import log_safe_detail
+
+            logger.info(
+                "[ALERTS-NTFY] ntfy server refused by the outbound policy: %s",
+                log_safe_detail(exc) or type(exc).__name__,
+            )
+            return exc
+        return None
 
     async def send(self, message: AlertMessage) -> bool:
         # The shape only: the address policy runs inside the pinned transport,
