@@ -528,18 +528,27 @@ class TestChannelPipelineEngineRunPipeline:
         assert result["streams_evaluated"] == 0
 
     def test_selected_expired_rule_is_noop_without_undo_or_writes(self, test_session):
-        """Expiry gates execution; it never reverses effects from prior runs."""
+        """Expiry gates execution; it never reverses effects from prior runs.
+
+        Expiry is the operator's calendar day, not UTC's. The clock and zone
+        are pinned where they differ: 04:30 UTC on 15 March is still 14 March
+        in Chicago, so the rule ended on the operator's yesterday, 13 March.
+        """
         from models import ChannelPipelineRule
+        from operator_time import operator_today
+        from tests.fixtures.operator_clock import operator_clock
 
         rule = ChannelPipelineRule(
             name="Expired selected rule", enabled=True, priority=0,
-            active_until=datetime.utcnow().date() - timedelta(days=1),
+            active_until=date(2026, 3, 13),
             conditions=json.dumps([{"type": "always"}]),
             actions=json.dumps([{"type": "create_channel", "name_template": "x"}]),
         )
         test_session.add(rule)
         test_session.commit()
-        with patch("channel_pipeline_engine.get_session", return_value=test_session):
+        with operator_clock(datetime(2026, 3, 15, 4, 30), "America/Chicago"), \
+                patch("channel_pipeline_engine.get_session", return_value=test_session):
+            assert operator_today() == date(2026, 3, 14)
             result = asyncio.get_event_loop().run_until_complete(
                 self.engine.run_pipeline(rule_ids=[rule.id], triggered_by="manual")
             )
