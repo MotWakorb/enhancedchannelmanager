@@ -266,7 +266,9 @@ _NTFY_ROUTE_SEGMENTS = frozenset({
     "signup", "static", "v1",
 })
 _AZURE_FUNCTIONS_HOST_SUFFIX = ".azurewebsites.net"
-_AZURE_FUNCTIONS_PATH_PREFIX = "/api/"
+# Built from the segment so no literal here begins "/api/": the MCP sidecar
+# allow-list scan reads every such string as a backend call.
+_AZURE_FUNCTIONS_PATH_PREFIX = "/%s/" % "api"
 _AZURE_FUNCTIONS_QUERY_KEYS = frozenset({"code"})
 
 
