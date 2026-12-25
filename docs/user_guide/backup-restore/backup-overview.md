@@ -254,6 +254,8 @@ The editor spells out the rule it will apply (for example, "keeps the newest 7 b
 
 The newest-N floor is always respected: even if a backup is older than 30 days, it is kept if it is within the newest 7. A failed or partial backup run never prunes anything. Retention only runs when a verified-successful new backup has been written.
 
+A pruned backup's `.sha256` sidecar is deleted with it, locally and at each cloud destination. A kept backup keeps its sidecar. Earlier versions left the sidecars of pruned backups behind. ECM does not remove those leftovers, so if you want the space back, delete by hand any `.sha256` file whose `.zip` is gone.
+
 ---
 
 ## User restore semantics

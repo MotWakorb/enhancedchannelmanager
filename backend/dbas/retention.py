@@ -43,6 +43,12 @@ PER-DESTINATION
     flag (ties to the .8 per-target tri-state — never prune on a partial/failed
     run).
 
+CHECKSUM FILES
+    A pruned ZIP's ``<zip>.sha256`` checksum file is deleted right after the
+    ZIP, from the same folder (bead 0o3kq). Nothing else is: a kept ZIP keeps
+    its checksum file, one whose ZIP is already gone is left, and a ZIP that
+    fails to delete keeps its own.
+
 SECURITY — cloud delete
     Cloud listing + deletion route through the adapter's ``list_files`` /
     ``delete``, which already go through the ``.5`` SSRF chokepoint and are
@@ -89,6 +95,11 @@ _TS_FORMAT = "%Y-%m-%d_%H%M%S"
 # Reason labels recorded in the audit row.
 REASON_LAST_N = "last_n"
 REASON_AGE = "age"
+
+# Every backup ZIP is written with a ``<zip>.sha256`` checksum file beside it
+# (routers.backup) and uploaded with it (tasks.dbas_backup). Retention deletes
+# a pruned ZIP's checksum file with it (bead 0o3kq).
+SIDECAR_SUFFIX = ".sha256"
 
 
 def _filename_timestamp(name: str) -> Optional[datetime]:
@@ -260,6 +271,22 @@ def prune_local_backups(
         deleted += 1
         logger.info("[RETENTION] Pruned local backup '%s' (reason=%s)", filename, reason)
         _audit_deletion(filename, reason, "local")
+        # The checksum file goes only after its ZIP has (bead 0o3kq): a ZIP
+        # that could not be deleted keeps it. Its name is the allowlisted ZIP
+        # name plus a fixed suffix, contained under the same root. A backup
+        # written without one is not an error.
+        sidecar_name = filename + SIDECAR_SUFFIX
+        try:
+            sidecar = (target_dir / sidecar_name).resolve()
+            sidecar.relative_to(safe_root)
+        except (ValueError, OSError):
+            continue
+        try:
+            sidecar.unlink(missing_ok=True)
+        except OSError as e:
+            logger.warning(
+                "[RETENTION] Failed to delete local checksum file '%s': %s", sidecar_name, e,
+            )
 
     return {"deleted": deleted, "failed": failed, "skipped_reason": None}
 
@@ -319,6 +346,7 @@ async def prune_cloud_destination(
         return {"deleted": 0, "failed": 0, "skipped_reason": "list_failed"}
 
     names = [Path(str(n)).name for n in (listing or [])]
+    listed = set(names)
     _kept, pruned = select_prunable(names, last_n, max_age_days, now)
 
     deleted = 0
@@ -351,5 +379,35 @@ async def prune_cloud_destination(
             filename, dest_name, reason,
         )
         _audit_deletion(filename, reason, dest_name)
+        await _delete_cloud_sidecar(adapter, prefix, filename, listed, dest_name)
 
     return {"deleted": deleted, "failed": failed, "skipped_reason": None}
+
+
+async def _delete_cloud_sidecar(adapter, prefix: str, filename: str, listed: set, dest_name: str) -> None:
+    """Delete the checksum file of a backup ZIP retention has just deleted (bead 0o3kq).
+
+    Same folder, ``<zip>.sha256``, and only when the listing showed it: a
+    backup uploaded without one costs no request and logs no failed delete.
+    A listing cut short by an adapter's page cap may not show a sidecar; it
+    then stays, which is harmless. A failure is logged by name and does not
+    change the backup's count, since the backup itself is gone.
+    """
+    sidecar_name = filename + SIDECAR_SUFFIX
+    if sidecar_name not in listed:
+        return
+    remote_path = "%s/%s" % (prefix, sidecar_name) if prefix else sidecar_name
+    try:
+        ok = await adapter.delete(remote_path)
+    except Exception:
+        ok = False
+    if ok:
+        logger.info(
+            "[RETENTION] Deleted checksum file '%s' from destination '%s'",
+            sidecar_name, dest_name,
+        )
+        return
+    logger.warning(
+        "[RETENTION] Delete of checksum file '%s' at destination '%s' failed; it stays.",
+        sidecar_name, dest_name,
+    )
