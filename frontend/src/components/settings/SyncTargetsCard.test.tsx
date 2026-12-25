@@ -1156,7 +1156,12 @@ describe('SyncTargetsCard moved destination (lpx5d)', () => {
   it('names the host and the providers in the Apply confirmation, then confirms that version', async () => {
     const dialog = await previewAndOpenApply(MOVED);
 
-    expect(dialog).toHaveAccessibleDescription(/c\.example\.net:8443/);
+    // The host is matched exactly, as its own element in the description.
+    const description = document.getElementById(dialog.getAttribute('aria-describedby') ?? '');
+    expect(description).not.toBeNull();
+    expect(
+      within(description as HTMLElement).getAllByText('c.example.net:8443', { selector: 'strong' }),
+    ).toHaveLength(1);
     expect(dialog).toHaveAccessibleDescription(/Provider One, Guide \(Sports\)/);
     fireEvent.change(within(dialog).getByLabelText(/Type .* to confirm/), {
       target: { value: 'Living Room B' },

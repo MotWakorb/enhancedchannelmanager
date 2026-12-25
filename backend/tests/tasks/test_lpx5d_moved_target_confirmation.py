@@ -12,7 +12,9 @@ and for which providers, by name.
 """
 from __future__ import annotations
 
+import re
 from unittest.mock import AsyncMock, patch
+from urllib.parse import urlsplit
 
 import pytest
 from sqlalchemy.orm import sessionmaker
@@ -23,7 +25,18 @@ from export_models import SyncTarget
 from models import Notification
 
 NEW_URL = "https://user:pw@c.example.net:8443/dispatcharr"
+NEW_HOST = ("c.example.net", 8443)
 SECRET = "provider-secret-value"
+_HOST_PORT_TOKEN = re.compile(r"[A-Za-z0-9.-]+:\d+")
+
+
+def _named_hosts(text: str) -> set:
+    """Every ``host:port`` a message names, as parsed (hostname, port) pairs."""
+    hosts = set()
+    for token in _HOST_PORT_TOKEN.findall(text or ""):
+        parts = urlsplit("//" + token)
+        hosts.add((parts.hostname, parts.port))
+    return hosts
 
 
 @pytest.fixture
@@ -91,7 +104,7 @@ def _assert_refused(result, mock_run):
     assert result.success is False
     assert result.error == "SYNC_DESTINATION_NOT_CONFIRMED"
     # Where, by host; never the URL's userinfo or any credential.
-    assert "c.example.net:8443" in result.message
+    assert NEW_HOST in _named_hosts(result.message)
     assert "Nothing was sent" in result.message
     assert "user:pw" not in result.message
     assert SECRET not in result.message
@@ -115,7 +128,7 @@ async def test_a_scheduled_apply_to_a_moved_target_pushes_nothing(_wire_db):
     session = _wire_db()
     try:
         notes = session.query(Notification).all()
-        assert any("c.example.net:8443" in (n.message or "") for n in notes)
+        assert any(NEW_HOST in _named_hosts(n.message) for n in notes)
     finally:
         session.close()
 
@@ -216,7 +229,7 @@ async def test_a_preview_of_a_moved_target_runs_and_says_what_goes_where(_wire_d
         "providers": ["Provider One", "Guide (Sports)"],
         "credential_version": 3,
     }
-    assert "c.example.net:8443" in result.message
+    assert NEW_HOST in _named_hosts(result.message)
     assert "Provider One, Guide (Sports)" in result.message
     # Field names stay in the audit report, not in the operator line.
     assert "username" not in result.message
