@@ -83,8 +83,10 @@ def test_pair_is_masked_in_stored_text(text):
             "GET /m3u/***REDACTED***?type=m3u_plus",
         ),
         (
+            # The diagnostic's obfuscate_text step decodes an encoded URL and
+            # hides its host like a raw one's (enhancedchannelmanager-f88y3.40).
             f"url=http%3A%2F%2Fprov%2Flive%2F{USER}%2F{PW}%2F1.ts",
-            "url=http%3A%2F%2Fprov%2Flive%2F***REDACTED***%2F***REDACTED***%2F1.ts",
+            "url=http%3A%2F%2Fexample.com%2Flive%2F***REDACTED***%2F***REDACTED***%2F1.ts",
         ),
     ],
     ids=["dir-index", "relative", "playlist-query", "m3u-query", "encoded"],
@@ -131,10 +133,19 @@ NEGATIVES = [
 ]
 
 
+# The diagnostic's obfuscate_text step hides the host of an encoded URL as it
+# does a raw one's (enhancedchannelmanager-f88y3.40); the path is still kept.
+_DIAGNOSTIC_HOST_HIDDEN = {
+    "url=http%3A%2F%2Fprov%2Flive%2Fnews%2Fsports%2Ftoday":
+        "url=http%3A%2F%2Fexample.com%2Flive%2Fnews%2Fsports%2Ftoday",
+}
+
+
 @pytest.mark.parametrize("text", NEGATIVES)
 def test_ordinary_text_is_unchanged(text):
-    assert redact_log_diagnostic(text) == text
-    assert redact_exception_text(Exception(text)) == text
+    diagnostic = _DIAGNOSTIC_HOST_HIDDEN.get(text, text)
+    assert redact_log_diagnostic(text) == diagnostic
+    assert redact_exception_text(Exception(text)) == diagnostic
     if text not in _STORED_RULE_MASKS:
         assert redact_stored_credentials(text) == text
 
