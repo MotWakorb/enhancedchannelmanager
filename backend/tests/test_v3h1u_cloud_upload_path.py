@@ -445,7 +445,8 @@ class _FakeDrive:
             out.append({"id": fid, "name": n})
         return out
 
-    def list(self, q, fields):
+    def list(self, q, fields, pageSize=None, pageToken=None):
+        # Every match on one page: no nextPageToken (paging: bead ine6c).
         self.queries.append(q)
         return _Call(lambda: {"files": self._match(q)})
 
