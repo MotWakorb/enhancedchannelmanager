@@ -50,6 +50,8 @@ from services.m3u_account_read import (
     m3u_account_read_shape,
     m3u_profile_read_shape,
     m3u_profiles_read_shape,
+    server_url_as_sent,
+    server_url_holds_mask,
 )
 from alert_methods import send_alert
 from tasks.m3u_digest import send_immediate_digest
@@ -193,6 +195,33 @@ def _account_write_data(body: "M3UAccountBody") -> dict:
             ),
         )
     return data
+
+
+def _keep_shown_server_url(data: dict, current: dict | None) -> dict:
+    """``data`` with the server URL rules of bead 5ke10 applied.
+
+    A read shows ``server_url`` without its credentials
+    (:func:`services.m3u_account_read.shown_server_url`) and the edit form
+    sends that text back on Save: exactly the shown URL keeps the stored one.
+    A URL that still holds the mask but is not the shown URL is a 400 before
+    Dispatcharr is called. ``current`` is the account as Dispatcharr returned
+    it just now, or None on create. Names the field, never the value.
+    """
+    if "server_url" not in data:
+        return data
+    stored = current.get("server_url") if isinstance(current, dict) else None
+    sent = server_url_as_sent(data["server_url"], stored)
+    if server_url_holds_mask(sent, stored):
+        logger.warning("[M3U] Account save refused: server_url holds the read mask")
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "server_url still holds ***REDACTED***, the mask ECM shows in place of "
+                "the credentials in the URL. Enter the whole URL with the real values, "
+                "or send the URL back exactly as shown to keep the stored one."
+            ),
+        )
+    return {**data, "server_url": sent}
 
 
 class M3UFilterBody(_DispatcharrPassThroughBody):
@@ -933,6 +962,7 @@ async def create_m3u_account(
             url_val = data["url"]
             data = {k: v for k, v in data.items() if k != "url"}
             data["server_url"] = url_val
+        data = _keep_shown_server_url(data, None)
         if data.get("server_url"):
             validate_url_scheme(data["server_url"], "server URL")
         result = await client.create_m3u_account(data)
@@ -1059,7 +1089,7 @@ async def update_m3u_account(
     start = time.time()
     try:
         before_account = await client.get_m3u_account(account_id)
-        data = _account_write_data(body)
+        data = _keep_shown_server_url(_account_write_data(body), before_account)
         if data.get("server_url"):
             validate_url_scheme(data["server_url"], "server URL")
         _require_password_for_new_xc_destination(data, before_account)
@@ -1108,7 +1138,7 @@ async def patch_m3u_account(
     try:
         start = time.time()
         before_account = await client.get_m3u_account(account_id)
-        data = _account_write_data(body)
+        data = _keep_shown_server_url(_account_write_data(body), before_account)
         if data.get("server_url"):
             validate_url_scheme(data["server_url"], "server URL")
         _require_password_for_new_xc_destination(data, before_account)

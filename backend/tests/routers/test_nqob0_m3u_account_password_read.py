@@ -244,8 +244,10 @@ async def test_auth_off_keeps_the_locators_the_edit_form_needs(async_client):
     assert by_id[1]["username"] == _USER
     assert by_id[1]["profiles"][0]["search_pattern"] == _PATTERN
     assert by_id[1]["profiles"][0]["custom_properties"]["user_info"]["username"] == _USER
-    # A STD playlist URL is the admin's to edit, so it stays whole for them.
+    # A STD playlist URL is the admin's to edit, so its path and query stay;
+    # since bead 5ke10 the credential values in it are masked.
     assert urlsplit(by_id[2]["server_url"]).query
+    assert _STD_QUERY_SECRET not in by_id[2]["server_url"]
 
 
 # ---------------------------------------------------------------------------

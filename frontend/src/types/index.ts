@@ -307,7 +307,11 @@ export interface ChannelGroupM3UAccount {
 export interface M3UAccount {
   id: number;
   name: string;
+  // Shown without its credential parts, which read ***REDACTED*** (bead
+  // 5ke10). Sent back unchanged on save, it keeps the stored URL.
   server_url: string | null;
+  // Whether server_url as shown differs from the stored URL.
+  server_url_redacted?: boolean;
   file_path: string | null;
   server_group: number | null;
   max_streams: number;

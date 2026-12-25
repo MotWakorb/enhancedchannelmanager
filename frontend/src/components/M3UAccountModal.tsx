@@ -10,6 +10,9 @@ import { syncTargetBaseUrlChanged } from '../utils/outboundBaseUrl';
 import './ModalBase.css';
 import './M3UAccountModal.css';
 
+// What the backend shows in place of a credential in a URL (obfuscate.REDACTED).
+const REDACTION_MASK = '***REDACTED***';
+
 // UI-only account type that includes HDHR (which gets converted to STD for API)
 type UIAccountType = M3UAccountType | 'HDHR';
 
@@ -163,6 +166,22 @@ export const M3UAccountModal = memo(function M3UAccountModal({
     && !password.trim()
     && (account.account_type !== 'XC'
       || syncTargetBaseUrlChanged(serverUrl.trim(), account.server_url || ''));
+
+  // Bead 5ke10: the read shows the server URL with its credentials masked.
+  // Sent back exactly as shown, it keeps the stored URL; edited with the mask
+  // still in it, the backend refuses it, so the form warns first.
+  const shownUrlUnchanged = isEdit && serverUrl.trim() === (account.server_url || '');
+  const serverUrlHint = isEdit && account.server_url_redacted && shownUrlUnchanged ? (
+    <span className="form-hint">
+      Credentials in this URL are hidden. Leave it as it is to keep them, or enter the
+      whole URL to change it.
+    </span>
+  ) : !shownUrlUnchanged && serverUrl.includes(REDACTION_MASK) ? (
+    <span className="form-hint form-hint-warning" role="alert">
+      The URL still holds {REDACTION_MASK} in place of a credential. Enter the whole URL
+      with the real values, or put it back as it was to keep the stored one.
+    </span>
+  ) : null;
 
   const handleSave = async () => {
     // Validation
@@ -360,6 +379,7 @@ export const M3UAccountModal = memo(function M3UAccountModal({
                   value={serverUrl}
                   onChange={(e) => setServerUrl(e.target.value)}
                 />
+                {serverUrlHint}
               </div>
               <div className="form-or">- or -</div>
               <div className="modal-form-group">
@@ -415,6 +435,7 @@ export const M3UAccountModal = memo(function M3UAccountModal({
                   value={serverUrl}
                   onChange={(e) => setServerUrl(e.target.value)}
                 />
+                {serverUrlHint}
               </div>
               <div className="modal-form-group">
                 <label htmlFor="xcUsername">Username</label>
