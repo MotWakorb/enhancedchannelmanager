@@ -98,7 +98,8 @@ class TestTheCopyIsLockedForLife:
         with pytest.raises(HTTPException) as info:
             copy.write(b"x" * 16)
         assert info.value.status_code == 413
-        assert copy.discard(info.value) is None
+        discarded = copy.discard(info.value)
+        assert discarded is None
         assert list(tmp_path.iterdir()) == []
 
     def test_an_empty_upload_leaves_no_copy(self, tmp_path):
