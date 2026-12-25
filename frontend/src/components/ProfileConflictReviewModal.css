@@ -10,10 +10,17 @@
   color: var(--warning-text);
 }
 
+/* The body names the body type role once, for all its running text. Without
+   it the bare <span> and <strong> in the target row and the choice cards
+   inherited the 16px document default, which
+   `e2e/visual/modal-typography-inventory.spec.ts` reports as residuals
+   (bead rfi5g; docs/css_guidelines.md → Typography). */
 .profile-conflict-body {
   display: grid;
   gap: 1rem;
   overflow-y: auto;
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line-height);
 }
 
 .profile-conflict-target {

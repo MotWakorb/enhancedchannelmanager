@@ -78,7 +78,15 @@ ISOLATED_SPECS = {
     # every data request fail, the mode it was written for.
     "sr-only-hidden.spec.ts",
 }
-VISUAL_SPECS = {"heatmap.spec.ts"}
+VISUAL_SPECS = {
+    "heatmap.spec.ts",
+    # Joined once their stale pins were refreshed and the profile-conflict
+    # dialog's bare text took the body type role (bead
+    # enhancedchannelmanager-rfi5g). Both build and preview the modal harness
+    # themselves, with every API call answered by its stub.
+    "modal-typography-inventory.spec.ts",
+    "modal-responsive-contract.spec.ts",
+}
 
 # Specs that need a running app or a Python fixture backend. None may be in
 # the job's lists.
