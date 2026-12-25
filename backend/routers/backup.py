@@ -7168,6 +7168,8 @@ class _RestoreUploadLease:
             if _same_inode(self._fd, self.path):
                 self.path.unlink()
         except FileNotFoundError:
+            # Already gone (an earlier cleanup or the startup sweep removed
+            # it): the copy is absent, which is all cleanup has to achieve.
             pass
         except OSError as exc:
             logger.warning(
@@ -7300,6 +7302,10 @@ class _RestoreUploadCopy:
         try:
             self._out.close()
         except OSError:
+            # The partial copy is removed on the next line either way, and a
+            # close that fails flushing its last bytes (ENOSPC, bead 73cht)
+            # loses only data being discarded; ``exc`` is what the caller
+            # reports.
             pass
         self._remove()
         if not isinstance(exc, HTTPException) and _is_disk_full(exc):
