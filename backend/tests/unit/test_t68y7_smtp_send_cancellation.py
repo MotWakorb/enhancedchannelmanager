@@ -9,7 +9,8 @@ and stops the worker before its next step.
 
 The tests drive a real ``smtplib`` client, connected through ``open_smtp``'s
 pinned connect, to a scripted server on a socket pair that stops answering at
-a chosen command. No real DNS and no real SMTP server.
+a chosen command. No real DNS (neither the SSRF chokepoint's lookup nor
+smtplib's ``getfqdn`` for EHLO) and no real SMTP server.
 """
 from __future__ import annotations
 
@@ -107,6 +108,14 @@ def stalling(monkeypatch):
         monkeypatch.setattr("smtplib.socket.create_connection", create_connection)
         return server
 
+    # smtplib.SMTP() names itself in EHLO with socket.getfqdn() when no
+    # local_hostname is given, between the greeting and EHLO. That is a real
+    # reverse lookup: where the host's own name is not in /etc/hosts and DNS
+    # is unreachable (Alpine under `docker run --network none`), musl waits
+    # out its 5 s resolver timeout, and the send never reached the stall in
+    # the 5 s the tests allow.
+    monkeypatch.setattr("smtplib.socket.getfqdn", lambda name="": "client.t68y7.example.test")
+
     with patch_ssrf_dns(PUBLIC):
         yield start
     for server in servers:
@@ -203,6 +212,18 @@ def _send(path: str):
 PATHS = ["alert_send", "alert_digest", "alert_test", "settings_test", "m3u_digest", "password_reset"]
 
 
+def _task_state(task: asyncio.Task) -> str:
+    """How a send task stands, for a failure message: running, or how it ended."""
+    if not task.done():
+        return "the send is still running"
+    if task.cancelled():
+        return "the send was cancelled"
+    error = task.exception()
+    if error is not None:
+        return f"the send failed first: {error!r}"
+    return f"the send returned {task.result()!r} without stalling"
+
+
 async def _cancel_while_stalled(path: str, server: _StallingServer) -> None:
     factory, patches = _send(path)
     for p in patches:
@@ -210,7 +231,16 @@ async def _cancel_while_stalled(path: str, server: _StallingServer) -> None:
     try:
         task = asyncio.create_task(factory())
         stalled = await asyncio.to_thread(server.stalled.wait, 5)
-        assert stalled, "the send never reached the stall"
+        if not stalled:
+            # Report what the send did instead: an exception it raised before
+            # the stall would otherwise go unseen.
+            state = _task_state(task)
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            pytest.fail(
+                f"the send never reached the stall ({state}); "
+                f"server saw commands {server.commands}"
+            )
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
