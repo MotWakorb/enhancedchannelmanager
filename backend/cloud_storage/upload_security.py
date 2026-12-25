@@ -227,6 +227,22 @@ _S3_PERMISSION_CODES = frozenset({"AccessDenied", "AllAccessDisabled", "AccountP
 _S3_NOT_FOUND_CODES = frozenset({"NoSuchBucket", "NoSuchKey", "NotFound", "404"})
 
 
+# OAuth 2.0 token-endpoint error codes (RFC 6749 section 5.2) that mean the
+# client ID, secret or grant was refused. The endpoint answers them with HTTP
+# 400, not 401, so the status alone reads as a generic failure (bead 3nwcs).
+_OAUTH_CREDENTIAL_ERRORS = frozenset({"invalid_client", "invalid_grant", "unauthorized_client"})
+
+
+def _oauth_error_code(response) -> str | None:
+    """The ``error`` string of an OAuth error body, or None. Never raises."""
+    try:
+        body = response.json()
+    except Exception:  # noqa: BLE001 - any unreadable body is simply not an OAuth error
+        return None
+    code = body.get("error") if isinstance(body, dict) else None
+    return code if isinstance(code, str) else None
+
+
 def _failure_category(error: BaseException) -> str:
     """One of the :data:`_FAILURE_TEXT` keys for ``error`` (may raise)."""
     names = {cls.__name__ for cls in type(error).__mro__}
@@ -246,6 +262,8 @@ def _failure_category(error: BaseException) -> str:
         status = (response.get("ResponseMetadata") or {}).get("HTTPStatusCode")
     elif "HTTPStatusError" in names:  # httpx
         status = getattr(response, "status_code", None)
+        if status == 400 and _oauth_error_code(response) in _OAUTH_CREDENTIAL_ERRORS:
+            return "auth"
     elif "HttpError" in names:
         # googleapiclient keeps the status on ``resp``; dropbox on the error.
         status = getattr(getattr(error, "resp", None), "status", None)
