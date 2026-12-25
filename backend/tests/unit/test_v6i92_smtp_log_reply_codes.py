@@ -173,7 +173,8 @@ async def test_an_alert_email_logs_a_refusal_by_reply_code(caplog, call, step, e
     server = MagicMock()
     getattr(server, step).side_effect = error
     with caplog.at_level(logging.DEBUG):
-        assert await _run_alert(call, server) is False
+        sent = await _run_alert(call, server)
+    assert sent is False
 
     _assert_clean(caplog, code=code)
 
