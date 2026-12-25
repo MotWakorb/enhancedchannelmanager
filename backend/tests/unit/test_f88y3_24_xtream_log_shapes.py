@@ -7,8 +7,6 @@ Each shape below reached the log with its pair intact. The credentials are
 UNREGISTERED, so a pass proves the structural rule caught them, not the
 registered-value sweep.
 """
-import time
-
 import pytest
 
 from log_utils import (
@@ -16,6 +14,7 @@ from log_utils import (
     redact_log_diagnostic,
     redact_stored_credentials,
 )
+from tests._cpu_cost import assert_linear_growth
 
 USER = "xcuser9f3e"
 PW = "xcpass7b1d"
@@ -335,11 +334,16 @@ _ADVERSARIAL_UNITS = [
 ]
 
 
+def _log_path(text):
+    return lambda: (
+        redact_log_diagnostic(text),
+        redact_exception_text(Exception(text)),
+        redact_stored_credentials(text),
+    )
+
+
 @pytest.mark.parametrize("unit", _ADVERSARIAL_UNITS)
 def test_log_path_is_linear_on_adversarial_input(unit):
-    text = unit * (100_000 // len(unit))
-    start = time.perf_counter()
-    redact_log_diagnostic(text)
-    redact_exception_text(Exception(text))
-    redact_stored_credentials(text)
-    assert time.perf_counter() - start < 3.0
+    # Bead eskiw: CPU-time growth from a quarter of the input to all of it,
+    # not a 3 s wall-clock bound that a loaded runner can cross.
+    assert_linear_growth(lambda n: _log_path(unit * (n // len(unit))), 100_000, label=unit)

@@ -32,3 +32,47 @@ def cpu_seconds(call: Callable[[], object], *, repeats: int = 3) -> float:
         call()
         best = min(best, time.thread_time() - started)
     return best
+
+
+# Linear-time guards (beads eskiw, joe9v). An absolute bound cannot separate
+# a linear scan from a quadratic one on every host: a quadratic regex over
+# 100,000 characters costs about 18 CPU s on a busy development host and
+# could cost a third of that on a fast idle one, while the healthy scan costs
+# 0.1 to 1 s busy. The growth ratio is host-independent: quadrupling the input
+# multiplies a linear cost by about 4 and a quadratic one by about 16.
+GROWTH_FACTOR = 4
+LINEAR_GROWTH_LIMIT = 8.0
+# Below this the timer and interpreter noise dominate the ratio. A quadratic
+# scan of the inputs these guards use costs seconds, far above it.
+NEGLIGIBLE_CPU_SECONDS = 0.05
+
+
+def cpu_growth(
+    make_call: Callable[[int], Callable[[], object]], size: int, *, repeats: int = 3
+) -> tuple[float, float]:
+    """Best-of-``repeats`` CPU seconds at ``size // GROWTH_FACTOR`` and at
+    ``size``. ``make_call(n)`` returns the call to measure on an input of
+    about ``n`` characters. The two sizes are measured alternately, so a
+    change in host load affects both alike."""
+    small_call = make_call(size // GROWTH_FACTOR)
+    large_call = make_call(size)
+    small = large = float("inf")
+    for _ in range(repeats):
+        small = min(small, cpu_seconds(small_call, repeats=1))
+        large = min(large, cpu_seconds(large_call, repeats=1))
+    return small, large
+
+
+def assert_linear_growth(
+    make_call: Callable[[int], Callable[[], object]], size: int, *, label: object = ""
+) -> None:
+    """Fail when quadrupling the input multiplies the CPU cost past
+    ``LINEAR_GROWTH_LIMIT``, unless the larger cost is negligible."""
+    small, large = cpu_growth(make_call, size)
+    bound = max(LINEAR_GROWTH_LIMIT * small, NEGLIGIBLE_CPU_SECONDS)
+    if large >= bound:
+        raise AssertionError(
+            f"{label}: x{GROWTH_FACTOR} input took {small:.4f} -> {large:.4f} CPU s "
+            f"(x{large / small if small else float('inf'):.1f}; linear is about "
+            f"x{GROWTH_FACTOR}, the limit x{LINEAR_GROWTH_LIMIT:g})"
+        )

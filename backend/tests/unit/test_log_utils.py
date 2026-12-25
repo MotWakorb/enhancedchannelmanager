@@ -9,7 +9,6 @@ import multiprocessing
 import os
 import stat
 import threading
-import time
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import quote
@@ -659,12 +658,32 @@ class TestInterProcessRotatingJsonHandler:
     def test_fifo_active_log_is_refused_without_blocking(self, tmp_path):
         logs_dir = tmp_path / "logs"
         logs_dir.mkdir(mode=0o700)
-        os.mkfifo(logs_dir / "ecm.log", mode=0o600)
+        fifo = logs_dir / "ecm.log"
+        os.mkfifo(fifo, mode=0o600)
 
-        started = time.monotonic()
-        with pytest.raises(OSError):
-            self._handler(tmp_path, max_bytes=1024, backup_count=2)
-        assert time.monotonic() - started < 2
+        # Bead eskiw: "without blocking" is checked as an event, not a 2 s
+        # wall-clock bound. A blocking open of a FIFO with no reader never
+        # returns, so the attempt runs on a daemon thread; if it is still
+        # blocked after the catastrophic hang guard, a non-blocking reader
+        # releases it and the test fails.
+        raised = []
+
+        def attempt():
+            try:
+                self._handler(tmp_path, max_bytes=1024, backup_count=2)
+            except OSError as exc:
+                raised.append(exc)
+
+        worker = threading.Thread(target=attempt, daemon=True)
+        worker.start()
+        worker.join(timeout=30)
+        blocked = worker.is_alive()
+        if blocked:
+            reader = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
+            worker.join(timeout=5)
+            os.close(reader)
+        assert not blocked, "opening the FIFO active log blocked"
+        assert len(raised) == 1
 
     def test_hardlinked_active_log_is_refused(self, tmp_path):
         logs_dir = tmp_path / "logs"

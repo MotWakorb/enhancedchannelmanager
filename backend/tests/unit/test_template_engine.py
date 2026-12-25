@@ -303,32 +303,40 @@ class TestTemplateEngineClass:
 
 import time
 
+from tests._safe_regex_spy import HANG_GUARD_SECONDS, recording_safe_regex
+
 
 class TestRegexConditionalRedosResilience:
     _ADVERSARIAL_PATTERN = r"(a+)+b"
     _GENUINE_REDOS_PATTERN = r"(a|aa)+b"
     _ADVERSARIAL_TEXT = "a" * 30 + "!"
-    _WALL_CLOCK_BUDGET_MS = 500
+    # Bead eskiw: no wall-clock budget. The conditional is checked to be
+    # evaluated under the safe_regex timeout, and the genuine fixture to
+    # time out (tests/_safe_regex_spy.py); the hang guard is catastrophic only.
 
     def test_adversarial_pattern_condition_is_false_within_budget(self):
         """{if:name~(a+)+b} against a long input collapses to false without
         stalling the render."""
         tpl = "before-{if:name~" + self._ADVERSARIAL_PATTERN + "}MATCH{/if}-after"
-        start = time.monotonic()
-        out = render(tpl, {"name": self._ADVERSARIAL_TEXT})
-        elapsed_ms = (time.monotonic() - start) * 1000
+        with recording_safe_regex() as record:
+            start = time.monotonic()
+            out = render(tpl, {"name": self._ADVERSARIAL_TEXT})
+            elapsed = time.monotonic() - start
         assert out == "before--after"
-        assert elapsed_ms < self._WALL_CLOCK_BUDGET_MS, f"elapsed {elapsed_ms:.1f}ms"
+        assert record.guarded >= 1, record
+        assert elapsed < HANG_GUARD_SECONDS
 
     def test_genuine_redos_pattern_condition_is_false_within_budget(self):
         """Genuine catastrophic-backtracking pattern exercises the safe_regex
         timeout path; conditional still evaluates to false."""
         tpl = "ok-{if:name~" + self._GENUINE_REDOS_PATTERN + "}HIT{/if}-done"
-        start = time.monotonic()
-        out = render(tpl, {"name": self._ADVERSARIAL_TEXT})
-        elapsed_ms = (time.monotonic() - start) * 1000
+        with recording_safe_regex() as record:
+            start = time.monotonic()
+            out = render(tpl, {"name": self._ADVERSARIAL_TEXT})
+            elapsed = time.monotonic() - start
         assert out == "ok--done"
-        assert elapsed_ms < self._WALL_CLOCK_BUDGET_MS, f"elapsed {elapsed_ms:.1f}ms"
+        assert record.timeouts, record
+        assert elapsed < HANG_GUARD_SECONDS
 
     def test_trace_mode_reports_regex_kind_on_adversarial_pattern(self):
         """When tracing is on, the adversarial-pattern conditional still

@@ -15,6 +15,7 @@ import logging
 import time
 
 from models import M3UChangeLog, M3UDigestSettings
+from tests._safe_regex_spy import HANG_GUARD_SECONDS, recording_safe_regex
 
 
 def _include(changes, groups, streams):
@@ -217,31 +218,35 @@ class TestIncludeThenExclude:
 
 class TestIncludeSafety:
     REAL_REDOS_PATTERN = r"(a|aa)+b"
-    WALL_CLOCK_BUDGET_MS = 500  # 5x the 100ms safe_regex default timeout
+    # Bead eskiw: the timeout firing is counted (tests/_safe_regex_spy.py)
+    # rather than inferred from a 500 ms wall-clock budget, which a loaded
+    # runner can exceed. The hang guard is catastrophic only.
 
     def test_redos_group_include_times_out_as_not_matched(self, test_session, caplog):
         evil = _change(test_session, "group_added", "a" * 30 + "!")
         sports = _change(test_session, "group_added", "Sports")
 
-        with caplog.at_level(logging.WARNING, logger="safe_regex"):
+        with caplog.at_level(logging.WARNING, logger="safe_regex"), recording_safe_regex() as record:
             start = time.monotonic()
             result = _include([evil, sports], [self.REAL_REDOS_PATTERN, "Sports"], [])
-            elapsed_ms = (time.monotonic() - start) * 1000
+            elapsed = time.monotonic() - start
 
         assert [c.group_name for c in result] == ["Sports"]
-        assert elapsed_ms < self.WALL_CLOCK_BUDGET_MS
+        assert record.timeouts, record
+        assert elapsed < HANG_GUARD_SECONDS
         assert any("[SAFE_REGEX]" in rec.getMessage() for rec in caplog.records)
 
     def test_redos_stream_include_times_out_as_not_matched(self, test_session, caplog):
         change = _change(test_session, "streams_added", "News", ["a" * 30 + "!", "ESPN"])
 
-        with caplog.at_level(logging.WARNING, logger="safe_regex"):
+        with caplog.at_level(logging.WARNING, logger="safe_regex"), recording_safe_regex() as record:
             start = time.monotonic()
             [kept] = _include([change], [], [self.REAL_REDOS_PATTERN, "ESPN"])
-            elapsed_ms = (time.monotonic() - start) * 1000
+            elapsed = time.monotonic() - start
 
         assert kept.get_stream_names() == ["ESPN"]
-        assert elapsed_ms < self.WALL_CLOCK_BUDGET_MS
+        assert record.timeouts, record
+        assert elapsed < HANG_GUARD_SECONDS
 
     def test_invalid_or_oversize_stored_pattern_matches_nothing_but_keeps_scope_on(self, test_session):
         """A stored pattern that no longer compiles matches nothing; it never widens the digest."""
