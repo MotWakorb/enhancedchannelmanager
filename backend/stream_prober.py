@@ -30,15 +30,9 @@ from operator_names import (
 import safe_regex
 
 import httpx
-from security import ssrf as _ssrf, stream_outbound as _stream_outbound
 from security.ssrf import (
     DNSResolutionError,
-    InvalidRedirectError,
-    PublicAccountLanStreamError,
-    PublicToLanRedirectError,
-    RedirectLimitError,
     SchemeDowngrade,
-    SchemeDowngradeError,
     SSRFError,
 )
 from security.stream_outbound import (
@@ -60,6 +54,20 @@ from media_bitrate import BitrateSample, TsMediaBitrateEstimator
 from models import StreamStats
 from resdet_lock import RESDET_PIPELINE_LOCK_PATH, ResdetLockError, ResdetPipelineLock
 from stream_user_agent import StreamUserAgentError, StreamUserAgentResolver
+import safe_detail as _safe_detail
+from safe_detail import (
+    ProbeNetworkRouteError,
+    ProbeRelayPolicyError,
+    ProbeStreamContentError,
+    ResolutionDetectionError,
+    log_safe_detail,
+    operator_safe_detail,
+)
+
+# Defined here before they moved to the leaf module safe_detail; callers and
+# tests still read them from stream_prober, so they stay as the same objects.
+OPERATOR_SAFE_EXCEPTION_TYPES = _safe_detail.OPERATOR_SAFE_EXCEPTION_TYPES
+SSRF_REFUSAL_OPERATOR_TEXT = _safe_detail.SSRF_REFUSAL_OPERATOR_TEXT
 from smart_sort_evaluator import (
     DEFAULT_FAILED_STREAM_SORT_ORDER,
     TIE_ORDER_CURRENT,
@@ -87,37 +95,11 @@ NETWORK_FAILURE_MARKERS = (
 )
 
 
-class ProbeNetworkRouteError(RuntimeError):
-    """An upstream connection failure whose raw diagnostic must stay private."""
-
-
 class _TransientProbeError(RuntimeError):
     """A retryable subprocess diagnostic, without provider text."""
 
 
 PROBE_RETRYABLE_HTTP_STATUSES = RETRYABLE_STREAM_HTTP_STATUSES
-
-
-class ResolutionDetectionError(RuntimeError):
-    """A resdet failure with a fixed operator-safe message."""
-
-
-class ProbeRelayPolicyError(RuntimeError):
-    """FFmpeg refused probe input under ECM's fixed input policy: a protocol,
-    an HLS segment type, or a media format ECM does not probe.
-
-    Raised only with a fixed message from ``_FFPROBE_DIAGNOSTIC_CATEGORIES``,
-    selected by FFmpeg's message shape; ffprobe's text itself is never
-    copied (GH #1151, bead enhancedchannelmanager-yupfg).
-    """
-
-
-class ProbeStreamContentError(RuntimeError):
-    """The provider served a resource that is not the expected media type.
-
-    Stream evidence, unlike :class:`ProbeRelayPolicyError`. Raised only with
-    fixed text from ``_FFPROBE_DIAGNOSTIC_CATEGORIES``.
-    """
 
 
 PROBE_PROTOCOL_REFUSED = (
@@ -292,95 +274,9 @@ PROBE_DEFERRED_REASON = "Probe deferred: provider capacity was unavailable or co
 PROBE_SCHEME_DOWNGRADE = SchemeDowngrade.ALLOW_STREAM_PROBE
 
 
-# Exception types ECM RAISES ITSELF whose message is a fixed string we wrote and
-# is therefore safe to show an operator (bead enhancedchannelmanager-3dn59).
-#
-# Classification is by exception ORIGIN, never by string-matching or scrubbing a
-# message: subprocess diagnostics from ffmpeg/ffprobe can embed the provider URL
-# with its credentials, so anything not on this list is reported by type only.
-# Membership is tested by EXACT type rather than isinstance, so a subclass
-# defined elsewhere cannot inherit the allowance on the strength of its base
-# class. If a guard message ever needs to name a host, that is a deliberate
-# decision at the raise site -- tests/security/test_probe_failure_diagnostics.py
-# fails if one starts interpolating a URL.
-OPERATOR_SAFE_EXCEPTION_TYPES: tuple = (
-    # ECM's own SSRF chokepoint. Not all fixed text: the address refusals in
-    # security/ssrf.py (_validate_parsed) name the hostname and the resolved
-    # address. Only the log carries that message; an operator surface gets
-    # SSRF_REFUSAL_OPERATOR_TEXT instead (bead sfmql, see operator_safe_detail).
-    SSRFError,
-    ProbeNetworkRouteError,  # raised here, with a fixed message
-    ProbeRelayPolicyError,   # raised here, only with _FFPROBE_DIAGNOSTIC_CATEGORIES text
-    ProbeStreamContentError,  # likewise
-    ResolutionDetectionError,
-    DNSResolutionError,
-    # Raised only in security.stream_outbound, with one of two fixed
-    # messages (beads 7zp2t and 5bjhu): a probe the provider sent into the
-    # LAN says so by name.
-    PublicToLanRedirectError,
-    # Bead cwa39: a LAN stream of a public M3U account. Raised only in
-    # security.stream_outbound, with PUBLIC_ACCOUNT_LAN_STREAM_REFUSED.
-    PublicAccountLanStreamError,
-    # Bead 6u5la: nhwb1's redirect refusals, each raised with fixed text that
-    # names no URL or address (security/ssrf.py validate_redirect and
-    # check_redirect_depth, security/stream_outbound.py _redirect_target).
-    RedirectLimitError,
-    SchemeDowngradeError,
-    InvalidRedirectError,
-    StreamUserAgentError,
-    # Bead sfmql: the refusals whose only text is a fixed MESSAGE
-    # (security.ssrf.FixedTextRefusalError), so a report shows each by name.
-    _ssrf.MissingHostnameError,
-    _ssrf.PolicyNotLoadedError,
-    _stream_outbound.IsolatedTransportRequiredError,
-    _stream_outbound.UnparsableStreamURLError,
-    _stream_outbound.StreamURLFragmentError,
-    _stream_outbound.StreamURLTimeoutRewriteError,
-    _stream_outbound.RtpLocalAddressError,
-    _stream_outbound.RelayResourceLimitError,
-    _stream_outbound.RelayPlaylistRefusedError,
-    _stream_outbound.RelayManifestRefusedError,
-    _stream_outbound.StreamURLEncodingError,
-    _stream_outbound.StreamURLControlCharacterError,
-    _stream_outbound.StreamURLMissingHostnameError,
-    _stream_outbound.LocalSocketOptionError,
-    _stream_outbound.SourceFilterError,
-    _stream_outbound.UdpFifoSizeError,
-)
-
-
-# What a probe report, a task report or any other operator surface shows for a
-# base SSRFError (bead sfmql). Every base raise left names a value (the denied
-# address, the host, the scheme, a parse error), so its message goes to the log
-# only (log_safe_detail). The named subclasses on the list above keep their own
-# fixed text.
-SSRF_REFUSAL_OPERATOR_TEXT = "Refused by ECM's outbound stream policy; the ECM log has the reason"
-
-
-def log_safe_detail(exc: BaseException) -> Optional[str]:
-    """Return ``exc``'s message for the ECM log iff its EXACT type is listed.
-
-    See :data:`OPERATOR_SAFE_EXCEPTION_TYPES`. Returning ``None`` means the
-    caller must log the exception CLASS only. A base ``SSRFError`` message may
-    name a host and an address: fine in the log, never on an operator surface,
-    which uses :func:`operator_safe_detail`.
-    """
-    if type(exc) in OPERATOR_SAFE_EXCEPTION_TYPES:
-        return "".join(char if char.isprintable() else " " for char in str(exc)).strip() or None  # stored-exception-text: only the exact operator-safe types above, whose messages are ECM's own guard text
-    return None
-
-
-def operator_safe_detail(exc: BaseException) -> Optional[str]:
-    """Return the text an operator may see for ``exc``, or None.
-
-    A base ``SSRFError`` reads as :data:`SSRF_REFUSAL_OPERATOR_TEXT`; another
-    listed type (:data:`OPERATOR_SAFE_EXCEPTION_TYPES`) reads as its own fixed
-    message. Returning ``None`` means the caller must log the exception CLASS
-    only and show generic text.
-    """
-    if type(exc) is SSRFError:
-        return SSRF_REFUSAL_OPERATOR_TEXT
-    return log_safe_detail(exc)
+# The operator-safe exception list, SSRF_REFUSAL_OPERATOR_TEXT, log_safe_detail
+# and operator_safe_detail live in the leaf module safe_detail, so modules that
+# need them do not import this one; they are imported above and re-exported.
 
 
 def _served_url(response, requested: str) -> str:

@@ -455,8 +455,8 @@ class FixedTextRefusalError(SSRFError):
     address and a probe report can show it as written. A base
     :class:`SSRFError` may name the host and the address it resolved to; the
     probe report shows fixed text for it instead
-    (``stream_prober.SSRF_REFUSAL_OPERATOR_TEXT``). Each subclass is listed in
-    ``stream_prober.OPERATOR_SAFE_EXCEPTION_TYPES``;
+    (``safe_detail.SSRF_REFUSAL_OPERATOR_TEXT``). Each subclass is listed in
+    ``safe_detail.OPERATOR_SAFE_EXCEPTION_TYPES``;
     tests/security/test_sfmql_ssrf_operator_text.py fails if one is missing
     or is raised with an argument.
     """
@@ -481,7 +481,7 @@ def refusal_operator_text(subject: str, exc: SSRFError) -> str:
     Bead 54kos, the same split bead sfmql made for probe reports: a base
     :class:`SSRFError` names the host and the address it resolved to, so the
     operator text is fixed and the caller logs the detail
-    (``stream_prober.log_safe_detail``); a :class:`FixedTextRefusalError`
+    (``safe_detail.log_safe_detail``); a :class:`FixedTextRefusalError`
     keeps its own fixed :attr:`~FixedTextRefusalError.MESSAGE`, which names no
     value; a failed lookup says so.
 

@@ -9,7 +9,7 @@ WebDAV and Google Drive adapters' test-connection and upload results.
 
 Each now uses ``security.ssrf.refusal_operator_text``: fixed text for a base
 ``SSRFError``, the named text of a ``FixedTextRefusalError``, and the detail in
-the ECM log only (``stream_prober.log_safe_detail``).
+the ECM log only (``safe_detail.log_safe_detail``).
 """
 import ipaddress
 import logging

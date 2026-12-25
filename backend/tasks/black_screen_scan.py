@@ -12,6 +12,7 @@ from typing import Optional
 
 from database import get_session
 from log_utils import redact_exception, stored_exception_text
+from safe_detail import log_safe_detail, operator_safe_detail
 from stream_prober import PROBE_MAX_IN_FLIGHT
 from models import StreamStats
 from task_scheduler import TaskScheduler, TaskResult, ScheduleConfig, ScheduleType
@@ -291,7 +292,6 @@ class BlackScreenScanTask(TaskScheduler):
                         else:
                             clear_count += 1
                 except Exception as e:
-                    from stream_prober import log_safe_detail, operator_safe_detail
                     # The log may name a refused host and address; the report may not (bead sfmql).
                     detail = operator_safe_detail(e) or "Black screen detection failed"
                     error_count += 1

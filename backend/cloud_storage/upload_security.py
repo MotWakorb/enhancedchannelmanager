@@ -33,6 +33,7 @@ import logging
 import re
 import ssl
 
+from safe_detail import log_safe_detail
 from security.ssrf import (
     SSRFError,
     ResolvedTarget,
@@ -189,14 +190,12 @@ def refused_destination_text(subject: str, error: SSRFError) -> str:
     a base :class:`SSRFError` message names the endpoint host and the address it
     resolved to, so the result carries
     :func:`security.ssrf.refusal_operator_text` and only the log carries the
-    reason (``stream_prober.log_safe_detail``).
+    reason (``safe_detail.log_safe_detail``).
 
     Args:
         subject: the endpoint as the operator knows it, e.g. ``"The S3 endpoint"``.
         error: the refusal from :func:`preresolve_endpoint`.
     """
-    from stream_prober import log_safe_detail
-
     logger.warning(
         "[CLOUD] %s refused by the outbound address policy: %s",
         subject,

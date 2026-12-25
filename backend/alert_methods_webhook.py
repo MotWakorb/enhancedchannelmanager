@@ -53,6 +53,7 @@ import httpx  # ssrf-ok: every request goes through security.stream_outbound.SSR
 from alert_methods import AlertMessage, AlertMethod, DEFAULT_ALERT_CATEGORY, register_method
 from credential_sentinel import CREDENTIAL_SECRET_KEYS, REDACTION_SENTINEL
 from log_utils import redact_exception_text, redact_stored_credentials, stored_exception_text
+from safe_detail import log_safe_detail
 from security import ssrf
 from security.stream_outbound import SSRFPinnedTransport
 
@@ -412,8 +413,6 @@ class WebhookMethod(AlertMethod):
         try:
             ssrf.validate_outbound_url(config["webhook_url"], ssrf.get_ssrf_mode())
         except ssrf.SSRFError as exc:
-            from stream_prober import log_safe_detail
-
             logger.info(
                 "[ALERTS-WEBHOOK] Webhook destination refused by the outbound policy: %s",
                 log_safe_detail(exc) or type(exc).__name__,

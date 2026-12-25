@@ -25,6 +25,7 @@ from urllib.parse import urlsplit
 import httpx  # ssrf-ok: every request goes through security.stream_outbound.SSRFPinnedTransport
 
 from alert_methods import AlertMessage, AlertMethod, register_method
+from safe_detail import log_safe_detail
 from security import ssrf
 from security.stream_outbound import SSRFPinnedTransport
 
@@ -121,8 +122,6 @@ class NtfyMethod(AlertMethod):
         try:
             ssrf.validate_outbound_url(config["server_url"], ssrf.get_ssrf_mode())
         except ssrf.SSRFError as exc:
-            from stream_prober import log_safe_detail
-
             logger.info(
                 "[ALERTS-NTFY] ntfy server refused by the outbound policy: %s",
                 log_safe_detail(exc) or type(exc).__name__,
