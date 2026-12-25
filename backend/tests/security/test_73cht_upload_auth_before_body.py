@@ -245,6 +245,9 @@ ADMIN_GATED_UPLOADS = [
     "/api/channels/import-csv",
     "/api/m3u/upload",
     "/api/tls/upload-cert",
+    # Bead w6nrx: admin-only since 0.18.2-0277.
+    "/api/channel-pipeline/rules/analyze/from-bundle",
+    "/api/auto-creation/rules/analyze/from-bundle",
 ]
 
 

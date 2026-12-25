@@ -21,7 +21,9 @@ POST /api/channel-pipeline/rules/analyze/from-bundle   (multipart, file=<tar.gz>
 The first analyzes the rules currently in the DB. The second analyzes
 `rules.yaml` (and, if present, `channel_groups_diagnostic.json`)
 inside an uploaded debug bundle. The `from-bundle` endpoint never
-touches the DB, so it is safe to point at any user's bundle.
+touches the DB, so it is safe to point at any user's bundle. It needs an
+admin (the MCP key counts) since 0.18.2-0277, because the server spools and
+inflates the upload.
 
 The MCP server exposes both via one tool:
 

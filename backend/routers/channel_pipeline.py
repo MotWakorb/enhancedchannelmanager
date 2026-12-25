@@ -946,12 +946,18 @@ def _scan_debug_bundle(content) -> tuple[Optional[str], Optional[dict]]:
     "/rules/analyze/from-bundle",
     openapi_extra=upload_intake.multipart_openapi({"file": True}, title="DebugBundleUpload"),
 )
-async def analyze_auto_creation_rules_from_bundle(request: Request):
+async def analyze_auto_creation_rules_from_bundle(request: Request, _admin=RequireAdminIfEnabled):
     """Analyze rules.yaml inside an uploaded debug-bundle tar.gz.
 
     The bundle is read entirely in-memory and never persisted. The
     endpoint never touches the DB — you can paste in any user's bundle
     without exposing this ECM's data.
+
+    Admin-only (bead w6nrx): the upload is spooled to the temp directory and
+    then inflated, up to the bounds above, so it costs the server real disk
+    and memory. No page calls it; the MCP ``analyze_channel_pipeline_rules``
+    tool does, and ``RequireAdminIfEnabled`` admits the MCP key. The gate
+    runs before the body is read (bead 73cht).
 
     Returns the same response shape as POST /rules/analyze. If the
     bundle includes ``channel_groups_diagnostic.json`` the
