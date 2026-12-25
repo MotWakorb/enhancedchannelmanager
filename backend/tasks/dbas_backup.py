@@ -1063,9 +1063,11 @@ class DbasBackupTask(TaskScheduler):
         # executor-wrap). Retention failures never fail the upload.
         if self.retention_enabled:
             try:
+                # The folder _remote_paths uploaded to, so a path stored as
+                # "/ecm" prunes "ecm" (bead txqxu). It validated already.
                 await retention.prune_cloud_destination(
                     adapter=adapter,
-                    remote_dir=upload_path,
+                    remote_dir="/".join(split_remote_path(upload_path)),
                     dest_name=target_name,
                     verified_success=True,
                     last_n=self.retention_last_n,

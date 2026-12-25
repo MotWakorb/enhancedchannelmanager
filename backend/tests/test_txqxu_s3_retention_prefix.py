@@ -8,14 +8,18 @@ target was never pruned. These tests use a fake S3 client that applies
 ``Prefix`` and ``Delimiter`` the way S3 does, so a wrong prefix lists nothing,
 a prefix without its trailing ``/`` also lists ``ecm-old/``, and a listing
 without a delimiter also lists ``ecm/nested/``.
+
+``tasks.dbas_backup`` hands retention the normal form; that hand-off is
+tested in ``tests/tasks/test_dbas_backup_retention.py``.
 """
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 import pytest
 
+from cloud_storage.remote_path import split_remote_path
 from cloud_storage.s3_adapter import S3Adapter
 from dbas import retention
 
@@ -71,10 +75,11 @@ def _adapter():
 
 
 async def _prune(client, stored_upload_path, last_n=2):
+    """Prune as tasks.dbas_backup does: with the stored path's normal form."""
     with patch.object(S3Adapter, "_get_client", return_value=client):
         return await retention.prune_cloud_destination(
             adapter=_adapter(),
-            remote_dir=stored_upload_path,
+            remote_dir="/".join(split_remote_path(stored_upload_path)),
             dest_name="Office S3",
             verified_success=True,
             last_n=last_n,
@@ -121,12 +126,14 @@ async def test_prunes_the_bucket_root_without_touching_folders(stored):
 
 
 @pytest.mark.asyncio
-async def test_lists_only_direct_children_of_the_folder():
+@pytest.mark.parametrize("stored", ["/ecm", "ecm", "/ecm/", "//ecm//", "./ecm"])
+async def test_s3_lists_only_direct_children_whatever_the_stored_form(stored):
+    """The adapter normalises its own argument, whoever calls it."""
     backups = ["ecm/" + _name(d) for d in range(3)]
     client = FakeS3Client(backups + _NEIGHBOURS)
 
     with patch.object(S3Adapter, "_get_client", return_value=client):
-        listed = await _adapter().list_files("/ecm")
+        listed = await _adapter().list_files(stored)
 
     assert sorted(listed) == sorted(backups + ["ecm/notes.txt"])
     assert {call["Prefix"] for call in client.list_calls} == {"ecm/"}
@@ -134,31 +141,11 @@ async def test_lists_only_direct_children_of_the_folder():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("stored, listed, deleted", [
-    ("/ecm//daily/", "ecm/daily", "ecm/daily/" + _name(1)),
-    ("/", "", _name(1)),
-])
-async def test_every_adapter_is_handed_the_normal_form(stored, listed, deleted):
-    """Retention normalises before any adapter sees the path, not only for S3."""
-    adapter = AsyncMock()
-    adapter.list_files.return_value = [_name(0), _name(1)]
-    adapter.delete.return_value = True
-
-    await retention.prune_cloud_destination(
-        adapter=adapter, remote_dir=stored, dest_name="t", verified_success=True,
-        last_n=1, max_age_days=3650, now=_NOW,
-    )
-
-    adapter.list_files.assert_awaited_once_with(listed)
-    adapter.delete.assert_awaited_once_with(deleted)
-
-
-@pytest.mark.asyncio
-async def test_a_climbing_upload_path_lists_and_deletes_nothing():
+async def test_s3_refuses_a_climbing_path_without_listing():
     client = FakeS3Client(["ecm/" + _name(d) for d in range(4)])
 
-    summary = await _prune(client, "ecm/../other")
+    with patch.object(S3Adapter, "_get_client", return_value=client):
+        listed = await _adapter().list_files("ecm/../other")
 
-    assert summary == {"deleted": 0, "failed": 0, "skipped_reason": "invalid_path"}
+    assert listed == []
     assert client.list_calls == []
-    assert client.deleted == []
