@@ -21,6 +21,7 @@ the Graph client and the Dropbox SDK client. No network.
 """
 from __future__ import annotations
 
+import os
 import re
 import sys
 from datetime import datetime, timedelta, timezone
@@ -527,3 +528,48 @@ def test_local_sidecar_that_fails_to_delete_is_logged(tmp_path, monkeypatch, cap
     assert result == {"deleted": 1, "failed": 0, "skipped_reason": None}
     assert not (backups / zips[1]).exists()
     assert any(zips[1] + ".sha256" in r.getMessage() for r in caplog.records)
+
+
+def test_local_symlinked_sidecar_inside_the_folder_is_not_followed(tmp_path, monkeypatch):
+    """A link named like a pruned ZIP's sidecar must not delete the kept backup it points to.
+
+    Bead bx56s: the rule manual delete follows (bead 73rsh). The link itself is
+    left alone too, as manual delete leaves it.
+    """
+    backups = tmp_path / "backups"
+    backups.mkdir()
+    kept, pruned = _name(0), _name(1)
+    (backups / kept).write_bytes(b"kept zip")
+    (backups / pruned).write_bytes(b"zip")
+    link = backups / (pruned + ".sha256")
+    os.symlink(backups / kept, link)
+    monkeypatch.setattr(retention, "BACKUPS_DIR", backups)
+
+    result = retention.prune_local_backups(
+        verified_success=True, last_n=1, max_age_days=3650, now=_NOW,
+    )
+
+    assert result == {"deleted": 1, "failed": 0, "skipped_reason": None}
+    assert not (backups / pruned).exists()
+    assert (backups / kept).read_bytes() == b"kept zip"
+    assert link.is_symlink()
+
+
+def test_local_symlinked_sidecar_outside_the_folder_is_not_followed(tmp_path, monkeypatch):
+    backups = tmp_path / "backups"
+    backups.mkdir()
+    outside = tmp_path / "outside.txt"
+    outside.write_text("keep me")
+    kept, pruned = _name(0), _name(1)
+    (backups / kept).write_bytes(b"kept zip")
+    (backups / pruned).write_bytes(b"zip")
+    os.symlink(outside, backups / (pruned + ".sha256"))
+    monkeypatch.setattr(retention, "BACKUPS_DIR", backups)
+
+    result = retention.prune_local_backups(
+        verified_success=True, last_n=1, max_age_days=3650, now=_NOW,
+    )
+
+    assert result == {"deleted": 1, "failed": 0, "skipped_reason": None}
+    assert not (backups / pruned).exists()
+    assert outside.read_text() == "keep me"
