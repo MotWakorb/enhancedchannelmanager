@@ -14,10 +14,19 @@ held to ``max_output``. A layer is recognised by the gzip magic number, so a
 ``.gz`` file served without ``Content-Encoding`` is inflated and a plain file
 is not. With ``stop_at`` the read ends once the inflated text contains it
 (the XMLTV readers stop at the first ``<programme>``).
+
+The caps bound the size, not the time: httpx's read timeout applies to each
+read, so a server that sends a byte just inside it can hold a fetch open with
+no end (bead hdhms). :func:`fetch_deadline` puts one wall-clock deadline over
+the whole fetch (connect, headers and body), and
+:func:`fetch_deadline_seconds` sizes it from the download cap.
 """
 from __future__ import annotations
 
+import asyncio
 import zlib
+from contextlib import asynccontextmanager
+from typing import AsyncIterator
 
 import httpx
 
@@ -48,6 +57,66 @@ class BodyTooLargeError(Exception):
 
 class BodyDecodeError(Exception):
     """The body says it is compressed and does not inflate."""
+
+
+#: The slowest average rate a source fetch is allowed: 256 KiB/s (2 Mbit/s).
+FETCH_MIN_RATE_BYTES_PER_SECOND = 256 * 1024
+#: Time for the lookup, the connect and the first byte, on top of the transfer.
+FETCH_START_ALLOWANCE_SECONDS = 60
+#: No fetch runs longer than this, whatever its cap.
+FETCH_MAX_DEADLINE_SECONDS = 600
+
+
+def fetch_deadline_seconds(max_download: int) -> float:
+    """The wall-clock deadline for a fetch whose download is capped at ``max_download``.
+
+    The cap read at :data:`FETCH_MIN_RATE_BYTES_PER_SECOND`, plus
+    :data:`FETCH_START_ALLOWANCE_SECONDS`, held to
+    :data:`FETCH_MAX_DEADLINE_SECONDS`. A source that sends its whole
+    capped body slower than that on average is failed; a real one sends a
+    few MB in seconds.
+    """
+    return min(
+        FETCH_START_ALLOWANCE_SECONDS + max_download / FETCH_MIN_RATE_BYTES_PER_SECOND,
+        FETCH_MAX_DEADLINE_SECONDS,
+    )
+
+
+def deadline_text(seconds: float) -> str:
+    """``seconds`` as an operator reads it: ``10 minutes``, ``160 seconds``."""
+    if seconds >= 120 and seconds % 60 == 0:
+        return f"{int(seconds // 60)} minutes"
+    return f"{seconds:g} seconds"
+
+
+class FetchDeadlineError(Exception):
+    """The fetch ran past its wall-clock deadline (bead hdhms).
+
+    Attributes:
+        seconds: the deadline, in seconds.
+    """
+
+    def __init__(self, seconds: float):
+        self.seconds = seconds
+        super().__init__(f"Fetch exceeded its {seconds:g} s deadline")
+
+
+@asynccontextmanager
+async def fetch_deadline(seconds: float) -> AsyncIterator[None]:
+    """Cancel the block once ``seconds`` have passed; raise :class:`FetchDeadlineError`.
+
+    Wrap the whole ``stream_request(...)`` block, so leaving it on the
+    deadline closes the response and its connection. A ``TimeoutError`` the
+    block raises itself is not the deadline and propagates unchanged.
+    """
+    scope = asyncio.timeout(seconds)
+    try:
+        async with scope:
+            yield
+    except TimeoutError:
+        if scope.expired():
+            raise FetchDeadlineError(seconds) from None
+        raise
 
 
 class _Layer:

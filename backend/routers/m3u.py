@@ -36,7 +36,15 @@ from log_utils import (
 from operator_names import name_phrase
 from security.ssrf import SSRFError, outbound_source_refusal_message
 from security.stream_outbound import stream_request
-from services.bounded_body import BodyDecodeError, BodyTooLargeError, read_bounded
+from services.bounded_body import (
+    BodyDecodeError,
+    BodyTooLargeError,
+    FetchDeadlineError,
+    deadline_text,
+    fetch_deadline,
+    fetch_deadline_seconds,
+    read_bounded,
+)
 from services.m3u_account_read import (
     is_password_placeholder,
     m3u_account_read_shape,
@@ -79,6 +87,10 @@ M3U_FETCH_TIMEOUT = httpx.Timeout(60.0, connect=10.0)
 # early; an Xtream Codes m3u_plus playlist with VOD and series runs to tens of
 # MB, and 200 MB leaves room for the largest while bounding memory.
 M3U_FETCH_MAX_BYTES = 200 * 1024 * 1024
+# The read timeout above is per read; this is the whole fetch (bead hdhms).
+# The cap at the floor rate plus the start allowance is 860 s, so it is the
+# ten-minute ceiling: a 200 MB playlist needs about 350 KiB/s on average.
+M3U_FETCH_DEADLINE_SECONDS = fetch_deadline_seconds(M3U_FETCH_MAX_BYTES)
 
 # The request-body keys a journal row may carry (enhancedchannelmanager-f88y3.20).
 # An allowlist, not a denylist: the account body also carries the password,
@@ -761,7 +773,9 @@ async def get_m3u_stream_metadata(account_id: int):
         # refused, as for every outbound path but stream media.
         subject = name_phrase(account, "M3U account")
         try:
-            async with stream_request(
+            # One deadline over the connect, the headers and the body (bead
+            # hdhms); leaving stream_request on it closes the connection.
+            async with fetch_deadline(M3U_FETCH_DEADLINE_SECONDS), stream_request(
                 m3u_url,
                 headers={"Accept-Encoding": "gzip"},
                 timeout=M3U_FETCH_TIMEOUT,
@@ -784,6 +798,17 @@ async def get_m3u_stream_metadata(account_id: int):
                 detail=(
                     f"Failed to fetch M3U file: {subject} sent more than "
                     f"{M3U_FETCH_MAX_BYTES // (1024 * 1024)} MB, so ECM stopped reading it."
+                ),
+            ) from None
+        except FetchDeadlineError as exc:
+            logger.warning(
+                "[M3U] M3U file for account %s passed its %s s deadline", account_id, exc.seconds,
+            )
+            raise HTTPException(
+                status_code=502,
+                detail=(
+                    f"Failed to fetch M3U file: {subject} took longer than "
+                    f"{deadline_text(exc.seconds)} to send its playlist, so ECM stopped reading it."
                 ),
             ) from None
         except BodyDecodeError:
