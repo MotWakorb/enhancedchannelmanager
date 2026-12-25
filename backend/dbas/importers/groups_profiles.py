@@ -130,6 +130,9 @@ _NON_CREATE_KEYS = frozenset(
         "channel_count_total",
         "created_at",
         "updated_at",
+        # Dispatcharr 0.31+ refuses to edit or delete a locked profile, so a
+        # row ECM created locked could never be rolled back (bead …-iu79c).
+        "locked",
     }
 )
 
@@ -540,6 +543,15 @@ async def _import_category(
                 unresolved_type.value,
             )
             continue
+
+        if archive_row.get("locked") is True:
+            # A built-in the destination does not ship under this name. Created
+            # unlocked (``locked`` is never sent) so a rollback can remove it.
+            report.notes.append(
+                "%s '%s' was a protected built-in on the source Dispatcharr and "
+                "this one has none by that name; it is restored as an ordinary "
+                "%s." % (noun.capitalize(), label, noun)
+            )
 
         if is_dry_run:
             cat.would_create += 1
