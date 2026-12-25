@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as api from '../services/api';
+import { actAsItAppears } from '../test/utils/dialogOpenRace';
 import {
   PROFILE_CONFLICT_REVIEW_EVENT,
   PROFILE_CONFLICT_REVIEW_STORAGE_KEY,
@@ -90,6 +91,24 @@ describe('ProfileConflictReviewModal', () => {
       9, 'choice-sports', expect.any(AbortSignal),
     ));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('keeps a choice picked the moment the dialog appears (bead e5inp)', async () => {
+    // The dialog appears on its own when the reviews load; pick a choice in
+    // the window between its commit and its effects.
+    const stop = actAsItAppears<HTMLInputElement>(
+      'input[value="choice-sports"]',
+      (radio) => radio.click(),
+    );
+    try {
+      render(<ProfileConflictReviewModal />);
+      const radio = await screen.findByRole('radio', { name: /Sports \+ Family/ });
+      await waitFor(() => expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true));
+      expect(radio).toBeChecked();
+      expect(screen.getByRole('button', { name: 'Apply selected choice' })).toBeEnabled();
+    } finally {
+      stop();
+    }
   });
 
   it('Decide later, close, and Escape dismiss only this fingerprint for the session', async () => {

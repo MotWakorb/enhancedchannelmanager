@@ -4,6 +4,7 @@ import type { CreateEPGSourceRequest } from '../services/api';
 import { useAsyncOperation } from '../hooks/useAsyncOperation';
 import { ModalOverlay } from './ModalOverlay';
 import { useOwnedDialog } from '../hooks/useOwnedDialog';
+import { useResetWhenChanged } from '../hooks/useResetWhenChanged';
 import { render as renderTemplate, TemplateSyntaxError } from '../utils/templateEngine';
 import * as api from '../services/api';
 import { logger } from '../utils/logger';
@@ -294,8 +295,10 @@ export const DummyEPGSourceModal = memo(function DummyEPGSourceModal({ isOpen, s
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Load source data when modal opens
-  useEffect(() => {
+  // Load source data when modal opens, during render: an effect ran after the
+  // form was on screen and wiped input given before it (bead e5inp).
+  // clearError only sets this component's own error state.
+  useResetWhenChanged([isOpen, source], () => {
     if (isOpen) {
       if (source) {
         const props = (source.custom_properties as DummyEPGCustomProperties) || {};
@@ -369,7 +372,7 @@ export const DummyEPGSourceModal = memo(function DummyEPGSourceModal({ isOpen, s
       setServerPreviewError(null);
       setExpandedTraces(new Set());
     }
-  }, [isOpen, source, clearError]);
+  });
 
   // Validate regex pattern
   const validateRegex = useCallback((pattern: string, setError: (error: string | null) => void) => {
