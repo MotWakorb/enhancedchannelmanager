@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback, memo } from 'react';
 import type { Logo } from '../types';
 import * as api from '../services/api';
+import { uploadLogoConfirmingReplace } from '../utils/logoUpload';
 import './ModalBase.css';
 import './LogoModal.css';
 import { ModalOverlay } from './ModalOverlay';
@@ -198,7 +199,7 @@ export const LogoModal = memo(function LogoModal({ isOpen, onClose, onSaved, log
         // Upload new logo file
         // Note: The uploadLogo API should handle the name, but if not,
         // we may need to update immediately after
-        const newLogo = await api.uploadLogo(file);
+        const newLogo = await uploadLogoConfirmingReplace(file);
         // Update name if different from what was uploaded
         if (newLogo.name !== name.trim()) {
           await api.updateLogo(newLogo.id, { name: name.trim() });

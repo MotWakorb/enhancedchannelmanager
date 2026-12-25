@@ -62,6 +62,7 @@ from config import get_settings
 from csv_handler import parse_csv, generate_csv, generate_template, CSVParseError
 from database import get_session
 from dispatcharr_client import (
+    LogoFileExistsError,
     get_client,
     logo_was_reused,
     strip_logo_reuse_marker,
@@ -1565,35 +1566,88 @@ async def create_logo(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
+async def _identical_existing_logo(client, exists: LogoFileExistsError, contents: bytes):
+    """The logo row Dispatcharr already holds under this file name, when its
+    image is byte-for-byte ``contents``; otherwise ``None``.
+
+    Best-effort: a failed lookup or image read answers ``None``, so the caller
+    asks the operator rather than reusing an image it could not compare.
+    """
+    try:
+        existing = await client.find_logo_by_url(exists.dispatcharr_path)
+        if not existing or existing.get("id") is None:
+            return None
+        current = await client.fetch_logo_image(existing["id"])
+    except Exception as exc:  # noqa: BLE001 - comparison is best-effort
+        logger.warning(
+            "[CHANNELS-LOGO] Could not compare with the existing logo file: %s",
+            type(exc).__name__,
+        )
+        return None
+    return existing if current == contents else None
+
+
 @router.post(
     "/logos/upload",
-    openapi_extra=upload_intake.multipart_openapi({"file": True}, title="LogoUpload"),
+    openapi_extra=upload_intake.multipart_openapi(
+        {"file": True},
+        {"overwrite": (False, "\"true\" replaces a logo file of the same name in Dispatcharr.")},
+        title="LogoUpload",
+    ),
 )
 async def upload_logo(request: Request, _admin=RequireAdminIfEnabled):
     """Upload a logo image file directly to Dispatcharr. Admin only (operator-only write, bd-v7n9f).
 
     The upload is read here, after the admin gate (bead 73cht).
+
+    Dispatcharr 0.30+ refuses a file name it already holds unless the upload
+    says ``overwrite``. When the held image is the one being uploaded, it is
+    reused; otherwise this answers 409 naming the file, and the client may
+    resend with ``overwrite=true`` once the operator confirms the replace.
     """
     async with upload_intake.upload_form(request, max_files=1) as form:
         file = upload_intake.form_file(form, "file")
+        overwrite_raw = upload_intake.form_text(form, "overwrite", required=False)
         logger.debug("[CHANNELS-LOGO] POST /channels/logos/upload - filename=%s", file.filename)
         if not file.content_type or not file.content_type.startswith("image/"):
             raise HTTPException(status_code=400, detail="File must be an image")
         contents = await file.read()
+    overwrite = (overwrite_raw or "").strip().lower() == "true"
     name = os.path.splitext(file.filename or "logo")[0]
+    filename = file.filename or "logo.png"
     client = get_client()
     try:
         start = time.time()
-        result = await client.upload_logo_file(
-            name=name,
-            filename=file.filename or "logo.png",
-            content=contents,
-            content_type=file.content_type,
-        )
+        try:
+            result = await client.upload_logo_file(
+                name=name,
+                filename=filename,
+                content=contents,
+                content_type=file.content_type,
+                overwrite=overwrite,
+            )
+        except LogoFileExistsError as exists:
+            existing = await _identical_existing_logo(client, exists, contents)
+            if existing is None:
+                logger.info("[CHANNELS-LOGO] Upload refused: the file name is already in use")
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"A logo file named '{os.path.basename(filename)}' already "
+                        "exists in Dispatcharr with a different image."
+                    ),
+                ) from None
+            logger.info(
+                "[CHANNELS-LOGO] Upload matches existing logo id=%s; reusing it",
+                existing.get("id"),
+            )
+            return _rewrite_logo_cache_url(existing, _ecm_origin(request))
         elapsed_ms = (time.time() - start) * 1000
         logger.info("[CHANNELS-LOGO] Uploaded logo id=%s name=%s in %.1fms", result.get('id'), name, elapsed_ms)
         # Rewrite so a just-uploaded logo renders immediately (GH #662).
         return _rewrite_logo_cache_url(result, _ecm_origin(request))
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("[CHANNELS-LOGO] Logo upload failed: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")

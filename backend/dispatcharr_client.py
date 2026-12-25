@@ -17,6 +17,7 @@ from typing import Awaitable, Callable, Optional, TypeVar
 from config import get_settings, DispatcharrSettings
 from concurrency import run_cpu_bound
 from log_utils import redact_exception, redact_exception_text
+from logo_upload_errors import LogoFileExistsError
 from security.ssrf import OutboundRefusedError, SSRFError
 from security.stream_outbound import SSRFPinnedTransport
 
@@ -2439,17 +2440,28 @@ class DispatcharrClient:
             return None
 
     async def upload_logo_file(self, name: str, filename: str,
-                               content: bytes, content_type: str) -> dict:
+                               content: bytes, content_type: str,
+                               *, overwrite: bool = False) -> dict:
         """Upload a logo image file directly to Dispatcharr.
 
         Uses the /api/channels/logos/upload/ multipart endpoint so the file
         is stored and served by Dispatcharr, not ECM.
+
+        Dispatcharr 0.30+ refuses with 409 when ``/data/logos/<filename>``
+        already exists, unless ``overwrite`` is sent; that refusal raises
+        :class:`LogoFileExistsError`. Older servers ignore the field and
+        replace the file. The field is sent only when ``overwrite`` is True.
         """
+        form = {"name": name}
+        if overwrite:
+            form["overwrite"] = "true"
         response = await self._request(
             "POST", "/api/channels/logos/upload/",
             files={"file": (filename, content, content_type)},
-            data={"name": name},
+            data=form,
         )
+        if response.status_code == 409:
+            raise LogoFileExistsError(filename)
         if response.status_code >= 400:
             error_body = response.text
             raise Exception(f"Logo upload failed: {response.status_code} - {error_body}")
