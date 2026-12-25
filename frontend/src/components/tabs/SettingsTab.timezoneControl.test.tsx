@@ -224,7 +224,11 @@ describe('SettingsTab Timezone control accessibility (oo2mx)', () => {
     vi.mocked(api.getStreams).mockResolvedValue({ count: 0, next: null, previous: null, results: [] });
   });
 
-  it('is named "Timezone" and, for a non-admin, described with the admin-only sentence and still focusable', async () => {
+  it('is named "Timezone" and, for a non-admin, described with the admin-only sentence and locked', async () => {
+    // Bead 69z37: every shared field on the page is admin-only now, so the
+    // whole page fieldset is disabled for a non-admin and a page notice says
+    // why. That takes the trigger out of the tab order with its neighbours;
+    // its own description still carries the admin-only sentence.
     mockUser = { is_admin: false, username: 'viewer' };
     render(<SettingsTab onSaved={vi.fn()} initialSettingsPage="general" />);
 
@@ -233,11 +237,10 @@ describe('SettingsTab Timezone control accessibility (oo2mx)', () => {
     expect(trigger).toHaveAccessibleDescription(/Channel Pipeline and Event Sync rule date windows/);
     expect(trigger).toHaveAccessibleDescription(/Only an administrator can change the timezone\./);
     expect(trigger).toHaveAttribute('aria-disabled', 'true');
-    expect(trigger).not.toHaveAttribute('disabled');
+    expect(trigger).toBeDisabled();
+    expect(screen.getByText(/Only an administrator can change these settings\./)).toBeInTheDocument();
 
-    trigger.focus();
-    expect(trigger).toHaveFocus();
-    await userEvent.setup().keyboard('{Enter}');
+    await userEvent.setup().click(trigger);
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
   });
 

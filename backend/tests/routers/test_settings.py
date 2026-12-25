@@ -3146,12 +3146,10 @@ class TestSettingsAdminFieldGate:
     """
 
     @pytest.mark.asyncio
-    async def test_non_admin_can_change_only_prefs(self, non_admin_client):
-        """Non-admin changing ONLY theme/date_format -> 200.
-
-        The stored user_timezone is echoed back unchanged, which never trips
-        the gate (it became admin-only with bead oo2mx; see below).
-        """
+    async def test_non_admin_changing_theme_and_date_format_rejected(self, non_admin_client):
+        """69z37: theme and date format are stored install-wide like every
+        other setting, so a non-admin changing them -> 403 naming both by their
+        UI labels, and nothing is saved."""
         current = _mock_settings(theme="dark", date_format="auto", user_timezone="UTC")
         s1, s2, s3, s4, s5 = _save_mocks()
         with patch("routers.settings.get_settings", return_value=current), \
@@ -3160,11 +3158,38 @@ class TestSettingsAdminFieldGate:
             payload.update({"theme": "light", "date_format": "iso"})
             response = await non_admin_client.post("/api/settings", json=payload)
 
+        assert response.status_code == 403
+        assert response.json()["detail"] == (
+            "Only an administrator can change these settings: Theme, Date format. "
+            "Nothing was saved. Ask an ECM administrator to make the change."
+        )
+        mock_save.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_non_admin_echoing_the_stored_settings_is_not_refused(self, non_admin_client):
+        """A non-admin request that changes nothing is not a write attempt."""
+        current = _mock_settings(theme="dark", date_format="auto", user_timezone="UTC")
+        s1, s2, s3, s4, s5 = _save_mocks()
+        with patch("routers.settings.get_settings", return_value=current), \
+             s1, s2, s3, s4, s5:
+            response = await non_admin_client.post("/api/settings", json=_full_payload(current))
+
         assert response.status_code == 200, response.json()
-        saved = mock_save.call_args[0][0]
-        assert saved.theme == "light"
-        assert saved.date_format == "iso"
-        assert saved.user_timezone == "UTC"
+
+    @pytest.mark.asyncio
+    async def test_non_admin_changing_trusted_media_networks_rejected(self, non_admin_client):
+        """69z37: one of the thirteen install-wide fields the bead names."""
+        current = _mock_settings(trusted_media_networks=[])
+        s1, s2, s3, s4, s5 = _save_mocks()
+        with patch("routers.settings.get_settings", return_value=current), \
+             s1 as mock_save, s2, s3, s4, s5:
+            payload = _full_payload(current)
+            payload["trusted_media_networks"] = ["10.0.0.0/8"]
+            response = await non_admin_client.post("/api/settings", json=payload)
+
+        assert response.status_code == 403
+        assert "Trusted media/proxy networks" in response.json()["detail"]
+        mock_save.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_non_admin_changing_user_timezone_rejected(self, non_admin_client):
@@ -3180,7 +3205,7 @@ class TestSettingsAdminFieldGate:
             response = await non_admin_client.post("/api/settings", json=payload)
 
         assert response.status_code == 403
-        assert "personal preferences (theme, date format)." in response.json()["detail"]
+        assert "Only an administrator can change this setting: Timezone." in response.json()["detail"]
         mock_save.assert_not_called()
 
     @pytest.mark.asyncio
@@ -3451,6 +3476,37 @@ class TestSettingsMcpKeyGate:
             )
 
         assert response.status_code == 403
+        mock_save.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_mcp_principal_changing_m3u_account_priorities_rejected(self, async_client):
+        """69z37: the MCP ``set_m3u_account_priority`` write is refused too.
+
+        M3U account priorities order streams for every user, so changing them
+        is an admin action, and the MCP key is non-admin on this endpoint.
+        """
+        current = _mock_settings(m3u_account_priorities={})
+        runtime_settings = config.DispatcharrSettings(
+            url="http://dispatcharr:8000", username="u", password="p",
+            mcp_api_key="mcp-secret-key",
+        )
+        s1, s2, s3, s4, s5 = _save_mocks()
+        with patch("routers.settings.get_settings", return_value=current), \
+             patch("auth.dependencies.get_settings", return_value=runtime_settings), \
+             patch("routers.settings.get_auth_settings") as auth_mock, \
+             s1 as mock_save, s2, s3, s4, s5:
+            auth_mock.return_value.require_auth = True
+            auth_mock.return_value.setup_complete = True
+            payload = _full_payload(current)
+            payload["m3u_account_priorities"] = {"7": 5}
+            response = await async_client.post(
+                "/api/settings",
+                json=payload,
+                headers={"Authorization": "Bearer mcp-secret-key"},
+            )
+
+        assert response.status_code == 403
+        assert "M3U account priorities" in response.json()["detail"]
         mock_save.assert_not_called()
 
 

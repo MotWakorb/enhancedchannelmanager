@@ -6,6 +6,11 @@ did not name, so a new install-wide setting was writable by any user until
 someone remembered to list it. Now a non-admin may change only the fields in
 ``_NON_ADMIN_SETTINGS_FIELDS``, and every field must be classified.
 
+Bead 69z37 emptied the allow-list (every setting is install-wide) and moved
+its former members to ``_ADMIN_ONLY_OPERATIONAL_FIELDS``. Classification is
+still enforced, so a new field cannot become writable to a non-admin by
+omission.
+
 The gate is driven directly, field by field, with a request that echoes the
 stored values and changes exactly one field.
 """
@@ -22,15 +27,31 @@ FIELDS = set(settings_mod.SettingsRequest.model_fields)
 ALLOWED = set(settings_mod._NON_ADMIN_SETTINGS_FIELDS)
 ADMIN = set(settings_mod._ADMIN_ONLY_SETTINGS_FIELDS)
 PROTECTED = set(settings_mod._ADMIN_ONLY_PROTECTED_FIELDS)
+OPERATIONAL = set(settings_mod._ADMIN_ONLY_OPERATIONAL_FIELDS)
+LISTS = {"allow-list": ALLOWED, "admin-only": ADMIN, "protected": PROTECTED, "operational": OPERATIONAL}
 CHANGED = "phnto-changed-value"
 
 
-def _stored(field: str) -> str:
+def _stored(field: str):
+    if field == "normalization_settings":
+        # Stored as two attributes under other names (see ``_current``).
+        return settings_mod.NormalizationSettings(disabledBuiltinTags=[], customTags=[])
     return "stored-" + field
 
 
+def _changed(field: str):
+    if field == "normalization_settings":
+        return settings_mod.NormalizationSettings(disabledBuiltinTags=["country:US"])
+    return CHANGED
+
+
 def _current() -> SimpleNamespace:
-    attrs = {settings_mod._ADMIN_ONLY_SETTINGS_FIELDS.get(f, f): _stored(f) for f in FIELDS}
+    attrs = {
+        settings_mod._ADMIN_ONLY_SETTINGS_FIELDS.get(f, f): _stored(f)
+        for f in FIELDS
+        if f != "normalization_settings"
+    }
+    attrs.update(disabled_builtin_tags=[], custom_normalization_tags=[])
     return SimpleNamespace(**attrs)
 
 
@@ -49,39 +70,43 @@ def _gate(request, *, is_admin: bool = False) -> None:
 
 def test_every_field_is_classified_exactly_once():
     """Fails when a SettingsRequest field is added without being classified."""
-    unclassified = FIELDS - ALLOWED - ADMIN - PROTECTED
+    unclassified = FIELDS - ALLOWED - ADMIN - PROTECTED - OPERATIONAL
     assert not unclassified, (
-        "classify these SettingsRequest fields as non-admin, admin-only or "
-        "protected in routers/settings.py: %s" % sorted(unclassified)
+        "classify these SettingsRequest fields as non-admin, admin-only, "
+        "operational or protected in routers/settings.py: %s" % sorted(unclassified)
     )
-    assert not ALLOWED & ADMIN, sorted(ALLOWED & ADMIN)
-    assert not ALLOWED & PROTECTED, sorted(ALLOWED & PROTECTED)
-    assert not ADMIN & PROTECTED, sorted(ADMIN & PROTECTED)
+    names = sorted(LISTS)
+    for i, first in enumerate(names):
+        for second in names[i + 1:]:
+            overlap = LISTS[first] & LISTS[second]
+            assert not overlap, (first, second, sorted(overlap))
 
 
 def test_no_list_names_a_field_that_does_not_exist():
-    assert not (ALLOWED | ADMIN | PROTECTED) - FIELDS, sorted((ALLOWED | ADMIN | PROTECTED) - FIELDS)
+    named = ALLOWED | ADMIN | PROTECTED | OPERATIONAL
+    assert not named - FIELDS, sorted(named - FIELDS)
 
 
 def test_an_echo_of_the_stored_values_passes():
     _gate(_request())
 
 
-@pytest.mark.parametrize("field", sorted(ALLOWED))
-def test_a_non_admin_may_change_an_allow_listed_field(field):
-    _gate(_request(**{field: CHANGED}))
+def test_a_field_added_to_the_allow_list_becomes_writable(monkeypatch):
+    """The allow-list is empty today, but the mechanism still works."""
+    monkeypatch.setattr(settings_mod, "_NON_ADMIN_SETTINGS_FIELDS", frozenset({"theme"}))
+    _gate(_request(theme=CHANGED))
 
 
-@pytest.mark.parametrize("field", sorted(ADMIN | PROTECTED))
+@pytest.mark.parametrize("field", sorted(ADMIN | PROTECTED | OPERATIONAL))
 def test_a_non_admin_may_not_change_any_other_field(field):
     with pytest.raises(HTTPException) as info:
-        _gate(_request(**{field: CHANGED}))
+        _gate(_request(**{field: _changed(field)}))
     assert info.value.status_code == 403
 
 
-@pytest.mark.parametrize("field", sorted(ADMIN | PROTECTED))
+@pytest.mark.parametrize("field", sorted(ADMIN | PROTECTED | OPERATIONAL))
 def test_an_admin_may_change_any_field(field):
-    _gate(_request(**{field: CHANGED}), is_admin=True)
+    _gate(_request(**{field: _changed(field)}), is_admin=True)
 
 
 def test_an_unclassified_field_is_refused_to_a_non_admin():
@@ -98,7 +123,9 @@ def test_an_unclassified_field_is_refused_to_a_non_admin():
 
 
 def test_removing_a_field_from_the_allow_list_refuses_it(monkeypatch):
-    monkeypatch.setattr(settings_mod, "_NON_ADMIN_SETTINGS_FIELDS", frozenset(ALLOWED - {"theme"}))
+    monkeypatch.setattr(settings_mod, "_NON_ADMIN_SETTINGS_FIELDS", frozenset({"theme", "date_format"}))
+    _gate(_request(theme=CHANGED))
+    monkeypatch.setattr(settings_mod, "_NON_ADMIN_SETTINGS_FIELDS", frozenset({"date_format"}))
     with pytest.raises(HTTPException) as info:
         _gate(_request(theme=CHANGED))
     assert info.value.status_code == 403

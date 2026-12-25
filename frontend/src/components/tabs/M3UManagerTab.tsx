@@ -748,7 +748,8 @@ export function M3UManagerTab({
       notifications.success('M3U account priorities saved successfully.');
     } catch (err) {
       logger.error('Failed to save M3U priorities:', err);
-      notifications.error('Failed to save M3U priorities.');
+      // Priorities are an install-wide setting, admin-only for writes (bead 69z37).
+      notifications.error(configWriteErrorMessage(err, 'Failed to save M3U priorities'));
     } finally {
       setSavingPriorities(false);
     }
@@ -770,7 +771,7 @@ export function M3UManagerTab({
       setLinkedM3UAccounts(linkGroups);
     } catch (err) {
       logger.error('M3UManagerTab: failed to save linked accounts', err);
-      notifications.error('Failed to save linked accounts', 'M3U Manager');
+      notifications.error(configWriteErrorMessage(err, 'Failed to save linked accounts'), 'M3U Manager');
     }
   };
 

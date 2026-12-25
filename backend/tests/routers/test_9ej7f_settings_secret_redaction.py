@@ -165,7 +165,9 @@ class TestRetiredNotificationFieldsIgnoredOnWrite:
         with patch("routers.settings.get_settings", return_value=current), \
              s1 as mock_save, s2, s3, s4, s5:
             payload = _full_payload(current)
-            payload.update({"theme": "light", **{f: "" for f in RETIRED_FIELDS}})
+            # Bead 69z37: a non-admin may change no settings field, so the
+            # save changes nothing else; the retired fields are what is tested.
+            payload.update({f: "" for f in RETIRED_FIELDS})
             response = await non_admin_client.post("/api/settings", json=payload)
 
         assert response.status_code == 200, response.json()
@@ -173,7 +175,7 @@ class TestRetiredNotificationFieldsIgnoredOnWrite:
         assert saved.discord_webhook_url == WEBHOOK
         assert saved.telegram_bot_token == BOT_TOKEN
         assert saved.telegram_chat_id == CHAT_ID
-        assert saved.theme == "light"
+        assert saved.theme == "dark"
 
     @pytest.mark.asyncio
     async def test_non_admin_new_token_is_ignored(self, non_admin_client):

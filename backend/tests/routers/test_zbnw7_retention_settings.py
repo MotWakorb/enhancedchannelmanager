@@ -164,6 +164,6 @@ async def test_changing_a_window_is_an_admin_action(real_settings, field):
     assert refused.status_code == 403, refused.text
 
     # Echoing the stored value back (the UI posts the whole settings blob)
-    # is not a change, so a non-admin can still save their own preferences.
-    unchanged = await _request("POST", {"url": "", "theme": "light", field: 45}, admin=False)
+    # is not a change, so it is not refused.
+    unchanged = await _request("POST", {"url": "", field: 45}, admin=False)
     assert unchanged.status_code == 200, unchanged.text

@@ -42,7 +42,9 @@ always displays as `••••••••` regardless of length.
 ### Set the timezone used for daily stats, scheduled probes and rule dates
 
 Only an administrator can change the timezone, because it decides when
-rules run; for other users the dropdown is shown but disabled.
+rules run; for other users the dropdown is shown but disabled. (Every other
+setting on this page is admin-only too: see
+[Who can change settings](index.md#who-can-change-settings).)
 
 1. Go to **Settings → General**.
 2. Under **Stats Polling**, open the **Timezone** dropdown and choose your
