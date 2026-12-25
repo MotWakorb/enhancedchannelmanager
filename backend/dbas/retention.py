@@ -63,6 +63,7 @@ from typing import Optional
 
 import journal
 import journal_residue
+from cloud_storage.remote_path import RemotePathError, split_remote_path
 from config import CONFIG_DIR
 # Reuse the SINGLE compiled artifact-filename allowlist (do NOT build a new
 # dynamic regex — Semgrep flags bare re.* on dynamic patterns, and a second
@@ -278,14 +279,18 @@ async def prune_cloud_destination(
     ``adapter`` is a :class:`cloud_storage.types.CloudStorageAdapter` whose
     ``list_files`` / ``delete`` already route through the ``.5`` SSRF chokepoint
     and are executor-wrapped (a delete is a blocking outbound call to a user
-    URL). ``remote_dir`` is the upload path prefix; ``dest_name`` is the
-    operator-facing target NAME used in audit rows (never a URL/credential).
+    URL). ``remote_dir`` is the target's stored Upload Path, in any form
+    (``/ecm``, ``ecm/``, ``/``); ``dest_name`` is the operator-facing target
+    NAME used in audit rows (never a URL/credential).
 
     NEVER-ZERO / no-prune-on-failure (per-destination): returns immediately
     without listing or deleting when ``verified_success`` is False — a partial/
     failed upload to THIS destination prunes nothing.
 
     Returns a summary dict ``{deleted, failed, skipped_reason}``.
+    ``skipped_reason`` is ``unverified``, ``invalid_path`` (an Upload Path
+    :func:`cloud_storage.remote_path.split_remote_path` refuses),
+    ``list_failed`` or None.
     """
     if not verified_success:
         logger.info(
@@ -294,10 +299,23 @@ async def prune_cloud_destination(
         )
         return {"deleted": 0, "failed": 0, "skipped_reason": "unverified"}
 
+    # The folder the upload wrote to: the stored Upload Path in the normal
+    # form tasks.dbas_backup joins file names to ("ecm", or "" for the root),
+    # so a path stored as "/ecm" lists and deletes where the backups are
+    # (bead txqxu). A path the upload would refuse prunes nothing.
+    try:
+        prefix = "/".join(split_remote_path(remote_dir))
+    except RemotePathError:
+        logger.warning(
+            "[RETENTION] Cloud prune for destination '%s' skipped: its Upload "
+            "Path is not valid.", dest_name,
+        )
+        return {"deleted": 0, "failed": 0, "skipped_reason": "invalid_path"}
+
     # Cloud listing (routes through the chokepoint + executor-wrap inside the
     # adapter). Adapters return bare leaf filenames.
     try:
-        listing = await adapter.list_files(remote_dir)
+        listing = await adapter.list_files(prefix)
     except Exception as e:
         # Do not let a listing failure cascade — log the destination NAME only
         # (never the exception body, which can carry a URL/credential).
@@ -311,7 +329,6 @@ async def prune_cloud_destination(
     names = [Path(str(n)).name for n in (listing or [])]
     _kept, pruned = select_prunable(names, last_n, max_age_days, now)
 
-    prefix = (remote_dir or "").strip("/")
     deleted = 0
     failed = 0
     for filename, reason in pruned:

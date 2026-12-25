@@ -1010,8 +1010,8 @@ class DbasBackupTask(TaskScheduler):
             return {"target_id": target_id, "success": False, "reason": reason}
         # A row saved before the API normalised Upload Paths may hold a
         # repeated slash or a "." segment: _remote_paths uploads to the
-        # normal form (bead v3h1u). Retention below still lists the stored
-        # path, as it always has.
+        # normal form (bead v3h1u), and retention below lists and prunes that
+        # same normal form (bead txqxu).
         if upload_path_needed_normalizing(upload_path):
             logger.info(
                 "[DBAS_BACKUP] Target '%s': its Upload Path has a repeated slash "
