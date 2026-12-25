@@ -2618,8 +2618,10 @@ async def test_smtp_connection(
 
     from security.smtp_outbound import (
         SMTP_HOST_SUBJECT,
+        SMTPCancelScope,
         close_smtp,
         open_smtp,
+        run_smtp_in_thread,
         smtp_failure_log_text,
     )
     from security.smtp_outbound import log_refusal as log_smtp_refusal
@@ -2730,26 +2732,30 @@ You can now use email features like M3U Digest reports.
             log_smtp_refusal("SMTP test host", exc)
             return {"success": False, "message": f"{refusal_operator_text(SMTP_HOST_SUBJECT, exc)}."}
 
-        def deliver() -> None:
-            server = open_smtp(
+        def deliver(scope: SMTPCancelScope) -> None:
+            server = scope.attach(open_smtp(
                 request.smtp_host, request.smtp_port,
                 use_ssl=request.smtp_use_ssl, timeout=10, target=target,
-            )
+            ))
 
             try:
                 if request.smtp_use_tls and not request.smtp_use_ssl:
+                    scope.checkpoint()
                     server.starttls(context=ssl.create_default_context())
 
                 if smtp_user and smtp_password:
+                    scope.checkpoint()
                     server.login(smtp_user, smtp_password)
 
+                scope.checkpoint()
                 server.sendmail(request.smtp_from_email, [request.to_email], msg.as_string())
             finally:
                 close_smtp(server)
 
         # smtplib blocks for up to the timeout on a slow server; a worker
-        # thread keeps the event loop serving requests (bead iuq84).
-        await asyncio.to_thread(deliver)
+        # thread keeps the event loop serving requests (bead iuq84), and stops
+        # if this request is cancelled (bead t68y7).
+        await run_smtp_in_thread(deliver)
         # Bead v6i92: the recipient's address stays out of the log.
         logger.info("[SETTINGS-TEST] SMTP test email sent successfully")
         return {"success": True, "message": f"Test email sent to {request.to_email}"}

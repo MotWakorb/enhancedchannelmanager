@@ -4,6 +4,7 @@ M3U Digest Task.
 Scheduled task to send digest emails with M3U playlist changes.
 """
 import asyncio
+import functools
 import logging
 import re
 from dataclasses import dataclass, field
@@ -986,16 +987,19 @@ This is a test email from Enhanced Channel Manager.
 
         The synchronous smtplib I/O (connect / STARTTLS / login / sendmail) is
         offloaded to a worker thread so SMTP latency cannot block the asyncio
-        event loop (GH #473).
+        event loop (GH #473). If this send is cancelled, the worker stops
+        before its next step and its blocked I/O fails (bead t68y7).
         """
-        return await run_in_threadpool(
+        from security.smtp_outbound import run_smtp_in_thread
+
+        return await run_smtp_in_thread(functools.partial(
             self._send_custom_email_with_config_sync,
             config,
             recipients,
             subject,
             html_content,
             plain_content,
-        )
+        ))
 
     def _send_custom_email_with_config_sync(
         self,
@@ -1004,14 +1008,28 @@ This is a test email from Enhanced Channel Manager.
         subject: str,
         html_content: str,
         plain_content: str,
+        scope=None,
     ) -> bool:
-        """Blocking smtplib send — runs in a worker thread, never on the loop."""
+        """Blocking smtplib send — runs in a worker thread, never on the loop.
+
+        ``scope`` is the ``SMTPCancelScope`` of the awaiting task, or ``None``
+        for a send nothing can cancel.
+        """
         import ssl
         from email.mime.text import MIMEText
         from email.mime.multipart import MIMEMultipart
 
-        from security.smtp_outbound import close_smtp, open_smtp, smtp_failure_log_text
+        from security.smtp_outbound import (
+            SMTPCancelScope,
+            SMTPSendCancelled,
+            close_smtp,
+            open_smtp,
+            smtp_failure_log_text,
+        )
         from security.ssrf import SSRFError
+
+        if scope is None:
+            scope = SMTPCancelScope()
 
         try:
             smtp_host = config.get("smtp_host")
@@ -1037,21 +1055,24 @@ This is a test email from Enhanced Channel Manager.
             use_tls = config.get("use_tls", True)
 
             # Bead nnqqz: refused hosts raise SSRFError before any socket.
-            server = open_smtp(smtp_host, smtp_port, use_ssl=use_ssl, timeout=30)
+            server = scope.attach(open_smtp(smtp_host, smtp_port, use_ssl=use_ssl, timeout=30))
             # Bead kvrpd: a failed STARTTLS, login or send closes the
             # connection too, not only a successful send.
             try:
                 if not use_ssl:
                     if use_tls:
                         context = ssl.create_default_context()
+                        scope.checkpoint()
                         server.starttls(context=context)
 
                 # Authenticate if credentials provided
                 smtp_user = config.get("smtp_user")
                 smtp_password = config.get("smtp_password")
                 if smtp_user and smtp_password:
+                    scope.checkpoint()
                     server.login(smtp_user, smtp_password)
 
+                scope.checkpoint()
                 server.sendmail(from_email, recipients, msg.as_string())
             finally:
                 close_smtp(server)
@@ -1059,6 +1080,9 @@ This is a test email from Enhanced Channel Manager.
             logger.info("[%s] Sent digest email to %s recipients", self.task_id, len(recipients))
             return True
 
+        except SMTPSendCancelled:
+            logger.info("[%s] Digest email not sent: the send was cancelled", self.task_id)
+            return False
         except SSRFError:
             logger.error(
                 "[%s] Digest email not sent: SMTP host refused by the outbound address policy",

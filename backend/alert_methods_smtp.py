@@ -9,7 +9,6 @@ Every connection goes through :func:`security.smtp_outbound.open_smtp`, which
 holds the SMTP host to the outbound address policy and connects to the address
 it checked (bead nnqqz).
 """
-import asyncio
 import logging
 import smtplib
 import ssl
@@ -25,8 +24,10 @@ from log_utils import redact_exception, redact_exception_text
 from security import ssrf
 from security.smtp_outbound import (
     SMTP_HOST_SUBJECT,
+    SMTPCancelScope,
     close_smtp,
     open_smtp,
+    run_smtp_in_thread,
     smtp_failure_log_text,
 )
 
@@ -255,30 +256,34 @@ class SMTPMethod(AlertMethod):
         use_tls = smtp_config["use_tls"]
         use_ssl = smtp_config["use_ssl"]
 
-        def deliver() -> None:
+        def deliver(scope: SMTPCancelScope) -> None:
             # Bead nnqqz: refused hosts raise SSRFError before any socket.
-            server = open_smtp(smtp_host, smtp_port, use_ssl=use_ssl, timeout=10)
+            server = scope.attach(open_smtp(smtp_host, smtp_port, use_ssl=use_ssl, timeout=10))
 
             try:
                 if use_tls and not use_ssl:
+                    scope.checkpoint()
                     server.starttls(context=ssl.create_default_context())
 
                 # Read credentials just before login to keep them out of log scope
                 _user = smtp_config.get("smtp_user") or None
                 _pass = smtp_config.get("smtp_password") or None
                 if _user and _pass:
+                    scope.checkpoint()
                     server.login(_user, _pass)
                 del _user, _pass
 
                 logger.debug("[ALERTS-SMTP] SMTP method %s: Sending to %s recipient(s)", self.name, len(to_emails))
+                scope.checkpoint()
                 server.sendmail(from_email, to_emails, msg.as_string())
             finally:
                 close_smtp(server)
 
         try:
             # smtplib blocks for up to the timeout on a slow server; a worker
-            # thread keeps the event loop serving requests (bead iuq84).
-            await asyncio.to_thread(deliver)
+            # thread keeps the event loop serving requests (bead iuq84), and
+            # stops if this send is cancelled (bead t68y7).
+            await run_smtp_in_thread(deliver)
             logger.info("[ALERTS-SMTP] SMTP method %s: Email sent to %s recipient(s)", self.name, len(to_emails))
             return True
 
@@ -325,15 +330,17 @@ class SMTPMethod(AlertMethod):
         smtp_user = smtp_config["smtp_user"]
         smtp_password = smtp_config["smtp_password"]
 
-        def probe() -> None:
+        def probe(scope: SMTPCancelScope) -> None:
             # Bead nnqqz: refused hosts raise SSRFError before any socket.
-            server = open_smtp(smtp_host, smtp_port, use_ssl=use_ssl, timeout=10)
+            server = scope.attach(open_smtp(smtp_host, smtp_port, use_ssl=use_ssl, timeout=10))
 
             try:
                 if use_tls and not use_ssl:
+                    scope.checkpoint()
                     server.starttls(context=ssl.create_default_context())
 
                 if smtp_user and smtp_password:
+                    scope.checkpoint()
                     server.login(smtp_user, smtp_password)
             finally:
                 close_smtp(server)
@@ -341,7 +348,7 @@ class SMTPMethod(AlertMethod):
         try:
             # Connect and log in off the event loop (bead iuq84), then send
             # the test message through send(), which opens its own connection.
-            await asyncio.to_thread(probe)
+            await run_smtp_in_thread(probe)
 
             test_message = AlertMessage(
                 title="Connection Test",
@@ -438,25 +445,28 @@ class SMTPMethod(AlertMethod):
         smtp_user = smtp_config["smtp_user"] or None
         smtp_password = smtp_config["smtp_password"] or None
 
-        def deliver() -> None:
+        def deliver(scope: SMTPCancelScope) -> None:
             # Bead nnqqz: refused hosts raise SSRFError before any socket.
-            server = open_smtp(smtp_host, smtp_port, use_ssl=use_ssl, timeout=10)
+            server = scope.attach(open_smtp(smtp_host, smtp_port, use_ssl=use_ssl, timeout=10))
 
             try:
                 if use_tls and not use_ssl:
+                    scope.checkpoint()
                     server.starttls(context=ssl.create_default_context())
 
                 if smtp_user and smtp_password:
+                    scope.checkpoint()
                     server.login(smtp_user, smtp_password)
 
                 logger.debug("[ALERTS-SMTP] SMTP method %s: Sending digest with %s alerts", self.name, len(messages))
+                scope.checkpoint()
                 server.sendmail(from_email, to_emails, msg.as_string())
             finally:
                 close_smtp(server)
 
         try:
-            # Off the event loop, as in send() (bead iuq84).
-            await asyncio.to_thread(deliver)
+            # Off the event loop, as in send() (beads iuq84, t68y7).
+            await run_smtp_in_thread(deliver)
             logger.info("[ALERTS-SMTP] SMTP method %s: Digest sent with %s alerts", self.name, len(messages))
             return True
 

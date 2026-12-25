@@ -3,7 +3,6 @@ Authentication API endpoints.
 
 Provides login, logout, token refresh, and password management.
 """
-import asyncio
 import ipaddress
 import logging
 import os
@@ -31,7 +30,14 @@ from sqlalchemy.orm import Session
 
 from config import get_public_base_url, get_settings
 from obfuscate import redact_text_url_credentials, scrub_credential_values
-from security.smtp_outbound import close_smtp, open_smtp
+from security.smtp_outbound import (
+    SMTPCancelScope,
+    SMTPSendCancelled,
+    close_smtp,
+    current_smtp_scope,
+    open_smtp,
+    run_smtp_in_thread,
+)
 from security.ssrf import SSRFError
 from tls.settings import (
     TLS_DIR,
@@ -151,7 +157,12 @@ def is_sendable_reset_url(url: str) -> bool:
     return parsed.scheme.lower() in ("http", "https") and bool(parsed.netloc)
 
 
-def send_password_reset_email(to_email: str, reset_token: str, base_url: str) -> bool:
+def send_password_reset_email(
+    to_email: str,
+    reset_token: str,
+    base_url: str,
+    scope: Optional[SMTPCancelScope] = None,
+) -> bool:
     """
     Send a password reset email using the shared SMTP settings.
 
@@ -159,6 +170,10 @@ def send_password_reset_email(to_email: str, reset_token: str, base_url: str) ->
         to_email: Recipient email address.
         reset_token: The raw reset token to include in the link.
         base_url: The base URL of the application (e.g., http://localhost:6100 by default).
+        scope: the awaiting request's cancel scope, which stops this send
+            before its next SMTP step when the request is cancelled (bead
+            t68y7). ``None`` uses the scope of the ``run_smtp_in_thread``
+            worker running it, if any.
 
     Returns:
         True if email was sent successfully, False otherwise.
@@ -267,18 +282,24 @@ Enhanced Channel Manager
     msg.attach(MIMEText(plain_text, "plain"))
     msg.attach(MIMEText(html_text, "html"))
 
+    if scope is None:
+        scope = current_smtp_scope() or SMTPCancelScope()
+
     try:
         # Connect to SMTP server
         # Bead nnqqz: refused hosts raise SSRFError before any socket.
-        server = open_smtp(smtp_host, smtp_port, use_ssl=use_ssl, timeout=10)
+        server = scope.attach(open_smtp(smtp_host, smtp_port, use_ssl=use_ssl, timeout=10))
 
         try:
             if use_tls and not use_ssl:
+                scope.checkpoint()
                 server.starttls(context=ssl.create_default_context())
 
             if smtp_user and smtp_password:
+                scope.checkpoint()
                 server.login(smtp_user, smtp_password)
 
+            scope.checkpoint()
             server.sendmail(from_email, [to_email], msg.as_string())
             # Deliberately silent on success (bead
             # enhancedchannelmanager-5u5h9). This helper only ever receives an
@@ -295,6 +316,9 @@ Enhanced Channel Manager
         finally:
             close_smtp(server)
 
+    except SMTPSendCancelled:
+        logger.info("[AUTH] Password reset email not sent: the request was cancelled")
+        return False
     except SSRFError:
         logger.error(
             "[AUTH] Password reset email not sent: SMTP host refused by the outbound address policy"
@@ -1945,10 +1969,13 @@ async def forgot_password(
 
         # Send the password reset email. smtplib blocks for up to the connect
         # timeout on a slow server, so it runs in a worker thread and the event
-        # loop keeps serving requests (bead iuq84).
-        email_sent = await asyncio.to_thread(
-            send_password_reset_email, user.email, raw_token, base_url,
-        )
+        # loop keeps serving requests (bead iuq84). If the request is
+        # cancelled, the send stops before its next step (bead t68y7).
+        def send(_scope: SMTPCancelScope) -> bool:
+            # The sender reads the worker's scope itself (current_smtp_scope).
+            return send_password_reset_email(user.email, raw_token, base_url)
+
+        email_sent = await run_smtp_in_thread(send)
         if email_sent:
             # NEVER log user.email here. This is the same log operators paste
             # into GitHub issues, and a subscriber's address is PII that the
