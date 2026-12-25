@@ -79,7 +79,12 @@ from log_utils import (
     redact_exception_text,
     redact_stored_credentials,
 )
-from credential_sentinel import SETTINGS_CREDENTIAL_LABELS, is_redaction_sentinel
+from credential_sentinel import (
+    CREDENTIAL_SECRET_KEYS,
+    PROVIDER_IDENTITY_KEYS,
+    SETTINGS_CREDENTIAL_LABELS,
+    is_redaction_sentinel,
+)
 from obfuscate import redact_url_credentials
 from operator_time import is_accepted_timezone_name
 from profile_recovery import recovery_destination
@@ -321,6 +326,65 @@ _NON_ADMIN_SETTINGS_FIELDS: frozenset[str] = frozenset({
 # ``notification_migration``, and stay in
 # ``config.ADMIN_ONLY_READ_REDACTED_FIELDS`` so every backup artifact still
 # redacts them.
+
+
+# Bead b423d: the journal entry for an admin-only change records this in place
+# of a credential's before and after values.
+_JOURNAL_CHANGED_MARKER = "changed"
+# Journaled by their own dedicated entry (bd-dgs64) instead.
+_SEPARATELY_JOURNALED_FIELDS = frozenset({"allow_multi_provider_auto_sync"})
+# The legacy mirror of dispatcharr_api_key (bd-jmi1c): the same value, so it
+# is not listed twice.
+_JOURNAL_MIRROR_FIELDS = {"api_key": "dispatcharr_api_key"}
+
+
+def _is_masked_in_journal(field: str) -> bool:
+    """Whether the journal shows ``field`` only as changed, never its value.
+
+    The credential tables in ``credential_sentinel`` decide: a field with a
+    credential label, a credential key, or a provider identity (a username).
+    """
+    lowered = field.lower()
+    return (
+        field in SETTINGS_CREDENTIAL_LABELS
+        or lowered in CREDENTIAL_SECRET_KEYS
+        or lowered in PROVIDER_IDENTITY_KEYS
+    )
+
+
+def _admin_settings_journal_values(
+    current: DispatcharrSettings, new: DispatcharrSettings
+) -> Optional[tuple[dict, dict]]:
+    """``(before, after)`` journal values for the admin-only settings that changed.
+
+    Covers ``_ADMIN_ONLY_SETTINGS_FIELDS`` and ``_ADMIN_ONLY_PROTECTED_FIELDS``
+    except those journaled on their own. A masked field
+    (:func:`_is_masked_in_journal`) appears as ``"changed"`` on both sides, so
+    no credential value ever reaches the journal. ``None`` when nothing
+    changed.
+    """
+    attrs = dict(_ADMIN_ONLY_SETTINGS_FIELDS)
+    attrs.update({name: name for name in _ADMIN_ONLY_PROTECTED_FIELDS})
+    before: dict = {}
+    after: dict = {}
+    for field, attr in sorted(attrs.items()):
+        if field in _SEPARATELY_JOURNALED_FIELDS:
+            continue
+        mirror = _JOURNAL_MIRROR_FIELDS.get(field)
+        if mirror is not None and mirror in attrs:
+            continue
+        old_value = getattr(current, attr, None)
+        new_value = getattr(new, attr, None)
+        if old_value == new_value:
+            continue
+        if _is_masked_in_journal(field):
+            before[field] = after[field] = _JOURNAL_CHANGED_MARKER
+        else:
+            before[field] = old_value
+            after[field] = new_value
+    if not after:
+        return None
+    return before, after
 
 
 async def _resolve_settings_admin(
@@ -2275,6 +2339,23 @@ async def update_settings(
             ),
             before_value={"allow_multi_provider_auto_sync": current_settings.allow_multi_provider_auto_sync},
             after_value={"allow_multi_provider_auto_sync": new_settings.allow_multi_provider_auto_sync},
+        ))
+
+    # Bead b423d: every other admin-only setting that changed is journaled
+    # too, in one entry per save. Credential and identity fields are recorded
+    # only as changed; see _admin_settings_journal_values.
+    admin_changes = _admin_settings_journal_values(current_settings, new_settings)
+    if admin_changes:
+        before_values, after_values = admin_changes
+        changed_names = ", ".join(sorted(after_values))
+        logger.info("[SETTINGS] Admin-only settings changed: %s", changed_names)
+        settings_journaled.append(journal.log_entry(
+            category="settings",
+            action_type="update",
+            entity_name="settings",
+            description="Admin-only settings changed: " + changed_names,
+            before_value=before_values,
+            after_value=after_values,
         ))
 
     # Update prober's parallel probing settings without requiring restart
