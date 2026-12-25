@@ -19,7 +19,12 @@ from pydantic import BaseModel, field_validator
 from auth import RequireAdminIfEnabled, RequireHumanAdminForOutboundTest
 from cloud_storage import SUPPORTED_PROVIDERS, get_adapter
 from cloud_storage.crypto import encrypt_credentials, decrypt_credentials
-from cloud_storage.onedrive_adapter import _validate_tenant_id, _validate_drive_id
+from cloud_storage.onedrive_adapter import (
+    _onedrive_segments,
+    _validate_drive_id,
+    _validate_tenant_id,
+)
+from cloud_storage.remote_path import RemotePathError, validate_upload_path
 from database import get_session
 from export_models import CloudStorageTarget
 import journal
@@ -176,7 +181,23 @@ def _validate_onedrive_credentials(provider_type: Optional[str], creds: Optional
             _validate_drive_id(drive_id)
         except ValueError as exc:
             raise ValueError(f"credentials.drive_id: {exc}") from exc
+    for key in ("folder_path", "upload_folder_path"):
+        if creds.get(key):
+            try:
+                _onedrive_segments(creds[key])
+            except RemotePathError as exc:
+                raise ValueError(f"credentials.{key}: {exc}") from exc
     return creds
+
+
+def _check_upload_path(value: Optional[str]) -> Optional[str]:
+    """Refuse an Upload Path that leaves the target's root (bead v3h1u)."""
+    if value is None:
+        return None
+    try:
+        return validate_upload_path(value)
+    except RemotePathError as exc:
+        raise ValueError(f"upload_path: {exc}") from exc
 
 
 def _reject_reserved_credential_keys(creds: Optional[dict]) -> Optional[dict]:
@@ -221,6 +242,11 @@ class CloudTargetCreateRequest(BaseModel):
     def _check_credentials(cls, v, info):
         return _validate_request_credentials(info.data.get("provider_type"), v)
 
+    @field_validator("upload_path")
+    @classmethod
+    def _check_upload_path(cls, v):
+        return _check_upload_path(v)
+
 
 class CloudTargetUpdateRequest(BaseModel):
     name: Optional[str] = None
@@ -234,6 +260,11 @@ class CloudTargetUpdateRequest(BaseModel):
     @classmethod
     def _check_credentials(cls, v, info):
         return _validate_request_credentials(info.data.get("provider_type"), v)
+
+    @field_validator("upload_path")
+    @classmethod
+    def _check_upload_path(cls, v):
+        return _check_upload_path(v)
 
 
 class CloudTargetTestRequest(BaseModel):

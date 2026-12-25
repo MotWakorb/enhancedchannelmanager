@@ -24,6 +24,25 @@ DNS-rebinding is mitigated by resolving the endpoint hostname before connecting 
 
 ---
 
+## All providers: the Upload Path
+
+Every target has an **Upload Path**: the folder its backups go to, inside the provider's own root. `/` (the default) means the root itself.
+
+| Provider | The root the Upload Path sits inside |
+|-|-|
+| S3 | The bucket. |
+| WebDAV | The Base URL. |
+| Google Drive | The **Folder ID**. Missing subfolders are created on the first upload. |
+| OneDrive | The **Folder Path**, or the drive root when that is blank. |
+
+So a Google Drive target with Upload Path `ECM/daily` uploads to a `daily` folder inside an `ECM` folder inside the shared Folder ID. Retention lists and prunes only that folder.
+
+Separate folders with `/`. ECM refuses an Upload Path with a `..` or `.` folder, an empty folder (`a//b`), a backslash, a drive letter such as `C:`, or a control character, when you save the target and again before each upload.
+
+Up to v0.18.2-0279, Google Drive and OneDrive ignored the Upload Path. A target with the default `/` keeps uploading where it always did. A target that had another Upload Path saved now uploads into that folder. Backups already uploaded are not moved or deleted, and retention at that target no longer counts them, so remove them yourself when you no longer need them.
+
+---
+
 ## S3 and S3-compatible (MinIO, Backblaze B2)
 
 

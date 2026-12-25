@@ -19,10 +19,11 @@ import logging
 import re
 import time
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import httpx  # ssrf-ok: every client is built on SSRFPinnedTransport, every URL on a fixed host (_checked_url)
 
+from cloud_storage.remote_path import RemotePathError, split_remote_path
 from cloud_storage.types import CloudStorageAdapter, UploadResult, ConnectionTestResult
 from cloud_storage.upload_security import (
     SSRFError,
@@ -66,6 +67,32 @@ def _checked_url(url: str) -> str:
     ):
         raise SSRFError(f"OneDrive request to {host or 'no host'} is not a fixed Microsoft host")
     return url
+
+
+# Characters OneDrive refuses in a file or folder name. ``:`` also ends the
+# item path in Graph's ``root:/<path>:`` addressing, so it can never be sent.
+_ONEDRIVE_FORBIDDEN_CHARS = frozenset('"*:<>?|')
+
+
+def _onedrive_segments(path: str | None) -> list[str]:
+    """Split ``path`` with :func:`split_remote_path` and refuse OneDrive-illegal names.
+
+    Raises:
+        RemotePathError: as :func:`split_remote_path`, or a segment holds a
+            character OneDrive refuses.
+    """
+    segments = split_remote_path(path)
+    for segment in segments:
+        if _ONEDRIVE_FORBIDDEN_CHARS.intersection(segment):
+            raise RemotePathError(
+                'a name in the path contains a character OneDrive refuses (" * : < > ? |)'
+            )
+    return segments
+
+
+def _item_path(segments: list[str]) -> str:
+    """Percent-encode each segment so ``#``, ``?`` and ``%`` stay in the path."""
+    return "/".join(quote(segment, safe="") for segment in segments)
 
 
 def _client(timeout: float) -> httpx.AsyncClient:
@@ -153,10 +180,18 @@ class OneDriveAdapter(CloudStorageAdapter):
             with it; ``folder_path`` wins when both hold a value (bead
             enhancedchannelmanager-hn5pn).
 
+    Where a file goes (bead enhancedchannelmanager-v3h1u): the Folder Path is
+    this provider's root, as the bucket is for S3 and the URL for WebDAV, and
+    the ``remote_path`` the caller passes (the target's Upload Path joined to
+    the file name) is inside it: ``<folder_path>/<upload_path>/<file>``. A
+    target with a Folder Path and the default ``/`` Upload Path therefore
+    keeps uploading where it always did.
+
     Raises:
-        ValueError: if ``tenant_id`` or ``drive_id`` fail shape validation.
-            This is defense-in-depth; the Pydantic request models at the
-            API boundary reject bad values with HTTP 422 first.
+        ValueError: if ``tenant_id`` or ``drive_id`` fail shape validation,
+            or ``folder_path`` is not a plain relative path. This is
+            defense-in-depth; the Pydantic request models at the API boundary
+            reject bad identifiers with HTTP 422 first.
     """
 
     def __init__(self, credentials: dict):
@@ -167,8 +202,16 @@ class OneDriveAdapter(CloudStorageAdapter):
         self.tenant_id = _validate_tenant_id(credentials["tenant_id"])
         self.drive_id = _validate_drive_id(credentials.get("drive_id") or "")
         folder = credentials.get("folder_path") or credentials.get("upload_folder_path")
-        self.folder_path = (folder or "/").strip("/")
+        try:
+            self._folder_segments = _onedrive_segments(folder)
+        except RemotePathError as exc:
+            raise ValueError(f"OneDrive Folder Path: {exc}") from exc
+        self.folder_path = "/".join(self._folder_segments)
         self._token: str | None = None
+
+    def _segments(self, remote_path: str) -> list[str]:
+        """The Folder Path's segments followed by ``remote_path``'s, all checked."""
+        return self._folder_segments + _onedrive_segments(remote_path)
 
     async def _get_token(self) -> str:
         if self._token:
@@ -193,14 +236,13 @@ class OneDriveAdapter(CloudStorageAdapter):
     async def upload(self, local_path: Path, remote_path: str) -> UploadResult:
         start = time.time()
         try:
+            segments = self._segments(remote_path)
+            if not segments:
+                raise RemotePathError("the path names no file")
+            item_path = _item_path(segments)
+            filename = segments[-1]
             token = await self._get_token()
             file_size = local_path.stat().st_size
-            filename = Path(remote_path).name
-
-            if self.folder_path:
-                item_path = f"{self.folder_path}/{filename}"
-            else:
-                item_path = filename
 
             url = f"{self._drive_prefix()}/root:/{item_path}:/content"
             headers = {
@@ -219,6 +261,12 @@ class OneDriveAdapter(CloudStorageAdapter):
             remote_url = data.get("webUrl", f"onedrive://{item_path}")
             logger.info("[ONEDRIVE] Uploaded %s (%s bytes, %sms)", filename, file_size, duration_ms)
             return UploadResult(success=True, remote_url=remote_url, file_size=file_size, duration_ms=duration_ms)
+        except RemotePathError as e:
+            duration_ms = int((time.time() - start) * 1000)
+            return UploadResult(
+                success=False, error=f"The OneDrive path is not valid: {e}",
+                duration_ms=duration_ms,
+            )
         except SSRFError as e:
             duration_ms = int((time.time() - start) * 1000)
             return UploadResult(
@@ -261,19 +309,21 @@ class OneDriveAdapter(CloudStorageAdapter):
 
     async def delete(self, remote_path: str) -> bool:
         try:
+            segments = self._segments(remote_path)
+            if not segments:
+                raise RemotePathError("the path names no file")
+            item_path = _item_path(segments)
             token = await self._get_token()
-            filename = Path(remote_path).name
-            if self.folder_path:
-                item_path = f"{self.folder_path}/{filename}"
-            else:
-                item_path = filename
             url = f"{self._drive_prefix()}/root:/{item_path}"
             headers = {"Authorization": f"Bearer {token}"}
             async with _client(10.0) as client:
                 resp = await client.delete(url, headers=headers)
                 resp.raise_for_status()
-            logger.info("[ONEDRIVE] Deleted %s", item_path)
+            logger.info("[ONEDRIVE] Deleted %s", "/".join(segments))
             return True
+        except RemotePathError as e:
+            logger.warning("[ONEDRIVE] Delete refused: %s", e)
+            return False
         except SSRFError as e:
             # Logs the reason; delete reports only a bool.
             refused_destination_text(_REFUSAL_SUBJECT, e)
@@ -287,10 +337,10 @@ class OneDriveAdapter(CloudStorageAdapter):
 
     async def list_files(self, remote_path: str = "") -> list[str]:
         try:
+            segments = self._segments(remote_path)
             token = await self._get_token()
-            path = remote_path or self.folder_path or ""
-            if path:
-                url = f"{self._drive_prefix()}/root:/{path}:/children"
+            if segments:
+                url = f"{self._drive_prefix()}/root:/{_item_path(segments)}:/children"
             else:
                 url = f"{self._drive_prefix()}/root/children"
             headers = {"Authorization": f"Bearer {token}"}
@@ -299,6 +349,9 @@ class OneDriveAdapter(CloudStorageAdapter):
                 resp.raise_for_status()
                 data = resp.json()
             return [item["name"] for item in data.get("value", [])]
+        except RemotePathError as e:
+            logger.warning("[ONEDRIVE] List files refused: %s", e)
+            return []
         except SSRFError as e:
             # Logs the reason; a listing reports only names.
             refused_destination_text(_REFUSAL_SUBJECT, e)

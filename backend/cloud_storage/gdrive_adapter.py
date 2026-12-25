@@ -30,6 +30,7 @@ import logging
 import time
 from pathlib import Path
 
+from cloud_storage.remote_path import RemotePathError, split_remote_path
 from cloud_storage.types import CloudStorageAdapter, UploadResult, ConnectionTestResult
 from cloud_storage.upload_security import (
     SSRFError,
@@ -56,6 +57,13 @@ _GOOGLE_API_ENDPOINT = "https://www.googleapis.com/"
 # enhancedchannelmanager-uomwu).
 _DEFAULT_TOKEN_URI = "https://oauth2.googleapis.com/token"
 
+_FOLDER_MIME = "application/vnd.google-apps.folder"
+
+
+def _q(value: str) -> str:
+    """Escape ``value`` for a single-quoted string in a Drive ``q`` query."""
+    return value.replace("\\", "\\\\").replace("'", "\\'")
+
 
 class GDriveAdapter(CloudStorageAdapter):
     """Adapter for Google Drive via service account.
@@ -63,12 +71,53 @@ class GDriveAdapter(CloudStorageAdapter):
     Required credentials:
         service_account_json: Full service account key JSON (as string or dict)
         folder_id: Target Google Drive folder ID
+
+    Where a file goes (bead enhancedchannelmanager-v3h1u): the Folder ID is
+    this provider's root, as the bucket is for S3, and the ``remote_path`` the
+    caller passes (the target's Upload Path joined to the file name) names
+    subfolders inside it by name. An upload creates any that are missing; a
+    listing or delete never creates one. With the default ``/`` Upload Path
+    the file goes into the Folder ID itself, as it always has.
     """
 
     def __init__(self, credentials: dict):
         sa_json = credentials["service_account_json"]
         self.sa_info = json.loads(sa_json) if isinstance(sa_json, str) else sa_json
         self.folder_id = credentials["folder_id"]
+
+    def _resolve_folder(self, service, segments: list[str], create: bool):
+        """Walk ``segments`` down from the Folder ID; return the last folder's ID.
+
+        Blocking (Drive SDK calls); run it in a worker thread. Returns ``None``
+        when a folder is missing and ``create`` is false.
+        """
+        parent = self.folder_id
+        for name in segments:
+            found = service.files().list(
+                q=(
+                    f"name='{_q(name)}' and '{_q(parent)}' in parents and "
+                    f"mimeType='{_FOLDER_MIME}' and trashed=false"
+                ),
+                fields="files(id)",
+            ).execute().get("files", [])
+            if found:
+                parent = found[0]["id"]
+                continue
+            if not create:
+                return None
+            parent = service.files().create(
+                body={"name": name, "parents": [parent], "mimeType": _FOLDER_MIME},
+                fields="id",
+            ).execute()["id"]
+        return parent
+
+    @staticmethod
+    def _file_segments(remote_path: str) -> tuple[list[str], str]:
+        """Split ``remote_path`` into its folder segments and its file name."""
+        segments = split_remote_path(remote_path)
+        if not segments:
+            raise RemotePathError("the path names no file")
+        return segments[:-1], segments[-1]
 
     def _validate_endpoint(self) -> None:
         """Pre-resolve + denylist-validate both Google API hosts (.5 chokepoint).
@@ -105,17 +154,19 @@ class GDriveAdapter(CloudStorageAdapter):
     async def upload(self, local_path: Path, remote_path: str) -> UploadResult:
         start = time.time()
         try:
+            folders, filename = self._file_segments(remote_path)
             self._validate_endpoint()
             from googleapiclient.http import MediaFileUpload  # ssrf-ok: endpoint pre-validated (.5)
 
             service = self._get_service()
-            filename = Path(remote_path).name
             file_size = local_path.stat().st_size
+
+            parent = await asyncio.to_thread(self._resolve_folder, service, folders, True)
 
             # Check if file already exists in folder (blocking → executor).
             existing = await asyncio.to_thread(
                 lambda: service.files().list(
-                    q=f"name='{filename}' and '{self.folder_id}' in parents and trashed=false",
+                    q=f"name='{_q(filename)}' and '{_q(parent)}' in parents and trashed=false",
                     fields="files(id)",
                 ).execute()
             )
@@ -132,7 +183,7 @@ class GDriveAdapter(CloudStorageAdapter):
                     ).execute()
                 )
             else:
-                metadata = {"name": filename, "parents": [self.folder_id]}
+                metadata = {"name": filename, "parents": [parent]}
                 result = await asyncio.to_thread(
                     lambda: service.files().create(
                         body=metadata, media_body=media, fields="id,webViewLink"
@@ -143,6 +194,12 @@ class GDriveAdapter(CloudStorageAdapter):
             remote_url = result.get("webViewLink", f"gdrive://{result.get('id', '')}")
             logger.info("[GDRIVE] Uploaded %s (%s bytes, %sms)", filename, file_size, duration_ms)
             return UploadResult(success=True, remote_url=remote_url, file_size=file_size, duration_ms=duration_ms)
+        except RemotePathError as e:
+            duration_ms = int((time.time() - start) * 1000)
+            return UploadResult(
+                success=False, error=f"The Google Drive path is not valid: {e}",
+                duration_ms=duration_ms,
+            )
         except SSRFError as e:
             duration_ms = int((time.time() - start) * 1000)
             # Fixed text in the result; the refusal's host and address only in
@@ -194,12 +251,16 @@ class GDriveAdapter(CloudStorageAdapter):
 
     async def delete(self, remote_path: str) -> bool:
         try:
+            folders, filename = self._file_segments(remote_path)
             self._validate_endpoint()
             service = self._get_service()
-            filename = Path(remote_path).name
+            parent = await asyncio.to_thread(self._resolve_folder, service, folders, False)
+            if parent is None:
+                # The folder is not there, so neither is the file.
+                return True
             results = await asyncio.to_thread(
                 lambda: service.files().list(
-                    q=f"name='{filename}' and '{self.folder_id}' in parents and trashed=false",
+                    q=f"name='{_q(filename)}' and '{_q(parent)}' in parents and trashed=false",
                     fields="files(id)",
                 ).execute()
             )
@@ -209,6 +270,9 @@ class GDriveAdapter(CloudStorageAdapter):
                 )
             logger.info("[GDRIVE] Deleted %s", filename)
             return True
+        except RemotePathError as e:
+            logger.warning("[GDRIVE] Delete refused: %s", e)
+            return False
         except SSRFError as e:
             # Logs the reason; delete reports only a bool.
             refused_destination_text(_REFUSAL_SUBJECT, e)
@@ -224,15 +288,22 @@ class GDriveAdapter(CloudStorageAdapter):
 
     async def list_files(self, remote_path: str = "") -> list[str]:
         try:
+            folders = split_remote_path(remote_path)
             self._validate_endpoint()
             service = self._get_service()
+            parent = await asyncio.to_thread(self._resolve_folder, service, folders, False)
+            if parent is None:
+                return []
             results = await asyncio.to_thread(
                 lambda: service.files().list(
-                    q=f"'{self.folder_id}' in parents and trashed=false",
+                    q=f"'{_q(parent)}' in parents and trashed=false",
                     fields="files(name)",
                 ).execute()
             )
             return [f["name"] for f in results.get("files", [])]
+        except RemotePathError as e:
+            logger.warning("[GDRIVE] List files refused: %s", e)
+            return []
         except SSRFError as e:
             # Logs the reason; a listing reports only names.
             refused_destination_text(_REFUSAL_SUBJECT, e)

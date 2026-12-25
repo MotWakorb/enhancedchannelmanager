@@ -68,6 +68,19 @@ const PROVIDER_FIELDS: Record<string, CredentialField[]> = {
 };
 
 /**
+ * Where the Upload Path sits for each provider (bead …-v3h1u). Every adapter
+ * treats it as a folder inside the provider's own root, so the hint names
+ * that root.
+ */
+const UPLOAD_PATH_HINTS: Record<ProviderType, string> = {
+  s3: 'The folder inside the bucket. Use / for the top of the bucket.',
+  gdrive: 'The folder inside the Folder ID below, created if missing. Use / for that folder itself.',
+  webdav: 'The folder under the WebDAV URL below. Use / for the URL itself.',
+  onedrive: 'The folder inside the Folder Path below, or inside the drive root if that is blank. Use / for the Folder Path itself.',
+  dropbox: 'The folder in Dropbox. Use / for the top level.',
+};
+
+/**
  * Older spellings of a credential key that the adapter still reads for a
  * target saved with them. A box counts as stored when its value sits under
  * either spelling, so the editor marks it "currently set" and asks before a
@@ -338,8 +351,18 @@ export function CloudTargetEditor({ target, onClose, onSaved }: CloudTargetEdito
               />
             </div>
             <div className="modal-form-group">
-              <label>Upload Path</label>
-              <input type="text" value={uploadPath} onChange={e => setUploadPath(e.target.value)} placeholder="/" />
+              <label htmlFor="cloud-target-upload-path">Upload Path</label>
+              <input
+                id="cloud-target-upload-path"
+                type="text"
+                value={uploadPath}
+                onChange={e => setUploadPath(e.target.value)}
+                placeholder="/"
+                aria-describedby="cloud-target-upload-path-hint"
+              />
+              <p className="form-hint" id="cloud-target-upload-path-hint">
+                {UPLOAD_PATH_HINTS[providerType]}
+              </p>
             </div>
 
             <div className="cloud-target-credentials">

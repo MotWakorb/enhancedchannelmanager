@@ -215,3 +215,39 @@ describe('CloudTargetEditor — WebDAV TLS verification opt-out (PR #743 item 2)
     expect(screen.getByTestId('cloud-target-insecure')).toBeChecked();
   });
 });
+
+describe('CloudTargetEditor — Upload Path hint (bead …-v3h1u)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('names the bucket for S3 and the Folder ID for Google Drive', () => {
+    renderEditor();
+    expect(screen.getByLabelText('Upload Path')).toHaveAccessibleDescription(
+      /inside the bucket/,
+    );
+
+    openProviderDropdown();
+    fireEvent.click(screen.getByRole('option', { name: /Google Drive/ }));
+    expect(screen.getByLabelText('Upload Path')).toHaveAccessibleDescription(
+      /inside the Folder ID below, created if missing/,
+    );
+  });
+
+  it('places the Upload Path inside the OneDrive Folder Path', () => {
+    renderEditor({
+      id: 7,
+      name: 'Work OneDrive',
+      provider_type: 'onedrive',
+      credentials: {},
+      upload_path: '/',
+      enabled: true,
+      insecure: false,
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+    });
+    expect(screen.getByLabelText('Upload Path')).toHaveAccessibleDescription(
+      /inside the Folder Path below/,
+    );
+  });
+});
