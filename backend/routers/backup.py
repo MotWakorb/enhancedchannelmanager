@@ -23,6 +23,7 @@ import string
 import tempfile
 import threading
 import time
+import weakref
 import zipfile
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -1436,6 +1437,10 @@ _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY
 # A killed restore's decrypted plaintext copy (bead 52tym review F3), in the
 # restore pool or one level down in a saved-restore snapshot directory.
 _STALE_DECRYPT_RE = re.compile(r"ecm-restore-dec-[a-z0-9_]{8}\.zip")
+# A restore upload's copy in the restore pool (bead uzoii), locked for its
+# whole life by :class:`_RestoreUploadLease`.
+_RESTORE_UPLOAD_PREFIX = "ecm-restore-up-"
+_STALE_UPLOAD_RE = re.compile(r"ecm-restore-up-[a-z0-9_]{8}\.zip")
 _SAVED_RESTORE_DIR_RE = re.compile(r"ecm-saved-restore-[a-z0-9_]{8}")
 # POST /save's in-progress file (review F5): the final name plus ".partial".
 _SAVE_PARTIAL_SUFFIX = ".partial"
@@ -1581,7 +1586,10 @@ _TEMP_DIR_KINDS = (
     (_STALE_ZIP_RE, False, False),
     (_STALE_WORKSPACE_RE, True, False),
 )
-_RESTORE_POOL_KINDS = ((_STALE_DECRYPT_RE, False, False),)
+_RESTORE_POOL_KINDS = (
+    (_STALE_DECRYPT_RE, False, False),
+    (_STALE_UPLOAD_RE, False, False),
+)
 _BACKUPS_DIR_KINDS = ((_STALE_SAVE_PARTIAL_RE, False, False),)
 
 
@@ -1678,7 +1686,8 @@ def sweep_stale_backup_temps() -> dict:
     ``-wal``/``-shm``/``-journal`` files, ``ecm-backup-download-XXXXXXXX.zip``
     legacy download ZIPs and ``ecm-legacy-restore-XXXXXXXX`` restore
     workspaces. In the restore pool and its saved-restore snapshot
-    directories: ``ecm-restore-dec-XXXXXXXX.zip`` decrypted plaintext copies,
+    directories: ``ecm-restore-dec-XXXXXXXX.zip`` decrypted plaintext copies
+    and ``ecm-restore-up-XXXXXXXX.zip`` restore upload copies (bead uzoii),
     with no age floor. In the backups directory: ``POST /save``'s
     ``ecm-backup-<ts>.zip.partial``. Only exact name matches owned by this
     user, of the right type, opened through the directory's descriptor and
@@ -1706,9 +1715,11 @@ def sweep_stale_backup_temps() -> dict:
         _sweep_and_log(directory, _TEMP_DIR_KINDS, total)
     _sweep_and_log(_DBAS_RESTORE_TMP_DIR, _RESTORE_POOL_KINDS, total)
     _sweep_and_log(BACKUPS_DIR, _BACKUPS_DIR_KINDS, total)
-    # The restore pool's upload copies keep their age floor (see
-    # _sweep_stale_restore_temps); that sweep otherwise runs only when the
-    # next DBAS restore starts (bead 52tym).
+    # The age-floored pool sweep (_sweep_stale_restore_temps) still covers
+    # upload copies an older build named ecm-restore-XXXXXXXX.zip, and any
+    # copy on a filesystem without flock, which the locked sweep above never
+    # removes. It otherwise runs only when the next DBAS restore starts (bead
+    # 52tym).
     try:
         _sweep_stale_restore_temps(_DBAS_RESTORE_TMP_DIR)
     except Exception as exc:  # noqa: BLE001 - a sweep must never block startup
@@ -6574,11 +6585,12 @@ async def restore_backup(request: Request, _admin=RequireHumanAdminIfEnabled):
     """
     logger.info("[BACKUP] Restore requested")
 
-    tmp_path, upload = await _stream_request_upload_to_temp(request, _DBAS_RESTORE_TMP_DIR)
+    lease, upload = await _stream_request_upload_to_temp(request, _DBAS_RESTORE_TMP_DIR)
     logger.info("[BACKUP] Restore upload received, filename=%s", upload.filename)
-    try:
+    # The lease keeps the copy locked until it is removed (bead uzoii).
+    with lease:
         try:
-            zf = zipfile.ZipFile(tmp_path, "r")
+            zf = zipfile.ZipFile(lease.path, "r")
         except zipfile.BadZipFile:
             raise HTTPException(status_code=400, detail="Uploaded file is not a valid zip archive")
 
@@ -6588,16 +6600,6 @@ async def restore_backup(request: Request, _admin=RequireHumanAdminIfEnabled):
                 restored = _apply_legacy_restore(zf, manifest)
             finally:
                 manifest.close()
-    finally:
-        try:
-            tmp_path.unlink()
-        except FileNotFoundError:
-            pass
-        except OSError as exc:
-            logger.warning(
-                "[BACKUP] Failed to remove legacy restore temp file: %s",
-                redact_exception_text(exc),
-            )
 
     logger.info("[BACKUP] Restore complete, %d files restored", len(restored))
     return {
@@ -6745,11 +6747,12 @@ async def restore_backup_initial(
 
     # Bead 73cht: both checks above ran before any of the body was read; the
     # route declares no File parameter, so FastAPI did not parse it first.
-    tmp_path, upload = await _stream_request_upload_to_temp(request, _DBAS_RESTORE_TMP_DIR)
+    lease, upload = await _stream_request_upload_to_temp(request, _DBAS_RESTORE_TMP_DIR)
     logger.info("[BACKUP] Initial restore requested, filename=%s", upload.filename)
-    try:
+    # The lease keeps the copy locked until it is removed (bead uzoii).
+    with lease:
         try:
-            zf = zipfile.ZipFile(tmp_path, "r")
+            zf = zipfile.ZipFile(lease.path, "r")
         except zipfile.BadZipFile:
             raise HTTPException(status_code=400, detail="Uploaded file is not a valid zip archive")
 
@@ -6759,16 +6762,6 @@ async def restore_backup_initial(
                 restored = _apply_legacy_restore(zf, manifest)
             finally:
                 manifest.close()
-    finally:
-        try:
-            tmp_path.unlink()
-        except FileNotFoundError:
-            pass
-        except OSError as exc:
-            logger.warning(
-                "[BACKUP] Failed to remove initial restore temp file: %s",
-                redact_exception_text(exc),
-            )
 
     logger.info("[BACKUP] Initial restore complete, %d files restored", len(restored))
     return {
@@ -6940,6 +6933,47 @@ _STREAM_SOURCE_SPACE_WORDING = {
 }
 
 
+class _RestoreUploadLease:
+    """The exclusive ``flock`` on a restore upload copy, held until :meth:`cleanup`.
+
+    Bead uzoii. The copy can be up to 2 GiB in ``/config``. While this lease
+    lives, the startup sweep in any process skips the copy; once the process
+    dies the kernel drops the lock and the next startup sweep removes the copy
+    at once (``_STALE_UPLOAD_RE`` in ``_RESTORE_POOL_KINDS``), rather than the
+    age sweep six hours later. :meth:`cleanup` removes the copy only while its
+    name still refers to the locked inode, then closes the descriptor; it is
+    idempotent. If an owner is dropped without cleanup, the finalizer still
+    closes the descriptor, so the copy is left unlocked for the sweep.
+    """
+
+    def __init__(self, path: Path, fd: int):
+        self.path = path
+        self._fd = fd
+        self._release = weakref.finalize(self, os.close, fd)
+
+    def cleanup(self) -> None:
+        if not self._release.alive:
+            return
+        try:
+            if _same_inode(self._fd, self.path):
+                self.path.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            logger.warning(
+                "[BACKUP] Failed to remove restore upload copy: %s",
+                redact_exception_text(exc),
+            )
+        finally:
+            self._release()
+
+    def __enter__(self) -> "_RestoreUploadLease":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.cleanup()
+
+
 class _RestoreUploadCopy:
     """The restore pool's 0600 copy of an artifact, written chunk by chunk.
 
@@ -6956,7 +6990,12 @@ class _RestoreUploadCopy:
       (507); a write that runs out of space anyway answers 507 too;
     * the file is mode 0600, because the artifact may carry credential-bearing
       material (journal.db) even though it is redacted by default;
-    * any failure removes the partial file.
+    * any failure removes the partial file;
+    * bead uzoii: a restore upload (``source="upload"``) is named
+      ``ecm-restore-up-XXXXXXXX.zip`` and locked from creation by
+      :attr:`lease`, which its owner keeps until the copy is no longer read.
+      The saved-backup snapshot keeps its ``ecm-restore-`` name: it sits in a
+      ``PrivateRestoreSnapshot`` directory that is already leased.
 
     ``declared`` is a file size the caller already knows: above the cap it is
     refused before anything is written.
@@ -6980,8 +7019,16 @@ class _RestoreUploadCopy:
             raise HTTPException(status_code=413, detail=f"{self.noun} is too large")
         self._reserved = declared if reserve is None else reserve
         self._require_room(self._reserved)
-        fd, tmp_name = tempfile.mkstemp(prefix="ecm-restore-", suffix=".zip", dir=str(dest_dir))
-        self.path = Path(tmp_name)
+        self.lease: Optional[_RestoreUploadLease] = None
+        if source == "upload":
+            lock_fd, self.path = _create_locked_temp(_RESTORE_UPLOAD_PREFIX, ".zip", dest_dir)
+            self.lease = _RestoreUploadLease(self.path, lock_fd)
+            # Written through a duplicate: closing it keeps the lock, which
+            # belongs to the shared open file description.
+            fd = os.dup(lock_fd)
+        else:
+            fd, tmp_name = tempfile.mkstemp(prefix="ecm-restore-", suffix=".zip", dir=str(dest_dir))
+            self.path = Path(tmp_name)
         # Owner read/write only — the artifact may carry sensitive (if redacted) data.
         try:
             os.fchmod(fd, stat.S_IRUSR | stat.S_IWUSR)
@@ -7019,20 +7066,16 @@ class _RestoreUploadCopy:
         """
         self._out.close()
         if self.total == 0:
-            try:
-                self.path.unlink()
-            except OSError:
-                pass
+            self._remove()
             raise HTTPException(status_code=400, detail=f"{self.noun} is empty")
         logger.info("[BACKUP] Streamed restore artifact to temp (%d bytes)", self.total)
         return self.path
 
-    def discard(self, exc: BaseException) -> Optional[HTTPException]:
-        """Remove the partial copy; the 507 to raise instead of ``exc``, if any."""
-        try:
-            self._out.close()
-        except OSError:
-            pass
+    def _remove(self) -> None:
+        """Remove the copy, and release its lock if it has one."""
+        if self.lease is not None:
+            self.lease.cleanup()
+            return
         try:
             if self.path.exists():
                 self.path.unlink()
@@ -7041,6 +7084,14 @@ class _RestoreUploadCopy:
                 "[BACKUP] Failed to clean up partial restore upload: %s",
                 redact_exception_text(cleanup_exc),
             )
+
+    def discard(self, exc: BaseException) -> Optional[HTTPException]:
+        """Remove the partial copy; the 507 to raise instead of ``exc``, if any."""
+        try:
+            self._out.close()
+        except OSError:
+            pass
+        self._remove()
         if not isinstance(exc, HTTPException) and _is_disk_full(exc):
             logger.warning(
                 "[BACKUP] Restore %s ran out of space: %s",
@@ -7095,7 +7146,7 @@ async def _stream_upload_to_temp(
 
 async def _stream_request_upload_to_temp(
     request: Request, dest_dir: Path, *, text_fields: Optional[dict[str, int]] = None
-) -> tuple[Path, "upload_intake.StreamedUpload"]:
+) -> tuple[_RestoreUploadLease, "upload_intake.StreamedUpload"]:
     """Stream a restore upload from the request straight into ``dest_dir`` (bead 73cht).
 
     The restore routes declare no ``File`` parameter, so FastAPI runs their
@@ -7108,7 +7159,10 @@ async def _stream_request_upload_to_temp(
     The request's ``Content-Length`` (capped at the artifact cap) is the room
     reserved before the file is created; a body without one is checked chunk
     by chunk. ``text_fields`` names the small form fields to keep, each with
-    its byte limit. Returns the temp path and what was parsed besides the file.
+    its byte limit. Returns the copy's lease (its ``path`` is the copy) and
+    what was parsed besides the file. The caller owns the lease and must
+    :meth:`~_RestoreUploadLease.cleanup` it once nothing reads the copy
+    (bead uzoii).
     """
     declared = upload_intake.declared_content_length(request) or 0
     copy = _RestoreUploadCopy(
@@ -7123,7 +7177,8 @@ async def _stream_request_upload_to_temp(
         )
         # Inside the try: close() flushes the last buffered bytes, and a full
         # disk there must remove the partial and answer 507 like any write.
-        return copy.finish(), parsed
+        copy.finish()
+        return copy.lease, parsed
     except BaseException as exc:
         replacement = copy.discard(exc)  # exception-handoff: discard() only classifies it as disk-full (_is_disk_full); never rendered
         if replacement is not None:
@@ -7213,7 +7268,7 @@ async def restore_dbas_artifact(
     _sweep_stale_restore_temps(_DBAS_RESTORE_TMP_DIR)
 
     # Bead 73cht: read here, after the admin gate, straight into the pool.
-    tmp_path, upload = await _stream_request_upload_to_temp(
+    lease, upload = await _stream_request_upload_to_temp(
         request, _DBAS_RESTORE_TMP_DIR,
         text_fields={"passphrase": _RESTORE_PASSPHRASE_MAX_BYTES},
     )
@@ -7223,7 +7278,7 @@ async def restore_dbas_artifact(
     # Configure + kick the restore task. The task owns temp-artifact teardown
     # (cleanup_artifact=True) so the file never outlives the run.
     parameters = {
-        "artifact_path": str(tmp_path),
+        "artifact_path": str(lease.path),
         "confirm_apply": bool(confirm_apply),
         "cleanup_artifact": True,
         "channel_reattach_mode": reattach_mode.value,
@@ -7233,6 +7288,7 @@ async def restore_dbas_artifact(
     if passphrase:
         parameters["passphrase"] = passphrase
 
+    scheduled = None
     try:
         from task_engine import get_engine
 
@@ -7241,17 +7297,19 @@ async def restore_dbas_artifact(
         # background asyncio task and return the task id immediately. The
         # frontend polls /api/tasks/{id} for live progress. The task's own
         # finally-block cleans up the temp artifact on success AND failure.
-        asyncio.create_task(
-            engine.run_task(DBAS_RESTORE_TASK_ID, parameters=parameters, run_id=run_id)
-        )
+        scheduled = engine.run_task(DBAS_RESTORE_TASK_ID, parameters=parameters, run_id=run_id)
+        task = asyncio.create_task(scheduled)
+        # The lease, and so the copy's lock, lasts until the run is done:
+        # after the task's own cleanup, or as soon as run_task returns without
+        # executing it (task not registered, ALREADY_RUNNING) or is
+        # cancelled. Bead uzoii.
+        task.add_done_callback(lambda _task: lease.cleanup())
     except Exception as exc:
+        if asyncio.iscoroutine(scheduled):
+            scheduled.close()
         logger.error("[BACKUP] Failed to schedule DBAS restore task: %s", redact_exception(exc))
         # Scheduling failed before the task could own cleanup — remove the temp.
-        try:
-            if tmp_path.exists():
-                tmp_path.unlink()
-        except OSError:
-            pass
+        lease.cleanup()
         raise HTTPException(status_code=500, detail="Failed to start restore")
 
     return {

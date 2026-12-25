@@ -41,8 +41,13 @@ because `mkdir(exist_ok=True)` never changes an existing directory's mode and a
 writable parent would let another writer rename a snapshot directory and plant
 a replacement before the task reopens it. The reclaimer itself still refuses a
 group/world-writable parent, which only an upload-only trigger can now meet.
-The legacy flat-upload age policy is unchanged; this is not a claim that every
-historical upload path now holds a lease.
+Flat restore uploads hold a lease of their own since bead
+`enhancedchannelmanager-uzoii`: each is created as `ecm-restore-up-XXXXXXXX.zip`
+with an exclusive `flock` that the request (legacy routes) or the scheduled
+DBAS run keeps until the copy is removed, and the startup sweep removes an
+unlocked one with no age floor. The six-hour age policy still applies to
+uploads an older build named `ecm-restore-XXXXXXXX.zip`, and to any upload on a
+filesystem without `flock`.
 
 Each snapshot copies up to the 2 GiB restore cap, and the MCP service principal
 may request previews, so the saved route refuses before copying when it cannot

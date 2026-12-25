@@ -158,7 +158,7 @@ What a backup needs, by volume:
 
 If a backup still runs out of space while writing (something else filled the volume meanwhile), it removes its partial files, including the temporary database copy, and fails with "Insufficient free disk: the backup ran out of space while writing to the volume holding ...".
 
-A download's temporary ZIP is removed as soon as it is complete; ECM sends it from the open file, so its space comes back when the download finishes or the browser disconnects. If ECM itself is killed mid-backup (out of memory, the container stopped hard), it can't clean up then, and removes what was left the next time it starts. It removes only its own temporary files (names starting `ecm-backup-journal-`, `ecm-backup-download-`, `ecm-legacy-restore-` or `ecm-restore-dec-`, and unfinished `.zip.partial` saves, owned by the ECM user), never one a backup that is still running holds, and logs `[BACKUP] Removed N stale backup temp file(s)` with the count and size.
+A download's temporary ZIP is removed as soon as it is complete; ECM sends it from the open file, so its space comes back when the download finishes or the browser disconnects. If ECM itself is killed mid-backup (out of memory, the container stopped hard), it can't clean up then, and removes what was left the next time it starts. It removes only its own temporary files (names starting `ecm-backup-journal-`, `ecm-backup-download-`, `ecm-legacy-restore-`, `ecm-restore-dec-` or `ecm-restore-up-`, and unfinished `.zip.partial` saves, owned by the ECM user), never one a backup that is still running holds, and logs `[BACKUP] Removed N stale backup temp file(s)` with the count and size.
 
 ---
 
