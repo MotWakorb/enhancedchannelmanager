@@ -20,6 +20,8 @@ import '../components/ModalBase.css';
 
 interface ScheduledTasksSectionProps {
   userTimezone?: string;
+  /** False for a signed-in non-administrator (bead j15fw). */
+  isAdmin?: boolean;
 }
 
 function formatSchedule(task: TaskStatus): { summary: string; details: string[] } {
@@ -415,7 +417,7 @@ function RunNowDialog({ task, onRun, onCancel }: {
 // Tasks that support the group picker for "Run Now"
 const TASKS_WITH_GROUP_PICKER = new Set(['black_screen_scan', 'stream_probe']);
 
-export function ScheduledTasksSection({ userTimezone: _userTimezone }: ScheduledTasksSectionProps) {
+export function ScheduledTasksSection({ userTimezone: _userTimezone, isAdmin = true }: ScheduledTasksSectionProps) {
   // userTimezone can be used in future for display formatting
   void _userTimezone;
   const [tasks, setTasks] = useState<TaskStatus[]>([]);
@@ -736,6 +738,7 @@ export function ScheduledTasksSection({ userTimezone: _userTimezone }: Scheduled
           openAddSchedule={editorOpensAddSchedule}
           onClose={() => { setEditingTask(null); setEditorOpensAddSchedule(false); }}
           onSaved={loadTasks}
+          readOnly={!isAdmin}
         />
       )}
 

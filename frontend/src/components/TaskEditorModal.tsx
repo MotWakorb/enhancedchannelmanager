@@ -26,9 +26,18 @@ interface TaskEditorModalProps {
   onSaved: () => void;
   /** Open with the Add Schedule sub-editor already showing (vkktd.4 Fix-it path). */
   openAddSchedule?: boolean;
+  /**
+   * The signed-in user is not an administrator (bead j15fw). Fields the
+   * backend refuses to a non-admin are shown disabled.
+   */
+  readOnly?: boolean;
 }
 
-export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: TaskEditorModalProps) {
+/** The notice the Settings pages show a non-admin (bead 69z37). */
+const ADMIN_ONLY_NOTICE =
+  'Only an administrator can change these settings. They apply to every ECM user, so they are read-only for your account.';
+
+export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule, readOnly = false }: TaskEditorModalProps) {
   const { titleId: taskTitleId, containerRef: taskContainerRef } = useOwnedDialog();
   // Task state
   const [enabled, setEnabled] = useState(task.enabled);
@@ -787,6 +796,12 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
           {task.task_id === 'cleanup' && (
             <div className="config-section">
               <label className="section-label">Retention Settings</label>
+              {readOnly && (
+                <p className="settings-load-status" role="note" data-testid="task-retention-admin-only-notice">
+                  {ADMIN_ONLY_NOTICE}
+                </p>
+              )}
+              <fieldset className="settings-load-fields" disabled={readOnly}>
               <div className="retention-grid">
                 <div className="retention-item">
                   <label>Probe history retention (days)</label>
@@ -910,6 +925,7 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
                   <span>Compact database after cleanup</span>
                 </label>
               </div>
+              </fieldset>
             </div>
           )}
 

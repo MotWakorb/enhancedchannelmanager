@@ -6628,7 +6628,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
         {activePage === 'appearance' && renderAppearancePage()}
         {activePage === 'email' && renderEmailSettingsPage()}
         {activePage === 'integrations' && renderIntegrationsPage()}
-        {activePage === 'scheduled-tasks' && <ScheduledTasksSection userTimezone={userTimezone} />}
+        {activePage === 'scheduled-tasks' && <ScheduledTasksSection userTimezone={userTimezone} isAdmin={isAdminUser} />}
         {activePage === 'channel-pipeline' && renderChannelPipelinePage()}
         {activePage === 'm3u-digest' && renderM3UDigestPage()}
         {activePage === 'maintenance' && renderMaintenancePage()}
