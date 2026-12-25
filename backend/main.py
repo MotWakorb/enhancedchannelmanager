@@ -677,6 +677,7 @@ from auth.dependencies import (
     get_token_from_request,
     decode_token_safe,
     mcp_refusal_detail_for_route,
+    require_admin_for,
     token_matches_user_auth_epoch,
 )
 from auth.mcp_capabilities import is_mcp_route_allowed
@@ -956,7 +957,7 @@ from tls.routes import router as tls_router
 app.include_router(tls_router)
 
 # Include domain routers
-from routers import all_routers
+from routers import ADMIN_WRITE_ROUTERS, all_routers
 from routers.backup import (
     LEGACY_RESTORE_FAILED_DETAIL,
     LEGACY_RESTORE_RECOVERY_FAILED_DETAIL,
@@ -965,6 +966,10 @@ from routers.backup import (
 )
 for _router in all_routers:
     app.include_router(_router)
+# Admin-only write routers, each mounted behind a gate whose non-admin 403
+# names the action (bead suwcv). See ``routers.ADMIN_WRITE_ROUTERS``.
+for _router, _action in ADMIN_WRITE_ROUTERS:
+    app.include_router(_router, dependencies=[require_admin_for(_action)])
 
 # Channel Pipeline router: mounted explicitly (not via the generic all_routers
 # loop) because it needs TWO prefixes during the phase 3/4 migration window —

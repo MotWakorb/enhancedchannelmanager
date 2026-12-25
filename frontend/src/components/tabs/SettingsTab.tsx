@@ -4120,8 +4120,8 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
       {/* Event Sync team-alias dictionary (bead ti939.4.2). Self-contained:
           loads and saves through its own /api/event-sync/team-aliases
           endpoints — deliberately NOT part of this page's Save Settings
-          button below. */}
-      <EventSyncTeamAliasesSection />
+          button below. Admin-only for writes like every setting (bead suwcv). */}
+      <EventSyncTeamAliasesSection readOnly={!isAdminUser} />
 
       <div className="settings-actions">
         <div className="settings-actions-left" />

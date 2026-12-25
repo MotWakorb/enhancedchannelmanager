@@ -1338,7 +1338,7 @@ Operator team-alias dictionary for the Event Sync matcher's team-token layer (be
 | Endpoint | Description |
 |-|-|
 | `GET /api/event-sync/team-aliases` | Get the alias dictionary: `{groups: [{terms: [...], note}]}`. Empty by default. |
-| `PUT /api/event-sync/team-aliases` | Full-replace write. Validates each term against the matcher's own team normalization (≥2 terms per group, no blank/identity-free terms, a term may appear in only one group; ≤200 groups, ≤50 terms/group, ≤100 chars/term). Journals before/after under category `event_sync`. |
+| `PUT /api/event-sync/team-aliases` | Full-replace write. Validates each term against the matcher's own team normalization (≥2 terms per group, no blank/identity-free terms, a term may appear in only one group; ≤200 groups, ≤50 terms/group, ≤100 chars/term). Journals before/after under category `event_sync`. Admin only when authentication is on (bead `enhancedchannelmanager-suwcv`): a non-admin gets `403` "Only an administrator can change the Event Sync team aliases." The MCP key is still admitted. |
 
 ## Stream Stats
 

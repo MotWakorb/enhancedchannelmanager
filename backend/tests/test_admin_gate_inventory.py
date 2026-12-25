@@ -657,8 +657,19 @@ _TLS_STATUS_READS = {
     ("GET", "/api/tls/https/status"),
 }
 
+# bead suwcv: the Event Sync team-alias dictionary is one install-wide setting
+# the matcher consults for every rule, written outside POST /api/settings, so
+# bead 69z37's admin-only rule for settings did not reach it. Plain admin tier
+# with a named refusal. The principal is admitted: the shipped
+# ``update_event_sync_team_aliases`` tool calls this route, and it is local
+# matching vocabulary like ``_NAMING_CONFIGURATION``.
+_EVENT_SYNC_CONFIGURATION = {
+    ("PUT", "/api/event-sync/team-aliases"),
+}
+
 MCP_ADMITTED: frozenset = frozenset(
     _CHANNEL_AUTOMATION
+    | _EVENT_SYNC_CONFIGURATION
     | _PIPELINE_AUTOMATION
     | _REVIEW_QUEUES
     | _EMBY_LOGO_MAINTENANCE

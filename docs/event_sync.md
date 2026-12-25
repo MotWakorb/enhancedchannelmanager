@@ -728,6 +728,8 @@ Mechanics and policy:
   The shipped dictionary is empty by design.
 * The dictionary applies to every Event Sync rule (preview, manual runs
   and auto-runs all read the same setting), and changes are journaled.
+* Because the dictionary is install-wide, only an administrator can change
+  it when authentication is on. Other signed-in users see it read-only.
 * API: `GET`/`PUT /api/event-sync/team-aliases`; MCP:
   `get_event_sync_team_aliases` / `update_event_sync_team_aliases`.
 

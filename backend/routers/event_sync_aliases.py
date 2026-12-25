@@ -32,6 +32,15 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/event-sync", tags=["Event Sync"])
 
+# bead suwcv: the dictionary is one install-wide setting, so its write is
+# admin-only like every other setting since bead 69z37. The write is on its own
+# router, which ``main`` mounts behind ``auth.require_admin_for`` with this
+# action (see ``routers.ADMIN_WRITE_ROUTERS``). Mounting it there keeps this
+# module from importing ``auth``, which would add an import cycle. The MCP
+# principal stays admitted.
+admin_router = APIRouter(prefix="/api/event-sync", tags=["Event Sync"])
+ADMIN_ACTION = "change the Event Sync team aliases"
+
 # Caps are generous for real dictionaries,
 # bounded against unbounded settings.json growth.
 _MAX_GROUPS = 200
@@ -124,7 +133,7 @@ async def get_team_aliases():
     return {"groups": settings.event_sync_team_aliases or []}
 
 
-@router.put("/team-aliases")
+@admin_router.put("/team-aliases")
 async def update_team_aliases(request: TeamAliasesUpdateRequest):
     """Full-replace write of the team-alias dictionary (validated + journaled)."""
     stored = _validate_groups(request.groups)
