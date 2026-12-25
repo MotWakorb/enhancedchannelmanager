@@ -390,10 +390,9 @@ def test_validator_refusal_text_maps_a_pseudo_or_relative_filename_run_from_the_
 def test_validator_refusal_text_maps_a_real_stdlib_parse_error():
     from log_utils import validator_refusal_text
 
-    try:
+    with pytest.raises(ValueError) as caught:
         json.loads("{" + UNREGISTERED_URL)
-    except ValueError as error:
-        text = validator_refusal_text(error)
+    text = validator_refusal_text(caught.value)
     _assert_clean(text)
     assert text == "JSONDecodeError (see the server log for details)"
 
