@@ -4547,6 +4547,10 @@ export interface BackupRestoreResult {
 /** A restorable Dispatcharr/ECM entity type (one per distinct ID namespace). */
 export type RestoreEntityType =
   | 'm3u_account'
+  // An M3U account's profiles, restored through Dispatcharr's profile
+  // endpoints after each account (bead 56kbr). Report rows only: the rows come
+  // from each account's `profiles`, not from a category of their own.
+  | 'm3u_account_profile'
   | 'epg_source'
   | 'channel_group'
   | 'channel_profile'
@@ -4640,7 +4644,14 @@ export type RestoreSkipReason =
    * is skipped, not failed, so the rest of the restore stands; a restore note
    * names the method, never the host or the address.
    */
-  | 'destination_refused';
+  | 'destination_refused'
+  /**
+   * An M3U account profile whose URL patterns were not sent (bead 56kbr):
+   * they hold the account's login and the backup does not carry it, or the
+   * account already exists with a login the backup does not carry. A restore
+   * note names the account and the profile to set up again by hand.
+   */
+  | 'profile_patterns_withheld';
 
 /** Why an entity failed to apply. */
 export type RestoreFailureReason =

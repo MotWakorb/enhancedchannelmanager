@@ -78,6 +78,13 @@ class EntityType(str, Enum):
     """
 
     M3U_ACCOUNT = "m3u_account"            # …-0i2vt.10 (Phase-2 first entity; producer of remap)
+    # …-56kbr. An M3U account's profiles, restored through Dispatcharr's own
+    # ``/api/m3u/accounts/<id>/profiles/`` endpoints after the account step
+    # (``dbas/m3u_account_profiles.py``). Not a plan category of its
+    # own: the rows come from each account's ``profiles``. Ledgered with the
+    # account as ``LedgerEntry.parent_id``, because a profile is deleted under
+    # its account's URL.
+    M3U_ACCOUNT_PROFILE = "m3u_account_profile"
     EPG_SOURCE = "epg_source"              # …-0i2vt.11 (Phase-2; restored after M3U, before Channels)
     CHANNEL_GROUP = "channel_group"        # …-0i2vt.12 (producer of remap)
     CHANNEL_PROFILE = "channel_profile"    # …-0i2vt.12 (producer of remap)
@@ -137,6 +144,7 @@ class EntityType(str, Enum):
 # a member has no entry.
 _ENTITY_TYPE_NAMES: dict[EntityType, tuple[str, str]] = {
     EntityType.M3U_ACCOUNT: ("M3U account", "M3U accounts"),
+    EntityType.M3U_ACCOUNT_PROFILE: ("M3U account profile", "M3U account profiles"),
     EntityType.EPG_SOURCE: ("EPG source", "EPG sources"),
     EntityType.CHANNEL_GROUP: ("channel group", "channel groups"),
     EntityType.CHANNEL_PROFILE: ("channel profile", "channel profiles"),
@@ -263,6 +271,14 @@ class SkipReason(str, Enum):
     # category, and one such row used to roll the whole restore back. A note
     # names the method; it never names the host or the address.
     DESTINATION_REFUSED = "destination_refused"
+    # An M3U account profile whose URL patterns were not sent (bead …-56kbr):
+    # they hold the account's login and the backup does not carry it, or the
+    # account already exists with a login the backup does not carry, so the
+    # backup's patterns would be applied to the destination's login. A note
+    # names the account and the profile for the operator to set up by hand.
+    # Not a shortfall: like a credential left for re-entry, it is what the run
+    # deliberately did not carry.
+    PROFILE_PATTERNS_WITHHELD = "profile_patterns_withheld"
 
 
 class FailureReason(str, Enum):
@@ -2507,6 +2523,11 @@ class LedgerEntry(BaseModel):
     entity_type: EntityType
     destination_id: int = Field(description="The id the destination instance assigned on create.")
     label: str = Field(description="Operator-facing identifier for audit/UX — never a secret.")
+    # …-56kbr. The destination id of the entity this one lives under, for a type
+    # whose delete URL names its parent (an M3U account profile is deleted at
+    # ``/api/m3u/accounts/<parent_id>/profiles/<destination_id>/``). ``None`` for
+    # every other type, and on a ledger written before the field existed.
+    parent_id: int | None = Field(default=None)
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     # Set True once a compensating DELETE has succeeded (or returned 404 ==
     # already-gone). Idempotency marker: a re-run skips already-compensated rows.
@@ -2568,6 +2589,8 @@ class RollbackLedger(BaseModel):
         entity_type: EntityType,
         destination_id: int,
         label: str,
+        *,
+        parent_id: int | None = None,
     ) -> LedgerEntry:
         """Append a created-entity entry with the next monotonic sequence.
 
@@ -2581,6 +2604,8 @@ class RollbackLedger(BaseModel):
             entity_type: The created entity's type.
             destination_id: The id the destination instance assigned.
             label: Operator-facing identifier — never a secret.
+            parent_id: The destination id of the entity this one lives under,
+                for a type deleted under its parent's URL (bead …-56kbr).
 
         Returns:
             The appended :class:`LedgerEntry`.
@@ -2590,6 +2615,7 @@ class RollbackLedger(BaseModel):
             entity_type=entity_type,
             destination_id=destination_id,
             label=label,
+            parent_id=parent_id,
         )
         self.entries.append(entry)
         return entry

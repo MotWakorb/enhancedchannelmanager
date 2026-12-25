@@ -358,6 +358,29 @@ def _delete_dispatch(client: DispatcharrClient) -> dict[EntityType, Callable[[in
     }
 
 
+def _compensator_for(
+    entry: LedgerEntry,
+    dispatch: dict[EntityType, Callable[[int], Awaitable[None]]],
+    client: DispatcharrClient,
+) -> Callable[[int], Awaitable[None]] | None:
+    """The single-id delete for one ledger entry, or ``None`` when there is none.
+
+    An M3U account profile is deleted under its account's URL (bead 56kbr), so
+    its compensator is bound to the entry's ``parent_id``. An entry without one
+    has no safe delete and is left as residue rather than guessed at.
+    """
+    if entry.entity_type == EntityType.M3U_ACCOUNT_PROFILE:
+        if entry.parent_id is None:
+            return None
+        account_id = entry.parent_id
+
+        async def _delete_profile(profile_id: int) -> None:
+            await client.delete_m3u_profile(account_id, profile_id)
+
+        return _delete_profile
+    return dispatch.get(entry.entity_type)
+
+
 def _status_code_of(exc: Exception) -> int | None:
     """Best-effort HTTP status code for an upstream delete error.
 
@@ -474,7 +497,7 @@ async def run_rollback(
     with scope:
         dispatch = _delete_dispatch(client)
         for entry in ledger.compensation_order():
-            deleter = dispatch.get(entry.entity_type)
+            deleter = _compensator_for(entry, dispatch, client)
             if deleter is None:
                 logger.error(
                     "[DBAS-ROLLBACK] No compensator registered for entity_type=%s id=%s; "
@@ -1048,6 +1071,20 @@ async def run_restore(
                 f"cannot be rolled back, so {'it stays' if changed == 1 else 'they stay'} "
                 "as restored."
             )
+        # Bead 56kbr: a profile the restore CREATED is ledgered and removed
+        # above; one it PATCHED on an existing account is not, the same way a
+        # settings change is not.
+        profiles_cat = next(
+            (c for c in report.categories if c.entity_type == EntityType.M3U_ACCOUNT_PROFILE),
+            None,
+        )
+        if profiles_cat is not None and profiles_cat.updated > 0:
+            changed = profiles_cat.updated
+            report.notes.append(
+                f"{changed} existing {entity_type_name(EntityType.M3U_ACCOUNT_PROFILE, changed)} "
+                f"this restore changed {'was' if changed == 1 else 'were'} not undone, so "
+                f"{'it keeps' if changed == 1 else 'they keep'} the backup's settings."
+            )
         # zt3kf (policy decision of 2026-08-03, rollback policy — see the module
         # docstring's ABORT-ON-ANY-FAILED-KEY section): when the category that
         # aborted the restore is SETTINGS and its failure is
@@ -1474,6 +1511,9 @@ def _importer_step_builders() -> dict[str, ImporterCallable]:
             ledger=ctx.ledger,
             remap=ctx.remap,
             is_dry_run=ctx.is_dry_run,
+            # Bead 56kbr: an archive restore brings each account's profiles back.
+            # The sync engine builds its own M3U step and does not pass this.
+            restore_profiles=True,
         )
         return result.deferred_auto_sync_settings or None
 

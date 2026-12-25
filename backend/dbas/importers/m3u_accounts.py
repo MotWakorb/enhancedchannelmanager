@@ -168,8 +168,19 @@ from dbas.restore_contracts import (
     SkipDetail,
     SkipReason,
 )
+from dbas.m3u_account_profiles import (
+    GENERIC_PROFILE_FAILURE,
+    backup_login_of,
+    destination_login_of,
+    restore_account_profiles,
+    synthesized_default_profile,
+)
 from dispatcharr_client import DispatcharrClient
-from log_utils import redact_exception_text, stored_exception_text
+from log_utils import (
+    redact_exception_text,
+    register_sensitive_values_from_object,
+    stored_exception_text,
+)
 from m3u_pattern_credentials import resolve_profile_pattern_placeholders
 from operator_names import name_phrase
 
@@ -544,9 +555,25 @@ def _build_create_payload(
     # URL patterns with placeholders (bead vo5br). They are resolved from the
     # credentials this payload still carries, or the pattern is dropped: a
     # placeholder is never sent. Dispatcharr marks ``profiles`` read-only on the
-    # account serializer, so nothing here is restored or reported either way.
+    # account serializer and ignores them here; the profiles themselves are
+    # written afterwards through their own endpoints, and reported there
+    # (``m3u_account_profiles``, bead 56kbr).
     stripped, _ = resolve_profile_pattern_placeholders(stripped)
     return stripped, redacted_fields, user_agent_resolved, server_group_dropped
+
+
+def _profile_failure_text(exc: Exception) -> str:
+    """A refused profile write as stored text: upstream status and scrubbed fields (f88y3)."""
+    return stored_exception_text(exc, fallback=GENERIC_PROFILE_FAILURE)
+
+
+async def _restore_profiles(**kwargs) -> None:
+    """:func:`dbas.m3u_account_profiles.restore_account_profiles` with this module's log helpers."""
+    await restore_account_profiles(
+        failure_text=_profile_failure_text,
+        register_login=register_sensitive_values_from_object,
+        **kwargs,
+    )
 
 
 def _values_converged(key: str, source_value, dest_value) -> bool:
@@ -910,6 +937,7 @@ async def import_m3u_accounts(
     remap: IdRemapTable,
     is_dry_run: bool = False,
     converge_existing: bool = False,
+    restore_profiles: bool = False,
 ) -> M3uImportResult:
     """Restore the M3U_ACCOUNT category: create accounts; defer auto-sync.
 
@@ -940,6 +968,13 @@ async def import_m3u_accounts(
             a one-shot restore onto a populated instance is an operator action
             with a different blast radius, and widening it is not this bead's to
             decide. The sync engine passes ``True`` through its own step.
+        restore_profiles: When ``True``, each account's profiles are created or
+            patched after the account is created or matched, through
+            Dispatcharr's profile endpoints (bead ``…-56kbr``; see
+            :mod:`dbas.m3u_account_profiles` for the login rules).
+            The archive-restore registries pass ``True``. Cross-instance sync
+            leaves it ``False``: ADR-013 records that sync has no
+            account-profile step, and this bead does not add one.
 
     Returns:
         An :class:`M3uImportResult` carrying ``deferred_auto_sync_settings`` for
@@ -1041,6 +1076,26 @@ async def import_m3u_accounts(
             # this account's SELECTION and stop — an account this run did not
             # create does not get its streams refetched from the provider, which
             # is the behaviour a skip has always had.
+            # THE PROFILES OF A MATCHED ACCOUNT (bead …-56kbr). The account keeps
+            # the destination's login here, so the backup's patterns are held
+            # to the pairing rule in ``m3u_account_profiles``.
+            if restore_profiles and existing_id is not None:
+                existing_profiles = existing_acc.get("profiles")
+                await _restore_profiles(
+                    client=client,
+                    report=report,
+                    ledger=ledger,
+                    remap=remap,
+                    archive_account=archive_account,
+                    account_label=label,
+                    backup_login=backup_login_of(_build_create_payload(archive_account, remap)[0]),
+                    destination_account_id=int(existing_id),
+                    destination_profiles=(
+                        existing_profiles if isinstance(existing_profiles, list) else None
+                    ),
+                    destination_login=destination_login_of(existing_acc),
+                    is_dry_run=is_dry_run,
+                )
             if existing_id is not None:
                 existing_settings = _extract_group_settings(archive_account)
                 if existing_settings is not None:
@@ -1121,6 +1176,24 @@ async def import_m3u_accounts(
             # upstream, only consulted by the in-run remap.
             if source_id is not None:
                 remap.add(EntityType.M3U_ACCOUNT, int(source_id), int(source_id))
+            # The profiles it would get, planned against the default profile
+            # Dispatcharr makes on create (bead …-56kbr).
+            if restore_profiles:
+                await _restore_profiles(
+                    client=client,
+                    report=report,
+                    ledger=ledger,
+                    remap=remap,
+                    archive_account=archive_account,
+                    account_label=label,
+                    backup_login=backup_login_of(payload),
+                    destination_account_id=None,
+                    destination_profiles=[
+                        synthesized_default_profile(payload.get("name"), payload.get("max_streams"))
+                    ],
+                    destination_login=None,
+                    is_dry_run=True,
+                )
             continue
 
         try:
@@ -1163,6 +1236,25 @@ async def import_m3u_accounts(
             if settings is not None:
                 result.deferred_auto_sync_settings.append(
                     {"m3u_account_id": dest_id, "settings": settings, "label": label}
+                )
+            # The account's profiles (bead …-56kbr). Its login is the backup's,
+            # so there is no destination login to pair with.
+            if restore_profiles:
+                created_profiles = created.get("profiles") if isinstance(created, dict) else None
+                await _restore_profiles(
+                    client=client,
+                    report=report,
+                    ledger=ledger,
+                    remap=remap,
+                    archive_account=archive_account,
+                    account_label=label,
+                    backup_login=backup_login_of(payload),
+                    destination_account_id=dest_id,
+                    destination_profiles=(
+                        created_profiles if isinstance(created_profiles, list) else None
+                    ),
+                    destination_login=None,
+                    is_dry_run=False,
                 )
         logger.info("[DBAS-M3U] Restored M3U account '%s' (id=%s).", label, dest_id)
         if redacted_fields:
