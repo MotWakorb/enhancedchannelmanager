@@ -374,11 +374,12 @@ async def list_cloud_targets(_admin=RequireAdminIfEnabled):
 
     bead 9kwzp.10 item 4: this router carried no dependency on ANY of its four
     CRUD routes, so any authenticated non-admin reached every one of them. All
-    four now require admin. All four also stay on the PLAIN admin tier, so the
-    MCP service principal remains admitted and the four shipped tools
-    (``list_cloud_targets``, ``create_cloud_target``, ``update_cloud_target``,
-    ``delete_cloud_target``) keep working; see :func:`create_cloud_target` for
-    why the writes landed there.
+    four now require admin. All four also stay on the PLAIN admin tier, which
+    admits the MCP service principal; see :func:`create_cloud_target` for why
+    the writes landed there. End to end, the sidecar allow-list in front of
+    this gate refuses the three writes to the MCP key
+    (``auth.mcp_capabilities.MCP_REFUSED_TOOL_ROUTES``, bead 04c0u.4), and the
+    MCP write tools explain that refusal (bead vphun). This read stays allowed.
 
     For this read specifically, admitting the principal is cheap: every
     credential in the response is masked to its last four characters by
@@ -416,12 +417,13 @@ async def create_cloud_target(
     not be allowed to test it. Admin is now required, here and on
     :func:`update_cloud_target` and :func:`delete_cloud_target`.
 
-    The MCP service principal stays ADMITTED on all three, by product decision.
-    Bead jcj0f shipped ``create_cloud_target`` / ``update_cloud_target`` /
-    ``delete_cloud_target`` as MCP tools deliberately, and managing DBAS backup
-    destinations is work the sidecar is meant to do; denying the principal here
-    breaks those three tools outright and the capability loss is not worth what
-    the denial buys.
+    The MCP service principal stays ADMITTED on all three at this gate, by
+    product decision. Bead jcj0f shipped ``create_cloud_target`` /
+    ``update_cloud_target`` / ``delete_cloud_target`` as MCP tools
+    deliberately. Bead 04c0u.4 later put the three writes on
+    ``auth.mcp_capabilities.MCP_REFUSED_TOOL_ROUTES``, so the sidecar refuses
+    them to the MCP key before this gate is reached, and the three tools now
+    explain that refusal and point to the UI (bead vphun).
 
     What it would have bought, recorded so the trade is visible rather than
     implied: a write names the host ``tasks/dbas_backup.py`` PUTs the
