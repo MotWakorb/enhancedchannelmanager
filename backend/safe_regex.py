@@ -461,7 +461,7 @@ def sub(
         if on_error is not None:
             on_error(SubFailure(
                 kind="template" if template_error else "pattern",
-                message=str(exc),
+                message=str(exc),  # stored-exception-text: the regex or template error of the operator's own pattern
             ))
         return text
 

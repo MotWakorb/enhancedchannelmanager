@@ -13,7 +13,7 @@ from pydantic import BaseModel, model_validator
 from auth import ResolveIsAdminIfEnabled, ResolveIsMcpServicePrincipalIfEnabled
 from database import get_session
 from dispatcharr_client import get_client
-from log_utils import redact_exception, redact_exception_text
+from log_utils import redact_exception, redact_exception_text, validator_refusal_text
 
 logger = logging.getLogger(__name__)
 
@@ -719,7 +719,7 @@ async def update_task(
                     config.config["event_sync_review_retention_days"]
                 )
             except ValueError as e:
-                raise HTTPException(status_code=422, detail=str(e))
+                raise HTTPException(status_code=422, detail=validator_refusal_text(e)) from e
         from task_registry import get_registry
         registry = get_registry()
 
@@ -751,7 +751,9 @@ async def update_task(
     except HTTPException:
         raise
     except ValueError as e:
-        raise HTTPException(status_code=422, detail=str(e)) from e
+        # The registry's config validation: ECM's own refusal text, or the
+        # safe mapping for a ValueError a dependency raised (f88y3.18, S8-5).
+        raise HTTPException(status_code=422, detail=validator_refusal_text(e)) from e
     except Exception as e:
         logger.error("[TASKS] Failed to update task %s: %s", task_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -793,7 +795,9 @@ def _validate_run_parameters(task_id: str, parameters: Optional[dict]) -> None:
         try:
             validator(parameters)
         except ValueError as e:
-            raise HTTPException(status_code=422, detail=str(e)) from e
+            # ECM's own refusal text, or the safe mapping for a ValueError a
+            # dependency raised (enhancedchannelmanager-f88y3.18, S8-5).
+            raise HTTPException(status_code=422, detail=validator_refusal_text(e)) from e
 
 
 @router.post("/api/tasks/{task_id}/run", tags=["Tasks"])
@@ -1014,7 +1018,9 @@ def _validate_schedule_parameters(task_id: str, parameters: Optional[dict]) -> N
         try:
             validator(parameters)
         except ValueError as e:
-            raise HTTPException(status_code=422, detail=str(e)) from e
+            # ECM's own refusal text, or the safe mapping for a ValueError a
+            # dependency raised (enhancedchannelmanager-f88y3.18, S8-5).
+            raise HTTPException(status_code=422, detail=validator_refusal_text(e)) from e
 
 
 def _schedule_parameter_error(task_id: str, parameters: Optional[dict]) -> Optional[str]:

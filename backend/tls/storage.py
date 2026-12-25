@@ -239,7 +239,7 @@ class CertificateStorage:
                 not_after=datetime.min,
                 domains=[],
                 is_valid=False,
-                validation_error=str(e),
+                validation_error=str(e),  # stored-exception-text: ECM's own key-mismatch text or the cryptography parse error of the operator's own uploaded PEM, which never quotes key material
             )
 
     def parse_certificate(self, cert_pem: bytes) -> CertificateInfo:
@@ -301,7 +301,7 @@ class CertificateStorage:
                 not_after=datetime.min,
                 domains=[],
                 is_valid=False,
-                validation_error=str(e),
+                validation_error=str(e),  # stored-exception-text: the cryptography parse error of a PEM the operator uploaded or ECM issued, which never quotes key material
             )
 
     def is_expiring_soon(self, days: int = 30) -> bool:

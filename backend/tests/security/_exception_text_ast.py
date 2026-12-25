@@ -75,8 +75,51 @@ outlives the process and comes back through the UI and API: a ``TaskResult``
 exception, and module helper that returns exception text, reaching one of
 those. A ``# local-exception-text:`` marker does NOT excuse it there: that
 marker says the text stays in the process. ``# stored-exception-text:
-<reason>`` (on the rendering's line or the sink's) is the exemption for text
-that is safe by construction, and also satisfies the text guard.
+<reason>`` (on the rendering's line or the stored argument's) is the
+exemption for text that is safe by construction, and also satisfies the text
+guard.
+
+WIDENED SINKS (bead enhancedchannelmanager-f88y3.18, SEC-8 review S8-2 and
+S8-7). Each shape below is pinned by a bite test in
+``test_f88y3_18_persisted_sink_gaps``:
+
+* More stored field names (:data:`PERSISTED_FIELDS`): ``last_error``,
+  ``failure_reason``, ``status_message``, ``description``, ``errors`` (as in
+  ``details["errors"]``) and ``validation_error``.
+* A stored field passed as a KEYWORD: to a constructor (any call whose name
+  starts with a capital: an ORM row such as ``TaskExecution(error=...)`` or
+  ``JournalEntry(description=...)``, a result object such as
+  ``CertificateResult(error=...)``), to ``d.update(error=...)``,
+  ``update(...).values(error=...)`` or ``dict(error=...)``. ``setattr(row,
+  "error", ...)`` is a field assignment. ``bulk_insert_mappings`` rows are
+  ``{"error": ...}`` literals, already a sink.
+* ``row.<column> = json.dumps(...)`` stores whatever the JSON holds.
+* ``self._set_progress(current_item=...)``: task progress is served by the API.
+* A LIST that collects exception text (``errors.append(f"... {e}")``,
+  ``.extend``, ``.insert``, ``.add``) is a text name, so storing it later
+  (``"; ".join(errors)``) is reported.
+* A HELPER that returns exception text from its own ``except`` block is
+  reported where its result is stored, with or without an exception
+  argument; methods called as ``self.<name>(...)`` / ``cls.<name>(...)`` are
+  followed like module functions.
+* A SINK ALIAS: ``from journal import log_entry as record`` or ``add =
+  journal.log_entry`` makes ``record(...)`` / ``add(...)`` a sink call.
+* Exception ATTRIBUTES that carry upstream text when stored: ``e.message``,
+  ``e.msg``, ``e.strerror``, ``e.reason`` and ``e.text``.
+* The stored-text marker excuses only the argument whose own lines carry it,
+  not every argument of a multi-line sink call.
+* A module function whose every ``return`` is a redactor call (such as
+  ``tls/routes._redact`` returning ``redact_secret_values(...)``) is itself
+  a redactor, and so are ``redact_secret_values`` and
+  ``validator_refusal_text``.
+* S8-7: the stored-text marker no longer excuses a LOG rendering. A log line
+  needs a redactor or the local-text marker (``unsafe_renderings(...,
+  for_log=True)``).
+
+Known limits, not covered: a helper in ANOTHER module, an alias passed
+through a container or a parameter, and text that crosses a ``return`` or
+``raise`` into a caller in another module. The schedule-validator raises
+are covered separately (``test_f88y3_18_persisted_sink_gaps``, S8-5).
 """
 from __future__ import annotations
 
@@ -97,6 +140,10 @@ REDACTORS = frozenset({
     "redact_secrets",
     "redact_media_diagnostic",
     "stored_exception_text",
+    # ECM's own validator text, else ``stored_exception_text`` (f88y3.18).
+    "validator_refusal_text",
+    # Known values by identity, then ``redact_secrets`` (tls/redaction.py).
+    "redact_secret_values",
 })
 LOCAL_TEXT_MARKER = "# local-exception-text:"
 STORED_TEXT_MARKER = "# stored-exception-text:"
@@ -108,13 +155,21 @@ PERSISTED_SINK_CALLS = frozenset({
     "create_notification", "create_notification_internal", "update_notification",
     "notify", "_notify_task_result", "send_alert",
     "_save_probe_history", "_fail", "fail_selected_execution", "_write_marker",
-    "_emit_abort",
+    "_emit_abort", "_set_progress",
 })
-# Stored fields: ``row.error = ...``, ``outcome["error"] = ...`` and a
-# ``{"error": ...}`` literal.
+# Stored fields: ``row.error = ...``, ``outcome["error"] = ...``, a
+# ``{"error": ...}`` literal and an ``error=`` keyword (see "WIDENED SINKS").
 PERSISTED_FIELDS = frozenset({
     "message", "error", "error_message", "retry_error", "last_run_error",
+    "last_error", "failure_reason", "status_message", "description", "errors",
+    "validation_error", "last_renewal_error",
 })
+# Non-constructor calls whose stored-field keywords are stored.
+KEYWORD_SINK_CALLS = frozenset({"update", "values", "dict"})
+# Calls that add one element to a collection (see "WIDENED SINKS").
+COLLECTION_ADDERS = frozenset({"append", "extend", "insert", "add", "appendleft"})
+# Exception attributes that carry upstream text when stored.
+STORED_EXCEPTION_TEXT_ATTRS = frozenset({"message", "msg", "strerror", "reason", "text"})
 # Receive an exception but only read its type or identity.
 TYPE_INSPECTORS = frozenset({
     "isinstance", "issubclass", "type", "id", "getattr", "hasattr", "callable",
@@ -206,8 +261,94 @@ class Module:
         for node in self.tree.body:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 self.functions.setdefault(node.name, []).append(node)
+        # Methods by name, called as ``self.<name>(...)`` / ``cls.<name>(...)``
+        # (f88y3.18).
+        self.methods: dict[str, list[ast.AST]] = {}
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.ClassDef):
+                for item in node.body:
+                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        self.methods.setdefault(item.name, []).append(item)
+        self._collect_sink_aliases()
+        self._collect_local_redactors()
         self._tainted: dict[int, set[str]] = {}
         self._propagate_into_helpers()
+
+    def _collect_sink_aliases(self) -> None:
+        """Names that call a persisted sink under another name (f88y3.18)."""
+        self.sink_names = set(PERSISTED_SINK_CALLS)
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.ImportFrom):
+                for alias in node.names:
+                    if alias.name in PERSISTED_SINK_CALLS and alias.asname:
+                        self.sink_names.add(alias.asname)
+        changed = True
+        while changed:
+            changed = False
+            for node in ast.walk(self.tree):
+                if not (isinstance(node, ast.Assign) and len(node.targets) == 1
+                        and isinstance(node.targets[0], ast.Name)):
+                    continue
+                value = node.value
+                name = (value.id if isinstance(value, ast.Name)
+                        else value.attr if isinstance(value, ast.Attribute) else None)
+                target = node.targets[0].id
+                if name in self.sink_names and target not in self.sink_names:
+                    self.sink_names.add(target)
+                    changed = True
+
+    def _collect_local_redactors(self) -> None:
+        """Module functions whose every ``return`` is a redactor call, such as
+        ``tls/routes._redact`` returning ``redact_secret_values(...)``
+        (f88y3.18): a call to one is redacted text."""
+        self.local_redactors: set[str] = set()
+        changed = True
+        while changed:
+            changed = False
+            for name, functions in self.functions.items():
+                if name in self.local_redactors:
+                    continue
+                if all(self._returns_only_redactor_calls(f) for f in functions):
+                    self.local_redactors.add(name)
+                    changed = True
+
+    def _returns_only_redactor_calls(self, function: ast.AST) -> bool:
+        returns = [
+            node for node in ast.walk(function)
+            if isinstance(node, ast.Return)
+            and self._innermost_function(node) is function
+        ]
+        return bool(returns) and all(
+            isinstance(node.value, ast.Call) and self.is_redactor_call(node.value)
+            for node in returns
+        )
+
+    def _innermost_function(self, node: ast.AST) -> ast.AST | None:
+        current = self.parents.get(node)
+        while current is not None and not isinstance(
+            current, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+        ):
+            current = self.parents.get(current)
+        return current
+
+    def is_redactor_call(self, node: ast.AST) -> bool:
+        if not isinstance(node, ast.Call):
+            return False
+        if call_name(node) in REDACTORS:
+            return True
+        return isinstance(node.func, ast.Name) and node.func.id in getattr(
+            self, "local_redactors", ()
+        )
+
+    def helper_functions(self, call: ast.Call) -> list[ast.AST]:
+        """The module functions or methods ``call`` runs, if it names one."""
+        func = call.func
+        if isinstance(func, ast.Name):
+            return self.functions.get(func.id, [])
+        if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) \
+                and func.value.id in ("self", "cls"):
+            return self.methods.get(func.attr, [])
+        return []
 
     # -- imports and loggers ------------------------------------------
     def _collect_aliases(self) -> None:
@@ -287,16 +428,17 @@ class Module:
 
     # -- helpers -------------------------------------------------------
     @staticmethod
-    def _params(function: ast.AST) -> tuple[list[str], set[str]]:
+    def _params(function: ast.AST, bound_method: bool = False) -> tuple[list[str], set[str]]:
         args = function.args
         positional = [a.arg for a in (*args.posonlyargs, *args.args)]
+        if bound_method and positional and positional[0] in ("self", "cls"):
+            positional = positional[1:]
         return positional, set(positional) | {a.arg for a in args.kwonlyargs}
 
     def _propagate_into_helpers(self) -> None:
         calls = [
             node for node in ast.walk(self.tree)
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-            and node.func.id in self.functions
+            if isinstance(node, ast.Call) and self.helper_functions(node)
         ]
         changed = True
         while changed:
@@ -306,8 +448,9 @@ class Module:
                 # No early exit on an empty ``bound``: ``sys.exc_info()[1]``
                 # needs no ``except ... as`` name.
                 bound = self.bound_at(call)
-                for function in self.functions[call.func.id]:
-                    positional, names = self._params(function)
+                bound_method = isinstance(call.func, ast.Attribute)
+                for function in self.helper_functions(call):
+                    positional, names = self._params(function, bound_method)
                     tainted = self._tainted.setdefault(id(function), set())
                     hits = {
                         positional[i] for i, arg in enumerate(call.args)
@@ -446,7 +589,7 @@ class Module:
             for node in ast.walk(expr)
         )
 
-    def text_name_uses(self, expr: ast.AST) -> list[str]:
+    def text_name_uses(self, expr: ast.AST, for_log: bool = False) -> list[str]:
         """Unredacted uses of a text name inside ``expr``."""
         texts = self.text_names(self.enclosing_function(expr))
         if not texts:
@@ -454,7 +597,7 @@ class Module:
         return [
             node.id for node in ast.walk(expr)
             if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
-            and node.id in texts and not self.is_safe(node)
+            and node.id in texts and not self.is_safe(node, allow_stored=not for_log)
         ]
 
     def wrapped_exceptions(self, expr: ast.AST, bound: set[str]) -> list[ast.AST]:
@@ -508,17 +651,17 @@ class Module:
                     or Module.is_exception_expr(expr.orelse, bound))
         return is_exc_info_call(expr) or is_task_exception_call(expr)
 
-    def is_safe(self, node: ast.AST) -> bool:
+    def is_safe(self, node: ast.AST, allow_stored: bool = True) -> bool:
+        """Under a redactor, or a marker on the node's line. A log rendering
+        passes ``allow_stored=False``: the stored-text marker vouches for a
+        stored value, not for a log line (S8-7)."""
         lineno = getattr(node, "lineno", None)
         if lineno is not None and (
             LOCAL_TEXT_MARKER in self.lines[lineno - 1]
-            or STORED_TEXT_MARKER in self.lines[lineno - 1]
+            or (allow_stored and STORED_TEXT_MARKER in self.lines[lineno - 1])
         ):
             return True
-        return any(
-            isinstance(ancestor, ast.Call) and call_name(ancestor) in REDACTORS
-            for ancestor in self.ancestors(node)
-        )
+        return any(self.is_redactor_call(ancestor) for ancestor in self.ancestors(node))
 
     def rendering(self, node: ast.AST) -> str | None:
         """Label ``node`` if it renders exception text, else ``None``."""
@@ -585,11 +728,11 @@ class Module:
             return True
         return isinstance(parent, ast.keyword) and parent.arg == "detail"
 
-    def unsafe_renderings(self, root: ast.AST) -> list[tuple[int, str]]:
+    def unsafe_renderings(self, root: ast.AST, for_log: bool = False) -> list[tuple[int, str]]:
         found = []
         for node in ast.walk(root):
             label = self.rendering(node)
-            if label is None or self.is_safe(node):
+            if label is None or self.is_safe(node, allow_stored=not for_log):
                 continue
             lineno = getattr(node, "lineno", None) or getattr(
                 self.parents.get(node), "lineno", 0)
@@ -614,7 +757,7 @@ class Module:
             if not hits:
                 continue
             name = call_name(node)
-            if name in REDACTORS or name in TYPE_INSPECTORS:
+            if self.is_redactor_call(node) or name in TYPE_INSPECTORS:
                 continue
             if self.is_logger_call(node):
                 continue
@@ -637,20 +780,55 @@ class Module:
         lineno = getattr(node, "lineno", None)
         if lineno is not None and STORED_TEXT_MARKER in self.lines[lineno - 1]:
             return True
-        return any(
-            isinstance(ancestor, ast.Call) and call_name(ancestor) in REDACTORS
-            for ancestor in self.ancestors(node)
-        )
+        return any(self.is_redactor_call(ancestor) for ancestor in self.ancestors(node))
+
+    def _stored_attribute_text(self, node: ast.AST) -> str | None:
+        """``e.message`` / ``e.strerror`` style text of an exception (f88y3.18)."""
+        if not (isinstance(node, ast.Attribute) and node.attr in STORED_EXCEPTION_TEXT_ATTRS):
+            return None
+        if not self.is_exception_expr(node.value, self.bound_at(node)):
+            return None
+        return ast.unparse(node)
 
     def _stored_renderings(self, root: ast.AST, sink_lines=()) -> list[tuple[int, str]]:
         found = []
         for node in ast.walk(root):
-            label = self.rendering(node)
+            label = self.rendering(node) or self._stored_attribute_text(node)
             if label is None or self._stored_safe(node, sink_lines):
                 continue
             lineno = getattr(node, "lineno", None) or getattr(
                 self.parents.get(node), "lineno", 0)
             found.append((lineno, label))
+        return found
+
+    def _collection_addition(self, node: ast.AST):
+        """``(name, value)`` for ``name.append(value)`` and friends, else None."""
+        if not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)):
+            return None
+        call = node.value
+        if not (isinstance(call.func, ast.Attribute) and call.func.attr in COLLECTION_ADDERS
+                and isinstance(call.func.value, ast.Name) and call.args):
+            return None
+        return call.func.value, call.args[-1]
+
+    def _helper_text_calls(self, value: ast.AST, sink_lines=()) -> list[ast.Call]:
+        """Module helper or method calls in ``value`` whose result is
+        exception text: given an exception and returning text from it, or
+        returning text from their own ``except`` block (f88y3.18)."""
+        found = []
+        bound = self.bound_at(value)
+        for node in ast.walk(value):
+            if not isinstance(node, ast.Call):
+                continue
+            functions = self.helper_functions(node)
+            if not functions or self._stored_safe(node, sink_lines):
+                continue
+            hits = [a for a in [*node.args, *(k.value for k in node.keywords)]
+                    if self.is_exception_expr(a, bound)]
+            if any(self._helper_returns_own_text(f) for f in functions) or (
+                hits and any(self._helper_returns_text(f) for f in functions)
+            ):
+                found.append(node)
         return found
 
     def stored_text_names(self, function: ast.AST) -> set[str]:
@@ -665,22 +843,27 @@ class Module:
         while changed:
             changed = False
             for node in ast.walk(function):
+                is_addition = False
                 if isinstance(node, ast.Assign) and len(node.targets) == 1:
                     target, value = node.targets[0], node.value
                 elif isinstance(node, (ast.AugAssign, ast.AnnAssign)) and node.value is not None:
                     target, value = node.target, node.value
+                elif self._collection_addition(node) is not None:
+                    # ``errors.append(f"... {e}")``: the list now holds text.
+                    target, value = self._collection_addition(node)
+                    is_addition = True
                 else:
                     continue
                 if not isinstance(target, ast.Name) or target.id in names:
                     continue
                 if self.enclosing_function(node) is not function:
                     continue
-                if self.is_exception_expr(value, self.bound_at(value)):
+                if not is_addition and self.is_exception_expr(value, self.bound_at(value)):
                     continue  # a re-bound exception (``err = e``), not text
                 if self._stored_renderings(value) or self._stored_exceptions(value) or any(
                     isinstance(n, ast.Name) and n.id in names and not self._stored_safe(n)
                     for n in ast.walk(value)
-                ):
+                ) or self._helper_text_calls(value):
                     names.add(target.id)
                     changed = True
         return names
@@ -721,6 +904,29 @@ class Module:
                 return True
         return False
 
+    def _helper_returns_own_text(self, function: ast.AST) -> bool:
+        """A ``return`` inside one of the function's own ``except`` blocks
+        hands back that exception's text (f88y3.18)."""
+        key = ("own", id(function))
+        if key in self._stored_texts:
+            return bool(self._stored_texts[key])
+        self._stored_texts[key] = set()
+        texts = self.stored_text_names(function)
+        for node in ast.walk(function):
+            if not (isinstance(node, ast.Return) and node.value is not None):
+                continue
+            if self.enclosing_function(node) is not function:
+                continue
+            if not any(isinstance(a, ast.ExceptHandler) for a in self.ancestors(node)):
+                continue
+            if self._stored_renderings(node.value) or self._stored_exceptions(node.value) or any(
+                isinstance(n, ast.Name) and n.id in texts and not self._stored_safe(n)
+                for n in ast.walk(node.value)
+            ):
+                self._stored_texts[key] = {"own"}
+                return True
+        return False
+
     def _stored_text_in(self, value: ast.AST, sink_lines) -> list[tuple[int, str]]:
         found = list(self._stored_renderings(value, sink_lines))
         texts = self.stored_text_names(self.enclosing_function(value))
@@ -730,35 +936,36 @@ class Module:
                 found.append((node.lineno, node.id))
         for node in self._stored_exceptions(value, sink_lines):
             found.append((node.lineno, ast.unparse(node)))
-        bound = self.bound_at(value)
-        for node in ast.walk(value):
-            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-                    and node.func.id in self.functions):
-                continue
-            if self._stored_safe(node, sink_lines):
-                continue
-            hits = [a for a in [*node.args, *(k.value for k in node.keywords)]
-                    if self.is_exception_expr(a, bound)]
-            if hits and any(self._helper_returns_text(f)
-                            for f in self.functions[node.func.id]):
-                found.append((node.lineno, ast.unparse(node)))
+        for node in self._helper_text_calls(value, sink_lines):
+            found.append((node.lineno, ast.unparse(node)))
         return found
 
     def _persisted_sink(self, node: ast.AST):
-        """``(label, values, sink_lines)`` when ``node`` stores text, else None."""
-        lines = tuple(self.lines[getattr(node, "lineno", 1) - 1:
-                                 (getattr(node, "end_lineno", None) or getattr(node, "lineno", 1))])
-        if isinstance(node, ast.Call) and call_name(node) in PERSISTED_SINK_CALLS:
-            values = [*node.args, *(kw.value for kw in node.keywords)]
-            return call_name(node), values, lines
+        """``(label, values)`` when ``node`` stores text, else None."""
+        if isinstance(node, ast.Call):
+            name = call_name(node)
+            if name in self.sink_names:
+                return name, [*node.args, *(kw.value for kw in node.keywords)]
+            if name == "setattr" and len(node.args) == 3 \
+                    and isinstance(node.args[1], ast.Constant) \
+                    and node.args[1].value in PERSISTED_FIELDS:
+                return f"setattr({node.args[1].value!r})", [node.args[2]]
+            if name and (name[:1].isupper() or name in KEYWORD_SINK_CALLS):
+                stored = [kw for kw in node.keywords if kw.arg in PERSISTED_FIELDS]
+                if stored:
+                    return f"{name}({stored[0].arg}=)", [kw.value for kw in stored]
         if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)) and node.value is not None:
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             for target in targets:
                 if isinstance(target, ast.Attribute) and target.attr in PERSISTED_FIELDS:
-                    return f".{target.attr}", [node.value], lines
+                    return f".{target.attr}", [node.value]
                 if isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Constant) \
                         and target.slice.value in PERSISTED_FIELDS:
-                    return f"[{target.slice.value!r}]", [node.value], lines
+                    return f"[{target.slice.value!r}]", [node.value]
+                # ``row.details = json.dumps({...})``: the column stores the JSON.
+                if isinstance(target, ast.Attribute) and isinstance(node.value, ast.Call) \
+                        and call_name(node.value) == "dumps":
+                    return f".{target.attr} = dumps", [node.value]
         if isinstance(node, ast.Dict):
             # ``{"error": ...}``: a failure record appended to a stored list
             # (journal ``after_value``, task ``details``, probe history).
@@ -767,18 +974,25 @@ class Module:
                 if isinstance(key, ast.Constant) and key.value in PERSISTED_FIELDS
             ]
             if pairs:
-                return f"{{{pairs[0][0]!r}}}", [value for _, value in pairs], lines
+                return f"{{{pairs[0][0]!r}}}", [value for _, value in pairs]
         return None
 
+    def _node_lines(self, node: ast.AST) -> tuple[str, ...]:
+        start = getattr(node, "lineno", 1)
+        return tuple(self.lines[start - 1:(getattr(node, "end_lineno", None) or start)])
+
     def persisted_sink_leaks(self, root: ast.AST) -> list[tuple[int, str]]:
-        """Exception text that reaches a stored sink (see "PERSISTED SINKS")."""
+        """Exception text that reaches a stored sink (see "PERSISTED SINKS").
+
+        A stored-text marker excuses the argument whose own lines carry it,
+        not the whole call (f88y3.18)."""
         found = []
         for node in ast.walk(root):
             sink = self._persisted_sink(node)
             if sink is None:
                 continue
-            label, values, lines = sink
+            label, values = sink
             for value in values:
-                for lineno, what in self._stored_text_in(value, lines):
+                for lineno, what in self._stored_text_in(value, self._node_lines(value)):
                     found.append((lineno, f"{label}: {what}"))
         return found

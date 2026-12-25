@@ -437,7 +437,7 @@ def lint_pattern(
         # Compile error. Message strips the internal sha256 framing that
         # safe_regex adds so the user-facing message is focused on the
         # underlying regex.error text.
-        compile_error = _extract_compile_error(exc)
+        compile_error = _extract_compile_error(exc)  # stored-exception-text: the regex compile error of the operator's own pattern
         violations.append(
             LintViolation(
                 code="REGEX_COMPILE_ERROR",

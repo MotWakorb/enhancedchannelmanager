@@ -29,6 +29,7 @@ from log_utils import (
     redact_exception_text,
     redact_log_diagnostic,
     stored_exception_text,
+    validator_refusal_text,
 )
 from models import TaskExecution
 from task_registry import get_registry
@@ -54,6 +55,7 @@ class ScheduleParameterError(ValueError):
     journal entry and notification. Any other failure stores only
     ``stored_exception_text`` (enhancedchannelmanager-f88y3.14).
     """
+
 
 
 # ---------------------------------------------------------------------------
@@ -1500,9 +1502,9 @@ class TaskEngine:
                         instance, "handle_schedule_validation_error", None
                     )
                     if handler is None:
-                        refusal = ScheduleParameterError(
-                            str(error)  # stored-exception-text: a task's schedule validator raises ECM's own fixed refusal text
-                        )
+                        # ECM's own refusal text, or the safe mapping for a
+                        # ValueError a dependency raised (S8-5).
+                        refusal = ScheduleParameterError(validator_refusal_text(error))
                         # A validator's machine code (``error_code``) is what
                         # the TaskExecution row stores as ``error``.
                         code = getattr(error, "error_code", None)

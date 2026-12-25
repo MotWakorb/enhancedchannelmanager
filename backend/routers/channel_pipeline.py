@@ -2278,7 +2278,7 @@ async def run_selected_auto_creation_rules(
     try:
         rules = load_selected_rule_snapshots(request.rule_ids)
     except SelectedRuleValidationError as error:
-        detail = {"code": error.code, "message": error.message}
+        detail = {"code": error.code, "message": error.message}  # stored-exception-text: SelectedRuleValidationError messages are fixed text (selected_pipeline_rules.py)
         if error.rule_ids:
             detail["rule_ids"] = error.rule_ids
         if error.issues:
@@ -4171,7 +4171,7 @@ async def import_auto_creation_rules_yaml(request: ImportYAMLRequest, _admin=Req
                     errors.append({
                         "rule_index": i,
                         "rule_name": rule_data.get("name", f"Rule {i}"),
-                        "errors": [str(exc)],  # local-exception-text: fixed date-field messages raised just above
+                        "errors": [str(exc)],  # stored-exception-text: fixed date-field messages raised just above and by _parse_yaml_active_date
                     })
                     continue
 

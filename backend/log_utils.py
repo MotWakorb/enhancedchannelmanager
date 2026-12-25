@@ -1300,6 +1300,50 @@ def stored_exception_text(error: BaseException, fallback: str | None = None) -> 
     return exception_type_text(error)
 
 
+# The backend source tree, for :func:`validator_refusal_text`.
+_BACKEND_ROOT = Path(__file__).resolve().parent
+_THIRD_PARTY_DIRS = frozenset({"site-packages", "dist-packages"})
+
+
+def validator_refusal_text(error: BaseException) -> str:
+    """The text a task parameter validator's refusal may store.
+
+    The schedule and run parameter validators raise fixed refusal text, which
+    the operator has to see, so it is kept, but only when the innermost frame
+    that raised the error is ECM's own code (a ``raise`` in the backend tree;
+    ``tests/security/test_f88y3_18_persisted_sink_gaps.py`` pins that every
+    ``raise`` a validator reaches carries a literal and no exception text).
+    An error raised inside the standard library or a dependency
+    (``int(value)``, a parser) can quote anything, so it stores
+    :func:`stored_exception_text` instead (enhancedchannelmanager-f88y3.18,
+    SEC-8 S8-5).
+
+    A builtin written in C (``int(value)``, ``date.fromisoformat``) has no
+    frame of its own, so its error counts as the calling validator's and is
+    kept. Such an error quotes at most the parameter value the validator was
+    given, which is the caller's own input.
+
+    Args:
+        error: The error a validator raised.
+
+    Returns:
+        The refusal text to store.
+    """
+    frame = error.__traceback__
+    while frame is not None and frame.tb_next is not None:
+        frame = frame.tb_next
+    if frame is not None:
+        try:
+            origin = Path(frame.tb_frame.f_code.co_filename).resolve()
+        except (OSError, ValueError):
+            origin = None
+        if origin is not None and origin.is_relative_to(_BACKEND_ROOT) and not (
+            _THIRD_PARTY_DIRS & set(origin.relative_to(_BACKEND_ROOT).parts)
+        ):
+            return str(error)  # stored-exception-text: raised by ECM's own validator code, whose raises carry literal refusal text (pinned by the validator guard)
+    return stored_exception_text(error)
+
+
 def exception_type_text(error: BaseException) -> str:
     """``"<ExceptionType> (see the server log for details)"``, never raising.
 
