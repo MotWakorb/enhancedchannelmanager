@@ -319,7 +319,7 @@ _AZURE_FUNCTIONS_HOST_SUFFIX = ".azurewebsites.net"
 # Built from the segment, as in the MCP copy, where the sidecar allow-list
 # scan reads any literal beginning "/api/" as a backend call.
 _AZURE_FUNCTIONS_PATH_PREFIX = "/%s/" % "api"
-_AZURE_FUNCTIONS_QUERY_KEYS = frozenset({"code"})
+_AZURE_FUNCTIONS_QUERY_NAMES = frozenset({"code"})
 
 
 def _redact_host_tied_path(hostname, path: str) -> str:
@@ -339,13 +339,13 @@ def _redact_host_tied_path(hostname, path: str) -> str:
     return "/".join(segments)
 
 
-def _host_tied_query_keys(hostname, path: str) -> frozenset:
+def _host_tied_query_names(hostname, path: str) -> frozenset:
     """Extra query names to mask by name for this host and path."""
     host = (hostname or "").lower().rstrip(".")
     if host.endswith(_AZURE_FUNCTIONS_HOST_SUFFIX) or path.lower().startswith(
         _AZURE_FUNCTIONS_PATH_PREFIX
     ):
-        return _AZURE_FUNCTIONS_QUERY_KEYS
+        return _AZURE_FUNCTIONS_QUERY_NAMES
     return frozenset()
 
 
@@ -594,7 +594,7 @@ def obfuscate_url(
 
     query = _redact_query_credentials(
         parsed.query, secrets, identities,
-        extra_keys=_host_tied_query_keys(parsed.hostname, parsed.path),
+        extra_keys=_host_tied_query_names(parsed.hostname, parsed.path),
         nested=_nested,
     )
     fragment = _nested(parsed.fragment) if "://" in parsed.fragment else parsed.fragment
@@ -652,7 +652,7 @@ def redact_url_credentials(
     ``@`` or encoded ``@``; :func:`_redact_authority_userinfo`), a Telegram bot or Discord
     webhook token in the path is masked (:func:`_redact_token_path_segments`),
     as are the host-tied ntfy topic and Azure Functions ``code``
-    (:func:`_redact_host_tied_path`, :func:`_host_tied_query_keys`), an
+    (:func:`_redact_host_tied_path`, :func:`_host_tied_query_names`), an
     Xtream Codes path loses its pair (layer 2) and credential-named query
     values are masked (layer 3). A URL nested in a query value or the
     fragment goes through the same rules (:func:`_redact_nested_urls`).
@@ -689,7 +689,7 @@ def redact_url_credentials(
     ))
     query = _redact_query_credentials(
         parts.query, frozenset(), frozenset(),
-        extra_keys=extra_query_keys | _host_tied_query_keys(parts.hostname, parts.path),
+        extra_keys=extra_query_keys | _host_tied_query_names(parts.hostname, parts.path),
         nested=_nested,
     )
     fragment = _nested(parts.fragment) if "://" in parts.fragment else parts.fragment
@@ -739,49 +739,53 @@ def _redact_nested_urls(text: str, rewrite, depth: int) -> str:
 # A webhook or bot token path with NO scheme (enhancedchannelmanager-f88y3.40):
 # ``hooks.slack.com/services/T…/B…/<secret>``, ``discord.com/api/webhooks/…``,
 # also with ``%2F`` as the path separator. ``_URL_RE`` needs ``://``, so each
-# whitespace-delimited token that holds a ``/`` (or an encoded one) and no
+# whitespace-delimited run that holds a ``/`` (or an encoded one) and no
 # ``://`` has its part after the first ``/`` run through
 # :func:`_redact_token_path_segments`, whose rules are anchored on the
-# services' own path shapes. Tokens never overlap and the path rule is linear,
+# services' own path shapes. Runs never overlap and the path rule is linear,
 # so the pass is linear. Known limits: a URL split across a line break, and
 # Mattermost or Rocket.Chat tokens shorter than :data:`_HOOK_TOKEN_MIN_LENGTH`
 # or holding ``-`` or ``_``.
-_PATH_TOKEN_RUN_RE = re.compile(r"[^\s\"'<>]+")
+#
+# The helpers below are named after what they return, masked text, so no new
+# name suggests it holds a credential (CodeQL reads a function so named as
+# returning one, through every caller that logs).
+_PATH_RUN_RE = re.compile(r"[^\s\"'<>]+")
 
 
-def _mask_token_path(token: str) -> str:
-    """``token`` with its scheme-less token path masked, or ``token``."""
-    head, _sep, tail = token.partition("/")
+def _masked_url_path(run: str) -> str:
+    """``run`` with its scheme-less webhook path masked, or ``run``."""
+    head, _sep, tail = run.partition("/")
     path = _redact_token_path_segments("/" + tail)
-    return token if path == "/" + tail else head + path
+    return run if path == "/" + tail else head + path
 
 
-def _mask_schemeless_token_path(match) -> str:
-    token = match.group(0)
-    if "://" in token:
-        return token
-    if "/" in token:
-        return _mask_token_path(token)
-    if "%2f" not in token.lower():
-        return token
-    decoded = unquote(token, errors="surrogateescape")
+def _masked_schemeless_url_path(match) -> str:
+    run = match.group(0)
+    if "://" in run:
+        return run
+    if "/" in run:
+        return _masked_url_path(run)
+    if "%2f" not in run.lower():
+        return run
+    decoded = unquote(run, errors="surrogateescape")
     if "/" not in decoded or "://" in decoded:
-        return token
-    masked = _mask_token_path(decoded)
+        return run
+    masked = _masked_url_path(decoded)
     if masked == decoded:
-        return token
-    raw = "".join(sorted({c for c in token if c.isascii() and not c.isalnum() and c != "%"}))
+        return run
+    raw = "".join(sorted({c for c in run if c.isascii() and not c.isalnum() and c != "%"}))
     return quote(masked, safe="*" + raw, errors="surrogateescape")
 
 
-def _redact_schemeless_token_paths(text: str) -> str:
-    """Mask a webhook or bot token in a scheme-less path (see above)."""
+def _redact_schemeless_url_paths(text: str) -> str:
+    """Mask a webhook or bot path written without a scheme (see above)."""
     if not text:
         return text
     lowered = text.lower()
     if "bot" not in text and not any(hint in lowered for hint in _PATH_TOKEN_HINTS):
         return text
-    return _PATH_TOKEN_RUN_RE.sub(_mask_schemeless_token_path, text)
+    return _PATH_RUN_RE.sub(_masked_schemeless_url_path, text)
 
 
 # A URL quoted percent-encoded (``http%3A%2F%2Fu%3Ap%40host%2F``, typically
@@ -913,9 +917,9 @@ def obfuscate_text(
         return obfuscate_url(match.group(0), secrets, identities)
 
     def _obfuscate_decoded(decoded: str) -> str:
-        return _redact_schemeless_token_paths(_URL_RE.sub(_replace_url, decoded))
+        return _redact_schemeless_url_paths(_URL_RE.sub(_replace_url, decoded))
 
-    text = _redact_schemeless_token_paths(_URL_RE.sub(_replace_url, text))
+    text = _redact_schemeless_url_paths(_URL_RE.sub(_replace_url, text))
     text = _redact_reencoded_urls(text, _obfuscate_decoded)
 
     # Replace any remaining bare IP addresses

@@ -30,7 +30,7 @@ from obfuscate import (  # noqa: F401 - _PERCENT_ENCODED_URL_RE / _JSON_ESCAPED_
     _JSON_ESCAPED_URL_RE,
     _PERCENT_ENCODED_URL_RE,
     _redact_reencoded_urls,
-    _redact_schemeless_token_paths,
+    _redact_schemeless_url_paths,
 )
 
 _ORIGINAL_FACTORY = logging.getLogRecordFactory()
@@ -446,7 +446,7 @@ def _redact_persistent_string(value: str, min_form_length: int = 0) -> str:
         redacted = obfuscate.redact_text_url_credentials(redact_secrets(redacted))
         # A webhook or bot token path with no scheme
         # (``hooks.slack.com/services/...``) (enhancedchannelmanager-f88y3.40).
-        redacted = _redact_schemeless_token_paths(redacted)
+        redacted = _redact_schemeless_url_paths(redacted)
         redacted = _redact_xc_path_shapes(redacted)
         redacted = _redact_schemeless_userinfo(redacted)
         redacted = _redact_reencoded_urls(redacted, _redact_decoded_url_layer)

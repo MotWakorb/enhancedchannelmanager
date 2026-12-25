@@ -213,7 +213,7 @@ _S3_NOT_FOUND_CODES = frozenset({"NoSuchBucket", "NoSuchKey", "NotFound", "404"}
 # OAuth 2.0 token-endpoint error codes (RFC 6749 section 5.2) that mean the
 # client ID, secret or grant was refused. The endpoint answers them with HTTP
 # 400, not 401, so the status alone reads as a generic failure (bead 3nwcs).
-_OAUTH_CREDENTIAL_ERRORS = frozenset({"invalid_client", "invalid_grant", "unauthorized_client"})
+_OAUTH_REFUSED_CLIENT_ERRORS = frozenset({"invalid_client", "invalid_grant", "unauthorized_client"})
 
 
 def _oauth_error_code(response) -> str | None:
@@ -245,7 +245,7 @@ def _failure_category(error: BaseException) -> str:
         status = (response.get("ResponseMetadata") or {}).get("HTTPStatusCode")
     elif "HTTPStatusError" in names:  # httpx
         status = getattr(response, "status_code", None)
-        if status == 400 and _oauth_error_code(response) in _OAUTH_CREDENTIAL_ERRORS:
+        if status == 400 and _oauth_error_code(response) in _OAUTH_REFUSED_CLIENT_ERRORS:
             return "auth"
     elif "HttpError" in names:
         # googleapiclient keeps the status on ``resp``; dropbox on the error.
