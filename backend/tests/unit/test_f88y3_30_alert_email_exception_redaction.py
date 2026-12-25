@@ -75,22 +75,26 @@ def _message(title="f88y3-30"):
 
 
 @pytest.mark.parametrize(
-    "error, marker",
+    "error, marker, keeps",
     [
-        (smtplib.SMTPAuthenticationError(535, ("denied " + LEAKY).encode()), "Authentication failed"),
-        (smtplib.SMTPException("refused " + LEAKY), "SMTP error"),
-        (RuntimeError("broke " + LEAKY), "Unexpected error"),
+        # Bead v6i92: a server refusal is logged by its reply code only.
+        (
+            smtplib.SMTPAuthenticationError(535, ("denied " + LEAKY).encode()),
+            "Authentication failed", "reply 535",
+        ),
+        (smtplib.SMTPException("refused " + LEAKY), "SMTP error", "password="),
+        (RuntimeError("broke " + LEAKY), "Unexpected error", "password="),
     ],
     ids=["auth", "smtp", "unexpected"],
 )
-async def test_smtp_send_failure_logs_scrubbed(caplog, error, marker):
+async def test_smtp_send_failure_logs_scrubbed(caplog, error, marker, keeps):
     method = SMTPMethod(30, "f88y3-30-smtp", {"to_emails": ["ops@example.com"]})
     with patch.object(SMTPMethod, "_get_smtp_config", return_value=dict(SMTP_CONFIG)), \
          patch("alert_methods_smtp.smtplib.SMTP", side_effect=error), \
          caplog.at_level(logging.DEBUG):
         assert await method.send(_message()) is False
 
-    _assert_scrubbed(caplog, marker, keeps="password=")
+    _assert_scrubbed(caplog, marker, keeps=keeps)
 
 
 async def test_smtp_digest_failure_logs_scrubbed(caplog):

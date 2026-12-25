@@ -23,7 +23,12 @@ from alert_methods import AlertMethod, AlertMessage, register_method
 from config import get_settings
 from log_utils import redact_exception, redact_exception_text
 from security import ssrf
-from security.smtp_outbound import SMTP_HOST_SUBJECT, close_smtp, open_smtp
+from security.smtp_outbound import (
+    SMTP_HOST_SUBJECT,
+    close_smtp,
+    open_smtp,
+    smtp_failure_log_text,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -283,11 +288,19 @@ class SMTPMethod(AlertMethod):
                 self.name,
             )
             return False
+        # Bead v6i92: a server refusal is logged by its reply code only; its
+        # reply text and the recipient addresses stay out of the log.
         except smtplib.SMTPAuthenticationError as e:
-            logger.error("[ALERTS-SMTP] SMTP method %s: Authentication failed: %s", self.name, redact_exception_text(e))
+            logger.error(
+                "[ALERTS-SMTP] SMTP method %s: Authentication failed: %s",
+                self.name, smtp_failure_log_text(e),
+            )
             return False
         except smtplib.SMTPException as e:
-            logger.error("[ALERTS-SMTP] SMTP method %s: SMTP error: %s", self.name, redact_exception_text(e))
+            logger.error(
+                "[ALERTS-SMTP] SMTP method %s: SMTP error: %s",
+                self.name, smtp_failure_log_text(e) or redact_exception_text(e),
+            )
             return False
         except Exception as e:
             logger.error("[ALERTS-SMTP] SMTP method %s: Unexpected error: %s", self.name, redact_exception(e))
@@ -355,10 +368,14 @@ class SMTPMethod(AlertMethod):
         except Exception as e:
             # An SMTP server's reply can echo the account or more (security
             # review F3): fixed message out, scrubbed detail to the log.
-            logger.warning(
-                "[ALERTS-SMTP] Connection test for %s failed: %s: %s",
-                self.name, type(e).__name__, redact_exception_text(e),
-            )
+            reply = smtp_failure_log_text(e)
+            if reply is not None:
+                logger.warning("[ALERTS-SMTP] Connection test for %s failed: %s", self.name, reply)
+            else:
+                logger.warning(
+                    "[ALERTS-SMTP] Connection test for %s failed: %s: %s",
+                    self.name, type(e).__name__, redact_exception_text(e),
+                )
             return False, "SMTP test failed - check Email Settings; see the backend log"
 
     async def send_digest(self, messages: List[AlertMessage]) -> bool:
@@ -451,7 +468,11 @@ class SMTPMethod(AlertMethod):
             )
             return False
         except Exception as e:
-            logger.error("[ALERTS-SMTP] SMTP method %s: Failed to send digest: %s", self.name, redact_exception(e))
+            # Bead v6i92: a server refusal by its reply code only, as in send().
+            logger.error(
+                "[ALERTS-SMTP] SMTP method %s: Failed to send digest: %s",
+                self.name, smtp_failure_log_text(e) or redact_exception(e),
+            )
             return False
 
     def _build_html_digest(self, messages: List[AlertMessage], counts: dict) -> str:

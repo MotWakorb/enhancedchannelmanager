@@ -2616,7 +2616,12 @@ async def test_smtp_connection(
     from email.mime.text import MIMEText
     from email.mime.multipart import MIMEMultipart
 
-    from security.smtp_outbound import SMTP_HOST_SUBJECT, close_smtp, open_smtp
+    from security.smtp_outbound import (
+        SMTP_HOST_SUBJECT,
+        close_smtp,
+        open_smtp,
+        smtp_failure_log_text,
+    )
     from security.smtp_outbound import log_refusal as log_smtp_refusal
     from security.ssrf import SSRFError, refusal_operator_text
     from security.stream_outbound import validate_outbound_host_target
@@ -2724,6 +2729,7 @@ You can now use email features like M3U Digest reports.
         except SSRFError as exc:
             log_smtp_refusal("SMTP test host", exc)
             return {"success": False, "message": f"{refusal_operator_text(SMTP_HOST_SUBJECT, exc)}."}
+
         def deliver() -> None:
             server = open_smtp(
                 request.smtp_host, request.smtp_port,
@@ -2744,22 +2750,25 @@ You can now use email features like M3U Digest reports.
         # smtplib blocks for up to the timeout on a slow server; a worker
         # thread keeps the event loop serving requests (bead iuq84).
         await asyncio.to_thread(deliver)
-        logger.info("[SETTINGS-TEST] SMTP test email sent successfully to %s", request.to_email)
+        # Bead v6i92: the recipient's address stays out of the log.
+        logger.info("[SETTINGS-TEST] SMTP test email sent successfully")
         return {"success": True, "message": f"Test email sent to {request.to_email}"}
 
+    # Bead v6i92: a server refusal is logged by its reply code only; its reply
+    # text and the recipient address stay out of the log.
     except smtplib.SMTPAuthenticationError as e:
         logger.error(
-            "[SETTINGS-TEST] SMTP test failed - authentication error: %s", redact_exception_text(e)
+            "[SETTINGS-TEST] SMTP test failed - authentication error: %s", smtp_failure_log_text(e)
         )
         return {"success": False, "message": "Authentication failed - check username and password"}
     except smtplib.SMTPConnectError as e:
         logger.error(
-            "[SETTINGS-TEST] SMTP test failed - connection error: %s", redact_exception_text(e)
+            "[SETTINGS-TEST] SMTP test failed - connection error: %s", smtp_failure_log_text(e)
         )
         return {"success": False, "message": f"Could not connect to {request.smtp_host}:{request.smtp_port}"}
     except smtplib.SMTPRecipientsRefused as e:
         logger.error(
-            "[SETTINGS-TEST] SMTP test failed - recipient refused: %s", redact_exception_text(e)
+            "[SETTINGS-TEST] SMTP test failed - recipient refused: %s", smtp_failure_log_text(e)
         )
         return {"success": False, "message": "Recipient email was refused by the server"}
     except TimeoutError:
@@ -2767,7 +2776,8 @@ You can now use email features like M3U Digest reports.
         return {"success": False, "message": f"Connection timed out to {request.smtp_host}:{request.smtp_port}"}
     except Exception as e:
         logger.error(
-            "[SETTINGS-TEST] SMTP test failed - unexpected error: %s", redact_exception(e)
+            "[SETTINGS-TEST] SMTP test failed - unexpected error: %s",
+            smtp_failure_log_text(e) or redact_exception(e),
         )
         return {"success": False, "message": "Unexpected error during SMTP test"}
 

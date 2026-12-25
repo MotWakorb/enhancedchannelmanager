@@ -1010,7 +1010,7 @@ This is a test email from Enhanced Channel Manager.
         from email.mime.text import MIMEText
         from email.mime.multipart import MIMEMultipart
 
-        from security.smtp_outbound import close_smtp, open_smtp
+        from security.smtp_outbound import close_smtp, open_smtp, smtp_failure_log_text
         from security.ssrf import SSRFError
 
         try:
@@ -1066,7 +1066,12 @@ This is a test email from Enhanced Channel Manager.
             )
             return False
         except Exception as e:
-            logger.error("[%s] SMTP error: %s", self.task_id, redact_exception_text(e))
+            # Bead v6i92: a server refusal by its reply code only; the reply
+            # text and the recipient addresses stay out of the log.
+            logger.error(
+                "[%s] SMTP error: %s",
+                self.task_id, smtp_failure_log_text(e) or redact_exception_text(e),
+            )
             return False
 
     async def _send_digest_discord(

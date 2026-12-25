@@ -153,6 +153,37 @@ def open_smtp(
     return server
 
 
+def smtp_failure_log_text(error: BaseException) -> Optional[str]:
+    """An SMTP server's refusal for the log, by reply code only (bead v6i92).
+
+    A server's reply text can quote the recipient address, the login it
+    rejected or more, and ``SMTPRecipientsRefused`` is keyed by the recipient
+    addresses. So a refusal is logged as its exception type and reply code,
+    without the reply text, the sender or the recipients.
+
+    Returns:
+        The log text, or ``None`` when ``error`` carries no server reply (a
+        timeout, a closed connection, an unsupported extension); the caller
+        then logs its usual scrubbed message, which ``smtplib`` writes itself.
+    """
+    try:
+        if isinstance(error, smtplib.SMTPRecipientsRefused):
+            codes = sorted({
+                str(reply[0]) for reply in error.recipients.values()
+                if isinstance(reply, tuple) and reply
+            })
+            count = len(error.recipients)
+            return "%s: the server refused %d recipient%s (reply %s)" % (
+                type(error).__name__, count, "" if count == 1 else "s",
+                ", ".join(codes) or "unknown",
+            )
+        if isinstance(error, smtplib.SMTPResponseException):
+            return "%s (reply %s)" % (type(error).__name__, error.smtp_code)
+    except Exception:  # noqa: BLE001 - a malformed exception must not abort the log line
+        return "%s (reply unavailable)" % type(error).__name__
+    return None
+
+
 def close_smtp(server: smtplib.SMTP) -> None:
     """End an SMTP session on every path, never raising (bead kvrpd).
 
