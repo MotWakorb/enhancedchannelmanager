@@ -1159,17 +1159,30 @@ def _redact_decoded_url_layer(text: str) -> str:
 # This module's own: the registered-value store and the entry point
 # ----------------------------------------------------------------------
 
-# Registered key values. Bounded so key rotation cannot grow the store without
-# limit; shorter values would rewrite ordinary text. Each value is swept in
-# every backend spelling (:func:`_sensitive_forms`).
+# Registered key values; shorter values would rewrite ordinary text. Each
+# value is swept in every backend spelling (:func:`_sensitive_forms`).
+#
+# The backend never forgets a registered value, because a rotated credential
+# can still turn up in a delayed error. This store keeps the same promise up
+# to a bound (enhancedchannelmanager-f88y3.41): every credential read
+# re-registers the current keys, which moves them to the newest end, so the
+# current keys are never the ones evicted, and one rotation adds at most
+# three values, so :data:`_MAX_REGISTERED` covers some eighty rotations in one
+# process before the oldest retired key goes. That eviction logs one WARNING,
+# naming no value. The spellings are computed once per change of the store,
+# keyed on its contents, so the bound does not add work to each log line.
 _MIN_REGISTERED_LENGTH = 8
-_MAX_REGISTERED = 32
+_MAX_REGISTERED = 256
 _registered: list = []
 _registered_lock = threading.Lock()
+_forms_cache: list = [(), ()]
+_evicted_warned = False
+_store_logger = logging.getLogger("ecm_mcp.log_redaction")
 
 
 def register_sensitive_values(*values) -> None:
     """Remember key values so any later log line containing one is scrubbed."""
+    global _evicted_warned
     with _registered_lock:
         for value in values:
             if (
@@ -1180,17 +1193,34 @@ def register_sensitive_values(*values) -> None:
                 if value in _registered:
                     _registered.remove(value)
                 _registered.append(value)
+        evicted = max(0, len(_registered) - _MAX_REGISTERED)
         del _registered[:-_MAX_REGISTERED]
+        warn = evicted > 0 and not _evicted_warned
+        if warn:
+            _evicted_warned = True
+    # Outside the lock: the handler that writes this warning reads the store.
+    if warn:
+        _store_logger.warning(
+            "[MCP-LOG] The registered-value store is full (%d values); the oldest "
+            "retired key is no longer swept from log lines",
+            _MAX_REGISTERED,
+        )
 
 
 def get_registered_sensitive_value_forms() -> tuple:
     """Every spelling of every registered value, longest first."""
     with _registered_lock:
-        values = list(_registered)
+        values = tuple(_registered)
+        cached_values, cached_forms = _forms_cache
+        if values == cached_values:
+            return cached_forms
     forms = set()
     for value in values:
         forms.update(form for form in _sensitive_forms(value) if form)
-    return tuple(sorted(forms, key=len, reverse=True))
+    result = tuple(sorted(forms, key=len, reverse=True))
+    with _registered_lock:
+        _forms_cache[:] = [values, result]
+    return result
 
 
 def redact_text(text: str) -> str:
