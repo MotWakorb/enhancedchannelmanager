@@ -21,6 +21,7 @@ import stream_prober
 from models import StreamStats
 from sqlalchemy.orm import sessionmaker
 
+from tests._virtual_clock import on_virtual_clock
 from tests.unit.test_stream_probe_capacity import unlimited_probe  # noqa: F401 - pytest fixture
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("vlc_stream_user_agent")]
@@ -140,9 +141,10 @@ def scan_env(unlimited_probe, test_engine, monkeypatch):
 def _saturate(prober, *account_ids, monkeypatch=None, wait=300):
     """One live upstream channel on each 1-connection account: admission must wait.
 
-    With ``monkeypatch`` the capacity wait runs in real time (``wait`` seconds,
-    real 0.5 s re-polls), so a waiter really holds its slot for a full window
-    instead of the yield-only stand-in hiding it.
+    With ``monkeypatch`` the capacity wait runs on the event loop's clock
+    (``wait`` seconds, 0.5 s re-polls), so a waiter really holds its slot for a
+    full window instead of the yield-only stand-in hiding it. Callers run the
+    scan through _timed_on_virtual_clock, so that clock is the virtual one.
     """
     for account in prober.client.get_m3u_accounts.return_value:
         if account["id"] in account_ids:
@@ -290,8 +292,24 @@ async def test_stop_mid_scan_joins_waiting_workers_and_releases_the_claim(scan_e
     assert not _orphans(before)
 
 
-# Real-time capacity windows (review M1/M2): a saturated waiter holds its
-# overall slot for the whole wait, so these run the wait on the real clock.
+# Capacity windows (review M1/M2): a saturated waiter holds its overall slot
+# for the whole wait, so these run the real waits and 0.5 s re-polls. They run
+# on the virtual clock (tests/_virtual_clock.py): elapsed time counts capacity
+# windows, not host speed. On the real clock a loaded CI runner stretched a
+# correct run past the bound (bead bov0q: 2.55 s and 2.61 s against 2.5 s).
+
+
+async def _timed_on_virtual_clock(prober, monkeypatch, run):
+    """Run ``run()`` on the virtual clock; return (result, elapsed virtual seconds)."""
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        monkeypatch.setattr(prober, "_capacity_now", loop.time)
+        started = loop.time()
+        result = await run()
+        return result, loop.time() - started
+
+    return await on_virtual_clock(scenario)
 
 
 async def test_saturated_account_at_max_concurrency_leaves_slots_for_others(scan_env, monkeypatch):
@@ -300,13 +318,16 @@ async def test_saturated_account_at_max_concurrency_leaves_slots_for_others(scan
     load(10)
     wait = 3.0
     _saturate(prober, 11, monkeypatch=monkeypatch, wait=wait)
-    scan = asyncio.create_task(_scan(prober, max_concurrent=10).execute())
 
-    # Healthy accounts finish well inside the saturated account's first window.
-    await _until(lambda: all(state["detected"].get(aid) == 10 for aid in (21, 31, 41)), timeout=wait * 0.7)
-    assert state["admissions"]["peak_per"][11] <= 5
+    async def run():
+        scan = asyncio.create_task(_scan(prober, max_concurrent=10).execute())
+        # Healthy accounts finish well inside the saturated account's first window.
+        await _until(lambda: all(state["detected"].get(aid) == 10 for aid in (21, 31, 41)),
+                     timeout=wait * 0.7)
+        assert state["admissions"]["peak_per"][11] <= 5
+        return await asyncio.wait_for(scan, wait * 3)
 
-    result = await asyncio.wait_for(scan, wait * 3)
+    result, _ = await _timed_on_virtual_clock(prober, monkeypatch, run)
     assert result.error == "PROBE_DEFERRED"
     assert result.skipped_count == 10
     _assert_released(prober)
@@ -318,14 +339,12 @@ async def test_saturated_account_defers_its_remaining_streams_after_one_window(s
     load(40, (11, 21))
     wait = 1.0
     _saturate(prober, 11, monkeypatch=monkeypatch, wait=wait)
-    loop = asyncio.get_running_loop()
-    started = loop.time()
 
     # Before: 40 streams / 3 workers x 1 s windows, about 14 s.
-    result = await asyncio.wait_for(_scan(prober).execute(), wait * 6)
-    elapsed = loop.time() - started
+    result, elapsed = await _timed_on_virtual_clock(
+        prober, monkeypatch, lambda: asyncio.wait_for(_scan(prober).execute(), wait * 6))
 
-    assert elapsed < wait * 2.5
+    assert elapsed < wait * 2.5, elapsed
     assert result.error == "PROBE_DEFERRED"
     assert result.skipped_count == 40  # every stream of the saturated account, deferred
     assert result.success_count == 40
@@ -371,7 +390,8 @@ async def test_local_capacity_limits_never_mark_a_healthy_account_saturated(
         return await detect(*args, **kwargs)
 
     prober._detect_black_screen = slow_detect
-    result = await asyncio.wait_for(_scan(prober).execute(), 60)
+    result, _ = await _timed_on_virtual_clock(
+        prober, monkeypatch, lambda: asyncio.wait_for(_scan(prober).execute(), 60))
 
     # Streams may still run out of their own window on a local limit, but
     # no account is treated as provider-saturated and fast-pathed.
@@ -389,7 +409,8 @@ async def test_live_status_read_failure_does_not_mark_an_account_saturated(scan_
     prober.client.get_channel_stats.side_effect = RuntimeError("status read failed")
     calls = _record_admissions(prober)
 
-    result = await asyncio.wait_for(_scan(prober).execute(), 30)
+    result, _ = await _timed_on_virtual_clock(
+        prober, monkeypatch, lambda: asyncio.wait_for(_scan(prober).execute(), 30))
 
     assert result.skipped_count == 12
     assert not any(call["fast"] for call in calls)
@@ -405,12 +426,11 @@ async def test_provider_saturated_account_fast_path_still_waits_for_local_capaci
     wait = 1.0
     _saturate(prober, 11, monkeypatch=monkeypatch, wait=wait)
     calls = _record_admissions(prober)
-    loop = asyncio.get_running_loop()
-    started = loop.time()
 
-    result = await asyncio.wait_for(_scan(prober).execute(), wait * 6)
+    result, elapsed = await _timed_on_virtual_clock(
+        prober, monkeypatch, lambda: asyncio.wait_for(_scan(prober).execute(), wait * 6))
 
-    assert loop.time() - started < wait * 2.5
+    assert elapsed < wait * 2.5, elapsed
     assert result.skipped_count == 12 and result.success_count == 12
     account_11 = [c for c in calls if "profile capacity is full" in (c["reason"] or "")]
     assert len(account_11) == 12 and all(c["expired"] for c in account_11)
@@ -428,16 +448,14 @@ async def test_several_saturated_accounts_at_default_concurrency_do_not_stall_he
     load(10, (11, 21, 31, 41, 51))
     wait = 1.0
     _saturate(prober, 11, 21, 31, 41, monkeypatch=monkeypatch, wait=wait)
-    loop = asyncio.get_running_loop()
-    started = loop.time()
 
     # Before: each saturated account took ceil(10 / 3) = 4 windows in turn.
-    result = await asyncio.wait_for(_scan(prober).execute(), wait * 8)
-    elapsed = loop.time() - started
+    result, elapsed = await _timed_on_virtual_clock(
+        prober, monkeypatch, lambda: asyncio.wait_for(_scan(prober).execute(), wait * 8))
 
     assert state["detected"] == {51: 10}
     assert result.skipped_count == 40
-    assert elapsed < wait * 3.5
+    assert elapsed < wait * 3.5, elapsed
     assert state["admissions"]["peak_total"] <= 10
     _assert_released(prober)
 
