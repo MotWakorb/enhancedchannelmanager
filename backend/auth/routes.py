@@ -2287,7 +2287,8 @@ def audit_legacy_dispatcharr_accounts(session: Session) -> dict:
         }
         for user in session.query(User).filter(
             User.auth_provider == "dispatcharr",
-            User.username.in_((username, f"disp_{username}")),
+            # The two names a login gives first, cut as it cuts them (bc8fz).
+            User.username.in_(_dispatcharr_account_names(username)[:2]),
             ~User.external_id.like(legacy_like),
         ):
             current.setdefault(user.id, user.username)
@@ -2321,20 +2322,47 @@ def audit_legacy_dispatcharr_accounts(session: Session) -> dict:
 # login answers 409 instead of guessing further.
 _DISPATCHARR_ACCOUNT_NAME_LIMIT = 50
 
+# Bead bc8fz: users.username's length. Dispatcharr allows longer user names,
+# so each candidate account name cuts the Dispatcharr name to fit.
+_USERNAME_MAX_LENGTH = User.__table__.c.username.type.length
+
+
+def _fitted_account_name(prefix: str, username: str, suffix: str = "") -> str:
+    """``prefix + username + suffix``, the user name cut to fit ``users.username``.
+
+    The cut keeps the start of the name and always falls in the same place
+    for the same name and suffix, so every login computes the same chain.
+    """
+    room = _USERNAME_MAX_LENGTH - len(prefix) - len(suffix)
+    return prefix + username[:room] + suffix
+
+
+def _dispatcharr_account_names(username: str) -> list[str]:
+    """The account names a Dispatcharr user's first login tries, in order.
+
+    ``username``, ``disp_<username>``, then ``disp_<username>_2`` up to
+    ``_DISPATCHARR_ACCOUNT_NAME_LIMIT`` (bead umbcx), each with the name cut
+    before the suffix to fit ``users.username`` (bead bc8fz). A repeat is
+    dropped, so the list holds at most ``_DISPATCHARR_ACCOUNT_NAME_LIMIT + 1``.
+    """
+    candidates = [_fitted_account_name("", username), _fitted_account_name("disp_", username)]
+    candidates += [
+        _fitted_account_name("disp_", username, f"_{n}")
+        for n in range(2, _DISPATCHARR_ACCOUNT_NAME_LIMIT + 1)
+    ]
+    return list(dict.fromkeys(candidates))
+
 
 def _free_dispatcharr_account_name(session: Session, username: str) -> Optional[str]:
     """The ECM account name for a Dispatcharr user's first login (bead umbcx).
 
-    The first free one of ``username``, ``disp_<username>``, then
-    ``disp_<username>_2`` up to ``_DISPATCHARR_ACCOUNT_NAME_LIMIT``; None when
-    all are taken. The name is a label only: later logins find the account by
+    The first free one of :func:`_dispatcharr_account_names`; None when all
+    are taken. The name is a label only: later logins find the account by
     its Dispatcharr user id, so a numbered name cannot take over another
     Dispatcharr user's login, and that user walks the same chain from its own
     name.
     """
-    candidates = [username, f"disp_{username}"] + [
-        f"disp_{username}_{n}" for n in range(2, _DISPATCHARR_ACCOUNT_NAME_LIMIT + 1)
-    ]
+    candidates = _dispatcharr_account_names(username)
     taken = {
         name for (name,) in session.query(User.username).filter(User.username.in_(candidates))
     }
@@ -2342,12 +2370,15 @@ def _free_dispatcharr_account_name(session: Session, username: str) -> Optional[
 
 
 def _no_free_dispatcharr_account_name(username: str) -> HTTPException:
+    names = _dispatcharr_account_names(username)
+    tried = ", ".join(f"'{name}'" for name in names[:2])
+    if len(names) > 2:
+        tried += f" and the numbered names '{names[2]}' to '{names[-1]}'"
     return HTTPException(
         status_code=status.HTTP_409_CONFLICT,
         detail=(
             f"ECM could not create an account for Dispatcharr user '{username}': "
-            f"the account names '{username}', 'disp_{username}' and the numbered "
-            f"'disp_{username}_<n>' names are all taken. Ask an ECM admin to "
+            f"the account names {tried} are all taken. Ask an ECM admin to "
             "rename or delete one of those accounts."
         ),
     )
