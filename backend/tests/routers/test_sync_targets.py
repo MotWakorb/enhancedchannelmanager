@@ -195,21 +195,24 @@ class TestUpdateSyncTarget:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        ("update", "expected_value"),
+        ("update", "expected_value", "expected_error"),
         [
             # Bead ev1y8: a new host needs the credentials in the same request.
+            # Bead lpx5d: a move is refused first as an unconfirmed destination,
+            # which a re-saved schedule cannot clear either.
             (
                 {
                     "base_url": "https://redirected.example.com",
                     "credentials": {"token": "stabletoken12345"},
                 },
                 "https://redirected.example.com",
+                "SYNC_DESTINATION_NOT_CONFIRMED",
             ),
-            ({"insecure": True}, True),
+            ({"insecure": True}, True, "CREDENTIAL_FRESHNESS_ABORT"),
         ],
     )
     async def test_destination_security_change_invalidates_scheduled_apply(
-        self, async_client, test_session, update, expected_value
+        self, async_client, test_session, update, expected_value, expected_error
     ):
         """Destination changes advance the server-side scheduled auth token."""
         from unittest.mock import AsyncMock, patch
@@ -248,7 +251,7 @@ class TestUpdateSyncTarget:
 
         assert mock_run.await_count == 0
         assert result.success is False
-        assert result.error == "CREDENTIAL_FRESHNESS_ABORT"
+        assert result.error == expected_error
 
     @pytest.mark.asyncio
     async def test_update_fuzzy_and_insecure_flags(self, async_client):

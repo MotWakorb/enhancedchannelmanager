@@ -54,7 +54,13 @@ def _shown_base_url(value) -> str:
 def register(mcp: FastMCP):
     @mcp.tool()
     async def list_sync_targets() -> str:
-        """List all configured sync targets (cross-instance live-sync destinations)."""
+        """List all configured sync targets (cross-instance live-sync destinations).
+
+        A target marked "moved: waiting for an admin to confirm Apply" points at
+        a new address, and ECM sends it nothing, provider credentials included,
+        until an ECM admin runs a preview and confirms Apply in Settings >
+        Backup & Restore > Cross-Instance Sync (bead lpx5d).
+        """
         try:
             client = get_ecm_client()
             targets = await client.call_endpoint(ENDPOINTS["sync_list_targets"])
@@ -70,7 +76,11 @@ def register(mcp: FastMCP):
                 url = _shown_base_url(t.get("base_url"))
                 outcome = t.get("last_outcome")
                 outcome_str = f", last_outcome={outcome}" if outcome else ""
-                lines.append(f"  {name} (id={tid}) — {enabled}, {url}{outcome_str}")
+                pending = (
+                    ", moved: waiting for an admin to confirm Apply"
+                    if t.get("destination_unconfirmed") else ""
+                )
+                lines.append(f"  {name} (id={tid}) — {enabled}, {url}{outcome_str}{pending}")
             return "\n".join(lines)
         except Exception as e:
             logger.error("[MCP] list_sync_targets failed: %s", e)

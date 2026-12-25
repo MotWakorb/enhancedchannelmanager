@@ -246,6 +246,16 @@ class SyncTarget(Base):
     # them rather than leaving dead bookkeeping the next reader mistakes for a
     # control.
     schedules_direct_password = Column(Text, nullable=True)
+    # Set when ``base_url`` moves to another destination (bead lpx5d), cleared
+    # by the next manual Apply the operator confirms for this destination.
+    # While set, no apply runs, scheduled or manual, so the harvested provider
+    # credentials are not pushed to the new host until an admin has seen where
+    # they go. A preview still runs: it writes nothing. NOT NULL add to a
+    # possibly-populated table, so it carries a server_default; existing rows
+    # backfill to False (their destination is the one already in use).
+    destination_unconfirmed = Column(
+        Boolean, nullable=False, server_default=text("0"), default=False
+    )
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
@@ -273,6 +283,7 @@ class SyncTarget(Base):
             ),
             # PRESENCE, never the value and never the ciphertext.
             "has_schedules_direct_password": bool(self.schedules_direct_password),
+            "destination_unconfirmed": bool(self.destination_unconfirmed),
             "created_at": self.created_at.isoformat() + "Z" if self.created_at else None,
             "updated_at": self.updated_at.isoformat() + "Z" if self.updated_at else None,
         }

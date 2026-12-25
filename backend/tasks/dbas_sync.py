@@ -96,6 +96,7 @@ import logging
 import os
 from datetime import datetime, timezone
 from typing import NamedTuple, Optional, Type
+from urllib.parse import urlsplit
 
 import journal
 import journal_residue
@@ -122,6 +123,25 @@ SYNC_TASK_ID_PREFIX = "dbas_sync_"
 
 class _ScheduleApplyNotConfirmedError(ValueError):
     error_code = "SCHEDULE_APPLY_NOT_CONFIRMED"
+
+
+def _destination_host(base_url) -> str:
+    """``host[:port]`` of a base URL, for operator text (bead lpx5d).
+
+    Never the userinfo, path or query: the operator needs to know WHERE, and a
+    stored URL may still carry a ``user:pass@`` from before ev1y8 refused it.
+    """
+    try:
+        parts = urlsplit(base_url or "")
+        host = parts.hostname or ""
+        port = parts.port
+    except ValueError:
+        return "the new address"
+    if not host:
+        return "the new address"
+    if ":" in host:
+        host = "[%s]" % host
+    return "%s:%d" % (host, port) if port else host
 
 
 def sync_task_id_for(target_id: int) -> str:
@@ -285,6 +305,12 @@ class DbasSyncTask(TaskScheduler):
     - ``cloud_credential_version``: Optional[int] — the target's
       ``credential_version`` captured when the schedule was configured. Re-checked
       FRESH against the DB at fire time; a mismatch aborts the run.
+    - ``confirm_destination_version``: Optional[int] — bead lpx5d. A target whose
+      base URL moved (``destination_unconfirmed``) refuses every apply until a
+      MANUAL apply carries the target's current ``credential_version`` here,
+      which the Settings card sends from its typed Apply confirmation. A
+      schedule cannot carry it, and a later move bumps the version, so one
+      confirmation never covers another host.
     """
 
     task_id = LEGACY_SYNC_TASK_ID
@@ -345,6 +371,9 @@ class DbasSyncTask(TaskScheduler):
         # configured (task-config JSON, NO new DB column — mirrors
         # DbasBackupTask.cloud_credential_version). Re-checked FRESH at fire time.
         self.cloud_credential_version: Optional[int] = None
+        # The credential_version a manual Apply confirmed for a moved target
+        # (bead lpx5d). One-shot, like confirm_apply.
+        self.confirm_destination_version: Optional[int] = None
         # A sync_target_id parameter that CONFLICTED with the bound target.
         # Recorded (not applied) by update_config; execute() fails fast on it.
         self._bound_target_conflict: Optional[int] = None
@@ -354,12 +383,14 @@ class DbasSyncTask(TaskScheduler):
             "sync_target_id": self.sync_target_id,
             "confirm_apply": self.confirm_apply,
             "cloud_credential_version": self.cloud_credential_version,
+            "confirm_destination_version": self.confirm_destination_version,
         }
 
     def prepare_invocation(self, triggered_by: str) -> None:
         """Disarm inherited singleton state before this run's explicit overlay."""
         self.confirm_apply = False
         self.cloud_credential_version = None
+        self.confirm_destination_version = None
 
     def prepare_invocation_parameters(
         self, triggered_by: str, schedule_id: Optional[int], parameters: Optional[dict]
@@ -396,6 +427,9 @@ class DbasSyncTask(TaskScheduler):
         if "cloud_credential_version" in config:
             val = config["cloud_credential_version"]
             self.cloud_credential_version = int(val) if val is not None else None
+        if "confirm_destination_version" in config:
+            val = config["confirm_destination_version"]
+            self.confirm_destination_version = int(val) if val is not None else None
 
     async def execute(self) -> TaskResult:
         # Bounded sync-wide concurrency (see module docstring): queue politely
@@ -452,6 +486,7 @@ class DbasSyncTask(TaskScheduler):
                 self.sync_target_id = self.bound_sync_target_id
                 self.confirm_apply = False
                 self.cloud_credential_version = None
+                self.confirm_destination_version = None
                 self._bound_target_conflict = None
 
     async def _execute_once(self) -> TaskResult:
@@ -470,7 +505,17 @@ class DbasSyncTask(TaskScheduler):
         from database import get_session
 
         session = get_session()
+        pending = None
         try:
+            # --- Moved-destination gate (bead lpx5d). Before the freshness
+            #     gate: after a move the schedule's captured version is stale
+            #     too, and "not confirmed for this host" is the reason the
+            #     operator can act on. ---
+            pending, refusal = self._destination_move_gate(session, started_at)
+            if refusal is not None:
+                await self._emit_abort(refusal.message)
+                return refusal
+
             # --- Fire-time credential-freshness gate (ADR-013 S7, mirror
             #     DbasBackupTask). A stale/revoked/disabled target ABORTS the run
             #     WITHOUT building a remote client or calling run_sync. ----------
@@ -500,7 +545,113 @@ class DbasSyncTask(TaskScheduler):
         finally:
             session.close()
 
-        return self._result_from_report(started_at, report)
+        result = self._result_from_report(started_at, report)
+        if pending is not None and report.is_dry_run and result.success:
+            self._describe_pending_destination(result, report, pending)
+        return result
+
+    # ------------------------------------------------------------------
+    # Moved-destination gate (bead lpx5d).
+    # ------------------------------------------------------------------
+    def _destination_move_gate(
+        self, session, started_at: datetime
+    ) -> tuple[Optional[dict], Optional[TaskResult]]:
+        """Refuse an apply to a moved target that no manual Apply confirmed.
+
+        Every apply pushes this instance's harvested provider credentials, and
+        a moved target's next apply would push them to a host nobody has
+        confirmed. Creating a target pushes nothing until an admin confirms an
+        Apply; a move puts the target back in that state
+        (``destination_unconfirmed``, set by the router).
+
+        Returns ``(pending, None)`` to proceed, where ``pending`` describes the
+        unconfirmed destination for a preview (``None`` when the target is not
+        flagged, or this run confirmed it), or ``(pending, refusal)``.
+
+        The confirmation is a MANUAL apply carrying the target's current
+        ``credential_version``. It is cleared in one conditional UPDATE, so a
+        move committed after the operator's confirmation (which bumps the
+        version) leaves the flag set and this run refused.
+        """
+        from sqlalchemy import update
+
+        from export_models import SyncTarget
+
+        target = (
+            session.query(SyncTarget)
+            .filter(SyncTarget.id == self.sync_target_id)
+            .first()
+        )
+        if target is None or not target.destination_unconfirmed:
+            return None, None
+        pending = {
+            "host": _destination_host(target.base_url),
+            "credential_version": target.credential_version,
+        }
+        if not self.confirm_apply:
+            return pending, None
+        if (
+            self._run_trigger == "manual"
+            and self.confirm_destination_version is not None
+            and self.confirm_destination_version == target.credential_version
+        ):
+            table = SyncTarget.__table__
+            cleared = session.execute(
+                update(table)
+                .where(table.c.id == target.id)
+                .where(table.c.credential_version == self.confirm_destination_version)
+                .where(table.c.destination_unconfirmed.is_(True))
+                .values(destination_unconfirmed=False)
+            )
+            session.commit()
+            if cleared.rowcount == 1:
+                session.expire(target)
+                logger.info(
+                    "[DBAS_SYNC] Apply to the new destination of sync target %s "
+                    "confirmed", target.id,
+                )
+                return None, None
+        message = (
+            "Sync to '%s' refused: its base URL moved to %s, and no Apply has been "
+            "confirmed for that host yet. Nothing was sent. Run a preview in Settings > "
+            "Backup & Restore > Cross-Instance Sync, then confirm Apply."
+            % (target.name, pending["host"])
+        )
+        _bump_sync_metric("failed", self.sync_target_id)
+        self._set_progress(current=0, total=1, status="failed", skipped_count=1)
+        return pending, TaskResult(
+            success=False,
+            message=message,
+            error="SYNC_DESTINATION_NOT_CONFIRMED",
+            started_at=started_at,
+            completed_at=datetime.now(timezone.utc),
+            total_items=1,
+            skipped_count=1,
+            details={"skipped": True, "reason": message, "pending_destination": pending},
+        )
+
+    @staticmethod
+    def _describe_pending_destination(result: TaskResult, report, pending: dict) -> None:
+        """Say where a moved target's Apply would send credentials, and whose.
+
+        Provider NAMES only: each transmission detail is ``"<name> (<fields>)"``
+        and the field list stays in the audit report. The Settings card shows
+        the same list in its Apply confirmation.
+        """
+        providers = []
+        for detail in getattr(report, "provider_credential_transmission_details", None) or []:
+            name = detail.rsplit(" (", 1)[0] if detail.endswith(")") else detail
+            if name and name not in providers:
+                providers.append(name)
+        result.details["pending_destination"] = {**pending, "providers": providers}
+        sent = (
+            "the provider credentials for %s" % ", ".join(providers)
+            if providers else "no provider credentials"
+        )
+        result.message += (
+            ". This target moved to %s: nothing is sent there until you confirm "
+            "Apply, which sends %s to %s" % (pending["host"], sent, pending["host"])
+        )
 
     # ------------------------------------------------------------------
     # Fire-time credential-freshness gate (mirror DbasBackupTask).

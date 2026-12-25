@@ -184,11 +184,20 @@ def test_smart_bootstrap_replays_0068_when_create_all_built_the_table(tmp_path):
         from models import M3UAccountBaseline
 
         M3UAccountBaseline.__table__.create(engine)
+        # 0069 (lpx5d): the moved-destination flag on sync targets.
+        with engine.begin() as conn:
+            conn.execute(text(
+                "ALTER TABLE sync_targets ADD COLUMN destination_unconfirmed "
+                "BOOLEAN NOT NULL DEFAULT 0"
+            ))
         assert database._schema_matches_head(engine) is True
         database._bootstrap_alembic(engine)
 
         assert set(_rows(engine)) == {3, 4, 5, 12}
         with engine.connect() as conn:
-            assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0068"
+            # Bootstrap ends at the current head, not at 0068.
+            from alembic.script import ScriptDirectory
+            [head] = ScriptDirectory.from_config(_config(url)).get_heads()
+            assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == head
     finally:
         engine.dispose()

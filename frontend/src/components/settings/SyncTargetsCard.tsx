@@ -53,6 +53,13 @@ import './SyncTargetsCard.css';
  * hands the replacement the deleted target's execution history, which is keyed
  * on a REUSABLE target id (bead …-5dp92). The backend PUT and the api.ts client
  * already accepted every one of those fields; only this affordance was absent.
+ *
+ * A moved target waits for a confirmed Apply (bead lpx5d). Saving a new base
+ * URL sets `destination_unconfirmed`, and the backend then refuses every apply
+ * to that target, scheduled ones included, until an Apply confirmed here
+ * carries `confirm_destination_version`. The row says nothing is sent to the
+ * new host, the preview reports which providers' credentials would go there,
+ * and the Apply confirmation names the host and those providers.
  */
 
 /** Tri-state badge derived from SyncTarget.last_outcome. */
@@ -76,6 +83,44 @@ function formatTimestamp(ts?: string | null): string {
   const d = new Date(ts);
   if (Number.isNaN(d.getTime())) return ts;
   return d.toLocaleString(getDateLocale());
+}
+
+/**
+ * What a preview reported about a moved target's unconfirmed destination
+ * (bead lpx5d): the host, the providers whose credentials an Apply would send
+ * there (names only), and the credential version the preview described.
+ */
+interface PendingDestination {
+  host: string;
+  providers: string[];
+  credentialVersion: number;
+}
+
+/** The `pending_destination` a sync preview returned, or null. */
+function pendingDestinationOf(details: Record<string, unknown> | undefined): PendingDestination | null {
+  const raw = details?.pending_destination;
+  if (!raw || typeof raw !== 'object') return null;
+  const { host, providers, credential_version: version } = raw as Record<string, unknown>;
+  if (typeof host !== 'string' || typeof version !== 'number') return null;
+  return {
+    host,
+    providers: Array.isArray(providers)
+      ? providers.filter((p): p is string => typeof p === 'string')
+      : [],
+    credentialVersion: version,
+  };
+}
+
+/**
+ * `host[:port]` of a stored base URL, for the moved-target note. The read
+ * shape already replaces any userinfo; this drops it and the path either way.
+ */
+function hostOf(baseUrl: string): string {
+  try {
+    return new URL(baseUrl).host || baseUrl;
+  } catch {
+    return baseUrl;
+  }
 }
 
 /** Shape of the create/correct form — one form, two modes (bead …-a3lby). */
@@ -225,6 +270,11 @@ export function SyncTargetsCard() {
   }, []);
   // Targets that have a successful preview pending, so Apply is offered.
   const [previewedIds, setPreviewedIds] = useState<Set<number>>(new Set());
+  // What each moved target's last successful preview said about its new
+  // destination (bead lpx5d), shown in the Apply confirmation.
+  const [pendingDestinations, setPendingDestinations] = useState<Map<number, PendingDestination>>(
+    new Map(),
+  );
   // The target awaiting a delete confirmation, and the one awaiting a typed
   // apply confirmation (the operator types the target's name).
   const [deletingTarget, setDeletingTarget] = useState<api.SyncTarget | null>(null);
@@ -398,11 +448,15 @@ export function SyncTargetsCard() {
           next.delete(editing.id);
           return next;
         });
-        await api.updateSyncTarget(editing.id, payload);
+        const saved = await api.updateSyncTarget(editing.id, payload);
+        const updated = credentialsComplete
+          ? `Updated sync target '${form.name.trim()}' — credentials replaced`
+          : `Updated sync target '${form.name.trim()}'`;
         notifications.success(
-          credentialsComplete
-            ? `Updated sync target '${form.name.trim()}' — credentials replaced`
-            : `Updated sync target '${form.name.trim()}'`,
+          saved?.destination_unconfirmed && !editing.destination_unconfirmed
+            ? `${updated}. It now points at ${hostOf(saved.base_url)}, and nothing is sent ` +
+                'there until you run a preview and confirm Apply.'
+            : updated,
           'Cross-Instance Sync',
         );
       } else {
@@ -544,6 +598,13 @@ export function SyncTargetsCard() {
         });
         if (result.success) {
           setPreviewedIds((prev) => new Set(prev).add(target.id));
+          const pending = pendingDestinationOf(result.details);
+          setPendingDestinations((prev) => {
+            const next = new Map(prev);
+            if (pending) next.set(target.id, pending);
+            else next.delete(target.id);
+            return next;
+          });
           notifications.success(
             result.message || `Preview complete for ${target.name} — review, then Apply.`,
             'Sync Preview (dry run)',
@@ -576,9 +637,19 @@ export function SyncTargetsCard() {
       setApplyingTarget(null);
       markBusy(target.id);
       try {
+        // A moved target refuses every apply that does not confirm its new
+        // destination (bead lpx5d). The version is the one the preview
+        // described, so a move saved since then is refused, not confirmed.
+        const pending = pendingDestinations.get(target.id);
         const result = await api.runTask(`dbas_sync_${target.id}`, undefined, {
           sync_target_id: target.id,
           confirm_apply: true,
+          ...(target.destination_unconfirmed
+            ? {
+                confirm_destination_version:
+                  pending?.credentialVersion ?? target.credential_version,
+              }
+            : {}),
         });
         if (result.success) {
           notifications.success(
@@ -607,7 +678,7 @@ export function SyncTargetsCard() {
         clearBusy(target.id);
       }
     },
-    [notifications, loadTargets, markBusy, clearBusy],
+    [notifications, loadTargets, markBusy, clearBusy, pendingDestinations],
   );
 
   const updateForm = <K extends keyof TargetForm>(key: K, value: TargetForm[K]) =>
@@ -709,6 +780,18 @@ export function SyncTargetsCard() {
                       Last synced: {formatTimestamp(target.last_full_sync_at)}
                     </span>
                   </div>
+                  {target.destination_unconfirmed && (
+                    <p className="stc-move-pending" data-testid={`sync-target-move-pending-${target.id}`}>
+                      <span className="material-icons" aria-hidden="true">
+                        pending
+                      </span>
+                      <span>
+                        This target now points at <strong>{hostOf(target.base_url)}</strong>.
+                        Nothing is sent there, provider credentials included, until you run a
+                        preview and confirm Apply.
+                      </span>
+                    </p>
+                  )}
                 </div>
 
                 <div className="stc-target-actions">
@@ -1035,6 +1118,12 @@ export function SyncTargetsCard() {
               instance&apos;s (source wins). Edits made directly on {applyingTarget.name} are lost.
               Your provider credentials are sent to it so it can serve streams: they leave this
               instance when you confirm.
+              {applyingTarget.destination_unconfirmed && (
+                <MovedDestinationNotice
+                  target={applyingTarget}
+                  pending={pendingDestinations.get(applyingTarget.id) ?? null}
+                />
+              )}
             </>
           }
           confirmText={applyingTarget.name}
@@ -1044,5 +1133,30 @@ export function SyncTargetsCard() {
         />
       )}
     </div>
+  );
+}
+
+/**
+ * The part of the Apply confirmation a moved target adds (bead lpx5d): where
+ * the provider credentials go, and whose, by host and provider name.
+ */
+function MovedDestinationNotice({
+  target,
+  pending,
+}: {
+  target: api.SyncTarget;
+  pending: PendingDestination | null;
+}) {
+  const host = pending?.host ?? hostOf(target.base_url);
+  let sent: string;
+  if (!pending) sent = 'the provider credentials listed in the preview';
+  else if (pending.providers.length === 0) sent = 'no provider credentials';
+  else sent = `the provider credentials for ${pending.providers.join(', ')}`;
+  return (
+    <>
+      {' '}
+      <strong>{target.name}</strong> now points at <strong>{host}</strong>, and nothing has been
+      sent there yet. Confirming sends {sent} to {host}.
+    </>
   );
 }

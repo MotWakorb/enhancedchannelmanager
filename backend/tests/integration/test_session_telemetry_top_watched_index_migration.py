@@ -147,6 +147,12 @@ def test_smart_bootstrap_replays_0066_instead_of_stamping_past_it(tmp_path):
         # live schema covers every model table and column.
         from models import M3UAccountBaseline
         M3UAccountBaseline.__table__.create(engine)
+        # 0069 (lpx5d): the moved-destination flag on sync targets.
+        with engine.begin() as conn:
+            conn.execute(text(
+                "ALTER TABLE sync_targets ADD COLUMN destination_unconfirmed "
+                "BOOLEAN NOT NULL DEFAULT 0"
+            ))
         assert database._schema_matches_head(engine) is True
         database._bootstrap_alembic(engine)
         indexes = _indexes(engine)
