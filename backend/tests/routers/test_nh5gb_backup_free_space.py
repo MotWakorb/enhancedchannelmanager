@@ -133,9 +133,10 @@ class TestScrubCopyPreflight:
     def test_refused_before_copying_when_the_temp_volume_is_short(self, tmp_path, temp_dir):
         src = _make_db(tmp_path / "journal.db")
         need = _scrub_need(src)
-        copy_spy = MagicMock(side_effect=shutil.copyfile)
+        # Bead fa44h: the scrubbed copy is built by _copy_permitted_tables.
+        copy_spy = MagicMock(side_effect=backup_mod._copy_permitted_tables)
         with patch.object(database, "_disk_usage", return_value=_usage(need - 1)), \
-                patch.object(backup_mod.shutil, "copyfile", copy_spy):
+                patch.object(backup_mod, "_copy_permitted_tables", copy_spy):
             with pytest.raises(backup_mod.BackupInsufficientSpaceError) as info:
                 backup_mod._scrub_journal_db_to_temp(src)
 
@@ -208,7 +209,8 @@ class TestScrubCopyRunsOutOfSpace:
             Path(dest).write_bytes(Path(source).read_bytes()[:4096])
             raise OSError(errno.ENOSPC, "No space left on device")
 
-        with patch.object(backup_mod.shutil, "copyfile", side_effect=_short_copy):
+        # Bead fa44h: the scrubbed copy is built by _copy_permitted_tables.
+        with patch.object(backup_mod, "_copy_permitted_tables", side_effect=_short_copy):
             with pytest.raises(backup_mod.BackupInsufficientSpaceError) as info:
                 backup_mod._scrub_journal_db_to_temp(src)
 
@@ -218,7 +220,7 @@ class TestScrubCopyRunsOutOfSpace:
     def test_sqlite_full_during_the_scrub_leaves_no_copy_wal_or_shm(self, tmp_path, temp_dir):
         src = _make_db(tmp_path / "journal.db")
 
-        def _full_scrub(tmp_copy):
+        def _full_scrub(tmp_copy, **_kwargs):
             Path(str(tmp_copy) + "-wal").write_bytes(b"\0" * 8192)
             Path(str(tmp_copy) + "-shm").write_bytes(b"\0" * 8192)
             try:
