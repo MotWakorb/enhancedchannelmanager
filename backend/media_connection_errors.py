@@ -36,9 +36,12 @@ def redact_media_diagnostic(text: str, api_key: str) -> str:
     Header dumps are untrusted: discard the rest of their physical line, not
     just the first word (MediaBrowser carries quoted token parameters). Short
     keys are covered structurally, never swept out of unrelated prose.
-    Process-registered credentials are swept last, as ``redact_log_diagnostic``
-    sweeps them.
+    Process-registered credentials are swept first, as ``redact_log_diagnostic``
+    sweeps them: a URL or ``key=value`` rule stops at ``&``, ``=`` or a space,
+    and run before the sweep it would leave the tail of a value holding one
+    (enhancedchannelmanager-ezpzc).
     """
+    text = _sweep_registered_values(text)
     text = _MEDIA_HEADER.sub(lambda match: match[1] + REDACTED, text)
     if len(api_key) >= 4:
         # Literal characters or UTF-8 percent bytes, with case-insensitive hex
@@ -57,7 +60,7 @@ def redact_media_diagnostic(text: str, api_key: str) -> str:
     text = "\n".join(
         redact_secret_values(line, (api_key,)) for line in text.split("\n")
     )
-    return _sweep_registered_values(text)
+    return text
 
 
 def _sweep_registered_values(text: str) -> str:
