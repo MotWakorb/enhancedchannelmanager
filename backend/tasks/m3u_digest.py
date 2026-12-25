@@ -74,8 +74,10 @@ WEBHOOK_DIGEST_CATEGORY = "m3u_digest"
 
 # Bounds on that document's metadata, so a run that loads MAX_DIGEST_CHANGES
 # rows still posts a bounded body: measured at about 86 KB with maximal ASCII
-# names and about 264 KB when every character is a 4-byte UTF-8 one (httpx
-# sends compact UTF-8 JSON), not megabytes. The change list
+# names, about 264 KB when every character is a 4-byte UTF-8 one (httpx
+# sends compact UTF-8 JSON) and about 385 KB, the worst case, when every
+# character is a control character, which JSON escapes to six bytes
+# (``\u0001``); not megabytes. The change list
 # keeps the newest changes; the per-change name list and name length match
 # what the Discord digest shows (5 names, 100 characters). Everything past a
 # bound is counted in the matching *_omitted field, never silently dropped.
@@ -277,6 +279,8 @@ class _DigestPayload:
     send_to_webhook: bool = False
     is_test: bool = False
     since: Optional[datetime] = None
+    # Include / exclude patterns dropped after a timeout (w17a3 L1).
+    patterns_timed_out: int = 0
 
 
 class _FilteredChange:
@@ -297,7 +301,41 @@ class _FilteredChange:
         return getattr(self._original, name)
 
 
-def apply_exclude_filters(changes, group_patterns_raw, stream_patterns_raw):
+class _PatternMatcher:
+    """Digest patterns with a per-run circuit breaker (w17a3 L1).
+
+    A pattern that times out once is dropped for the rest of the run, with
+    one WARNING, instead of costing ``safe_regex``'s timeout on every later
+    name. A dropped pattern counts as NOT matched, the filters' existing
+    contract for a timeout. ``report`` (a dict, or None) collects the number
+    of dropped patterns under ``"patterns_timed_out"`` for the task result.
+    """
+
+    def __init__(self, regexes, kind: str, report: Optional[dict]):
+        self.regexes = list(regexes)
+        self.kind = kind
+        self.report = report
+
+    def __bool__(self) -> bool:
+        return bool(self.regexes)
+
+    def matches(self, value) -> bool:
+        for rx in list(self.regexes):
+            try:
+                if safe_regex.search(rx, value, raise_on_timeout=True) is not None:
+                    return True
+            except safe_regex.RegexTimeoutError:
+                self.regexes.remove(rx)
+                logger.warning(
+                    "[M3U-DIGEST] A %s pattern timed out and is skipped for the rest of this run",
+                    self.kind,
+                )
+                if self.report is not None:
+                    self.report["patterns_timed_out"] = self.report.get("patterns_timed_out", 0) + 1
+        return False
+
+
+def apply_exclude_filters(changes, group_patterns_raw, stream_patterns_raw, report=None):
     """Apply user-supplied exclude patterns to a list of change rows.
 
     This is the production exclude-filter used by ``M3UDigestTask.execute()``.
@@ -319,47 +357,34 @@ def apply_exclude_filters(changes, group_patterns_raw, stream_patterns_raw):
     as NOT matched (i.e. not excluded), which is the safe default for an
     exclude filter.
 
+    A pattern that times out is dropped for the rest of the run
+    (:class:`_PatternMatcher`); ``report`` collects the count.
+
     Returns the filtered list; the input list is not mutated. When no
     patterns are supplied, ``changes`` is returned unchanged.
     """
     if not group_patterns_raw and not stream_patterns_raw:
         return changes
 
-    group_regexes = []
-    for p in group_patterns_raw:
-        try:
-            group_regexes.append(safe_regex.compile(p, flags=re.IGNORECASE))
-        except safe_regex.SafeRegexError as e:
-            logger.debug("[M3U-DIGEST] Suppressed invalid group regex pattern: %s", e)
-
-    stream_regexes = []
-    for p in stream_patterns_raw:
-        try:
-            stream_regexes.append(safe_regex.compile(p, flags=re.IGNORECASE))
-        except safe_regex.SafeRegexError as e:
-            logger.debug("[M3U-DIGEST] Suppressed invalid stream regex pattern: %s", e)
+    group_regexes = _PatternMatcher(
+        _compile_digest_patterns(group_patterns_raw, "group"), "group exclude", report,
+    )
+    stream_regexes = _PatternMatcher(
+        _compile_digest_patterns(stream_patterns_raw, "stream"), "stream exclude", report,
+    )
 
     filtered_changes = []
     for change in changes:
         # Check group exclude: if group_name matches any pattern, drop it
         if group_regexes and change.group_name:
-            if any(
-                safe_regex.search(rx, change.group_name) is not None
-                for rx in group_regexes
-            ):
+            if group_regexes.matches(change.group_name):
                 continue
 
         # Check stream exclude: filter individual stream names
         if stream_regexes and change.change_type in ("streams_added", "streams_removed"):
             original_names = change.get_stream_names()
             if original_names:
-                kept = [
-                    n for n in original_names
-                    if not any(
-                        safe_regex.search(rx, n) is not None
-                        for rx in stream_regexes
-                    )
-                ]
+                kept = [n for n in original_names if not stream_regexes.matches(n)]
                 if not kept:
                     continue  # All streams excluded, drop entire entry
                 if len(kept) < len(original_names):
@@ -386,7 +411,7 @@ def _compile_digest_patterns(patterns_raw, kind):
     return compiled
 
 
-def apply_include_filters(changes, group_patterns_raw, stream_patterns_raw):
+def apply_include_filters(changes, group_patterns_raw, stream_patterns_raw, report=None):
     """Scope a list of change rows to the user's include patterns (GH #1069).
 
     Runs BEFORE ``apply_exclude_filters`` in ``M3UDigestTask``, so an
@@ -418,21 +443,22 @@ def apply_include_filters(changes, group_patterns_raw, stream_patterns_raw):
     if not group_patterns_raw and not stream_patterns_raw:
         return changes
 
-    group_regexes = _compile_digest_patterns(group_patterns_raw, "group include")
-    stream_regexes = _compile_digest_patterns(stream_patterns_raw, "stream include")
-
-    def _matches(regexes, value):
-        return any(safe_regex.search(rx, value) is not None for rx in regexes)
+    group_regexes = _PatternMatcher(
+        _compile_digest_patterns(group_patterns_raw, "group include"), "group include", report,
+    )
+    stream_regexes = _PatternMatcher(
+        _compile_digest_patterns(stream_patterns_raw, "stream include"), "stream include", report,
+    )
 
     scoped = []
     for change in changes:
-        if group_regexes and change.group_name and _matches(group_regexes, change.group_name):
+        if group_regexes and change.group_name and group_regexes.matches(change.group_name):
             scoped.append(change)
             continue
 
         if stream_regexes and change.change_type in ("streams_added", "streams_removed"):
             names = change.get_stream_names()
-            kept = [n for n in names if _matches(stream_regexes, n)]
+            kept = [n for n in names if stream_regexes.matches(n)]
             if kept:
                 scoped.append(change if len(kept) == len(names) else _FilteredChange(change, kept))
     return scoped
@@ -628,6 +654,11 @@ class M3UDigestTask(TaskScheduler):
                     message = f"Sent M3U digest with {len(changes)} changes via {', '.join(delivery_methods)}"
                 else:
                     message = f"Test sent successfully via {', '.join(delivery_methods)}"
+                timed_out = payload.patterns_timed_out
+                if timed_out == 1:
+                    message += " (1 digest pattern timed out and was skipped)"
+                elif timed_out:
+                    message += f" ({timed_out} digest patterns timed out and were skipped)"
 
                 return TaskResult(
                     success=True,
@@ -646,6 +677,7 @@ class M3UDigestTask(TaskScheduler):
                         "webhook_success": webhook_success,
                         "since": payload.since.isoformat() if changes else None,
                         "is_test": payload.is_test,
+                        "patterns_timed_out": payload.patterns_timed_out,
                     },
                 )
             else:
@@ -720,6 +752,8 @@ class M3UDigestTask(TaskScheduler):
         ``self._progress`` notification scheduling or any other event-loop
         state. ``self._set_progress`` calls stay in ``execute()``.
         """
+        # Filled by the include / exclude filters (patterns dropped on timeout).
+        filter_report: dict = {}
         db = get_session()
         try:
             settings = get_or_create_digest_settings(db)
@@ -801,11 +835,13 @@ class M3UDigestTask(TaskScheduler):
                 changes,
                 settings.get_include_group_patterns(),
                 settings.get_include_stream_patterns(),
+                report=filter_report,
             )
             changes = apply_exclude_filters(
                 changes,
                 settings.get_exclude_group_patterns(),
                 settings.get_exclude_stream_patterns(),
+                report=filter_report,
             )
 
             # Check threshold
@@ -884,6 +920,7 @@ This is a test email from Enhanced Channel Manager.
             )
 
             return _DigestPayload(
+                patterns_timed_out=filter_report.get("patterns_timed_out", 0),
                 subject=subject,
                 html_content=html_content,
                 plain_content=plain_content,
@@ -1191,8 +1228,8 @@ This is a test email from Enhanced Channel Manager.
         :data:`WEBHOOK_DIGEST_CATEGORY`, sent through
         :meth:`alert_methods_webhook.WebhookMethod.deliver`, so the SSRF
         check, the pinned transport, the no-redirect rule and the delivery
-        deadline all apply. Destinations are sent one after another, each
-        within its own deadline.
+        deadline all apply. Destinations are sent concurrently, each within
+        its own deadline, so the whole send is bounded by the longest one.
 
         Returns True only when at least one destination accepted the digest
         and every one that did received it.
@@ -1216,23 +1253,30 @@ This is a test email from Enhanced Channel Manager.
             source="M3U Digest",
             alert_category=DIGEST_ALERT_CATEGORY,
         )
-        delivered = 0
-        for name, method in destinations:
+        async def deliver_to(name, method) -> bool:
             if method is None:
                 logger.warning("[%s] Webhook method '%s' has an unreadable configuration; skipped", self.task_id, name)
-                continue
+                return False
             payload = build_payload(
                 message, category=WEBHOOK_DIGEST_CATEGORY,
                 subject=(None, digest.entity_id), metadata=digest.metadata,
             )
             if await method.deliver(payload):
-                delivered += 1
-            else:
-                # last_error is fixed, operator-safe text (8hatb).
-                logger.warning(
-                    "[%s] M3U digest was not delivered to webhook method '%s': %s",
-                    self.task_id, name, method.last_error,
-                )
+                return True
+            # last_error is fixed, operator-safe text (8hatb).
+            logger.warning(
+                "[%s] M3U digest was not delivered to webhook method '%s': %s",
+                self.task_id, name, method.last_error,
+            )
+            return False
+
+        # Concurrently, so the run (and POST /api/m3u/digest/test, which
+        # awaits it) takes about the longest destination's deadline, not the
+        # sum of them (0m06f.7.3 L4). deliver() catches its own failures.
+        results = await asyncio.gather(
+            *(deliver_to(name, method) for name, method in destinations)
+        )
+        delivered = sum(1 for ok in results if ok)
         logger.info(
             "[%s] M3U digest delivered to %s of %s webhook method(s)",
             self.task_id, delivered, len(destinations),
@@ -1249,7 +1293,9 @@ This is a test email from Enhanced Channel Manager.
         """
         import json
 
-        import alert_methods_webhook  # noqa: F401 -- registers the webhook type
+        # Importing the module registers the webhook type. One import style
+        # for the module in this file (CodeQL py/import-and-import-from).
+        from alert_methods_webhook import WebhookMethod  # noqa: F401
         from alert_methods import create_method, method_accepts
         from models import AlertMethod
 

@@ -68,10 +68,25 @@ and webhook copies all report the same changes. The **M3U Changes** page
 and the change history are not affected.
 
 Patterns are checked when you save, with the same rules as exclude
-patterns: at most 500 characters, and the pattern must be valid. Each
-match has a short time limit; a pattern that runs out of time on a name
-counts as not matching that name, so it can only leave things out of the
-digest, never add them, and ECM logs a `[SAFE_REGEX]` warning.
+patterns: at most 500 characters, the pattern must be valid, and each list
+holds at most 100 patterns. Blank entries and exact duplicates are dropped
+when you save. Each match has a short time limit; a pattern that runs out
+of time counts as not matching, so it can only leave things out of the
+digest, never add them. After its first timeout the pattern is skipped for
+the rest of that run, ECM logs one warning, and the run's result says how
+many patterns timed out.
+
+Two limits apply to what the patterns see:
+
+- ECM records at most 500 stream names per group for each change. A stream
+  include or exclude pattern sees only those names, so on a very large
+  change, streams past the first 500 are never matched. When only some of
+  the recorded names match, the change is reported with the count of the
+  names that matched, not the change's full count.
+- One run loads at most the newest 5,000 changes, and the patterns are
+  applied after that limit. If more changes than that happened since the
+  last digest, older changes are left out even when they would match, and
+  ECM logs a warning.
 
 ### Keep noisy groups or streams out of the digest
 
@@ -222,7 +237,21 @@ the fields are described in
 [The M3U change digest](../notifications/generic-webhook.md#the-m3u-change-digest).
 A failed delivery is not retried, and the run reports webhook delivery as
 failed. As with Discord, the run counts as delivered to webhooks only when
-every destination that accepted the digest received it.
+every destination that accepted the digest received it. Destinations are
+sent to at the same time, so a run waits at most about the longest
+destination's timeout.
+
+Things to know, for Discord and webhook destinations alike:
+
+- A destination whose **M3U refreshes** category is limited to chosen
+  accounts receives the **whole** digest when it accepts any one account in
+  it, including the changes of accounts it does not accept.
+- The next digest covers changes since the last one that reached at least
+  one channel. If email succeeds and a webhook or Discord delivery fails,
+  those changes are not sent to that destination again.
+- **Send test** builds the digest from the changes recorded since the last
+  digest. When there are real changes, the test sends a real digest of
+  them, not a sample.
 
 ## Going deeper
 

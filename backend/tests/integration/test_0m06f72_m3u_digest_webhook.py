@@ -26,7 +26,6 @@ from sqlalchemy import create_engine, inspect, text
 import alert_methods
 import alert_methods_webhook
 import database
-from alert_methods_webhook import WebhookMethod
 from models import M3UChangeLog, M3UDigestSettings
 from security.ssrf import SSRFMode
 from security.stream_outbound import SSRFPinnedTransport
@@ -41,7 +40,7 @@ CREDENTIAL_URL = f"http://ops:{SECRET}@provider.example/get.php?username=ops&pas
 
 @pytest.fixture
 def receiver(alert_dispatch, monkeypatch):  # noqa: F811 -- pytest fixture injection
-    monkeypatch.setitem(alert_methods._method_registry, "webhook", WebhookMethod)
+    monkeypatch.setitem(alert_methods._method_registry, "webhook", alert_methods_webhook.WebhookMethod)
     state = {"status": 204, "received": []}
 
     def _handler(request):
@@ -211,8 +210,8 @@ def test_the_guide_example_is_what_the_builder_produces():
     """The operator guide's m3u_digest example is real builder output."""
     import re
 
-    from alert_methods import AlertMessage
-    from alert_methods_webhook import build_payload
+    AlertMessage = alert_methods.AlertMessage
+    build_payload = alert_methods_webhook.build_payload
     from tasks.m3u_digest import (
         DIGEST_ALERT_CATEGORY, DIGEST_ALERT_SEVERITY, WEBHOOK_DIGEST_CATEGORY, build_webhook_digest,
     )

@@ -45,3 +45,19 @@ export function coveringPatterns(patterns: string[], groupName: string): string[
     }
   });
 }
+
+/**
+ * The pattern rewritten so the browser's RegExp can check it: the backend
+ * matches with Python's `regex` engine, whose inline flags `(?i)`, named
+ * groups `(?P<name>...)` / `(?P=name)` and anchors `\A` / `\Z` JavaScript
+ * rejects (bead w17a3, review L5). For the quick check only; the stored
+ * pattern is unchanged.
+ */
+export function browserCheckablePattern(pattern: string): string {
+  return pattern
+    .replace(/^\(\?[aiLmsux]+\)/, '')
+    .replace(/\(\?P</g, '(?<')
+    .replace(/\(\?P=(\w+)\)/g, '\\k<$1>')
+    .replace(/\\A/g, '^')
+    .replace(/\\Z/g, '$');
+}

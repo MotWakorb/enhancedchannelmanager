@@ -195,14 +195,21 @@ class TestProductionUsesSafeRegex:
         pins the intent with a clear message.
         """
         import inspect
-        from tasks.m3u_digest import apply_exclude_filters
+        from tasks.m3u_digest import (
+            _PatternMatcher,
+            _compile_digest_patterns,
+            apply_exclude_filters,
+        )
 
+        # The filter compiles and matches through two shared helpers (the
+        # per-run timeout breaker, bead 0m06f.7.3).
         src = inspect.getsource(apply_exclude_filters)
-        assert "safe_regex.compile" in src, (
-            "apply_exclude_filters no longer calls safe_regex.compile — "
+        assert "_compile_digest_patterns(" in src and "_PatternMatcher(" in src
+        assert "safe_regex.compile" in inspect.getsource(_compile_digest_patterns), (
+            "_compile_digest_patterns no longer calls safe_regex.compile: "
             "the bd-eio04.17 migration has been reverted"
         )
-        assert "safe_regex.search" in src, (
-            "apply_exclude_filters no longer calls safe_regex.search — "
+        assert "safe_regex.search" in inspect.getsource(_PatternMatcher.matches), (
+            "_PatternMatcher no longer calls safe_regex.search: "
             "the bd-eio04.17 migration has been reverted"
         )

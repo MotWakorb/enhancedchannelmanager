@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
+import { browserCheckablePattern } from '../../utils/regexEscape';
 import { DigestGroupPickerModal } from './DigestGroupPickerModal';
 
 /**
@@ -6,9 +7,11 @@ import { DigestGroupPickerModal } from './DigestGroupPickerModal';
  * bead w17a3): chips with a remove button, plus an input and Add button.
  * Matches the markup and classes of the digest's exclude-pattern lists.
  *
- * Patterns are trimmed; a blank, duplicate or browser-invalid pattern is not
- * added (an invalid one calls `onInvalid`). The backend validates again with
- * its own regex engine on save, which is authoritative.
+ * Patterns are trimmed; a blank or duplicate pattern is not added. A pattern
+ * the browser cannot parse (after `browserCheckablePattern`) is not added
+ * either: it stays in the input for editing, an inline message says why, and
+ * `onInvalid` is called. The backend validates again with its own regex
+ * engine on save, which is authoritative.
  */
 interface DigestPatternListProps {
   label: string;
@@ -35,26 +38,35 @@ export function DigestPatternList({
   label, description, patterns, onChange, onInvalid, addLabel, removeLabel, emptyText, placeholder, groupPicker,
 }: DigestPatternListProps) {
   const [draft, setDraft] = useState('');
+  const [invalid, setInvalid] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
+  const inputId = useId();
   const current = patterns ?? [];
 
   const add = () => {
     const trimmed = draft.trim();
     if (!trimmed) return;
-    setDraft('');
-    if (current.includes(trimmed)) return;
+    if (current.includes(trimmed)) {
+      setDraft('');
+      setInvalid('');
+      return;
+    }
     try {
-      new RegExp(trimmed);
+      new RegExp(browserCheckablePattern(trimmed));
     } catch {
+      // Keep the draft so a typo can be fixed rather than retyped.
+      setInvalid(`Not a valid regex: ${trimmed}`);
       onInvalid(trimmed);
       return;
     }
+    setDraft('');
+    setInvalid('');
     onChange([...current, trimmed]);
   };
 
   return (
     <div className="form-group-vertical">
-      <label>{label}</label>
+      <label htmlFor={inputId}>{label}</label>
       <span className="form-description">{description}</span>
       <div className="email-recipients-list">
         {current.length === 0 ? (
@@ -77,11 +89,16 @@ export function DigestPatternList({
       </div>
       <div className="add-email-row">
         <input
+          id={inputId}
           type="text"
           aria-label={addLabel}
+          aria-invalid={invalid ? true : undefined}
           placeholder={placeholder}
           value={draft}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            setInvalid('');
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter') add();
           }}
@@ -106,6 +123,9 @@ export function DigestPatternList({
           </button>
         )}
       </div>
+      {/* Always rendered, so the live region exists before a message arrives;
+          the class (and its spacing) only while there is one. */}
+      <span className={invalid ? 'field-error' : undefined} aria-live="polite">{invalid}</span>
       {groupPicker && pickerOpen && (
         <DigestGroupPickerModal
           title={`Pick groups: ${label}`}
