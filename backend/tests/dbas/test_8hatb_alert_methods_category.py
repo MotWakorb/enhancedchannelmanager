@@ -23,7 +23,7 @@ from credential_sentinel import REDACTION_SENTINEL
 from dbas import restore_artifact
 from dbas import restore_orchestrator
 from dbas.importers.alert_methods import import_alert_methods
-from dbas.restore_contracts import EntityType, FailureReason, RestoreReport
+from dbas.restore_contracts import EntityType, FailureReason, RestoreReport, SkipReason
 from models import AlertMethod
 from routers import backup as backup_mod
 from tests._alert_dispatch_harness import alert_dispatch  # noqa: F401 -- fixture
@@ -334,8 +334,8 @@ async def test_ntfy_server_on_an_always_denied_address_is_not_restored(
     async_client, test_session, monkeypatch, mode, ntfy_ips,
 ):
     """Bead tr6mh: the archived ntfy server goes through the outbound policy
-    the generic webhook URL does on restore; a refused row is not written and
-    is reported as a validation failure."""
+    the generic webhook URL does on restore; a refused row is not written. It
+    is skipped with a note (bead lbkez), so the rest of the restore stands."""
     from security import ssrf
     from security.ssrf import SSRFMode
 
@@ -348,10 +348,11 @@ async def test_ntfy_server_on_an_always_denied_address_is_not_restored(
 
     assert ("ntfy", "Phone") not in _snapshot(test_session)
     cat = report.category(EntityType.ALERT_METHOD)
-    assert (cat.created, cat.failed) == (3, 1)
-    [failure] = cat.failure_details
-    assert failure.reason == FailureReason.VALIDATION_ERROR
-    assert "outbound address policy" in failure.message
+    assert (cat.created, cat.skipped, cat.failed) == (3, 1, 0)
+    [skip] = cat.skip_details
+    assert skip.reason == SkipReason.DESTINATION_REFUSED
+    [note] = report.notes
+    assert "outbound address policy" in note and ntfy_ips[0] not in note
 
 
 @pytest.mark.asyncio
@@ -368,7 +369,8 @@ async def test_ntfy_server_on_the_lan_follows_the_mode_on_restore(
     monkeypatch.setattr(ssrf, "get_ssrf_mode", lambda: SSRFMode.PUBLIC_ONLY)
     report = await _import(entities, ntfy_ips=("192.168.1.20",))
     assert ("ntfy", "Phone") not in _snapshot(test_session)
-    assert report.category(EntityType.ALERT_METHOD).failed == 1
+    cat = report.category(EntityType.ALERT_METHOD)
+    assert (cat.skipped, cat.failed) == (1, 0)
 
     _clear(test_session)
     monkeypatch.setattr(ssrf, "get_ssrf_mode", lambda: SSRFMode.LAN_FRIENDLY)

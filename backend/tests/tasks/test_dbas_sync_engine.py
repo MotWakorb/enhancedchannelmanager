@@ -1083,7 +1083,7 @@ async def test_sync_fuzzy_opt_in_attaches_low_confidence(tmp_path):
 
     assert report.category(EntityType.STREAM).updated == 0
     assert report.category(EntityType.STREAM).skipped == 1
-    assert any("low-confidence stream match (fuzzy)" in n for n in report.notes)
+    assert any("not an exact match. Check that it is the right stream." in n for n in report.notes)
 
 
 # ---------------------------------------------------------------------------

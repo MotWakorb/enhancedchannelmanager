@@ -33,7 +33,7 @@
  * "need"/"re-enter" in the copy, not by colour alone. `role="alert"` so
  * assistive tech announces it.
  */
-import type { RestoreEntityType, RestoreReport } from '../services/api';
+import type { CredentialReentryDetail, RestoreEntityType, RestoreReport } from '../services/api';
 import type { RestoreSummaryMode } from './RestoreCompleteSummary';
 import './CredentialReentryNotice.css';
 
@@ -58,6 +58,16 @@ const ECM_REENTRY_PLACE: Partial<Record<RestoreEntityType, string>> = {
 
 function reentryPlace(entityType: RestoreEntityType): string {
   return ECM_REENTRY_PLACE[entityType] ?? DISPATCHARR;
+}
+
+/**
+ * The row's credentials as the operator's page names them (bead 5z0l7). The
+ * backend sends `field_labels`; a report from an older build has only the
+ * field names.
+ */
+function fieldNames(detail: CredentialReentryDetail): string {
+  const labels = detail.field_labels ?? [];
+  return (labels.length > 0 ? labels : detail.fields).join(', ');
 }
 
 /**
@@ -126,7 +136,7 @@ export function CredentialReentryNotice({ report, mode }: CredentialReentryNotic
                 </span>
                 <span className="credential-reentry-fields">
                   {' — '}
-                  {detail.fields.join(', ')}
+                  {fieldNames(detail)}
                 </span>
                 <span className="credential-reentry-place">
                   {` (re-enter in ${reentryPlace(detail.entity_type)})`}

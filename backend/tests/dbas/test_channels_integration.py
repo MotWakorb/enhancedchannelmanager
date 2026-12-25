@@ -569,7 +569,11 @@ async def test_sync_fuzzy_opt_in_attaches_and_reports_low_confidence():
     assert report.category(EntityType.STREAM).skipped == 1
     assert report.category(EntityType.STREAM).skip_details[0].reason.value == "existing_stream_reused"
     # NOT silent: a low-confidence note was surfaced for the fuzzy attach.
-    assert any("low-confidence stream match (fuzzy)" in n for n in report.notes)
+    # Bead dyxdz: operator text naming the channel and the stream.
+    assert (
+        "Channel 'ESPN' was given the stream whose name is closest to the backup's "
+        "'ESPN HD East', not an exact match. Check that it is the right stream."
+    ) in report.notes
 
 
 @pytest.mark.asyncio

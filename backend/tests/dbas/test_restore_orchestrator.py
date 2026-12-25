@@ -332,7 +332,7 @@ async def test_failure_with_non_404_rollback_error_outcome_incomplete(tmp_path):
     )
     assert out.outcome == RestoreOutcome.FAILED_ROLLBACK_INCOMPLETE
     assert out.outcome != RestoreOutcome.SUCCESS
-    assert any("INCOMPLETE" in note for note in out.notes)
+    assert any("could not be removed. Remove" in note for note in out.notes)
 
 
 # ---------------------------------------------------------------------------
@@ -845,7 +845,7 @@ async def test_rollback_notes_settings_not_rolled_back(tmp_path):
     )
     assert out.outcome == RestoreOutcome.PARTIAL_FAILED_ROLLED_BACK
     assert any(
-        "NOT rolled back" in note and "3 applied setting(s)" in note
+        "3 Dispatcharr settings this restore changed were not undone" in note
         for note in out.notes
     )
 
@@ -1427,7 +1427,7 @@ async def test_deferred_note_reflects_what_the_apply_fn_actually_applied(tmp_pat
         ledger_dir=tmp_path,
     )
     assert out.outcome == RestoreOutcome.SUCCESS
-    assert not any("deferred auto-sync applied" in n for n in out.notes)
+    assert not any("auto channel sync settings were applied" in n for n in out.notes)
 
     # And an apply fn that DID apply reports the applied count.
     async def _applying_apply(*, deferred, client):
@@ -1452,5 +1452,5 @@ async def test_deferred_note_reflects_what_the_apply_fn_actually_applied(tmp_pat
         ledger_dir=tmp_path,
     )
     assert any(
-        "deferred auto-sync applied for 1 account(s)" in n for n in out2.notes
+        "auto channel sync settings were applied to 1 M3U account." in n for n in out2.notes
     )

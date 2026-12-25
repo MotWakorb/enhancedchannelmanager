@@ -112,6 +112,9 @@ const SKIP_REASON_LABELS: Record<RestoreSkipReason, string> = {
   logo_source_unavailable: 'Source logo unavailable (not served by Dispatcharr)',
   // Bead nnvl1. The row was left out on purpose: its URL is one Save refuses.
   url_refused: 'URL refused (not http or https)',
+  // Bead lbkez. This install's outbound address policy refuses the alert
+  // method's destination; a note names the method.
+  destination_refused: 'Destination refused (outbound address policy)',
 };
 
 const FAILURE_REASON_LABELS: Record<RestoreFailureReason, string> = {

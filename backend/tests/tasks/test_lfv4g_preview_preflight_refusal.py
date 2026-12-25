@@ -82,7 +82,7 @@ async def test_sync_preview_refused_by_preflight_does_not_report_predictions(tmp
     assert "dry-run complete" not in message
     assert "pre-flight refused" in message
     # The operator sees why, not only that it stopped.
-    assert "exceeds the maximum of 0" in result.message
+    assert "more than the maximum of 0" in result.message
 
 
 @pytest.mark.asyncio
@@ -155,7 +155,7 @@ async def test_restore_preview_refused_by_preflight_does_not_report_predictions(
     assert "would create" not in message
     assert "dry-run complete" not in message
     assert "pre-flight refused" in message
-    assert "exceeds the maximum of 0" in result.message
+    assert "more than the maximum of 0" in result.message
 
 
 @pytest.mark.asyncio

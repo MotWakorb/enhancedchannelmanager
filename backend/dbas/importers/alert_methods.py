@@ -46,7 +46,11 @@ WHAT IT DOES
 * **Validated like an API write.** A complete config goes through the method
   class's ``validate_config`` (the Discord host allowlist, the Telegram token
   shape, the ntfy URL rules); a destination that fails it is not written and is
-  reported as a failure.
+  reported as a failure. The exception is a webhook or ntfy destination the
+  outbound address policy refuses, or whose host does not resolve (bead
+  lbkez): that answer depends on this install's mode and network, not on the
+  row, so the row is skipped (``SkipReason.DESTINATION_REFUSED``) with a note
+  naming the method, and the rest of the restore goes ahead.
 * After a real apply the alert manager reloads, which also registers the
   restored secrets with the log scrubber.
 
@@ -303,13 +307,24 @@ async def import_alert_methods(
                 # working destination worse: leave it exactly as it is.
                 _skip(cat, SkipReason.ALREADY_EXISTS_NAME_MATCH, label, is_dry_run)
                 continue
-            report.record_credential_reentry(EntityType.ALERT_METHOD, label, unresolved)
+            report.record_credential_reentry(
+                EntityType.ALERT_METHOD, label, unresolved, method_type=method_type,
+            )
             enabled = _as_bool(record.get("enabled"), _FIELD_DEFAULTS["enabled"])
             if missing_required:
                 # A destination that cannot send is restored switched off, with
                 # its filters intact, for the operator to complete.
                 enabled = False
             else:
+                refusal = _destination_refusal(method_class, config)
+                if refusal is not None:
+                    _skip(cat, SkipReason.DESTINATION_REFUSED, label, is_dry_run)
+                    report.notes.append(_refused_note(method_class, name, refusal, is_dry_run))
+                    logger.warning(
+                        "[DBAS-ALERT-METHODS] %s not restored: its destination is refused (%s).",
+                        label, type(refusal).__name__,
+                    )
+                    continue
                 is_valid, error = method_class.validate_config(config)
                 if not is_valid:
                     cat.failure_details.append(FailureDetail(
@@ -374,6 +389,42 @@ async def import_alert_methods(
     except Exception as e:  # noqa: BLE001 - the rows are written; the next start loads them
         logger.warning("[DBAS-ALERT-METHODS] Could not reload alert methods after restore: %s", type(e).__name__)
     return applied
+
+
+def _destination_refusal(method_class, config: dict):
+    """The outbound policy's refusal of a well-formed row's destination, or None.
+
+    Bead lbkez. Only the webhook and ntfy methods check a destination against
+    the outbound address policy (``destination_refusal``). That answer depends
+    on this install's mode and network, not on the row, so a refused row is
+    skipped. A row that fails ``check_shape`` is malformed on any install: it
+    returns None here, and ``validate_config`` reports it as a failure.
+    """
+    destination_refusal = getattr(method_class, "destination_refusal", None)
+    if destination_refusal is None:
+        return None
+    shape_ok, _ = method_class.check_shape(config)
+    if not shape_ok:
+        return None
+    return destination_refusal(config)
+
+
+def _refused_note(method_class, name: str, refusal, is_dry_run: bool) -> str:
+    """The operator note for a skipped alert method; never the host or address."""
+    from security.ssrf import DNSResolutionError
+
+    method_type = method_class.method_type
+    noun = getattr(method_class, "destination_noun", "destination")
+    reason = (
+        "its %s host could not be resolved" % noun
+        if isinstance(refusal, DNSResolutionError)
+        else "its %s URL is refused by the outbound address policy" % noun
+    )
+    return (
+        "The %s alert method '%s' %s restored: %s. Add it again under Settings > "
+        "Notification Settings > Alert Methods once that address is allowed."
+        % (method_type, name, "would not be" if is_dry_run else "was not", reason)
+    )
 
 
 def _skip(cat, reason: SkipReason, label: str, is_dry_run: bool) -> None:

@@ -197,11 +197,17 @@ from dbas.restore_contracts import (
     RestoreOutcome,
     RestoreReport,
     RollbackLedger,
+    entity_type_name,
 )
 from dispatcharr_client import DispatcharrClient
 from operator_names import name_phrase
 
 logger = logging.getLogger(__name__)
+
+
+def _items(count: int) -> str:
+    """``"1 item"`` / ``"3 items"`` for a rollback note (bead dyxdz)."""
+    return "%d item%s" % (count, "" if count == 1 else "s")
 
 # Durable ledger lives under the same mounted volume as journal.db / settings.json
 # (CONFIG_DIR), so a mid-restore ECM crash leaves a recoverable record.
@@ -876,8 +882,8 @@ async def run_restore(
     if not confirm_apply and not report.is_dry_run:
         report.is_dry_run = True
         report.notes.append(
-            "apply not confirmed (confirm_apply=False) — produced a counts-only "
-            "dry-run; no mutation performed."
+            "The restore was not confirmed, so it ran as a preview: nothing was "
+            "changed, and the counts show what it would do."
         )
         logger.info(
             "[DBAS-RESTORE] Apply NOT confirmed; forcing counts-only dry-run "
@@ -990,9 +996,9 @@ async def run_restore(
                     cat.failed,
                 )
                 report.notes.append(
-                    f"{cat.failed} {step.entity_type.value} row(s) could not be "
-                    "restored; this category is non-fatal, so the rest of the "
-                    "restore was applied and nothing was rolled back."
+                    f"{cat.failed} {entity_type_name(step.entity_type, cat.failed)} "
+                    "could not be restored. The rest of the restore was applied "
+                    "and nothing was rolled back."
                 )
                 continue
             failure_occurred = True
@@ -1007,17 +1013,24 @@ async def run_restore(
     # --- 3a. Rollback on failure. ---
     rollback: RollbackResult | None = None
     if failure_occurred and not report.is_dry_run:
+        where = (
+            f" at {entity_type_name(failed_step)} because one" if failed_step else " because an item"
+        )
         report.notes.append(
-            f"restore failed at category {failed_step.value if failed_step else 'unknown'}; "
-            "compensating rollback ran."
+            f"The restore stopped{where} could not be restored, so ECM removed what "
+            "this restore had created."
         )
         rollback = await run_rollback(ledger=ledger, client=client, ledger_dir=ledger_dir)
         if rollback.complete:
-            report.notes.append(f"rollback completed: {len(rollback.compensated)} entity/entities removed.")
-        else:
+            removed = len(rollback.compensated)
             report.notes.append(
-                f"rollback INCOMPLETE: {len(rollback.residue)} entity/entities could not be removed — "
-                "manual cleanup required."
+                f"{_items(removed)} this restore created {'was' if removed == 1 else 'were'} removed."
+            )
+        else:
+            left = len(rollback.residue)
+            report.notes.append(
+                f"{_items(left)} this restore created could not be removed. Remove "
+                f"{'it' if left == 1 else 'them'} by hand in Dispatcharr."
             )
         # Settings are config, not created entities — they are never ledgered
         # and CANNOT be compensated (documented limitation, settings_agents.py).
@@ -1027,9 +1040,12 @@ async def run_restore(
             (c for c in report.categories if c.entity_type == EntityType.SETTINGS), None
         )
         if settings_cat is not None and settings_cat.updated > 0:
+            changed = settings_cat.updated
             report.notes.append(
-                f"NOTE: {settings_cat.updated} applied setting(s) were NOT rolled back — "
-                "settings changes are not compensatable and remain applied."
+                f"{changed} {entity_type_name(EntityType.SETTINGS, changed)} this restore "
+                f"changed {'was' if changed == 1 else 'were'} not undone: a settings change "
+                f"cannot be rolled back, so {'it stays' if changed == 1 else 'they stay'} "
+                "as restored."
             )
         # zt3kf (policy decision of 2026-08-03, rollback policy — see the module
         # docstring's ABORT-ON-ANY-FAILED-KEY section): when the category that
@@ -1043,12 +1059,11 @@ async def run_restore(
             for fd in settings_cat.failure_details
         ):
             report.notes.append(
-                "NOTE: this restore failed because one or more settings keys "
-                "in the archive do not exist on this destination "
-                "(DEPENDENCY_UNRESOLVED) — retrying the same restore will "
-                "fail the same way. Edit the category selection to exclude "
-                "Settings, or restore against a destination whose "
-                "Dispatcharr version has those keys."
+                "This restore failed because the backup has Dispatcharr settings "
+                "this destination does not have, so retrying the same restore will "
+                "fail the same way. Leave Dispatcharr settings out of the restore, "
+                "or restore to a destination whose Dispatcharr version has those "
+                "settings."
             )
 
     # --- 3b. Deferred phase (clean run only) — applied LAST. ---
@@ -1072,13 +1087,18 @@ async def run_restore(
             # restore-path note is unchanged.
             if applied:
                 report.notes.append(
-                    f"deferred auto-sync applied for {len(applied)} account(s)."
+                    "The group and auto channel sync settings were applied to "
+                    f"{len(applied)} {entity_type_name(EntityType.M3U_ACCOUNT, len(applied))}."
                 )
         except Exception:  # noqa: BLE001 - deferred apply is best-effort, post-create
             logger.warning(
                 "[DBAS-RESTORE] Deferred auto-sync phase hit an error; created entities are intact."
             )
-            report.notes.append("deferred auto-sync phase reported an error; entities intact.")
+            report.notes.append(
+                "Applying the M3U accounts' group and auto channel sync settings "
+                "failed; the restored items are intact. Check each restored M3U "
+                "account's group settings."
+            )
 
     # --- 3c. Post-refresh placeholder rebind (bead …-2o0cz, P0). ------------
     # THE step that makes a restored lineup play. At channel-import time the
@@ -1187,8 +1207,8 @@ async def _rebind_placeholders(
             "placeholder streams."
         )
         report.notes.append(
-            "the post-refresh stream rebind reported an error; verify that each "
-            "restored channel has a playable stream attached."
+            "Matching the restored channels to their provider streams failed. "
+            "Check that each restored channel has a playable stream."
         )
 
 

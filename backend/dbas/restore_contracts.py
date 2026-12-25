@@ -49,7 +49,7 @@ from typing import ClassVar, Literal
 
 from pydantic import BaseModel, Field
 
-from credential_sentinel import credential_path_is_operator_actionable
+from credential_sentinel import credential_field_labels, credential_path_is_operator_actionable
 
 logger = logging.getLogger(__name__)
 
@@ -128,6 +128,37 @@ class EntityType(str, Enum):
     ALERT_METHOD = "alert_method"
     USER = "user"                        # …-l1p4p (crown-jewel, opt-in)
     LOGO = "logo"                          # …-0i2vt.15 (streaming upload; 3-tier match)
+
+
+# What a restore note calls each category (bead …-dyxdz): (one, several). The
+# same words as the restore summary's category headings (ENTITY_LABELS in
+# frontend RestoreCompleteSummary.tsx), in sentence case. A note never prints
+# an EntityType value; tests/dbas/test_dyxdz_restore_note_wording.py fails if
+# a member has no entry.
+_ENTITY_TYPE_NAMES: dict[EntityType, tuple[str, str]] = {
+    EntityType.M3U_ACCOUNT: ("M3U account", "M3U accounts"),
+    EntityType.EPG_SOURCE: ("EPG source", "EPG sources"),
+    EntityType.CHANNEL_GROUP: ("channel group", "channel groups"),
+    EntityType.CHANNEL_PROFILE: ("channel profile", "channel profiles"),
+    EntityType.STREAM_PROFILE: ("stream profile", "stream profiles"),
+    EntityType.CHANNEL: ("channel", "channels"),
+    EntityType.STREAM: ("stream", "streams"),
+    EntityType.USER_AGENT: ("user agent", "user agents"),
+    EntityType.SERVER_GROUP: ("server group", "server groups"),
+    EntityType.DVR_RULE: ("DVR rule", "DVR rules"),
+    EntityType.UPCOMING_RECORDING: ("upcoming recording", "upcoming recordings"),
+    EntityType.SETTINGS: ("Dispatcharr setting", "Dispatcharr settings"),
+    EntityType.ECM_SETTINGS: ("ECM setting", "ECM settings"),
+    EntityType.ALERT_METHOD: ("alert method", "alert methods"),
+    EntityType.USER: ("user", "users"),
+    EntityType.LOGO: ("logo", "logos"),
+}
+
+
+def entity_type_name(entity_type: EntityType, count: int = 2) -> str:
+    """The operator's name for a category, singular when ``count`` is 1 (bead …-dyxdz)."""
+    one, several = _ENTITY_TYPE_NAMES[entity_type]
+    return one if count == 1 else several
 
 
 class RestoreActionKind(str, Enum):
@@ -225,6 +256,13 @@ class SkipReason(str, Enum):
     # not failed, so one such row does not roll the whole restore back, and a
     # note names the source for the operator to add again.
     URL_REFUSED = "url_refused"
+    # An alert method whose webhook URL or ntfy server the outbound address
+    # policy refuses on this install, or whose host does not resolve (bead
+    # …-lbkez). The answer depends on the install's mode and network, not on
+    # the row, so it is skipped, not failed: ``alert_method`` is a fatal
+    # category, and one such row used to roll the whole restore back. A note
+    # names the method; it never names the host or the address.
+    DESTINATION_REFUSED = "destination_refused"
 
 
 class FailureReason(str, Enum):
@@ -560,6 +598,15 @@ class CredentialReentryDetail(BaseModel):
     fields: list[str] = Field(
         default_factory=list,
         description="Credential FIELD NAMES left unset, in document order. Names only, never values.",
+    )
+    # Bead 5z0l7: what the restore summary shows for ``fields``, each the name
+    # the operator's page uses ("Dispatcharr API key", not
+    # ``dispatcharr_api_key``), from credential_sentinel.credential_field_label.
+    # One label per secret, so a field and its legacy mirror read once.
+    # ADDITIVE optional: empty on a report written before it existed.
+    field_labels: list[str] = Field(
+        default_factory=list,
+        description="Operator names for the fields, each once, in order (5z0l7).",
     )
     source_export_id: int | None = Field(
         default=None,
@@ -1789,6 +1836,7 @@ class RestoreReport(BaseModel):
         *,
         source_export_id: int | None = None,
         destination_id: int | None = None,
+        method_type: str | None = None,
     ) -> None:
         """Record that one entity needs a credential re-entered (bead …-6pilh).
 
@@ -1814,6 +1862,8 @@ class RestoreReport(BaseModel):
             fields: Credential FIELD NAMES left unset. Names only, never values.
             source_export_id: The entity's id in the export archive, when known.
             destination_id: The destination id, or ``None`` on a dry-run.
+            method_type: For an alert method, its type, which picks the
+                field labels its form uses (bead 5z0l7).
         """
         if not fields:
             return
@@ -1833,6 +1883,7 @@ class RestoreReport(BaseModel):
                 entity_type=entity_type,
                 label=label,
                 fields=list(fields),
+                field_labels=credential_field_labels(entity_type, fields, method_type=method_type),
                 source_export_id=source_export_id,
                 destination_id=destination_id,
             )

@@ -46,7 +46,7 @@ from enum import Enum
 
 from pydantic import BaseModel, Field
 
-from dbas.restore_contracts import EntityType, IdRemapTable
+from dbas.restore_contracts import EntityType, IdRemapTable, entity_type_name
 
 logger = logging.getLogger(__name__)
 
@@ -257,8 +257,9 @@ def _validate_unique_names(plan: ImportPlan, problems: list[PreflightProblem]) -
                         entity_type=cat.entity_type,
                         label=_label(entity),
                         message=(
-                            f"Duplicate {cat.entity_type.value} name in archive: "
-                            f"'{raw}'. Names must be unique within this category."
+                            f"The backup has two {entity_type_name(cat.entity_type)} "
+                            f"named '{raw}'. Names must be unique among "
+                            f"{entity_type_name(cat.entity_type)}."
                         ),
                     )
                 )
@@ -279,8 +280,9 @@ def _validate_counts(
                     kind=PreflightProblemKind.COUNT_OUT_OF_BOUNDS,
                     entity_type=cat.entity_type,
                     message=(
-                        f"{cat.entity_type.value} count {count} exceeds the maximum "
-                        f"of {max_per_category}; refusing as a likely-malformed archive."
+                        f"The backup has {count} {entity_type_name(cat.entity_type, count)}, "
+                        f"more than the maximum of {max_per_category}, so it looks "
+                        "malformed and was not restored."
                     ),
                 )
             )
@@ -318,9 +320,9 @@ def _validate_fk_references(plan: ImportPlan, problems: list[PreflightProblem]) 
                         entity_type=EntityType.CHANNEL,
                         label=_label(archive_channel),
                         message=(
-                            f"Channel '{_label(archive_channel)}' references "
-                            f"{target_type.value} id={ref_id}, which is neither in "
-                            f"the archive nor present on the destination."
+                            f"Channel '{_label(archive_channel)}' refers to a "
+                            f"{entity_type_name(target_type, 1)} that is neither in "
+                            "the backup nor on this destination."
                         ),
                     )
                 )
