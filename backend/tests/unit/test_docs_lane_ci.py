@@ -208,6 +208,8 @@ REVIEWED_NON_READING_REFERENCES = {
         "named in assertion failure messages only; the audit reads frontend/src",
     ("mcp-server/tests/test_2uwi3_group_ref_error_propagation.py", "docs/style_guide.md"):
         "part of an expected backend error string; no file is opened",
+    ("mcp-server/tests/test_vphun_cloud_target_write_refusal.py", "docs/api.md"):
+        "named in the module docstring only; no file is opened",
 }
 _DOCS_REFERENCE = re.compile(
     r"""(?<![\w./-])(?:\.\./)*(docs/[\w./-]*|CHANGELOG\.md)|['"`](docs)['"`]"""
