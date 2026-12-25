@@ -11,6 +11,12 @@ Every remote path is split with
 (bead n8c5i): a ``..`` folder, a backslash, a drive prefix or a control
 character is refused before the SDK sees it, and repeated slashes and ``.``
 folders are dropped. Dropbox paths start with ``/``; its root is ``""``.
+
+The SDK opens its own connections, so this module is exempt from the SSRF
+chokepoint guard (bead jg3qf). Dropbox stays out of
+``cloud_storage.SUPPORTED_PROVIDERS`` and its SDK out of the image until its
+calls are pinned; see docs/security/stream_outbound_ssrf.md, "The Dropbox
+exemption".
 """
 import logging
 import time

@@ -143,6 +143,62 @@ explicit, the `HTTP_PROXY` and `HTTPS_PROXY` environment variables no longer
 apply to Dispatcharr requests; the WebSocket passes `proxy=None` for the same
 reason. Tests: `backend/tests/security/test_8mpbh_dispatcharr_client_outbound_pin.py`.
 
+## Cloud backup adapters
+
+`backend/tests/test_ssrf_chokepoint_guard.py` holds every module in
+`backend/cloud_storage/` to the chokepoint. WebDAV connects to the address
+`preresolve_endpoint` checked. OneDrive sends every request through
+`SSRFPinnedTransport` to its two fixed Microsoft hosts (bead
+`enhancedchannelmanager-73dgw`). S3 and Google Drive check the endpoint host
+before the SDK call, and the SDK then resolves it again.
+
+### The Dropbox exemption
+
+`dropbox_adapter.py` is the one module the guard still exempts (bead
+`enhancedchannelmanager-jg3qf`). The Dropbox SDK opens its own connections
+through a `requests` session, so its requests do not pass through
+`security.ssrf`.
+
+**Why the adapter is not pinned yet.** The SDK's constructor does accept a
+`requests.Session` (`session=`; checked against dropbox 12.2.5). A session
+whose adapter resolves once, checks every answer and connects to the checked
+address, keeping the hostname for SNI and the certificate check, would
+therefore be possible. It was not built because:
+
+- neither `dropbox` nor `requests` is in `backend/requirements.txt`, so the
+  image has no Dropbox SDK. Pinning would add two runtime dependencies for a
+  provider ECM does not offer;
+- CI could not run the pinned session against the real SDK without those
+  dependencies. An untested transport would hold credentials on a security
+  boundary.
+
+**Residual risk.** No path can reach the adapter today:
+
+- `dropbox` is not in `cloud_storage.SUPPORTED_PROVIDERS`. Both
+  Test Connection routes return the "not supported in this release" result
+  before `get_adapter` runs, and the DBAS backup task refuses the upload.
+  No other code calls `get_adapter`;
+- even when called, `import dropbox` raises `ImportError` in the shipped
+  image.
+
+If the SDK were installed and the provider enabled, the remaining risk would
+be narrow. The operator supplies only a token and an app key and secret, never
+a URL. The SDK reaches fixed hosts (`api.dropboxapi.com`,
+`content.dropboxapi.com`, `notify.dropboxapi.com`). It reads host overrides
+only from the process environment (`DROPBOX_API_HOST`, `DROPBOX_DOMAIN` and
+similar), never from a target's settings. It always verifies TLS
+(`CERT_REQUIRED`) against the real hostname. A poisoned resolver could make it
+open a TCP connection to a metadata or LAN address. The TLS handshake would
+then fail before the bearer token is sent, unless that address presents a
+certificate valid for a Dropbox host. The `HTTP_PROXY` and `HTTPS_PROXY`
+variables would apply to it.
+
+**Before Dropbox is enabled**, its outbound calls must be pinned and the
+exemption removed from `_PRE_8_BASELINE` in the guard. There are two ways:
+give the SDK the pinned `requests` session described above, or replace the
+SDK with `httpx` calls on `SSRFPinnedTransport`, as OneDrive does. The second
+adds no dependency.
+
 ## M3U and EPG source fetches
 
 Dispatcharr refreshes M3U accounts and EPG sources itself. ECM reads a
