@@ -105,6 +105,10 @@ from database import (
 )
 from dispatcharr_client import get_client, reset_client, upstream_error_detail
 from log_utils import redact_exception, redact_exception_text
+from m3u_pattern_credentials import (
+    redact_account_profile_patterns,
+    resolve_profile_pattern_placeholders,
+)
 import upload_intake
 from operator_time import restored_timezone_note
 from yaml_safety import (
@@ -8583,6 +8587,9 @@ def _finish_yaml_export(
 ) -> str:
     """Redact, verify and dump a gathered export. Runs in a worker thread."""
     if not include_credentials:
+        # First, while the accounts still carry their login: the deep redactor
+        # below replaces it, and it is what the patterns are searched for.
+        export_data = _redact_m3u_profile_pattern_logins(export_data)
         export_data = _redact_credentials_deep(
             export_data, exempt_identity_keys=exempt_identity_keys
         )
@@ -8592,6 +8599,28 @@ def _finish_yaml_export(
     if category is not None:
         return _safe_dump_export(export_data, "Backup category '%s'" % category, category)
     return _safe_dump_export(export_data, "YAML export")
+
+
+def _redact_m3u_profile_pattern_logins(export_data: dict) -> dict:
+    """Take each M3U account's own login out of its profiles' URL patterns (bead vo5br).
+
+    A profile's ``search_pattern`` / ``replace_pattern`` can hold the account's
+    username and password as text, which no key-name rule sees. Each is
+    replaced by a placeholder the restore can resolve
+    (:mod:`m3u_pattern_credentials`). A degraded section (a ``_warning`` stub)
+    and anything that is not an account list pass through as they are.
+    """
+    dispatcharr = export_data.get("dispatcharr")
+    accounts = dispatcharr.get("m3u_accounts") if isinstance(dispatcharr, dict) else None
+    if not isinstance(accounts, list):
+        return export_data
+    return {
+        **export_data,
+        "dispatcharr": {
+            **dispatcharr,
+            "m3u_accounts": [redact_account_profile_patterns(account) for account in accounts],
+        },
+    }
 
 
 @router.get("/export-sections")
@@ -9649,6 +9678,10 @@ async def _restore_m3u_accounts(items: list) -> dict:
         # importer has stripped sentinels since 6pilh; this path did not, and
         # became reachable for the IDENTITY half once the export redacted it.
         create_data, removed = strip_redaction_sentinels(create_data)
+        # Nor a profile-pattern placeholder (bead vo5br). Dispatcharr ignores
+        # ``profiles`` on create (read-only), so a dropped pattern loses nothing
+        # this path restores and is not reported.
+        create_data, _ = resolve_profile_pattern_placeholders(create_data)
         try:
             await client.create_m3u_account(create_data)
         except Exception as e:
