@@ -441,10 +441,17 @@ class InvalidRedirectError(SSRFError):
 
 
 class DNSResolutionError(SSRFError):
-    """A failed lookup, distinct from a destination-policy refusal."""
+    """A failed lookup, distinct from a destination-policy refusal.
+
+    Raised for every caller of the chokepoint (streams, Dispatcharr, the media
+    servers, alert methods, cloud targets), so :attr:`MESSAGE` names none of
+    them (bead xvtb4). It keeps the words "DNS resolution failed".
+    """
+
+    MESSAGE = "DNS resolution failed (no connection made)"
 
     def __init__(self, *, transient: bool = False):
-        super().__init__("Stream DNS resolution failed (no connection made)")
+        super().__init__(self.MESSAGE)
         self.transient = transient
 
 
