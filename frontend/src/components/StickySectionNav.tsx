@@ -22,6 +22,9 @@ function dropSectionFromHash() {
   window.dispatchEvent(new CustomEvent('ecm:route-replaced', { detail: { hash: window.location.hash } }));
 }
 
+/** Disarms the re-alignment a container's in-flight smooth scroll has armed. */
+const pendingRealign = new WeakMap<HTMLElement, () => void>();
+
 /**
  * Scrolls `target` into view within `container` and nothing else.
  *
@@ -34,12 +37,43 @@ function dropSectionFromHash() {
  *
  * `scroll-margin-top` is read off the target so the offset that `scrollIntoView`
  * used to honour still applies.
+ *
+ * A smooth scroll heads for the absolute destination computed here. If the
+ * layout above the target changes while it runs (Settings' gated load
+ * removing its "Settings loading" banner, measured at 62px), scroll anchoring
+ * corrects scrollTop and the remaining frames undo the correction, leaving the
+ * target off its place (bead enhancedchannelmanager-70yrj). So a smooth scroll
+ * arms one re-alignment for its `scrollend`: instant, and only when the
+ * target's position in the scrolled content moved in the meantime. Reader
+ * input cancels it, so it never fights someone who has taken over the scroll.
  */
 function scrollWithinContainer(container: HTMLElement, target: HTMLElement, behavior: ScrollBehavior) {
   if (typeof container.scrollTo !== 'function') return;
-  const margin = Number.parseFloat(getComputedStyle(target).scrollMarginTop) || 0;
-  const delta = target.getBoundingClientRect().top - container.getBoundingClientRect().top - margin;
-  container.scrollTo({ top: container.scrollTop + delta, behavior });
+  pendingRealign.get(container)?.();
+  const contentOffset = () => {
+    const margin = Number.parseFloat(getComputedStyle(target).scrollMarginTop) || 0;
+    return container.scrollTop + target.getBoundingClientRect().top - container.getBoundingClientRect().top - margin;
+  };
+  const destination = contentOffset();
+  container.scrollTo({ top: destination, behavior });
+  const reachable = Math.max(0, Math.min(container.scrollHeight - container.clientHeight, destination));
+  // An instant scroll is already done, and a no-op scroll fires no scrollend:
+  // a later one would be the reader's.
+  if (behavior !== 'smooth' || Math.abs(container.scrollTop - reachable) < 1) return;
+  const readerInput = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+  const disarm = () => {
+    container.removeEventListener('scrollend', realign);
+    readerInput.forEach((type) => container.removeEventListener(type, disarm));
+    if (pendingRealign.get(container) === disarm) pendingRealign.delete(container);
+  };
+  const realign = () => {
+    disarm();
+    const now = contentOffset();
+    if (Math.abs(now - destination) > 1) container.scrollTo({ top: now, behavior: 'auto' });
+  };
+  container.addEventListener('scrollend', realign);
+  readerInput.forEach((type) => container.addEventListener(type, disarm, { passive: true }));
+  pendingRealign.set(container, disarm);
 }
 
 export function StickySectionNav({
