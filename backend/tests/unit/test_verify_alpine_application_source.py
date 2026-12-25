@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1277
+    assert len(manifest["files"]) == 1279
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -531,6 +531,114 @@ OUTBOUND_UPLOAD_HARDENING_CHANGED_FILES = frozenset(
 )
 
 
+CLOUD_RETENTION_LOG_MASKING_SETTINGS_GATE_AND_SMTP_EHLO_ADDED_FILES = frozenset(
+    {
+        "frontend/src/components/SettingsModal.loadRace.test.tsx",
+        "mcp-server/tests/test_vphun_cloud_target_write_refusal.py",
+    }
+)
+CLOUD_RETENTION_LOG_MASKING_SETTINGS_GATE_AND_SMTP_EHLO_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/auth/routes.py",
+        "backend/cloud_storage/dropbox_adapter.py",
+        "backend/cloud_storage/onedrive_adapter.py",
+        "backend/cloud_storage/s3_adapter.py",
+        "backend/cloud_storage/upload_security.py",
+        "backend/dbas/retention.py",
+        "backend/exit_diagnostics.py",
+        "backend/log_utils.py",
+        "backend/obfuscate.py",
+        "backend/routers/cloud_targets.py",
+        "backend/routers/settings.py",
+        "backend/security/smtp_outbound.py",
+        "backend/security/ssrf.py",
+        "backend/tasks/dbas_backup.py",
+        "backend/tasks/dbas_sync.py",
+        "frontend/src/components/SettingsModal.css",
+        "frontend/src/components/SettingsModal.tsx",
+        "frontend/src/components/StreamDedupModal.test.tsx",
+        "frontend/src/components/StreamDedupModal.tsx",
+        "frontend/src/components/settings/SyncTargetsCard.test.tsx",
+        "frontend/src/components/settings/SyncTargetsCard.tsx",
+        "frontend/src/components/settings/mcpToolCategories.test.ts",
+        "frontend/src/components/settings/mcpToolCategories.ts",
+        "mcp-server/log_redaction.py",
+        "mcp-server/tools/cloud_targets.py",
+    }
+)
+
+
+def _before_cloud_retention_log_masking_settings_gate_and_smtp_ehlo(manifest):
+    key = "cloud_retention_log_masking_settings_gate_and_smtp_ehlo"
+    update = manifest[key]
+    assert update["base_commit"] == "e945e3df44ee431c0a0f0cfe7109bddd1ee6eece"
+    assert update["beads"] == [
+        "enhancedchannelmanager-txqxu",
+        "enhancedchannelmanager-n8c5i",
+        "enhancedchannelmanager-jg3qf",
+        "enhancedchannelmanager-3nwcs",
+        "enhancedchannelmanager-wntmc",
+        "enhancedchannelmanager-umbcx",
+        "enhancedchannelmanager-fp9p1",
+        "enhancedchannelmanager-uue87",
+        "enhancedchannelmanager-vphun",
+        "enhancedchannelmanager-tkqg0",
+        "enhancedchannelmanager-3an9o",
+        "enhancedchannelmanager-f88y3.38",
+        "enhancedchannelmanager-f88y3.40",
+        "enhancedchannelmanager-f88y3.36",
+        "enhancedchannelmanager-fa44h",
+        "enhancedchannelmanager-phnto",
+        "enhancedchannelmanager-b423d",
+        "enhancedchannelmanager-bad4o",
+        "enhancedchannelmanager-ytst7",
+        "enhancedchannelmanager-bfj0o",
+    ]
+    assert update["version"] == "0.18.2-0281"
+    assert update["previous_manifest_sha256"] == (
+        "bcb0b1ce4a7c3245808cdf70b5857d000afc5cb0ea4b7a0dbebd221e6943b8dc"
+    )
+    assert (
+        set(update["added_files"])
+        == CLOUD_RETENTION_LOG_MASKING_SETTINGS_GATE_AND_SMTP_EHLO_ADDED_FILES
+    )
+    assert (
+        set(update["changed_files"])
+        == CLOUD_RETENTION_LOG_MASKING_SETTINGS_GATE_AND_SMTP_EHLO_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1277
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_cloud_retention_log_masking_settings_gate_and_smtp_ehlo_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_cloud_retention_log_masking_settings_gate_and_smtp_ehlo(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["cloud_retention_log_masking_settings_gate_and_smtp_ehlo"]
+        == manifest["cloud_retention_log_masking_settings_gate_and_smtp_ehlo"]
+    )
+
+
 M3U_HISTORY_SMTP_CLOSE_SYNC_REBIND_AND_BACKUP_PATHS_ADDED_FILES = frozenset(
     {
         "backend/alembic/versions/20261225_1300_0070_m3u_account_baseline_server_changed.py",
@@ -586,6 +694,7 @@ M3U_HISTORY_SMTP_CLOSE_SYNC_REBIND_AND_BACKUP_PATHS_CHANGED_FILES = frozenset(
 
 
 def _before_m3u_history_smtp_close_sync_rebind_and_backup_paths(manifest):
+    manifest = _before_cloud_retention_log_masking_settings_gate_and_smtp_ehlo(manifest)
     key = "m3u_history_smtp_close_sync_rebind_and_backup_paths"
     update = manifest[key]
     assert update["base_commit"] == "33d3c7156777287624fd4671197d213f47335976"
