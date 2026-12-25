@@ -13,8 +13,11 @@ S3 (inside the bucket) and WebDAV (inside the URL):
   on upload. A target with the default ``/`` Upload Path keeps uploading into
   the Folder ID itself.
 
-Every segment is validated (no ``..``, ``.``, empty segment, backslash, drive
-prefix or control character) at the API, in the DBAS task and in the adapters.
+Every segment is checked at the API, in the DBAS task and in the adapters.
+Harmless forms are normalised (a repeated slash collapses, leading and trailing
+slashes go, a ``.`` segment is dropped): the API stores the normal form and
+the task uploads to it. Dangerous forms (a ``..`` segment, a backslash, a drive
+prefix, a control character) are refused, and fail that target's upload.
 
 Layers: pure validation; API integration (router + Pydantic); DBAS task with
 the DB real and the adapter faked; the real OneDrive and Google Drive adapters
@@ -29,16 +32,19 @@ from urllib.parse import unquote, urlsplit
 
 import pytest
 
-from cloud_storage.remote_path import RemotePathError, split_remote_path
+from cloud_storage.remote_path import (
+    RemotePathError,
+    normalize_upload_path,
+    split_remote_path,
+    upload_path_needed_normalizing,
+)
 
 BAD_PATHS = [
     "..",
     "../x",
     "a/../b",
     "a/..",
-    "./a",
-    "a/./b",
-    "a//b",
+    "./..",
     "a\\b",
     "C:/backups",
     "c:",
@@ -64,9 +70,26 @@ class TestSplitRemotePath:
         ("a/b/c.zip", ["a", "b", "c.zip"]),
         ("x" * 255, ["x" * 255]),
         ("a..b/c.", ["a..b", "c."]),
+        ("a//b/", ["a", "b"]),
+        ("./a", ["a"]),
+        ("a/./b", ["a", "b"]),
+        ("/./", []),
     ])
     def test_accepts_plain_relative_paths(self, path, segments):
         assert split_remote_path(path) == segments
+
+    @pytest.mark.parametrize("path, normal, noted", [
+        ("/", "/", False),
+        (None, "/", False),
+        ("/ecm", "ecm", False),
+        ("ecm/", "ecm", False),
+        ("/x//y/", "x/y", True),
+        ("a/./b", "a/b", True),
+        ("//", "/", False),
+    ])
+    def test_normal_form(self, path, normal, noted):
+        assert normalize_upload_path(path) == normal
+        assert upload_path_needed_normalizing(path) is noted
 
     @pytest.mark.parametrize("path", BAD_PATHS)
     def test_refuses_paths_that_leave_the_root_or_are_malformed(self, path):
@@ -82,7 +105,7 @@ class TestSplitRemotePath:
 
 class TestApiRefusesBadUploadPaths:
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("bad", ["../escape", "a//b", "C:/x", "a\\b", "a/./b"])
+    @pytest.mark.parametrize("bad", ["../escape", "a/../../b", "C:/x", "a\\b", "a\x01b"])
     @patch("routers.cloud_targets.journal")
     async def test_create_refuses(self, mock_journal, async_client, bad):
         resp = await async_client.post("/api/cloud-targets", json={
@@ -116,7 +139,33 @@ class TestApiRefusesBadUploadPaths:
         finally:
             reset_key_cache()
         assert bad.status_code == 422
-        assert [t["upload_path"] for t in listed.json()] == ["/ecm/daily"]
+        assert [t["upload_path"] for t in listed.json()] == ["ecm/daily"]
+
+    @pytest.mark.asyncio
+    @patch("routers.cloud_targets.journal")
+    async def test_save_stores_the_normal_form(self, mock_journal, async_client, tmp_path):
+        from cloud_storage.crypto import reset_key_cache
+
+        reset_key_cache()
+        try:
+            with patch("cloud_storage.crypto.KEY_FILE", tmp_path / ".k"), \
+                 patch("cloud_storage.crypto.CONFIG_DIR", tmp_path):
+                created = await async_client.post("/api/cloud-targets", json={
+                    "name": "t", "provider_type": "s3", "upload_path": "/x//y/",
+                    "credentials": {"bucket_name": "b", "access_key_id": "k", "secret_access_key": "s"},
+                })
+                assert created.status_code == 201, created.text
+                tid = created.json()["id"]
+                after_create = (await async_client.get("/api/cloud-targets")).json()
+                patched = await async_client.patch(
+                    f"/api/cloud-targets/{tid}", json={"upload_path": "a/./b//"},
+                )
+                after_patch = (await async_client.get("/api/cloud-targets")).json()
+        finally:
+            reset_key_cache()
+        assert [t["upload_path"] for t in after_create] == ["x/y"]
+        assert patched.status_code == 200, patched.text
+        assert [t["upload_path"] for t in after_patch] == ["a/b"]
 
 
 class TestDbasRemotePaths:
@@ -131,20 +180,20 @@ class TestDbasRemotePaths:
         (None, "ecm-backup-1.zip"),
         ("/ecm/", "ecm/ecm-backup-1.zip"),
         ("ECM/Daily", "ECM/Daily/ecm-backup-1.zip"),
+        ("a//b/", "a/b/ecm-backup-1.zip"),
+        ("./a/./b", "a/b/ecm-backup-1.zip"),
     ])
     def test_joins_the_upload_path(self, upload_path, expected):
         assert self._paths(upload_path) == (expected, expected + ".sha256")
 
-    @pytest.mark.parametrize("bad", ["../x", "a//b", "a\x00"])
+    @pytest.mark.parametrize("bad", ["../x", "a/../..", "a\x00", "C:/x", "a\\b"])
     def test_refuses_a_bad_stored_upload_path(self, bad):
         with pytest.raises(RemotePathError):
             self._paths(bad)
 
-    @pytest.mark.asyncio
-    async def test_bad_stored_path_fails_the_target_by_name_without_uploading(
-        self, test_engine, test_session, monkeypatch, tmp_path,
-    ):
-        """A row saved before this check is not uploaded anywhere."""
+    @staticmethod
+    async def _run_one(test_engine, test_session, monkeypatch, tmp_path, upload_path, adapter):
+        """Run the DBAS task for one existing S3 row with ``upload_path``."""
         from sqlalchemy.orm import sessionmaker
 
         import database
@@ -155,18 +204,54 @@ class TestDbasRemotePaths:
         monkeypatch.setattr(database, "_SessionLocal", sessionmaker(
             autocommit=False, autoflush=False, bind=test_engine, expire_on_commit=False,
         ))
-        target = _make_target(test_session, name="Office NAS", upload_path="../../etc")
-        adapter = MagicMock(upload=AsyncMock())
-        result, notify = await _run(
+        target = _make_target(test_session, name="Office NAS", upload_path=upload_path)
+        return await _run(
             dbas_backup, DbasBackupTask, Path(tmp_path) / "backups",
             {"cloud_targets": [{"cloud_target_id": target.id, "cloud_credential_version": 1}]},
             [adapter],
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("bad", ["../../etc", "ecm/\x07bell"])
+    async def test_dangerous_stored_path_fails_the_target_by_name_without_uploading(
+        self, test_engine, test_session, monkeypatch, tmp_path, bad,
+    ):
+        """A row saved before this check is not uploaded anywhere."""
+        adapter = MagicMock(upload=AsyncMock())
+        result, notify = await self._run_one(
+            test_engine, test_session, monkeypatch, tmp_path, bad, adapter,
         )
         assert result.details["upload"]["run_result"] == "failed"
         adapter.upload.assert_not_called()
         messages = " ".join(c.kwargs.get("message", "") for c in notify.await_args_list)
         assert "Office NAS" in messages
         assert "Upload Path" in messages
+
+    @pytest.mark.asyncio
+    async def test_harmless_stored_path_uploads_to_its_normal_form(
+        self, test_engine, test_session, monkeypatch, tmp_path, caplog,
+    ):
+        """An existing S3 row ``a//b/`` keeps backing up, to ``a/b``."""
+        import logging
+
+        from cloud_storage.types import UploadResult
+
+        adapter = AsyncMock()
+        adapter.upload = AsyncMock(return_value=UploadResult(
+            success=True, remote_url="s3://b/x", file_size=10, duration_ms=1,
+        ))
+        with caplog.at_level(logging.INFO, logger="tasks.dbas_backup"):
+            result, _notify = await self._run_one(
+                test_engine, test_session, monkeypatch, tmp_path, "a//b/", adapter,
+            )
+        assert result.details["upload"]["run_result"] == "success"
+        remotes = [call.args[1] for call in adapter.upload.await_args_list]
+        assert remotes == ["a/b/ecm-artifact-abc123.zip", "a/b/ecm-artifact-abc123.zip.sha256"]
+        notes = [r for r in caplog.records if "Upload Path" in r.getMessage()]
+        assert len(notes) == 1
+        assert notes[0].levelno == logging.INFO
+        assert "Office NAS" in notes[0].getMessage()
+        assert "'a/b'" in notes[0].getMessage()
 
 
 # ---------------------------------------------------------------------------
@@ -256,7 +341,7 @@ class TestOneDriveUploadPath:
         assert parts.fragment == "" and parts.query == ""
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("remote", ["../ecm-backup-1.zip", "a/../../x.zip", "a:b/x.zip", "a//x.zip"])
+    @pytest.mark.parametrize("remote", ["../ecm-backup-1.zip", "a/../../x.zip", "a:b/x.zip", "a\x07/x.zip"])
     async def test_bad_remote_path_sends_nothing(self, tmp_path, remote):
         fake = _FakeGraph()
         with patch("cloud_storage.onedrive_adapter.httpx.AsyncClient", fake):
@@ -439,7 +524,7 @@ class TestGDriveUploadPath:
         assert drive.created == [{"name": "ecm-backup-1.zip", "parents": ["F1"]}]
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("remote", ["../ecm-backup-1.zip", "a//ecm-backup-1.zip", "a\\b/x.zip"])
+    @pytest.mark.parametrize("remote", ["../ecm-backup-1.zip", "C:/ecm-backup-1.zip", "a\\b/x.zip"])
     async def test_bad_remote_path_touches_nothing(self, gdrive, tmp_path, remote):
         drive = _FakeDrive()
         result = await gdrive(drive).upload(_artifact(tmp_path), remote)

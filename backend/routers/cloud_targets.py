@@ -191,7 +191,11 @@ def _validate_onedrive_credentials(provider_type: Optional[str], creds: Optional
 
 
 def _check_upload_path(value: Optional[str]) -> Optional[str]:
-    """Refuse an Upload Path that leaves the target's root (bead v3h1u)."""
+    """Normalise an Upload Path, refusing one that leaves the target's root.
+
+    ``/x//y/`` is stored as ``x/y``, the same form the backup task uploads to
+    (bead v3h1u).
+    """
     if value is None:
         return None
     try:
