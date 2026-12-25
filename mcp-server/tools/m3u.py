@@ -3,6 +3,7 @@ import json
 import logging
 from typing import Annotated
 
+import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 from mcp.server.fastmcp import FastMCP
@@ -29,6 +30,34 @@ def _shown_account_url(account: dict) -> str:
         return ""
     shown = redact_url_credentials(raw)
     return shown[:_SHOWN_URL_MAX] + ("..." if len(shown) > _SHOWN_URL_MAX else "")
+
+
+def _is_mcp_refusal(error: BaseException) -> bool:
+    """True when ``error`` is the backend's 403 to the MCP service key.
+
+    ``ECMClient`` raises a ``RuntimeError`` whose cause is the
+    ``httpx.HTTPStatusError``; the status is read from that, not the text.
+    """
+    cause = error.__cause__
+    return (
+        isinstance(cause, httpx.HTTPStatusError)
+        and cause.response is not None
+        and cause.response.status_code == 403
+    )
+
+
+async def _account_label(client, account_id: int) -> str:
+    """``M3U account '<name>'``, or the ID when the name cannot be read."""
+    try:
+        account = await client.call_endpoint(
+            ENDPOINTS["m3u_get_account"], path_args={"account_id": account_id}
+        )
+    except Exception:  # noqa: BLE001 - the name is display only
+        account = None
+    name = account.get("name") if isinstance(account, dict) else None
+    if isinstance(name, str) and name:
+        return f"M3U account '{name}'"
+    return f"M3U account {account_id}"
 
 
 class M3UChangeGroup(BaseModel):
@@ -323,41 +352,68 @@ def register(mcp: FastMCP):
     async def update_m3u_account(
         account_id: int,
         name: str | None = None,
-        url: str | None = None,
+        server_url: str | None = None,
+        password: str | None = None,
         is_active: bool | None = None,
+        url: str | None = None,
     ) -> str:
-        """Update an existing M3U account.
+        """Update an existing M3U account. REFUSED FOR THE MCP KEY.
+
+        ECM refuses ``PATCH /api/m3u/accounts/{id}`` to the MCP service key
+        in every auth posture (bead lp8jp): changing an M3U account names
+        where the provider credentials go, so it is a human operator's
+        decision, as for the EPG sources and sync targets. Calling this tool
+        returns that refusal in words, naming the account and the UI path:
+        an ECM admin opens the M3U Manager tab and uses the account's Edit
+        button. Nothing is changed. The arguments follow the backend's PATCH
+        body, so a key that is ever allowed sends a well-formed request.
 
         Args:
             account_id: The M3U account ID to update
             name: New display name
-            url: New M3U playlist URL
+            server_url: New playlist URL (standard) or server URL (Xtream
+                Codes). For an Xtream Codes account with a stored password,
+                ECM refuses a new server URL unless ``password`` is sent with
+                it, so the stored password never goes to a new server.
+            password: New Xtream Codes password. Write-only: never printed.
+                Leave it out to keep the stored one.
             is_active: Enable/disable the account
+            url: DEPRECATED alias for ``server_url``, used only when
+                ``server_url`` is left out.
         """
+        new_url = server_url if server_url is not None else url
+        payload = {}
+        if name is not None:
+            payload["name"] = name
+        if new_url is not None:
+            payload["server_url"] = new_url
+        if password is not None:
+            payload["password"] = password
+        if is_active is not None:
+            payload["is_active"] = is_active
+        if not payload:
+            return "No changes specified."
+
+        client = get_ecm_client()
         try:
-            client = get_ecm_client()
-            payload = {}
-            if name is not None:
-                payload["name"] = name
-            if url is not None:
-                payload["url"] = url
-            if is_active is not None:
-                payload["is_active"] = is_active
-
-            if not payload:
-                return "No changes specified."
-
             result = await client.call_endpoint(
                 ENDPOINTS["m3u_update_account"], path_args={"account_id": account_id}, body=payload,
             )
-            if isinstance(result, dict):
-                rname = result.get("name", "?")
-                rurl = _shown_account_url(result)
-                return f"M3U account {account_id} updated: name='{rname}', url='{rurl}'"
-            return f"M3U account {account_id} updated."
         except Exception as e:
             logger.error("[MCP] update_m3u_account failed: %s", e)
-            return f"Error updating M3U account {account_id}: {e}"
+            label = await _account_label(client, account_id)
+            if _is_mcp_refusal(e):
+                return (
+                    f"ECM refused to change {label}: changing an M3U account is a human "
+                    "operator's decision, and the MCP key is never allowed to make it. "
+                    "Nothing was changed. An ECM admin can make the change in the M3U "
+                    "Manager tab, with the account's Edit button."
+                )
+            return f"Error updating {label}: {e}"
+        rname = result.get("name") if isinstance(result, dict) else None
+        if isinstance(rname, str) and rname:
+            return f"M3U account '{rname}' updated."
+        return f"{await _account_label(client, account_id)} updated."
 
     @mcp.tool()
     async def set_m3u_account_priority(account_id: int, priority: int) -> str:
