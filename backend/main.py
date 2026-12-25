@@ -1547,6 +1547,22 @@ async def startup_event():
 
     _log_public_base_url()
 
+    # Bead c6e0u: log ECM accounts still holding the pre-v0.16.0-0037
+    # Dispatcharr id "dispatcharr:<name>". Read-only; the owner's next
+    # Dispatcharr login moves a lone one, and a duplicate pair needs an admin.
+    try:
+        from auth.routes import audit_legacy_dispatcharr_accounts
+        _legacy_audit_sess = get_session()
+        try:
+            audit_legacy_dispatcharr_accounts(_legacy_audit_sess)
+        finally:
+            _legacy_audit_sess.close()
+    except Exception as _legacy_audit_err:
+        logger.warning(
+            "[MAIN] Legacy Dispatcharr account audit failed: %s",
+            redact_exception_text(_legacy_audit_err),
+        )
+
     # Purge all expired user sessions
     try:
         from models import UserSession

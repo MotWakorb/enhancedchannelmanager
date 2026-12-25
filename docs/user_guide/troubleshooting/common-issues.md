@@ -273,6 +273,25 @@ variables (`HTTP_PROXY`, `HTTPS_PROXY`) do not apply to Dispatcharr, Emby,
 Plex, or Jellyfin requests. The URL has to be reachable from the container
 directly.
 
+## A Dispatcharr login fails or lands on a second account
+
+Before v0.16.0-0037 ECM recorded a Dispatcharr user as `dispatcharr:<username>`
+instead of by Dispatcharr's user number, so later releases did not recognise
+those accounts: the login failed, or it created a second, non-admin account.
+
+ECM now moves such an account to the user number the next time its owner signs
+in with Dispatcharr, keeping its roles. At startup it logs every account still
+waiting (prefix `[AUTH]`, text `hold the legacy Dispatcharr id`).
+
+If one Dispatcharr user already has two ECM accounts, ECM changes neither and
+logs a warning naming both (text `has two ECM accounts`). An admin decides
+which account to keep: give it the roles it needs, then delete the other in
+**Settings → User Management** (see [User Management](../settings/user-management.md)). If the account you keep is the legacy one, delete the
+other first; the owner's next Dispatcharr login then moves the legacy account
+to the user number. A login that would need a new account while another ECM
+account already uses that Dispatcharr name is refused with "Another ECM
+account is already linked to this Dispatcharr user name".
+
 ## Requests fail in bursts behind a reverse proxy
 
 **Symptom:** a UI action fails, hangs, or applies only partly, and the logs
