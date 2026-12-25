@@ -53,6 +53,10 @@ enabled, it shows usernames (e.g., `Alice via Emby`).
 5. Click "Test Connection" to verify
 6. Save
 
+> For the full Plex walkthrough, covering the token, Live TV matching, the
+> outbound address policy and every Test Connection message, see the
+> **[Plex Integration reference](plex.md)**.
+
 Later saves keep the stored token when the field is blank, as long as the
 Base URL is unchanged. **A new Base URL needs the token typed again**: ECM
 only sends the stored token to the server it was saved with.
@@ -69,6 +73,10 @@ only sends the stored token to the server it was saved with.
 
 As with Plex and Emby, a blank key field keeps the stored key, but **a new
 Base URL needs the key typed again**.
+
+> For the full Jellyfin walkthrough, covering the key, matching, the outbound
+> address policy and every Test Connection message, see the
+> **[Jellyfin Integration reference](jellyfin.md)**.
 
 ## Known limitations
 

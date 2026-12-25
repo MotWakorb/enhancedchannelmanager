@@ -155,6 +155,8 @@ nav:
   - Integrations:
       - user_guide/integrations/index.md
       - Emby: user_guide/integrations/emby.md
+      - Plex: user_guide/integrations/plex.md
+      - Jellyfin: user_guide/integrations/jellyfin.md
       - MCP — Claude AI: user_guide/integrations/mcp.md
   - Backup & Restore:
       - user_guide/backup-restore/index.md
