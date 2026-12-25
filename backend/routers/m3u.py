@@ -33,6 +33,7 @@ from log_utils import (
     redact_exception_text,
     redact_log_diagnostic,
 )
+from m3u_locked_account import is_locked_m3u_account
 from operator_names import name_phrase
 from security.ssrf import SSRFError, outbound_source_refusal_message
 from security.stream_outbound import stream_request
@@ -1808,6 +1809,24 @@ def _compute_changed_selections(edited_rows, before_groups):
     return desired
 
 
+def _refuse_locked_account_group_write(account) -> None:
+    """Refuse a group-settings write aimed at Dispatcharr's locked 'custom' account.
+
+    Dispatcharr accepts a group-settings PATCH on it (200), but its rows only
+    mark groups as user-owned; settings written there do nothing a provider
+    acts on (bead enhancedchannelmanager-dfg1k).
+    """
+    if is_locked_m3u_account(account):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"{name_phrase(account, 'M3U account')} is Dispatcharr's locked "
+                "account for custom streams and groups. It serves no provider "
+                "groups, so ECM does not change its group settings."
+            ),
+        )
+
+
 async def _cascade_to_siblings(client, primary_account_id, desired, all_accounts):
     """Write the changed selection into every SIBLING account row (the primary
     account is written separately, under the SAME lock, by the caller). NO lock
@@ -1823,6 +1842,8 @@ async def _cascade_to_siblings(client, primary_account_id, desired, all_accounts
         aid = acct.get("id")
         if aid is None or aid == primary_account_id:
             continue  # primary written by the caller under the same lock
+        if is_locked_m3u_account(acct):
+            continue  # Dispatcharr's locked 'custom' account is not a provider (dfg1k)
         sibling_rows = []
         for row in acct.get("channel_groups", []):
             gid = row.get("channel_group")
@@ -2114,6 +2135,7 @@ async def update_m3u_group_settings(
         # Get account info and current group settings before update
         start = time.time()
         account = await client.get_m3u_account(account_id)
+        _refuse_locked_account_group_write(account)
         account_name = account.get("name", "Unknown")
         # Store full settings for each group (all auto-sync related fields)
         before_groups = {}
@@ -2557,6 +2579,7 @@ async def toggle_group_auto_sync(
     client = get_client()
     try:
         account = await client.get_m3u_account(account_id)
+        _refuse_locked_account_group_write(account)
         account_name = account.get("name", "Unknown")
         current = next(
             (g for g in account.get("channel_groups", [])

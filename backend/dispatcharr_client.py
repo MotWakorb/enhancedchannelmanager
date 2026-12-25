@@ -17,6 +17,7 @@ from typing import Awaitable, Callable, Optional, TypeVar
 from config import get_settings, DispatcharrSettings
 from concurrency import run_cpu_bound
 from log_utils import redact_exception, redact_exception_text
+from m3u_locked_account import provider_m3u_accounts
 from security.ssrf import OutboundRefusedError, SSRFError
 from security.stream_outbound import SSRFPinnedTransport
 
@@ -1959,7 +1960,10 @@ class DispatcharrClient:
         # conflicts.
         rows_by_group: dict = {}
         total_groups_found = 0
-        for account in accounts:
+        # The locked 'custom' account's rows mark a group as user-owned, not
+        # provider-served; as the lowest id it would otherwise win the
+        # collapse (bead enhancedchannelmanager-dfg1k).
+        for account in provider_m3u_accounts(accounts):
             channel_groups = account.get("channel_groups", [])
             total_groups_found += len(channel_groups)
             logger.info("[DISPATCHARR]   Account %s: %s has %s channel_groups", account.get('id'), account.get('name'), len(channel_groups))
@@ -2121,7 +2125,7 @@ class DispatcharrClient:
         """
         accounts = await self.get_m3u_accounts()
         by_pair: dict = {}
-        for account in accounts:
+        for account in provider_m3u_accounts(accounts):
             for setting in account.get("channel_groups", []):
                 channel_group_id = setting.get("channel_group")
                 if channel_group_id:

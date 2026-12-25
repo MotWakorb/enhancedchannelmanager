@@ -437,6 +437,11 @@ statistics entirely. That's a separate, more destructive action.
    content, typically leftovers from a deleted M3U account) and remove
    the ones you don't need.
 
+   An empty group you created yourself, in ECM or in Dispatcharr, also
+   appears here. Dispatcharr 0.33 and later attach such groups to its
+   built-in `custom` account, but that account is not a provider, so ECM
+   does not count it as an M3U account for this scan.
+
 **Result:** The orphaned groups you remove no longer appear in the Channel
 Manager's group list.
 

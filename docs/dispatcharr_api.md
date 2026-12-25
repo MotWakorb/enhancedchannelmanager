@@ -72,6 +72,33 @@ What changed between 0.28.2 and 0.35.1, and what ECM did about it:
   - `dispatcharr_dvr_recurring_rules_recorded.json`: the openapi slice, the bare `[]` list and the comskip body are identical; `/api/dvr/rules/` still falls through to the SPA shell (`200 text/html`).
   - `dispatcharr_recordings_recorded.json`: the openapi methods and the `Recording` component are identical. A live create, list and delete returned the same keys, and a past-dated create still returns `400 {"non_field_errors": ["End time must be in the future."]}`.
   - `dispatcharr_epg_grid_recorded.json`: a real programme row has the same keys and types (integer `id`, `Z`-suffixed timestamps). Rows Dispatcharr generates for channels without EPG carry a string `id` (`dummy-standard-<channel>-<time>`), `+00:00` timestamps and a `custom_properties` key; 0.29.0 already generated those.
+- **The locked `custom` M3U account** now carries channel-group rows. See [The locked `custom` M3U account](#the-locked-custom-m3u-account).
+
+### The locked `custom` M3U account
+
+**Measured, not assumed.** Bead `enhancedchannelmanager-dfg1k`, on the same 0.35.1 instance; recorded in `backend/tests/fixtures/dispatcharr_locked_custom_account_recorded.json`.
+
+Dispatcharr seeds one M3U account named `custom` with `locked: true`. It existed on 0.28.2 too, and custom streams (a stream saved without an account) have always been attached to it. `GET /api/m3u/accounts/` returns it next to the real providers, and on a fresh install it is **id 1**, the lowest.
+
+What 0.33 changed: `ChannelGroup.objects.mark_custom` gives the locked account a `channel_groups` row for every group created through `POST /api/channels/groups/`, for every group a channel that is not `auto_created` is saved into (a `post_save` signal on `Channel`), and through the new `POST /api/channels/groups/{id}/claim-custom/`. ECM never sends `auto_created: true` when it creates a channel (and the clear-flags action sends `false`), so **every group ECM puts a channel into gains a row on the locked account**. Dispatcharr's own serializers leave these rows out (`provider_m3u_accounts()` excludes `locked`), and use them only for `is_custom` and to keep provider cleanup from deleting the group.
+
+Writes to the locked account, measured:
+
+| Request | Status |
+|-|-|
+| `PATCH`, `PUT` or `DELETE /api/m3u/accounts/{id}/` | `400 {"error": "Cannot modify or delete a locked M3U account"}` |
+| `PATCH /api/m3u/accounts/{id}/group-settings/` | `200`, the write is stored |
+| `POST /api/m3u/refresh/{id}/` | `202`; the account then shows `status: error`, "No M3U source available (missing URL and file)" |
+
+What that did to ECM before this change, confirmed by running ECM's own `DispatcharrClient` against the instance:
+
+- `get_all_m3u_group_settings` collapses rows per group with "auto-sync on first, then a row with a profile selection, then the lowest `m3u_account_id`". A group with a provider row and a locked row, both with auto-sync off, collapsed to the **locked** row, so ECM read that group's settings from a row no provider uses. Groups that only the locked account touched appeared as M3U-associated groups.
+- Orphan detection (`GET /api/channel-groups/orphaned`) treats any group with a group-settings row as provider-associated, so an empty user-created group, or a provider group that once held a user channel, was never reported.
+- Selection convergence (`normalize_group_selections`) and the enforced-global cascade wrote `channel_profile_ids` into the locked account's rows, and Dispatcharr accepted them.
+
+ECM now treats the account as not a provider. `backend/m3u_locked_account.py` holds the predicate (`locked is True`; the name is not consulted). Locked accounts are left out of `get_all_m3u_group_settings`, `get_m3u_group_settings_by_provider`, selection convergence, the sibling cascade, and the legacy YAML restore (which would otherwise try to delete it and then create a second, unlocked `custom` account). A group-settings save or auto-sync toggle aimed at it is refused with `400`. M3U refresh and the change monitor already skipped it by name.
+
+Left as they are, on purpose: the lists that only map an account id to a name or a connection cap (stream prober, bandwidth, stats, digests), because custom streams really belong to this account. Also unchanged: the shared-group check when an M3U account is deleted, which still counts locked rows. A locked row there means the group holds a user channel, and Dispatcharr protects such groups from provider cleanup for the same reason. The DBAS M3U importer matches the archived `custom` account to the destination's own by name and skips the create, which is already correct.
 
 ### ECM's Dispatcharr login must be an admin
 
