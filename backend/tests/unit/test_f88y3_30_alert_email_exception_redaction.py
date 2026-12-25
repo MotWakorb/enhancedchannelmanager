@@ -29,6 +29,9 @@ from alert_methods_smtp import SMTPMethod
 from services import notification_service
 from tasks.m3u_digest import M3UDigestTask
 
+# Bead nnqqz: the SMTP host is checked, and must resolve, before smtplib connects.
+pytestmark = pytest.mark.usefixtures("smtp_host_resolves")
+
 PASSWORD_SECRET = "Sm" * 6 + "30"
 WEBHOOK_SECRET = "Dg" * 17 + "-" + "Wh" * 16
 WEBHOOK_URL = "https://discord.com/api/webhooks/" + "3" * 18 + "/" + WEBHOOK_SECRET

@@ -202,7 +202,8 @@ class TestFixedTextRefusals:
     def test_the_discovery_finds_the_named_refusals(self):
         names = {cls.__name__ for cls in FIXED_TEXT_REFUSALS}
         assert {"RelayManifestRefusedError", "UdpFifoSizeError", "MissingHostnameError"} <= names
-        assert len(FIXED_TEXT_REFUSALS) == 16
+        # 18 since bead nnqqz added the SMTP host and port refusals.
+        assert len(FIXED_TEXT_REFUSALS) == 18
 
     @pytest.mark.parametrize("cls", FIXED_TEXT_REFUSALS, ids=lambda cls: cls.__name__)
     def test_each_is_operator_safe_by_exact_type(self, cls):

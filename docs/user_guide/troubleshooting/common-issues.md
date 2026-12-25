@@ -197,8 +197,10 @@ your local network, and saves nothing:
 Public internet only would block ECM from reaching Dispatcharr and Emby: their saved addresses are on your local network. Change those addresses first.
 ```
 
-Only Dispatcharr and the enabled Emby, Plex, and Jellyfin integrations are
-checked. A saved hostname that does not resolve at that moment does not block
+Only Dispatcharr, the enabled Emby, Plex, and Jellyfin integrations, and the
+SMTP server (once email is set up under Settings > Email Settings) are
+checked. The SMTP server counts because ECM checks it before every email,
+password reset emails included. A saved hostname that does not resolve at that moment does not block
 the change, because ECM cannot tell what it will answer later; if it later
 resolves to a local address, those requests are refused and report it.
 

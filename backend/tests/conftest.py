@@ -294,6 +294,19 @@ def patch_ssrf_dns(*ips: str):
     )
 
 
+@pytest.fixture
+def smtp_host_resolves():
+    """Every chokepoint lookup answers one public address (bead nnqqz).
+
+    ``security.smtp_outbound.open_smtp`` checks the SMTP host before
+    ``smtplib`` connects, and fails closed on a name that does not resolve, so
+    a test that mocks ``smtplib`` with a made-up host name needs the name to
+    resolve. ``smtplib`` is then handed this address, not the name.
+    """
+    with patch_ssrf_dns("93.184.216.34"):
+        yield
+
+
 _LOOPBACK_NAMES = frozenset({"localhost", "localhost.localdomain", "ip6-localhost"})
 
 

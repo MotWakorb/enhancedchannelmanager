@@ -441,7 +441,7 @@ async def test_smtp_test_against_another_host_does_not_send_the_stored_password(
 
 
 @pytest.mark.asyncio
-async def test_smtp_test_against_another_host_uses_a_typed_password(real_settings, async_client):
+async def test_smtp_test_against_another_host_uses_a_typed_password(real_settings, async_client, smtp_host_resolves):
     _smtp_install()
     server = MagicMock()
 
@@ -455,7 +455,9 @@ async def test_smtp_test_against_another_host_uses_a_typed_password(real_setting
 
 
 @pytest.mark.asyncio
-async def test_smtp_test_against_the_stored_host_still_uses_the_stored_password(real_settings, async_client):
+async def test_smtp_test_against_the_stored_host_still_uses_the_stored_password(
+    real_settings, async_client, smtp_host_resolves,
+):
     """gh-380: the UI never holds the stored password, so a test of the saved
     host must still authenticate with it."""
     _smtp_install()
@@ -469,7 +471,7 @@ async def test_smtp_test_against_the_stored_host_still_uses_the_stored_password(
 
 
 @pytest.mark.asyncio
-async def test_smtp_test_with_no_stored_password_tests_any_host(real_settings, async_client):
+async def test_smtp_test_with_no_stored_password_tests_any_host(real_settings, async_client, smtp_host_resolves):
     _store(smtp_host="smtp.stored.test", smtp_from_email="ecm@example.test")
     server = MagicMock()
 
@@ -505,7 +507,7 @@ async def test_smtp_ssl_test_against_another_host_does_not_send_the_stored_passw
 
 @pytest.mark.asyncio
 async def test_smtp_ssl_test_against_the_stored_host_uses_the_stored_password(
-    real_settings, async_client,
+    real_settings, async_client, smtp_host_resolves,
 ):
     # Stored on the SSL port: since bead sx6mj a new port needs the password.
     _store(
@@ -527,7 +529,7 @@ async def test_smtp_ssl_test_against_the_stored_host_uses_the_stored_password(
 
 @pytest.mark.asyncio
 async def test_smtp_ssl_test_against_another_host_uses_a_typed_password(
-    real_settings, async_client,
+    real_settings, async_client, smtp_host_resolves,
 ):
     _smtp_install()
     server = MagicMock()

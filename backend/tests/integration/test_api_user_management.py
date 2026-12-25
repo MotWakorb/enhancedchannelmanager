@@ -356,7 +356,7 @@ class TestPasswordManagement:
 
     @pytest.mark.asyncio
     async def test_forgot_password_success_never_logs_the_account_email(
-        self, async_client, test_session, caplog, monkeypatch,
+        self, async_client, test_session, caplog, monkeypatch, smtp_host_resolves,
     ):
         """A successful reset must not write the subscriber's address (5u5h9).
 

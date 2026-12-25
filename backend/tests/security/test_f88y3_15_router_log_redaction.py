@@ -123,7 +123,8 @@ def _failing_prober():
 
 
 SMTP_TEST_BODY = {
-    "smtp_host": "smtp.example.com", "smtp_port": 587, "smtp_user": "",
+    # A public address literal: the outbound policy (bead nnqqz) passes it with no lookup.
+    "smtp_host": "93.184.216.34", "smtp_port": 587, "smtp_user": "",
     "smtp_password": "", "smtp_from_email": "ecm@example.com",
     "smtp_use_tls": False, "smtp_use_ssl": False, "to_email": "ops@example.com",
 }

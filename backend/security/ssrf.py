@@ -475,6 +475,18 @@ class PolicyNotLoadedError(FixedTextRefusalError):
     MESSAGE = "Outbound address policy is not loaded"
 
 
+class InvalidOutboundHostError(FixedTextRefusalError):
+    """A host that is not a host name or an address (bead nnqqz)."""
+
+    MESSAGE = "it is not a host name or an IP address"
+
+
+class InvalidOutboundPortError(FixedTextRefusalError):
+    """A port outside 1 to 65535 (bead nnqqz)."""
+
+    MESSAGE = "its port is not a TCP port number"
+
+
 def refusal_operator_text(subject: str, exc: SSRFError) -> str:
     """The text an API response or a stored result shows for a refused destination.
 
@@ -695,6 +707,16 @@ def _validate_parsed(scheme: str, hostname: str, port: int, url: str,
     """
     if scheme not in ALLOWED_SCHEMES:
         raise SSRFError(f"Disallowed URL scheme '{scheme}' (only http/https permitted)")
+    return _validate_host(scheme, hostname, port, url, mode)
+
+
+def _validate_host(scheme: str, hostname: str, port: int, url: str,
+                   mode: SSRFMode) -> ResolvedTarget:
+    """The host half of :func:`_validate_parsed`, with no scheme rule.
+
+    Shared by the URL entrypoints and :func:`validate_outbound_host`, so an
+    SMTP server and a web URL meet exactly the same address policy.
+    """
     if not hostname:
         raise MissingHostnameError()
 
@@ -784,6 +806,59 @@ def validate_outbound_url(url: str, mode: SSRFMode) -> ResolvedTarget:
     logger.debug(
         "[SSRF] Validated outbound: scheme=%s host=%s port=%s ip=%s mode=%s",
         target.scheme, target.hostname, target.port, target.ip, mode.value,
+    )
+    return target
+
+
+# Characters no host name or address may hold. A URL delimiter here would let
+# the text the policy checked differ from the host a client library dials.
+_HOST_FORBIDDEN_CHARS = frozenset("/\\@?#[]%")
+
+
+def validate_outbound_host(host: str, port: int, mode: SSRFMode) -> ResolvedTarget:
+    """Validate a non-HTTP destination given as a host and a port (bead nnqqz).
+
+    For a client that is not an HTTP client, such as ``smtplib``. The address
+    policy is exactly :func:`validate_outbound_url`'s: the always-on denylist in
+    every mode, the LAN band only under ``lan_friendly``, every DNS record of a
+    name checked and a failed lookup refused. The returned target's ``scheme``
+    is ``"tcp"``; connect to ``target.ip`` and present ``target.hostname`` for
+    TLS.
+
+    Args:
+        host: a host name, an IP address, or an IPv6 address in brackets.
+        port: the TCP port, 1 to 65535.
+        mode: the active :class:`SSRFMode`.
+
+    Returns:
+        A :class:`ResolvedTarget` carrying the validated connect IP.
+
+    Raises:
+        SSRFError: the host or port is malformed, the address is refused, or
+            (``DNSResolutionError``) the name did not resolve.
+    """
+    if not isinstance(host, str) or not host:
+        raise MissingHostnameError()
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        raise InvalidOutboundPortError()
+    bare = host[1:-1] if host.startswith("[") and host.endswith("]") else host
+    if not bare or any(
+        char.isspace() or not char.isprintable() or char in _HOST_FORBIDDEN_CHARS
+        for char in bare
+    ):
+        raise InvalidOutboundHostError()
+    if ":" in bare:
+        # Only an IPv6 address may hold a colon; ``host:port`` is refused.
+        try:
+            ipaddress.IPv6Address(bare)
+        except ValueError:
+            raise InvalidOutboundHostError() from None
+    elif bare != host:
+        raise InvalidOutboundHostError()
+    target = _validate_host("tcp", bare, port, "", mode)
+    logger.debug(
+        "[SSRF] Validated outbound host: host=%s port=%s ip=%s mode=%s",
+        target.hostname, target.port, target.ip, mode.value,
     )
     return target
 

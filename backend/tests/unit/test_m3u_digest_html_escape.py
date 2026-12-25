@@ -200,7 +200,7 @@ class TestSubjectAndPlainText:
 
 
 class TestSentEmail:
-    def test_sent_html_part_is_escaped(self):
+    def test_sent_html_part_is_escaped(self, smtp_host_resolves):
         from tasks.m3u_digest import M3UDigestTask
 
         changes = [

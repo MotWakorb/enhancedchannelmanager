@@ -250,7 +250,7 @@ class TestSendMimeParts:
     """The assembled message: escaped HTML part, raw plain part, raw subject."""
 
     @pytest.mark.asyncio
-    async def test_send_attaches_escaped_html_and_raw_plain(self):
+    async def test_send_attaches_escaped_html_and_raw_plain(self, smtp_host_resolves):
         method = _method()
         server = MagicMock()
         smtp_config = {

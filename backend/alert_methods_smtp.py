@@ -4,6 +4,10 @@ SMTP Email Alert Method.
 Sends notifications via email using the shared SMTP settings from Email Settings.
 This alert method only configures recipients and alert filters - SMTP server
 configuration is centralized in Settings > Email Settings.
+
+Every connection goes through :func:`security.smtp_outbound.open_smtp`, which
+holds the SMTP host to the outbound address policy and connects to the address
+it checked (bead nnqqz).
 """
 import logging
 import smtplib
@@ -17,6 +21,8 @@ import safe_regex  # bd-eio04.x: ReDoS-guarded wrapper for stdlib re
 from alert_methods import AlertMethod, AlertMessage, register_method
 from config import get_settings
 from log_utils import redact_exception, redact_exception_text
+from security import ssrf
+from security.smtp_outbound import SMTP_HOST_SUBJECT, open_smtp
 
 logger = logging.getLogger(__name__)
 
@@ -245,11 +251,8 @@ class SMTPMethod(AlertMethod):
 
         try:
             # Connect to SMTP server
-            if use_ssl:
-                context = ssl.create_default_context()
-                server = smtplib.SMTP_SSL(smtp_host, smtp_port, context=context, timeout=10)
-            else:
-                server = smtplib.SMTP(smtp_host, smtp_port, timeout=10)
+            # Bead nnqqz: refused hosts raise SSRFError before any socket.
+            server = open_smtp(smtp_host, smtp_port, use_ssl=use_ssl, timeout=10)
 
             try:
                 if use_tls and not use_ssl:
@@ -270,6 +273,12 @@ class SMTPMethod(AlertMethod):
             finally:
                 server.quit()
 
+        except ssrf.SSRFError:
+            logger.error(
+                "[ALERTS-SMTP] SMTP method %s: SMTP host refused by the outbound address policy",
+                self.name,
+            )
+            return False
         except smtplib.SMTPAuthenticationError as e:
             logger.error("[ALERTS-SMTP] SMTP method %s: Authentication failed: %s", self.name, redact_exception_text(e))
             return False
@@ -300,11 +309,8 @@ class SMTPMethod(AlertMethod):
         smtp_password = smtp_config["smtp_password"]
 
         try:
-            if use_ssl:
-                context = ssl.create_default_context()
-                server = smtplib.SMTP_SSL(smtp_host, smtp_port, context=context, timeout=10)
-            else:
-                server = smtplib.SMTP(smtp_host, smtp_port, timeout=10)
+            # Bead nnqqz: refused hosts raise SSRFError before any socket.
+            server = open_smtp(smtp_host, smtp_port, use_ssl=use_ssl, timeout=10)
 
             try:
                 if use_tls and not use_ssl:
@@ -331,6 +337,8 @@ class SMTPMethod(AlertMethod):
             finally:
                 server.quit()
 
+        except ssrf.SSRFError as exc:
+            return False, f"{ssrf.refusal_operator_text(SMTP_HOST_SUBJECT, exc)}."
         except smtplib.SMTPAuthenticationError:
             return False, "SMTP authentication failed - check Email Settings"
         except smtplib.SMTPConnectError:
@@ -407,11 +415,8 @@ class SMTPMethod(AlertMethod):
         smtp_password = smtp_config["smtp_password"] or None
 
         try:
-            if use_ssl:
-                context = ssl.create_default_context()
-                server = smtplib.SMTP_SSL(smtp_host, smtp_port, context=context, timeout=10)
-            else:
-                server = smtplib.SMTP(smtp_host, smtp_port, timeout=10)
+            # Bead nnqqz: refused hosts raise SSRFError before any socket.
+            server = open_smtp(smtp_host, smtp_port, use_ssl=use_ssl, timeout=10)
 
             try:
                 if use_tls and not use_ssl:
@@ -428,6 +433,13 @@ class SMTPMethod(AlertMethod):
             finally:
                 server.quit()
 
+        except ssrf.SSRFError:
+            logger.error(
+                "[ALERTS-SMTP] SMTP method %s: digest not sent, SMTP host refused by the "
+                "outbound address policy",
+                self.name,
+            )
+            return False
         except Exception as e:
             logger.error("[ALERTS-SMTP] SMTP method %s: Failed to send digest: %s", self.name, redact_exception(e))
             return False

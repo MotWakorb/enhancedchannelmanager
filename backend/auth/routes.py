@@ -29,6 +29,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from config import get_public_base_url, get_settings
+from security.smtp_outbound import open_smtp
+from security.ssrf import SSRFError
 from tls.settings import (
     TLS_DIR,
     break_glass_environment_override,
@@ -265,11 +267,8 @@ Enhanced Channel Manager
 
     try:
         # Connect to SMTP server
-        if use_ssl:
-            context = ssl.create_default_context()
-            server = smtplib.SMTP_SSL(smtp_host, smtp_port, context=context, timeout=10)
-        else:
-            server = smtplib.SMTP(smtp_host, smtp_port, timeout=10)
+        # Bead nnqqz: refused hosts raise SSRFError before any socket.
+        server = open_smtp(smtp_host, smtp_port, use_ssl=use_ssl, timeout=10)
 
         try:
             if use_tls and not use_ssl:
@@ -294,6 +293,11 @@ Enhanced Channel Manager
         finally:
             server.quit()
 
+    except SSRFError:
+        logger.error(
+            "[AUTH] Password reset email not sent: SMTP host refused by the outbound address policy"
+        )
+        return False
     except smtplib.SMTPAuthenticationError as e:
         logger.error("[AUTH] SMTP authentication failed: %s", e)
         return False

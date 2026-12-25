@@ -197,7 +197,7 @@ async def test_event_loop_not_blocked_during_execute(test_session):
 
 
 @pytest.mark.asyncio
-async def test_smtp_send_runs_off_event_loop(test_session):
+async def test_smtp_send_runs_off_event_loop(test_session, smtp_host_resolves):
     """The blocking smtplib send must run in a worker thread, not on the loop."""
     from tasks.m3u_digest import M3UDigestTask
 

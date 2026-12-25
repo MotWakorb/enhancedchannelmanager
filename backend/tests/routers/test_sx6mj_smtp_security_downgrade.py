@@ -281,7 +281,7 @@ async def test_smtp_test_downgraded_does_not_send_the_stored_password(
 
 
 @pytest.mark.asyncio
-async def test_smtp_test_downgraded_uses_a_typed_password(real_settings, async_client):
+async def test_smtp_test_downgraded_uses_a_typed_password(real_settings, async_client, smtp_host_resolves):
     _install("tls")
     server = MagicMock()
 
@@ -296,7 +296,7 @@ async def test_smtp_test_downgraded_uses_a_typed_password(real_settings, async_c
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("stored_mode", "new_mode"), [("tls", "ssl"), ("none", "tls"), ("none", "none")])
 async def test_smtp_test_upgrade_or_same_level_uses_the_stored_password(
-    real_settings, async_client, stored_mode, new_mode,
+    real_settings, async_client, stored_mode, new_mode, smtp_host_resolves,
 ):
     _install(stored_mode)
     server = MagicMock()
