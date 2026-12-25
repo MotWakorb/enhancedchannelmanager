@@ -9,8 +9,9 @@ Scheduled task to clean up old data:
 - health_checks rows (bd-ia28g)
 - Notifications (bd-ia28g)
 - ChannelPipelineSnapshot rows (ADR-010 §D7 / uc51o.3)
-- M3USnapshot and M3UChangeLog rows (bd-wehek), and the snapshots of M3U
-  accounts no longer in Dispatcharr (bead e75e9)
+- M3USnapshot and M3UChangeLog rows (bd-wehek), and the snapshots and
+  change-log rows of M3U accounts no longer in Dispatcharr (beads e75e9,
+  s9k0z)
 - UniqueClientConnection rows (bd-1wi3y)
 - Orphaned data
 """
@@ -154,8 +155,8 @@ def _removed_accounts_phrase(names: list[Optional[str]]) -> str:
 
 
 async def _remove_deleted_account_snapshots(session) -> dict:
-    """Delete the M3U snapshots of accounts that are no longer in Dispatcharr
-    (bead e75e9).
+    """Delete the M3U snapshots (bead e75e9) and change-log rows (bead s9k0z)
+    of accounts that are no longer in Dispatcharr.
 
     Acts only on a list ``_complete_account_ids`` accepts, and refuses one
     that shares no account with ECM's records: a Dispatcharr that answers
@@ -163,29 +164,33 @@ async def _remove_deleted_account_snapshots(session) -> dict:
     whose every provider was deleted. Only accounts ECM had recorded before
     the list was requested are candidates, so an account created and
     captured while the request was in flight is not mistaken for a deleted
-    one. Change-log rows are left alone, and so are the accounts'
-    ``m3u_account_baselines`` rows: if an account judged gone is in fact
-    still in Dispatcharr, its next capture is then a lost baseline, stored
-    quietly, rather than every group and stream logged as added.
+    one. The accounts'
+    ``m3u_account_baselines`` rows are kept: if an account judged gone is in
+    fact still in Dispatcharr, its next capture is then a lost baseline,
+    stored quietly, rather than every group and stream logged as added.
 
-    Returns ``{"deleted": int, "removed": [names], "not_checked": reason}``;
-    ``reason`` is None when the list was used. The caller commits.
+    Returns ``{"deleted": int, "change_logs_deleted": int, "removed": [names],
+    "not_checked": reason}``; ``reason`` is None when the list was used. The
+    caller commits.
     """
-    outcome = {"deleted": 0, "removed": [], "not_checked": None}
+    outcome = {"deleted": 0, "change_logs_deleted": 0, "removed": [], "not_checked": None}
     # Read before the request: see the docstring on accounts captured meanwhile.
+    # idx_m3u_snapshot_account_time and idx_m3u_change_account cover both reads.
     known = {
         row[0] for row in session.query(M3USnapshot.m3u_account_id).distinct()
+    } | {
+        row[0] for row in session.query(M3UChangeLog.m3u_account_id).distinct()
     }
     if not known:
         return outcome
-    # The read above opened a transaction; end it before the network wait.
+    # The reads above opened a transaction; end it before the network wait.
     session.commit()
 
     try:
         accounts = await _fetch_dispatcharr_m3u_accounts()
     except Exception as exc:  # noqa: BLE001 - any failure means no complete list
         logger.warning(
-            "[cleanup] Not removing snapshots of accounts deleted in Dispatcharr: "
+            "[cleanup] Not removing M3U data of accounts deleted in Dispatcharr: "
             "the account list could not be fetched: %s",
             redact_exception(exc),
         )
@@ -195,13 +200,13 @@ async def _remove_deleted_account_snapshots(session) -> dict:
     present, reason = _complete_account_ids(accounts)
     if present is not None and not known & present:
         reason = (
-            f"none of the {len(known)} accounts ECM has snapshots of is in "
+            f"none of the {len(known)} accounts ECM has M3U change data for is in "
             "Dispatcharr's account list"
         )
         present = None
     if present is None:
         logger.warning(
-            "[cleanup] Not removing snapshots of accounts deleted in Dispatcharr: %s",
+            "[cleanup] Not removing M3U data of accounts deleted in Dispatcharr: %s",
             reason,
         )
         outcome["not_checked"] = reason
@@ -216,21 +221,35 @@ async def _remove_deleted_account_snapshots(session) -> dict:
             M3UAccountBaseline.m3u_account_id.in_(gone),
         )
     }
-    per_account = dict(
+    snapshot_rows = dict(
         session.query(M3USnapshot.m3u_account_id, func.count(M3USnapshot.id))
         .filter(M3USnapshot.m3u_account_id.in_(gone))
         .group_by(M3USnapshot.m3u_account_id)
         .all()
     )
+    change_rows = dict(
+        session.query(M3UChangeLog.m3u_account_id, func.count(M3UChangeLog.id))
+        .filter(M3UChangeLog.m3u_account_id.in_(gone))
+        .group_by(M3UChangeLog.m3u_account_id)
+        .all()
+    )
+    # Change rows first, so the snapshot delete has no ON DELETE SET NULL
+    # updates to make on them.
+    outcome["change_logs_deleted"] = session.query(M3UChangeLog).filter(
+        M3UChangeLog.m3u_account_id.in_(gone),
+    ).delete(synchronize_session=False)
     outcome["deleted"] = session.query(M3USnapshot).filter(
         M3USnapshot.m3u_account_id.in_(gone),
     ).delete(synchronize_session=False)
-    removed = [account_id for account_id in gone if per_account.get(account_id)]
+    removed = [
+        account_id for account_id in gone
+        if snapshot_rows.get(account_id) or change_rows.get(account_id)
+    ]
     outcome["removed"] = [usable_name(names.get(account_id)) for account_id in removed]
     logger.info(
-        "[cleanup] Removed %s m3u_snapshots of %s account(s) no longer in "
-        "Dispatcharr (ids %s)",
-        outcome["deleted"], len(removed), removed,
+        "[cleanup] Removed %s m3u_snapshots and %s m3u_change_logs of %s "
+        "account(s) no longer in Dispatcharr (ids %s)",
+        outcome["deleted"], outcome["change_logs_deleted"], len(removed), removed,
     )
     return outcome
 
@@ -278,9 +297,9 @@ class CleanupTask(TaskScheduler):
     - m3u_change_log_days (default 90): prune m3u_change_logs rows older than
       this by ``change_time``.
     Both prune steps run BEFORE the VACUUM step (steps 8 and 9 below). Step 8
-    also removes the snapshots of accounts no longer in Dispatcharr, when
-    Dispatcharr returns a complete account list (bead e75e9; see
-    ``_remove_deleted_account_snapshots``).
+    also removes the snapshots and change-log rows of accounts no longer in
+    Dispatcharr, when Dispatcharr returns a complete account list (beads
+    e75e9, s9k0z; see ``_remove_deleted_account_snapshots``).
 
     UniqueClientConnection retention (bd-1wi3y / bd-f9gd8 DBA spike) is
     age-only, from the global Settings (config.py):
@@ -864,19 +883,22 @@ class CleanupTask(TaskScheduler):
                     errors.append(f"M3U snapshot/change-log prune: {stored_exception_text(e)}")
                     session.rollback()
 
-                # 8c. Bead e75e9: the snapshots of accounts deleted directly in
-                # Dispatcharr. 8b keeps every account's newest snapshot, so
-                # without this pass theirs stay forever. Its own commit, so a
-                # failure here leaves 8a/8b's deletes in place. Change-log
-                # rows of those accounts are kept.
+                # 8c. Beads e75e9 and s9k0z: the snapshots and change-log rows
+                # of accounts deleted directly in Dispatcharr. 8b keeps every
+                # account's newest snapshot, so without this pass theirs stay
+                # forever. Its own commit, so a failure here leaves 8a/8b's
+                # deletes in place. Baseline markers of those accounts are kept.
                 self._set_progress(
                     current=8,
-                    current_item="Removing M3U snapshots of accounts deleted in Dispatcharr",
+                    current_item="Removing M3U data of accounts deleted in Dispatcharr",
                 )
                 try:
                     outcome = await _remove_deleted_account_snapshots(session)
                     session.commit()
                     deleted_counts["m3u_deleted_account_snapshots"] = outcome["deleted"]
+                    deleted_counts["m3u_deleted_account_change_logs"] = (
+                        outcome["change_logs_deleted"]
+                    )
                     deleted_accounts = {
                         "removed": [
                             name or REMOVED_M3U_ACCOUNT for name in outcome["removed"]
@@ -889,12 +911,12 @@ class CleanupTask(TaskScheduler):
                     )
                 except Exception as e:
                     logger.error(
-                        "[%s] Failed to remove snapshots of accounts deleted in Dispatcharr: %s",
+                        "[%s] Failed to remove M3U data of accounts deleted in Dispatcharr: %s",
                         self.task_id,
                         redact_exception(e),
                     )
                     errors.append(
-                        f"M3U snapshots of deleted accounts: {stored_exception_text(e)}"
+                        f"M3U data of deleted accounts: {stored_exception_text(e)}"
                     )
                     session.rollback()
 
@@ -1057,16 +1079,26 @@ class CleanupTask(TaskScheduler):
             accounts_line = ""
             if removed_accounts_phrase:
                 snapshots = deleted_counts.get("m3u_deleted_account_snapshots", 0)
+                change_logs = deleted_counts.get("m3u_deleted_account_change_logs", 0)
                 accounts = len(deleted_accounts["removed"])
+                removed_parts = []
+                if snapshots:
+                    removed_parts.append(
+                        f"{snapshots} M3U snapshot{'' if snapshots == 1 else 's'}"
+                    )
+                if change_logs:
+                    removed_parts.append(
+                        f"{change_logs} M3U change-log row{'' if change_logs == 1 else 's'}"
+                    )
                 accounts_line = (
-                    f" Removed {snapshots} M3U snapshot{'' if snapshots == 1 else 's'} "
+                    f" Removed {' and '.join(removed_parts)} "
                     f"of {accounts} account{'' if accounts == 1 else 's'} no longer "
                     f"in Dispatcharr: {removed_accounts_phrase}."
                 )
             elif deleted_accounts["not_checked"]:
                 accounts_line = (
-                    " M3U snapshots of accounts deleted in Dispatcharr were not "
-                    f"checked: {deleted_accounts['not_checked']}."
+                    " M3U snapshots and change-log rows of accounts deleted in "
+                    f"Dispatcharr were not checked: {deleted_accounts['not_checked']}."
                 )
 
             if errors:
