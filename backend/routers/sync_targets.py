@@ -11,7 +11,10 @@ A SyncTarget is a remote Dispatcharr-B instance ECM can push config to
   enable-toggle does NOT bump it;
 * every route is admin-gated (``auth.RequireAdminIfEnabled``), reads and writes
   alike, and that gate ADMITS the static MCP service principal — see
-  :func:`create_sync_target` for why (bead 9kwzp.10).
+  :func:`create_sync_target` for why (bead 9kwzp.10). End to end, the sidecar
+  allow-list in front of it refuses the three writes to the MCP key
+  (``auth.mcp_capabilities.MCP_REFUSED_TOOL_ROUTES``), and the MCP write tools
+  explain that refusal (bead so7fl).
 
 base_url validation
 -------------------

@@ -10,22 +10,16 @@ the backend (unlike cloud-targets) — a live sync run is the only way to
 validate reachability; the sync execution engine's SSRF gate runs at that
 point (see routers/sync_targets.py module docstring).
 
-enhancedchannelmanager-9kwzp.10 item 3 reviewed the gate on all five
-endpoints. They were already admin-gated (``RequireAdminIfEnabled``) and
-they stay that way, reads and writes alike. That gate ADMITS the static MCP
-service principal, so all five tools here continue to work over MCP.
-
-That is a deliberate policy decision against a human-admin gate for the three
-writes, which 9kwzp.10 initially shipped and which returned 403 to
-``create_sync_target``, ``update_sync_target`` and ``delete_sync_target``.
-The residual it accepts, so a caller knows what these tools can do: writing
-a sync target names a remote host, stores the credentials this instance
-authenticates to it with, sets ``insecure`` (which turns off TLS
-verification for that traffic) and registers the target's ``dbas_sync_<id>``
-scheduled task — so an update can silently repoint a push the operator
-already configured, and the authoritative SSRF check does not run until
-execute time. The caller must still be an admin, and the outbound-policy
-write (``PATCH /api/settings/security``) is still refused to this principal.
+THE WRITES ARE REFUSED TO THE MCP KEY (bead so7fl). ``POST``, ``PUT`` and
+``DELETE /api/sync-targets[/{id}]`` are on the backend's
+``MCP_REFUSED_TOOL_ROUTES``: writing a sync target names a remote host, stores
+the credentials this instance signs in to it with and decides where every
+later sync sends this instance's provider credentials, so it is a human
+admin's decision. ``create_sync_target``, ``update_sync_target`` and
+``delete_sync_target`` therefore always get 403. They exist to say so in
+words, naming the target, saying nothing was changed and pointing to
+Settings > Backup & Restore > Cross-Instance Sync. ``list_sync_targets``
+works, and its reads mask every credential.
 """
 import logging
 
@@ -35,8 +29,34 @@ from _endpoint_contracts import ENDPOINTS
 from ecm_client import get_ecm_client
 from log_redaction import redact_url_credentials
 from tools._journal_residue import unwritten_note
+from tools._mcp_refusal import is_mcp_refusal
 
 logger = logging.getLogger(__name__)
+
+#: Where an admin manages sync targets.
+_HUMAN_PATH = "Settings > Backup & Restore > Cross-Instance Sync"
+
+
+async def _target_label(client, target_id: int) -> str:
+    """``sync target '<name>'``, or the ID when the name cannot be read."""
+    try:
+        target = await client.call_endpoint(
+            ENDPOINTS["sync_get_target"], path_args={"target_id": target_id}
+        )
+    except Exception:  # noqa: BLE001 - the name is display only
+        target = None
+    name = target.get("name") if isinstance(target, dict) else None
+    if isinstance(name, str) and name:
+        return f"sync target '{name}'"
+    return f"sync target {target_id}"
+
+
+def _refusal_text(action: str, label: str, how: str) -> str:
+    return (
+        f"ECM refused to {action} {label}: the MCP key cannot {action} sync targets, "
+        "because a sync target decides where this instance's provider credentials are "
+        f"sent. Nothing was changed. An ECM admin can {how} in {_HUMAN_PATH}."
+    )
 
 
 def _shown_base_url(value) -> str:
@@ -96,12 +116,16 @@ def register(mcp: FastMCP):
         fuzzy_stream_matching: bool = False,
         sync_logos: bool = False,
     ) -> str:
-        """Create a sync target — a remote instance this instance can push
-        config to.
+        """Create a sync target. REFUSED FOR THE MCP KEY.
 
-        Credentials are encrypted at rest and NEVER echoed back in full —
-        only a masked (last-4-chars) preview is shown, per the backend's
-        response shape.
+        ECM refuses ``POST /api/sync-targets`` to the MCP service key with
+        HTTP 403 (bead so7fl): a sync target decides where this instance's
+        provider credentials are sent, so adding one is a human admin's
+        decision. Calling this tool returns that refusal in words, naming the
+        target, and nothing is changed. HUMAN PATH: an ECM admin adds the
+        target in Settings > Backup & Restore > Cross-Instance Sync. The
+        arguments follow the backend's body, so a key that is ever allowed
+        sends a well-formed request; credentials are never echoed back.
 
         Args:
             name: Target name (must be unique).
@@ -138,6 +162,9 @@ def register(mcp: FastMCP):
             rname = result.get("name", name) if isinstance(result, dict) else name
             return f"Sync target created: '{rname}' (id={tid})"
         except Exception as e:
+            if is_mcp_refusal(e):
+                logger.info("[MCP] create_sync_target refused to the MCP key (403)")
+                return _refusal_text("add", f"sync target '{name}'", "add it")
             logger.error("[MCP] create_sync_target failed: %s", e)
             return f"Error creating sync target: {e}"
 
@@ -153,23 +180,21 @@ def register(mcp: FastMCP):
         sync_logos: bool | None = None,
         schedules_direct_password: str | None = None,
     ) -> str:
-        """Update a sync target — only provided fields change.
+        """Update a sync target. REFUSED FOR THE MCP KEY.
 
-        Credentials, if provided, are re-encrypted wholesale (the new dict
-        REPLACES the stored one). The backend bumps credential_version only
-        when credentials are actually written — a rename or enable-toggle
-        does not. Send the real values: the masked values a read returns
-        ("***" and up to 4 characters), the {"error": "Could not decrypt"}
-        a read returns for credentials ECM cannot decrypt, and the
-        "***REDACTED***" placeholder are refused.
+        ECM refuses ``PUT /api/sync-targets/{id}`` to the MCP service key with
+        HTTP 403 (bead so7fl): changing a sync target can repoint where this
+        instance's provider credentials are sent, so it is a human admin's
+        decision. Calling this tool returns that refusal in words, naming the
+        target, and nothing is changed. HUMAN PATH: an ECM admin uses the
+        target's Edit button in Settings > Backup & Restore > Cross-Instance
+        Sync. The arguments follow the backend's body: only provided fields
+        change.
 
-        Moving the target (bead ev1y8): a new base_url (another scheme, host,
-        port, user name or path; a trailing slash or letter case of the scheme
-        or host is not a move) needs, in the same call, ``credentials`` when the
-        target stores any, and ``schedules_direct_password`` when it stores a
-        Schedules Direct password. Otherwise ECM refuses with an error naming
-        each missing one and changes nothing, so stored secrets are never sent
-        to a new address.
+        Moving the target (bead ev1y8): a new base_url needs, in the same
+        call, ``credentials`` when the target stores any, and
+        ``schedules_direct_password`` when it stores a Schedules Direct
+        password, so stored secrets are never sent to a new address.
 
         Args: same semantics as create_sync_target; omit any field you
             don't want to change.
@@ -177,8 +202,8 @@ def register(mcp: FastMCP):
                 Schedules Direct password, an empty string removes it, and
                 omitting it keeps it. Never echoed back.
         """
+        client = get_ecm_client()
         try:
-            client = get_ecm_client()
             payload = {}
             if name is not None:
                 payload["name"] = name
@@ -206,23 +231,35 @@ def register(mcp: FastMCP):
             rname = result.get("name", "?") if isinstance(result, dict) else "?"
             return f"Sync target {target_id} updated: name='{rname}'."
         except Exception as e:
+            if is_mcp_refusal(e):
+                logger.info("[MCP] update_sync_target refused to the MCP key (403)")
+                label = await _target_label(client, target_id)
+                return _refusal_text("change", label, "change it with the target's Edit button")
             logger.error("[MCP] update_sync_target failed: %s", e)
             return f"Error updating sync target {target_id}: {e}"
 
     @mcp.tool()
     async def delete_sync_target(target_id: int, confirm: bool = False) -> str:
-        """Delete a sync target.
+        """Delete a sync target. NOT USABLE OVER MCP.
+
+        ECM refuses ``DELETE /api/sync-targets/{id}`` to the MCP service key
+        with HTTP 403 (bead so7fl): deleting a target also removes its
+        scheduled sync, which is a human admin's decision. With
+        ``confirm=True`` this tool says so, names the target, and confirms
+        nothing was changed. HUMAN PATH: an ECM admin deletes the target in
+        Settings > Backup & Restore > Cross-Instance Sync.
 
         CONFIRM GATING (bd-onazy convention): the first call (confirm=False,
-        the default) fetches the target and returns a preview naming it —
-        deletes NOTHING. Re-invoke with confirm=True to actually delete.
+        the default) fetches the target and returns a preview naming it,
+        deleting NOTHING. ``confirm=True`` sends the delete, which ECM refuses
+        as described above.
 
         Args:
             target_id: The sync target ID to delete.
             confirm: Set True on the second call to perform the deletion.
         """
+        client = get_ecm_client()
         try:
-            client = get_ecm_client()
             if not confirm:
                 target = await client.call_endpoint(
                     ENDPOINTS["sync_get_target"], path_args={"target_id": target_id}
@@ -230,8 +267,9 @@ def register(mcp: FastMCP):
                 name = target.get("name", "?") if isinstance(target, dict) else "?"
                 url = _shown_base_url(target.get("base_url")) if isinstance(target, dict) else "?"
                 return (
-                    f"Sync target {target_id} '{name}' ({url}) will be deleted. "
-                    f"Re-invoke with confirm=True to delete."
+                    f"Sync target '{name}' ({url}) would be deleted with confirm=True, "
+                    "but ECM refuses this delete to the MCP key, so nothing would change. "
+                    f"An ECM admin can delete it in {_HUMAN_PATH}."
                 )
             # Bead hjtln.7: 200 with journalRowsUnwritten (was a 204).
             result = await client.call_endpoint(
@@ -239,5 +277,9 @@ def register(mcp: FastMCP):
             )
             return f"Sync target {target_id} deleted." + unwritten_note(result)
         except Exception as e:
+            if confirm and is_mcp_refusal(e):
+                logger.info("[MCP] delete_sync_target refused to the MCP key (403)")
+                label = await _target_label(client, target_id)
+                return _refusal_text("delete", label, "delete it")
             logger.error("[MCP] delete_sync_target failed: %s", e)
             return f"Error deleting sync target {target_id}: {e}"

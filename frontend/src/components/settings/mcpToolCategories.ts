@@ -209,9 +209,9 @@ export const MCP_TOOL_CATEGORIES: McpToolCategory[] = [
     desc: 'Channel CSV, cloud targets, sync targets',
     tools: [
       { name: 'create_cloud_target', desc: 'Create a cloud storage target (a DBAS backup upload destination).' },
-      { name: 'create_sync_target', desc: 'Create a sync target; a remote instance this instance can push config to.' },
+      { name: 'create_sync_target', desc: 'Create a sync target; not usable over MCP (add it in Backup & Restore > Cross-Instance Sync).' },
       { name: 'delete_cloud_target', desc: 'Delete a cloud storage target.' },
-      { name: 'delete_sync_target', desc: 'Delete a sync target.' },
+      { name: 'delete_sync_target', desc: 'Delete a sync target; not usable over MCP (delete it in Backup & Restore > Cross-Instance Sync).' },
       { name: 'export_channels_csv', desc: 'Export manually created channels to CSV.' },
       { name: 'import_channels_csv', desc: 'Import channels from CSV content.' },
       { name: 'list_cloud_targets', desc: 'List configured cloud storage targets (DBAS backup upload destinations).' },
@@ -219,7 +219,7 @@ export const MCP_TOOL_CATEGORIES: McpToolCategory[] = [
       { name: 'preview_channels_csv', desc: 'Preview and validate CSV content before importing it.' },
       { name: 'test_cloud_target', desc: 'Cloud target connectivity test; not usable over MCP.' },
       { name: 'update_cloud_target', desc: 'Update a cloud storage target; only provided fields change.' },
-      { name: 'update_sync_target', desc: 'Update a sync target; only provided fields change.' },
+      { name: 'update_sync_target', desc: 'Update a sync target; not usable over MCP (edit it in Backup & Restore > Cross-Instance Sync).' },
     ],
   },
   {

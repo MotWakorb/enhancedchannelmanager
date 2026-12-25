@@ -94,4 +94,10 @@ describe('MCP tool grid backup wording', () => {
     const tool = MCP_TOOL_CATEGORIES.flatMap(c => c.tools).find(t => t.name === name);
     expect(tool?.desc).toMatch(/not usable over MCP \((add|delete) it in M3U Manager\)/);
   });
+
+  // Bead so7fl: ECM refuses the three sync-target writes to the MCP key.
+  it.each(['create_sync_target', 'update_sync_target', 'delete_sync_target'])('says %s is not usable over MCP', (name) => {
+    const tool = MCP_TOOL_CATEGORIES.flatMap(c => c.tools).find(t => t.name === name);
+    expect(tool?.desc).toMatch(/not usable over MCP \((add|edit|delete) it in Backup & Restore > Cross-Instance Sync\)/);
+  });
 });
