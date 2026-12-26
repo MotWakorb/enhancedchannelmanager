@@ -830,6 +830,24 @@
   font-size: var(--icon-status);
 }
 
+/* Read-only notice for a signed-in non-admin on a page or dialog whose writes
+   are admin-only (beads vrjwg, 5k016): "Only an administrator can change ...".
+   Neutral rather than a warning, because nothing is wrong. The EPG Manager
+   notice had borrowed `.settings-load-status`, which is declared in the
+   lazily loaded Settings chunk's stylesheet and is sticky, so it styled the
+   notice only once Settings had been opened. */
+.admin-only-notice {
+  padding: 0.75rem 1rem;
+  margin: 0 0 1rem;
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-lg);
+  background-color: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: var(--type-body-size);
+  font-weight: var(--type-body-weight);
+  line-height: var(--type-body-line-height);
+}
+
 
 /* =============================================================================
    9. COLLAPSIBLE SECTIONS

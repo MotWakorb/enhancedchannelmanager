@@ -514,6 +514,17 @@ describe('EPGManagerTab — read-only for a non-admin (vrjwg)', () => {
     }
   });
 
+  // bead 5k016: the notice had borrowed `.settings-load-status`, which lives in
+  // the Settings chunk's stylesheet and is sticky; it has a shared class now.
+  it('styles the notice with the shared admin-only class, not a Settings one', async () => {
+    render(<EPGManagerTab readOnly />);
+    await screen.findByText('Guide A');
+
+    const notice = screen.getByTestId('epg-admin-only-notice');
+    expect(notice).toHaveClass('admin-only-notice');
+    expect(notice).not.toHaveClass('settings-load-status');
+  });
+
   it('keeps the controls enabled for an admin', async () => {
     render(<EPGManagerTab />);
     await screen.findByText('Guide A');
