@@ -61,6 +61,30 @@ class TestStreamProfiles:
         assert response.json()["name"] == "New Profile"
         mock_client.create_stream_profile.assert_called_once()
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("locked", [True, False, "true"])
+    async def test_create_stream_profile_never_forwards_locked(self, async_client, locked):
+        """A client-supplied ``locked`` is dropped (bead shx57).
+
+        Dispatcharr refuses to edit or delete a locked stream profile, so
+        forwarding the flag let any caller create a profile nobody can remove.
+        ECM never creates locked profiles. Every other field is forwarded.
+        """
+        mock_client = AsyncMock()
+        mock_client.create_stream_profile.return_value = {"id": 3, "name": "New Profile"}
+        body = {
+            "name": "New Profile", "command": "ffmpeg", "parameters": "-i {streamUrl}",
+            "is_active": True, "locked": locked,
+        }
+
+        with patch("routers.profiles.get_client", return_value=mock_client):
+            response = await async_client.post("/api/stream-profiles", json=body)
+
+        assert response.status_code == 200
+        (sent,) = mock_client.create_stream_profile.call_args.args
+        assert "locked" not in sent
+        assert sent == {k: v for k, v in body.items() if k != "locked"}
+
 
 class TestGetChannelProfiles:
     """Tests for GET /api/channel-profiles."""

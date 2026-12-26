@@ -403,6 +403,13 @@ def register_sensitive_values_from_object(value) -> None:
     register_sensitive_values(*(secrets | identities))
 
 
+def register_secret_values_from_object(value) -> None:
+    """Harvest only the secret half: for payloads whose usernames name accounts
+    on the operator's own instance (Dispatcharr users), which logs keep."""
+    secrets, _identities = collect_credential_values(value)
+    register_sensitive_values(*secrets)
+
+
 def get_registered_sensitive_value_forms() -> tuple[str, ...]:
     """Return an immutable snapshot of process-lifetime sensitive spellings."""
     with _sensitive_values_lock:

@@ -78,6 +78,16 @@ MANDATORY security policy (spike ``tsfv0``, live-confirmed vs Dispatcharr
    happens to an entry that does not resolve — and why an all-unresolvable list
    SKIPS the user instead of degrading it.
 
+10. **A redacted XC password is never written** (bead
+    ``enhancedchannelmanager-gb50p``). A standard artifact carries
+    ``custom_properties.xc_password`` as the redaction sentinel. Every sentinel
+    is dropped from the create payload (absent means unset), and the user is
+    recorded by username as needing its XC password re-entered. Dispatcharr
+    0.35.1 rejects the sentinel's asterisks, which would fail the whole user;
+    a release without that check would store it, and the user's XC login would
+    become a password printed in ECM's source. An artifact written before this
+    rule carries the real value, which is forwarded unchanged.
+
 Integration with the restore contracts (bead ``kxuj2``): results go into the
 shared :class:`~dbas.restore_contracts.RestoreReport`
 (``EntityType.USER`` category), and every created user is recorded in the
@@ -91,6 +101,7 @@ import logging
 import secrets
 from collections.abc import Callable
 
+from credential_sentinel import strip_redaction_sentinels
 from dbas.restore_contracts import (
     EntityType,
     FailureDetail,
@@ -579,18 +590,27 @@ async def import_users(
                 )
             )
 
-        if is_dry_run:
-            cat.would_create += 1
-            continue
-
         # Policy 1 + 2 — payload is an allowlist (schema write-fields ∩ archive),
         # omits the archive's password/hash, forces non-privileged. The password
         # travels as a separate argument so it can never be confused with, or
         # sourced from, archive material. Policy 9 — channel_profiles carries
-        # DESTINATION ids, never the archive's.
-        payload = _build_create_payload(
-            archive_user, write_fields, resolved_profiles
+        # DESTINATION ids, never the archive's. Policy 10 — no redaction
+        # sentinel is sent; the fields it held are the operator's action item.
+        # Built before the dry-run branch so the preview reports the same item.
+        payload, redacted_fields = strip_redaction_sentinels(
+            _build_create_payload(archive_user, write_fields, resolved_profiles)
         )
+
+        if is_dry_run:
+            cat.would_create += 1
+            report.record_credential_reentry(
+                EntityType.USER,
+                label,
+                redacted_fields,
+                source_export_id=archive_user.get("id"),
+            )
+            continue
+
         generated_password = _generate_password()
         try:
             created = await client.create_user(payload, password=generated_password)
@@ -618,6 +638,13 @@ async def import_users(
             # from completed steps. No-op on dry-run / when unwired.
             if persist_ledger is not None:
                 persist_ledger()
+        report.record_credential_reentry(
+            EntityType.USER,
+            label,
+            redacted_fields,
+            source_export_id=archive_user.get("id"),
+            destination_id=int(dest_id) if dest_id is not None else None,
+        )
         # Policy 1 — flag force-reset (usernames only; no secret). The generated
         # password is discarded here: ECM never recorded it, so nobody — operator
         # or attacker — can log into the restored account until it is reset.
