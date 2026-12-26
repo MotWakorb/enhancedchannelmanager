@@ -575,6 +575,58 @@ def _lint_normalization_rule_request(request) -> None:
         )
 
 
+def _refuse_unevaluated_compound_conditions(request) -> None:
+    """Raise HTTP 422 if a compound condition uses a type the engine cannot evaluate.
+
+    The engine evaluates compound entries only for ``COMPOUND_CONDITION_TYPES``;
+    any other type never matches (and, negated, always matches), so storing it
+    produces a rule that silently does the wrong thing. Only conditions in the
+    request are checked: a PATCH that leaves ``conditions`` out keeps a row
+    stored before this check existed loading and behaving as it did.
+
+    The submitted type is not echoed into the message.
+    """
+    from normalization_engine import COMPOUND_CONDITION_TYPES
+
+    conditions = getattr(request, "conditions", None)
+    if not conditions:
+        return
+    details = []
+    for idx, cond in enumerate(conditions):
+        ctype = cond.get("type", "always")
+        if isinstance(ctype, str) and ctype in COMPOUND_CONDITION_TYPES:
+            continue
+        if ctype == "tag_group":
+            message = (
+                f"Condition {idx + 1}: Tag Group is not supported in compound "
+                "conditions. Use a simple Tag Group rule instead."
+            )
+        else:
+            message = (
+                f"Condition {idx + 1} has a type compound conditions do not "
+                "support."
+            )
+        message += " Allowed types: " + ", ".join(sorted(COMPOUND_CONDITION_TYPES)) + "."
+        details.append({
+            "field": f"conditions[{idx}].type",
+            "code": "UNSUPPORTED_CONDITION_TYPE",
+            "message": message,
+        })
+    if details:
+        logger.warning(
+            "[NORMALIZE] Rejected rule — %d unsupported compound condition type(s) at %s",
+            len(details),
+            [d["field"] for d in details],
+        )
+        raise HTTPException(status_code=422, detail={
+            "error": {
+                "code": "UNSUPPORTED_CONDITION_TYPE",
+                "message": details[0]["message"],
+                "details": details,
+            }
+        })
+
+
 @router.post("/rules")
 async def create_normalization_rule(
     request: CreateRuleRequest, _admin=RequireAdminIfEnabled,
@@ -583,6 +635,7 @@ async def create_normalization_rule(
     logger.debug("[NORMALIZE] POST /rules - name=%s group_id=%s", request.name, request.group_id)
     try:
         from models import NormalizationRule, NormalizationRuleGroup
+        _refuse_unevaluated_compound_conditions(request)
         _lint_normalization_rule_request(request)
         session = get_session()
         try:
@@ -642,6 +695,7 @@ async def update_normalization_rule(
         # Lint any pattern-bearing fields on the update request. The helper
         # only lints what's actually supplied — PATCH semantics are
         # preserved (unset fields pass through unchanged).
+        _refuse_unevaluated_compound_conditions(request)
         _lint_normalization_rule_request(request)
         session = get_session()
         try:
