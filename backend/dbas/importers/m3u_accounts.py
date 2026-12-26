@@ -170,6 +170,7 @@ from dbas.restore_contracts import (
 )
 from dispatcharr_client import DispatcharrClient
 from log_utils import redact_exception_text, stored_exception_text
+from m3u_pattern_credentials import resolve_profile_pattern_placeholders
 from operator_names import name_phrase
 
 logger = logging.getLogger(__name__)
@@ -539,6 +540,12 @@ def _build_create_payload(
             payload.pop(_USER_AGENT_FK)
     server_group_dropped = _resolve_server_group_fk(payload, remap)
     stripped, redacted_fields = strip_redaction_sentinels(payload)
+    # A standard artifact replaces the account's own login inside its profiles'
+    # URL patterns with placeholders (bead vo5br). They are resolved from the
+    # credentials this payload still carries, or the pattern is dropped: a
+    # placeholder is never sent. Dispatcharr marks ``profiles`` read-only on the
+    # account serializer, so nothing here is restored or reported either way.
+    stripped, _ = resolve_profile_pattern_placeholders(stripped)
     return stripped, redacted_fields, user_agent_resolved, server_group_dropped
 
 
