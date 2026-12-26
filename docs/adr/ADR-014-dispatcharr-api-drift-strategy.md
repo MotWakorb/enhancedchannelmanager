@@ -2,6 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-08-03 (PO approved the strategy the same day the design bead's architect report was delivered)
+- **Re-recorded**: 2026-12-25, against Dispatcharr 0.35.1 pinned by image digest (bead `enhancedchannelmanager-pge24`): 253 paths, `TESTED_DISPATCHARR_SERIES` = `("0.28", "0.35")`. The manifest now carries the image digest and the `/api/core/version/` reply, and a test fails when its series is missing from `TESTED_DISPATCHARR_SERIES`. The figures under **Context** are the 0.28.2 baseline. See `docs/dispatcharr_api.md`, "Dispatcharr 0.35 support".
 - **Author**: IT Architect persona (design report on `enhancedchannelmanager-ax0kf`), implemented by the Project Engineer persona.
 - **Bead**: `enhancedchannelmanager-ax0kf` (design + implementation) · evidence beads `enhancedchannelmanager-q6xjl` (PR #765), `enhancedchannelmanager-lsa0s` (PR #768), `enhancedchannelmanager-r9oqx` (PR #772, the docs correction).
 - **Scope**: how ECM defends against drift in the **Dispatcharr REST surface** it consumes through `backend/dispatcharr_client.py`. It does not govern ECM's own public API (`docs/api.md`) or any other upstream integration (Emby / Plex / Jellyfin / Schedules Direct).

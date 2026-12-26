@@ -114,6 +114,7 @@ from log_utils import (
     register_sensitive_values_from_object,
     stored_exception_text,
 )
+from m3u_locked_account import provider_m3u_accounts
 from m3u_pattern_credentials import (
     redact_account_profile_patterns,
     resolve_profile_pattern_placeholders,
@@ -9668,8 +9669,11 @@ async def _restore_m3u_accounts(items: list) -> dict:
     if not client:
         return {"warnings": ["Dispatcharr not connected — skipped M3U accounts restore"]}
     warnings = []
-    # Delete existing
-    existing = await client.get_m3u_accounts() or []
+    # Dispatcharr's locked 'custom' account is neither deleted (Dispatcharr
+    # refuses, 400) nor recreated (that would add a second, unlocked
+    # 'custom' account); the destination keeps its own (bead dfg1k).
+    existing = provider_m3u_accounts(await client.get_m3u_accounts())
+    items = provider_m3u_accounts(items)
     for acct in existing:
         try:
             await client.delete_m3u_account(acct["id"])

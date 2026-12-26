@@ -30,6 +30,10 @@ if the Settings section list looks unfamiliar.
      resulting key in here.
    - **Username & Password**: the legacy method. Dispatcharr 0.23.0+ rate-limits
      logins to 3/minute per IP, which API key auth is not subject to.
+
+   Whichever method you pick, the key or login must belong to a Dispatcharr
+   **admin** user. See
+   [Use a Dispatcharr admin account](#use-a-dispatcharr-admin-account).
 3. Click **Test Connection**. The button reports **Connected** or **Failed**
    in place.
 4. Once the test succeeds, click **Save**. It's disabled until a test has
@@ -52,6 +56,34 @@ screens.
 > this same dialog has a **Restore from Backup** option that skips manual
 > reconnection entirely. Upload a `.zip` backup and it restores settings,
 > database, and configuration in one step.
+
+### Use a Dispatcharr admin account
+
+ECM needs to read and change everything Dispatcharr holds: stream URLs, M3U
+account and EPG source settings, users and core settings. Connect it with an
+API key or login that belongs to a Dispatcharr **admin** user.
+
+Recent Dispatcharr releases still answer a user who is not an admin, but leave
+fields out of the answer:
+
+| What ECM reads | Left out for a non-admin user | Since Dispatcharr |
+|-|-|-|
+| M3U accounts | `password` | 0.32 |
+| Streams | the stream `url` | 0.33 |
+| M3U accounts | `server_url` and `username` | 0.35 |
+| EPG sources | the source `url` and `username` | 0.35 |
+
+Nothing reports an error. The connection test passes, and then stream probes,
+backups and anything else that needs those fields work from incomplete data.
+If probes fail on every stream, or a backup holds M3U accounts with no server
+address, check that the Dispatcharr user is an admin.
+
+To check or change it in Dispatcharr, open **Users**, edit the user ECM
+connects as, and set its user level to **Admin**. If you use an API key,
+generate it while signed in as that admin user.
+
+**Result:** ECM sees the same stream, M3U and EPG details that Dispatcharr's
+own admin screens show.
 
 ### Fix "Rejected Dispatcharr URL" when Dispatcharr shares a network with ECM
 

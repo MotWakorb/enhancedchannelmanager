@@ -1,12 +1,17 @@
 {
   "capture": {
-    "source": "Live GET /api/schema/?format=json from Dispatcharr 0.28.2, stripped by scripts/record_dispatcharr_openapi_manifest.py",
+    "image": "ghcr.io/dispatcharr/dispatcharr@sha256:0885574e929b77e7b7d2f5ab9715b0b731dc84757411a9543aeb6acef35673f5",
+    "version_response": {
+      "version": "0.35.1",
+      "timestamp": null
+    },
+    "source": "Live GET /api/schema/?format=json from Dispatcharr 0.35.1, stripped by scripts/record_dispatcharr_openapi_manifest.py",
     "fixture_kind": "derived manifest (paths + methods + path-parameter types only)",
     "literal_raw_capture": false,
-    "captured_at": "2026-08-03",
-    "dispatcharr_version": "0.28.2",
+    "captured_at": "2026-12-25",
+    "dispatcharr_version": "0.35.1",
     "openapi_info_version": "1.0.0",
-    "path_count": 224,
+    "path_count": 253,
     "recorded_by": "scripts/record_dispatcharr_openapi_manifest.py",
     "stripped": "Request/response bodies, component schemas, descriptions, operationIds, tags, security and all non-path parameters are dropped. Only path existence, allowed methods and path-parameter name/type/format are retained.",
     "why": "Breadth contract for the ADR-014 sweep: every (method, URL template) DispatcharrClient issues is checked against this manifest so a guessed or upstream-moved endpoint fails a test instead of shipping (beads enhancedchannelmanager-q6xjl, enhancedchannelmanager-lsa0s). Deliberately SEPARATE from dispatcharr_openapi_recorded.json, which pins body/semantic shape for a few high-risk paths and churns on a different clock.",
@@ -47,6 +52,14 @@
     },
     "/api/accounts/auth/logout/": {
       "openapi_path": "/api/accounts/auth/logout/",
+      "methods": {
+        "POST": {
+          "path_parameters": []
+        }
+      }
+    },
+    "/api/accounts/auth/proxy-login/": {
+      "openapi_path": "/api/accounts/auth/proxy-login/",
       "methods": {
         "POST": {
           "path_parameters": []
@@ -151,6 +164,49 @@
         }
       }
     },
+    "/api/accounts/users/me/app-data/": {
+      "openapi_path": "/api/accounts/users/me/app-data/",
+      "methods": {
+        "GET": {
+          "path_parameters": []
+        },
+        "DELETE": {
+          "path_parameters": []
+        }
+      }
+    },
+    "/api/accounts/users/me/app-data/{}/": {
+      "openapi_path": "/api/accounts/users/me/app-data/{key}/",
+      "methods": {
+        "GET": {
+          "path_parameters": [
+            {
+              "name": "key",
+              "type": "string",
+              "format": null
+            }
+          ]
+        },
+        "PUT": {
+          "path_parameters": [
+            {
+              "name": "key",
+              "type": "string",
+              "format": null
+            }
+          ]
+        },
+        "DELETE": {
+          "path_parameters": [
+            {
+              "name": "key",
+              "type": "string",
+              "format": null
+            }
+          ]
+        }
+      }
+    },
     "/api/accounts/users/{}/": {
       "openapi_path": "/api/accounts/users/{id}/",
       "methods": {
@@ -185,6 +241,76 @@
           "path_parameters": [
             {
               "name": "id",
+              "type": "integer",
+              "format": null
+            }
+          ]
+        }
+      }
+    },
+    "/api/accounts/users/{}/app-data/": {
+      "openapi_path": "/api/accounts/users/{user_id}/app-data/",
+      "methods": {
+        "GET": {
+          "path_parameters": [
+            {
+              "name": "user_id",
+              "type": "integer",
+              "format": null
+            }
+          ]
+        },
+        "DELETE": {
+          "path_parameters": [
+            {
+              "name": "user_id",
+              "type": "integer",
+              "format": null
+            }
+          ]
+        }
+      }
+    },
+    "/api/accounts/users/{}/app-data/{}/": {
+      "openapi_path": "/api/accounts/users/{user_id}/app-data/{key}/",
+      "methods": {
+        "GET": {
+          "path_parameters": [
+            {
+              "name": "key",
+              "type": "string",
+              "format": null
+            },
+            {
+              "name": "user_id",
+              "type": "integer",
+              "format": null
+            }
+          ]
+        },
+        "PUT": {
+          "path_parameters": [
+            {
+              "name": "key",
+              "type": "string",
+              "format": null
+            },
+            {
+              "name": "user_id",
+              "type": "integer",
+              "format": null
+            }
+          ]
+        },
+        "DELETE": {
+          "path_parameters": [
+            {
+              "name": "key",
+              "type": "string",
+              "format": null
+            },
+            {
+              "name": "user_id",
               "type": "integer",
               "format": null
             }
@@ -610,6 +736,14 @@
         }
       }
     },
+    "/api/channels/groups/reorder/": {
+      "openapi_path": "/api/channels/groups/reorder/",
+      "methods": {
+        "POST": {
+          "path_parameters": []
+        }
+      }
+    },
     "/api/channels/groups/{}/": {
       "openapi_path": "/api/channels/groups/{id}/",
       "methods": {
@@ -641,6 +775,34 @@
           ]
         },
         "DELETE": {
+          "path_parameters": [
+            {
+              "name": "id",
+              "type": "integer",
+              "format": null
+            }
+          ]
+        }
+      }
+    },
+    "/api/channels/groups/{}/claim-custom/": {
+      "openapi_path": "/api/channels/groups/{id}/claim-custom/",
+      "methods": {
+        "POST": {
+          "path_parameters": [
+            {
+              "name": "id",
+              "type": "integer",
+              "format": null
+            }
+          ]
+        }
+      }
+    },
+    "/api/channels/groups/{}/unclaim-custom/": {
+      "openapi_path": "/api/channels/groups/{id}/unclaim-custom/",
+      "methods": {
+        "POST": {
           "path_parameters": [
             {
               "name": "id",
@@ -717,6 +879,20 @@
           ]
         },
         "DELETE": {
+          "path_parameters": [
+            {
+              "name": "id",
+              "type": "integer",
+              "format": null
+            }
+          ]
+        }
+      }
+    },
+    "/api/channels/logos/{}/cache": {
+      "openapi_path": "/api/channels/logos/{id}/cache",
+      "methods": {
+        "GET": {
           "path_parameters": [
             {
               "name": "id",
@@ -1380,6 +1556,42 @@
         }
       }
     },
+    "/api/core/logs/": {
+      "openapi_path": "/api/core/logs/",
+      "methods": {
+        "GET": {
+          "path_parameters": []
+        }
+      }
+    },
+    "/api/core/logs/{}/": {
+      "openapi_path": "/api/core/logs/{name}/",
+      "methods": {
+        "GET": {
+          "path_parameters": [
+            {
+              "name": "name",
+              "type": "string",
+              "format": null
+            }
+          ]
+        }
+      }
+    },
+    "/api/core/logs/{}/download/": {
+      "openapi_path": "/api/core/logs/{name}/download/",
+      "methods": {
+        "GET": {
+          "path_parameters": [
+            {
+              "name": "name",
+              "type": "string",
+              "format": null
+            }
+          ]
+        }
+      }
+    },
     "/api/core/notifications/": {
       "openapi_path": "/api/core/notifications/",
       "methods": {
@@ -1814,6 +2026,20 @@
           ]
         },
         "DELETE": {
+          "path_parameters": [
+            {
+              "name": "id",
+              "type": "integer",
+              "format": null
+            }
+          ]
+        }
+      }
+    },
+    "/api/epg/programs/{}/poster": {
+      "openapi_path": "/api/epg/programs/{id}/poster",
+      "methods": {
+        "GET": {
           "path_parameters": [
             {
               "name": "id",
@@ -2444,10 +2670,43 @@
         }
       }
     },
+    "/api/plugins/plugins/{}/fields/{}/upload/": {
+      "openapi_path": "/api/plugins/plugins/{key}/fields/{field_id}/upload/",
+      "methods": {
+        "POST": {
+          "path_parameters": [
+            {
+              "name": "field_id",
+              "type": "string",
+              "format": null
+            },
+            {
+              "name": "key",
+              "type": "string",
+              "format": null
+            }
+          ]
+        }
+      }
+    },
     "/api/plugins/plugins/{}/logo/": {
       "openapi_path": "/api/plugins/plugins/{key}/logo/",
       "methods": {
         "GET": {
+          "path_parameters": [
+            {
+              "name": "key",
+              "type": "string",
+              "format": null
+            }
+          ]
+        }
+      }
+    },
+    "/api/plugins/plugins/{}/reload/": {
+      "openapi_path": "/api/plugins/plugins/{key}/reload/",
+      "methods": {
+        "POST": {
           "path_parameters": [
             {
               "name": "key",
@@ -2472,10 +2731,38 @@
         }
       }
     },
+    "/api/plugins/plugins/{}/service-health/": {
+      "openapi_path": "/api/plugins/plugins/{key}/service-health/",
+      "methods": {
+        "GET": {
+          "path_parameters": [
+            {
+              "name": "key",
+              "type": "string",
+              "format": null
+            }
+          ]
+        }
+      }
+    },
     "/api/plugins/plugins/{}/settings/": {
       "openapi_path": "/api/plugins/plugins/{key}/settings/",
       "methods": {
         "POST": {
+          "path_parameters": [
+            {
+              "name": "key",
+              "type": "string",
+              "format": null
+            }
+          ]
+        }
+      }
+    },
+    "/api/plugins/plugins/{}/tasks/": {
+      "openapi_path": "/api/plugins/plugins/{key}/tasks/",
+      "methods": {
+        "GET": {
           "path_parameters": [
             {
               "name": "key",
@@ -2510,6 +2797,28 @@
       "methods": {
         "POST": {
           "path_parameters": []
+        }
+      }
+    },
+    "/api/plugins/repos/messages/": {
+      "openapi_path": "/api/plugins/repos/messages/",
+      "methods": {
+        "GET": {
+          "path_parameters": []
+        }
+      }
+    },
+    "/api/plugins/repos/messages/{}/dismiss/": {
+      "openapi_path": "/api/plugins/repos/messages/{message_id}/dismiss/",
+      "methods": {
+        "POST": {
+          "path_parameters": [
+            {
+              "name": "message_id",
+              "type": "string",
+              "format": "uuid"
+            }
+          ]
         }
       }
     },
@@ -2571,6 +2880,20 @@
             {
               "name": "id",
               "type": "integer",
+              "format": null
+            }
+          ]
+        }
+      }
+    },
+    "/api/proxy/hls/sessions/{}/": {
+      "openapi_path": "/api/proxy/hls/sessions/{token}/",
+      "methods": {
+        "DELETE": {
+          "path_parameters": [
+            {
+              "name": "token",
+              "type": "string",
               "format": null
             }
           ]
@@ -2643,6 +2966,34 @@
         }
       }
     },
+    "/api/vod/episodes/{}/image": {
+      "openapi_path": "/api/vod/episodes/{id}/image",
+      "methods": {
+        "GET": {
+          "path_parameters": [
+            {
+              "name": "id",
+              "type": "integer",
+              "format": null
+            }
+          ]
+        }
+      }
+    },
+    "/api/vod/episodes/{}/image/": {
+      "openapi_path": "/api/vod/episodes/{id}/image/",
+      "methods": {
+        "GET": {
+          "path_parameters": [
+            {
+              "name": "id",
+              "type": "integer",
+              "format": null
+            }
+          ]
+        }
+      }
+    },
     "/api/vod/movies/": {
       "openapi_path": "/api/vod/movies/",
       "methods": {
@@ -2653,6 +3004,34 @@
     },
     "/api/vod/movies/{}/": {
       "openapi_path": "/api/vod/movies/{id}/",
+      "methods": {
+        "GET": {
+          "path_parameters": [
+            {
+              "name": "id",
+              "type": "integer",
+              "format": null
+            }
+          ]
+        }
+      }
+    },
+    "/api/vod/movies/{}/image": {
+      "openapi_path": "/api/vod/movies/{id}/image",
+      "methods": {
+        "GET": {
+          "path_parameters": [
+            {
+              "name": "id",
+              "type": "integer",
+              "format": null
+            }
+          ]
+        }
+      }
+    },
+    "/api/vod/movies/{}/image/": {
+      "openapi_path": "/api/vod/movies/{id}/image/",
       "methods": {
         "GET": {
           "path_parameters": [
@@ -2717,6 +3096,34 @@
     },
     "/api/vod/series/{}/episodes/": {
       "openapi_path": "/api/vod/series/{id}/episodes/",
+      "methods": {
+        "GET": {
+          "path_parameters": [
+            {
+              "name": "id",
+              "type": "integer",
+              "format": null
+            }
+          ]
+        }
+      }
+    },
+    "/api/vod/series/{}/image": {
+      "openapi_path": "/api/vod/series/{id}/image",
+      "methods": {
+        "GET": {
+          "path_parameters": [
+            {
+              "name": "id",
+              "type": "integer",
+              "format": null
+            }
+          ]
+        }
+      }
+    },
+    "/api/vod/series/{}/image/": {
+      "openapi_path": "/api/vod/series/{id}/image/",
       "methods": {
         "GET": {
           "path_parameters": [
@@ -2815,6 +3222,20 @@
           ]
         },
         "DELETE": {
+          "path_parameters": [
+            {
+              "name": "id",
+              "type": "integer",
+              "format": null
+            }
+          ]
+        }
+      }
+    },
+    "/api/vod/vodlogos/{}/cache": {
+      "openapi_path": "/api/vod/vodlogos/{id}/cache",
+      "methods": {
+        "GET": {
           "path_parameters": [
             {
               "name": "id",
@@ -3150,6 +3571,39 @@
               "name": "channel_id",
               "type": "string",
               "format": "uuid"
+            }
+          ]
+        }
+      }
+    },
+    "/proxy/hls/{}/index.m3u8": {
+      "openapi_path": "/proxy/hls/{token}/index.m3u8",
+      "methods": {
+        "GET": {
+          "path_parameters": [
+            {
+              "name": "token",
+              "type": "string",
+              "format": null
+            }
+          ]
+        }
+      }
+    },
+    "/proxy/hls/{}/{}.ts": {
+      "openapi_path": "/proxy/hls/{token}/{seq}.ts",
+      "methods": {
+        "GET": {
+          "path_parameters": [
+            {
+              "name": "seq",
+              "type": "integer",
+              "format": null
+            },
+            {
+              "name": "token",
+              "type": "string",
+              "format": null
             }
           ]
         }

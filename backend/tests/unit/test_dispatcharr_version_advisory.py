@@ -65,6 +65,12 @@ def test_tested_series_constant_is_usable():
         )
 
 
+@pytest.mark.parametrize("version", ["0.28.2", "0.35.0", "0.35.1"])
+def test_recorded_dispatcharr_versions_raise_no_advisory(version):
+    """Both recorded captures (0.28.2 and 0.35.1) are tested series (bead pge24)."""
+    assert dispatcharr_version_advisory(version) is None
+
+
 # ---------------------------------------------------------------------------
 # Series parsing
 # ---------------------------------------------------------------------------
