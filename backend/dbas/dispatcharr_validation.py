@@ -16,6 +16,10 @@ and its dry run predicts the same outcome.
 * user ``username`` and ``custom_properties.xc_password`` (0.29,
   ``apps/accounts/serializers.py`` ``SAFE_CREDENTIAL_RE``): only letters,
   digits and ``. _ @ -``.
+* user ``custom_properties.navOrder`` and ``hiddenNav`` (0.21,
+  ``apps/accounts/serializers.py`` ``validate_nav_array``): a list of at most
+  50 strings, each one of ``VALID_NAV_ITEM_IDS`` (bead v24bg). The list is the
+  same in every release from v0.21.0 to v0.35.1.
 
 Pure functions, no app imports. Values here are non-secret configuration; the
 user rules only answer yes or no and never echo the credential.
@@ -69,6 +73,18 @@ PROXY_SETTING_DEFAULTS: dict[str, float] = {
 
 # apps/accounts/serializers.py SAFE_CREDENTIAL_RE.
 _SAFE_CREDENTIAL_RE = re.compile(r"[A-Za-z0-9._@-]+")
+
+# apps/accounts/serializers.py VALID_NAV_ITEM_IDS and validate_nav_array.
+VALID_NAV_ITEM_IDS: frozenset[str] = frozenset({
+    "channels", "vods", "sources", "guide", "dvr",
+    "stats", "plugins", "integrations", "system", "settings",
+})
+NAV_FIELDS: tuple[str, ...] = ("navOrder", "hiddenNav")
+NAV_VALIDATED_SINCE: tuple[int, int] = (0, 21)
+MAX_NAV_ITEMS = 50
+# A dropped entry is named in the restore report. A crafted backup can hold any
+# text there, so each name is cut to this many characters.
+_NAV_NAME_LIMIT = 40
 
 # Settings keys whose value depends on the destination's current value.
 SETTINGS_NEEDING_DESTINATION = frozenset({STREAM_SETTINGS_KEY, PROXY_SETTINGS_KEY})
@@ -225,3 +241,41 @@ def _adjust_proxy_settings(value: dict, destination_value: Any) -> tuple[dict, l
 def credential_charset_ok(value: Any) -> bool:
     """True when Dispatcharr 0.29+ accepts ``value`` as a username or XC password."""
     return isinstance(value, str) and _SAFE_CREDENTIAL_RE.fullmatch(value) is not None
+
+
+def _nav_entry_name(entry: Any) -> str:
+    text = entry if isinstance(entry, str) else str(entry)
+    if len(text) > _NAV_NAME_LIMIT:
+        text = text[:_NAV_NAME_LIMIT] + "..."
+    return "'%s'" % text if isinstance(entry, str) else text
+
+
+def filter_nav_array(value: Any) -> tuple[Optional[list[str]], list[str]]:
+    """Return ``(entries Dispatcharr 0.21+ accepts, names of the entries dropped)``.
+
+    Mirrors ``validate_nav_array``, which refuses the whole user when one entry
+    is unknown. The kept entries keep their order. ``None`` in place of the
+    list means the value was not a list at all, so the field must be left out
+    (Dispatcharr then uses its default navigation). Repeats are removed only
+    when there are more than ``MAX_NAV_ITEMS`` known entries, the one other
+    case upstream refuses.
+
+    Args:
+        value: The archived ``navOrder`` or ``hiddenNav`` value.
+
+    Returns:
+        The list to send (or ``None``) and printable, bounded names of what
+        was dropped, for the restore report.
+    """
+    if not isinstance(value, list):
+        return None, [_nav_entry_name(value)]
+    kept: list[str] = []
+    dropped: list[str] = []
+    for entry in value:
+        if isinstance(entry, str) and entry in VALID_NAV_ITEM_IDS:
+            kept.append(entry)
+        else:
+            dropped.append(_nav_entry_name(entry))
+    if len(kept) > MAX_NAV_ITEMS:
+        kept = list(dict.fromkeys(kept))
+    return kept, dropped
