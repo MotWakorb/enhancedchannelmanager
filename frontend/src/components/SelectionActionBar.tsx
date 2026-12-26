@@ -81,7 +81,8 @@ interface SelectionActionBarProps {
   // '⋮ More' menu — Move section
   groups: SelectionBarGroup[];
   onMoveToGroup: (groupId: number | null) => void;
-  onNewGroup: () => void;
+  /** Omitted for a non-admin, who cannot create channel groups (bead 5k016). */
+  onNewGroup?: () => void;
   // '⋮ More' menu — Selection section
   onNormalize: () => void;
   onSetLogoFromM3U: () => void;
@@ -591,15 +592,19 @@ export function SelectionActionBar({
                     No groups match &quot;{moveFilter}&quot;
                   </div>
                 )}
-                <div className="selection-bar-menu-divider" />
-                <button
-                  type="button"
-                  className="selection-bar-menu-item selection-bar-menu-item--sub"
-                  onClick={() => activate(onNewGroup)}
-                >
-                  <span className="material-icons" aria-hidden="true">create_new_folder</span>
-                  <span>New group…</span>
-                </button>
+                {onNewGroup && (
+                  <>
+                    <div className="selection-bar-menu-divider" />
+                    <button
+                      type="button"
+                      className="selection-bar-menu-item selection-bar-menu-item--sub"
+                      onClick={() => activate(onNewGroup)}
+                    >
+                      <span className="material-icons" aria-hidden="true">create_new_folder</span>
+                      <span>New group…</span>
+                    </button>
+                  </>
+                )}
               </div>
             )}
 

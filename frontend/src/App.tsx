@@ -3210,6 +3210,7 @@ function App() {
               // Channel Profiles
               channelProfiles={channelProfiles}
               onChannelProfilesChange={() => loadChannelProfiles()}
+              canChangeGroupsAndProfiles={adminNavVisible}
 
               // Provider & Filter Settings
               providerGroupSettings={providerGroupSettings}
