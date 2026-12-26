@@ -251,7 +251,9 @@ def register(mcp: FastMCP):
                 strip "NFL: X" and not "NFL X" (condition_type='tag_group')
             conditions: Compound conditions list, takes precedence over
                 condition_type/condition_value: [{"type": <condition_type>,
-                "value": ..., "negate": bool, "case_sensitive": bool}, ...]
+                "value": ..., "negate": bool, "case_sensitive": bool}, ...].
+                'tag_group' is not allowed here (an entry has no tag group
+                id or position); the server refuses it with a 422
             condition_logic: 'AND' or 'OR' — how compound conditions combine
                 (default 'AND')
             action_value: Value for action_type (e.g. replacement text for
@@ -344,7 +346,8 @@ def register(mcp: FastMCP):
             tag_match_position: New tag match position ('prefix'/'suffix'/'contains')
             require_delimiter: New require-delimiter setting (tag_group)
             conditions: Replacement compound conditions list (replaces the
-                existing list wholesale, not merged)
+                existing list wholesale, not merged); 'tag_group' entries
+                are refused with a 422, as on create
             condition_logic: New compound-condition logic ('AND'/'OR')
             action_type: New action type
             action_value: New action value

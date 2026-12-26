@@ -73,3 +73,25 @@ def test_and_rule_negated_first_condition_uses_first_positive_match(engine):
     assert result["matched"] is True
     # Pre-fix: primary_match stayed None (the i == 0 condition was negated), match_end=len(text) → "".
     assert result["after"] == "Sports Channel"
+
+
+def test_compound_condition_types_are_exactly_the_evaluated_ones(engine, caplog):
+    """COMPOUND_CONDITION_TYPES (the save-time allowlist, zduak) must match what
+    _match_single_condition evaluates: every listed type is handled without the
+    "Unknown condition type" fallback, and tag_group is not listed because the
+    compound shape carries no tag group id or position."""
+    from normalization_engine import COMPOUND_CONDITION_TYPES
+
+    assert "tag_group" not in COMPOUND_CONDITION_TYPES
+    for ctype in sorted(COMPOUND_CONDITION_TYPES):
+        caplog.clear()
+        with caplog.at_level("WARNING", logger="normalization_engine"):
+            engine._match_single_condition("US: ESPN HD", ctype, "HD", False)
+        unknown = [r for r in caplog.records if "Unknown condition type" in r.getMessage()]
+        assert unknown == [], ctype
+
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="normalization_engine"):
+        miss = engine._match_single_condition("US: ESPN HD", "tag_group", "", False)
+    assert miss.matched is False
+    assert any("Unknown condition type" in r.getMessage() for r in caplog.records)
