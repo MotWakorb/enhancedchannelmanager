@@ -90,7 +90,7 @@ Other ways to save settings follow the same rule:
   refused to a non-admin with "administrator access is required."
 - The MCP tool `set_m3u_account_priority` is refused to the MCP API key
   whenever authentication is on. An admin sets the priority in M3U Manager.
-- A request to `POST /api/settings` that changes any field is refused with
+- A direct API request to save settings that changes any field is refused with
   HTTP 403. The message lists each refused setting by its label on these
   pages, for example "Only an administrator can change these settings:
   Theme, Date format. Nothing was saved." A request that changes nothing

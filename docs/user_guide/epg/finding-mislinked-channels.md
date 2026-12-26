@@ -2,7 +2,7 @@
 
 ## The problem this catches
 
-Every channel can be linked to exactly one EPG row (its `epg_data_id`). When two
+Every channel can be linked to exactly one EPG row. When two
 channels are linked to the **same** EPG row, they show identical listings, even
 though they are different feeds.
 
@@ -59,9 +59,9 @@ No warning means none of the selected channels share a row.
 
 Here `USA Network West` is wrongly pointed at the East EPG row.
 
-**Scripts and the assistant.** The same audit over every channel, with no
-selection step, is available as `GET /api/epg/audit-duplicates` and as the
-assistant's `audit_epg_duplicates` tool.
+**Auditing every channel.** There is currently no one-click audit of every
+channel in the web UI. For a full sweep, select every channel and match, as
+described above.
 
 ## Fix a flagged channel
 

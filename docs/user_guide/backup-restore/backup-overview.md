@@ -184,7 +184,7 @@ A `.sha256` sidecar file is written alongside the ZIP, containing the SHA-256 of
 
 ### Where an uploaded logo's bytes actually live
 
-A logo uploaded through ECM's Logo Manager (`POST /api/channels/logos/upload`) is written to **Dispatcharr's** `/data/logos/<filename>` inside the Dispatcharr container, not to ECM's own `/config/uploads/logos/`. ECM's own upload directory stays empty even when uploaded logos exist. Only uploaded logos get their bytes into the artifact's `binary/` subtree: for a source with one uploaded logo alongside ten remote-URL logos, `binary/metadata.json` records `logo_count: 1`. Remote CDN logos referenced by a URL are restored from that URL at restore time and are never fetched into the artifact.
+A logo uploaded through ECM's Logo Manager is written to **Dispatcharr's** `/data/logos/<filename>` inside the Dispatcharr container, not to ECM's own `/config/uploads/logos/`. ECM's own upload directory stays empty even when uploaded logos exist. Only uploaded logos get their bytes into the artifact's `binary/` subtree: for a source with one uploaded logo alongside ten remote-URL logos, `binary/metadata.json` records `logo_count: 1`. Remote CDN logos referenced by a URL are restored from that URL at restore time and are never fetched into the artifact.
 
 This matters for operators: a logo uploaded through ECM will not be found anywhere under ECM's own config volume. Look in Dispatcharr's `/data/logos/` instead, or restore the backup to get it back.
 

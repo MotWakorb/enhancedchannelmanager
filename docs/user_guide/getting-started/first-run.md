@@ -82,7 +82,7 @@ directory is not persistent, "Config on a mounted volume" when it is, and
 "Config storage could not be checked" when the mount table is unreadable. It
 also warns when ECM is not running in the image's own Python environment. The
 card shows only these classifications, never a path or an environment value.
-They are served to signed-in users only (`GET /api/health/container`), not by
+They are served to signed-in users only, not by
 the public health check, so an anonymous visitor cannot tell whether your
 instance keeps its data. If the request fails, the card simply omits these
 lines.

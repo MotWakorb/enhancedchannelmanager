@@ -192,8 +192,8 @@ seems to be missing, look for it in Default Group rather than Uncategorized.
 
 ## Going deeper
 
-- [`docs/user_guide/channels-streams/index.md`](../channels-streams/index.md): day-to-day channel and stream management once your first batch exists.
-- [`docs/user_guide/epg/index.md`](../epg/index.md): matching channels to EPG data and the dummy EPG template engine.
-- [`docs/user_guide/channel-pipeline/index.md`](../channel-pipeline/index.md): automate channel creation from incoming streams instead of creating them one at a time.
+- [Channels & Streams](../channels-streams/index.md): day-to-day channel and stream management once your first batch exists.
+- [EPG](../epg/index.md): matching channels to EPG data and the dummy EPG template engine.
+- [Channel Pipeline](../channel-pipeline/index.md): automate channel creation from incoming streams instead of creating them one at a time.
 - [`docs/architecture.md`](https://github.com/MotWakorb/enhancedchannelmanager/blob/main/docs/architecture.md) (in the repository, not part of this published guide): how the M3U → Channel Pipeline → Dispatcharr data flow fits together under the hood.
 - [`docs/api.md`](https://github.com/MotWakorb/enhancedchannelmanager/blob/main/docs/api.md) (in the repository, not part of this published guide): the HTTP endpoints behind every action in this walkthrough, for scripting or automation.

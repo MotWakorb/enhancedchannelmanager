@@ -48,46 +48,47 @@ it outright.
       prepare/commit pair described below.
 
     The list above names what matters most; it is not the whole refusal.
-    `MCP_ALLOWED_ROUTES` in `backend/auth/mcp_capabilities.py` is the complete
-    set of routes the sidecar may call, and anything not on it is refused.
+    The sidecar has a fixed allow-list of routes it may call, and anything not
+    on that list is refused.
 
 !!! warning "This list holds while ECM requires authentication"
     The sidecar is refused on every route above in every mode, but the gates
-    behind most of the list (`RequireAdminIfEnabled`,
-    `RequireHumanAdminIfEnabled`) let an anonymous call through when
+    behind most of the list (the administrator checks that apply only while
+    authentication is on) let an anonymous call through when
     authentication is off. **With Settings → Authentication → Require
     Authentication disabled (a supported mode), most of the list above is
     reachable by anyone who can open a socket to ECM**, with no key at all.
-    `docs/auth_middleware.md` → "What `require_auth: false` permits" is the
-    authority on that mode and enumerates it; read it before turning
-    authentication off.
+    The [authentication middleware reference](https://github.com/MotWakorb/enhancedchannelmanager/blob/main/docs/auth_middleware.md)
+    (in the repository, not part of this guide) is the authority on that mode
+    and enumerates what it permits; read it before turning authentication off.
 
     Four things hold in **every** mode, auth-disabled included:
 
     - **The operator-facing `mcp_api_key` is never a backend credential.** ECM
       refuses it with `403` before any route runs, so a stolen key cannot be
       replayed straight at `/api/*` in any mode. This one has no preconditions:
-      the refusal happens before the `require_auth` branch is even consulted.
+      the refusal happens before ECM even checks whether authentication is
+      required.
     - **MCP-key rotation/revocation and the TLS certificate and private-key
-      lifecycle stay human-admin-only.** Those two gates carry
-      `enforce_when_auth_disabled=True`, so they keep enforcing once the
-      instance has an operator identity.
+      lifecycle stay human-admin-only.** Those two checks keep enforcing even
+      with authentication disabled, once the instance has an operator
+      identity.
     - **Outbound connection tests stay human-admin-only.** *Testing* a
-      cloud-storage target, sync target or alert method is gated by
-      `RequireHumanAdminForOutboundTest`, which also carries
-      `enforce_when_auth_disabled=True`, again once the instance has an
-      operator identity. These are the verbs that make ECM spend a stored
+      cloud-storage target, sync target or alert method needs a human
+      administrator, and that check also keeps enforcing with authentication
+      disabled once the instance has an operator identity. These are the verbs that make ECM spend a stored
       credential against a host the caller names and report the upstream
       verdict back. Note that *creating, changing and deleting* those same
       destinations is **not** in this group; see below.
     - **Administrator administration stays human-admin-only.**
       User, identity and authentication-settings administration
       (`/api/auth/admin/*`, `/api/auth/identities*` and the older
-      `/api/admin/users*`) chains `get_current_user`, which rejects a request
-      carrying no token in every mode, so a caller off the network cannot create
+      `/api/admin/users*`) always requires a signed-in user: a request
+      carrying no token is rejected in every mode, so a caller off the network cannot create
       an administrator or turn authentication off. The sidecar's *private*
       backend key is refused on every route the MCP tools do not use, in every
-      mode, by the backend's middleware and again by `get_current_user`. So
+      mode, by the backend's middleware and again by that signed-in-user
+      requirement. So
       neither the operator-facing
       `mcp_api_key` (refused outright, first bullet) nor the sidecar can
       administer accounts.
@@ -124,14 +125,15 @@ it outright.
     **If you believe the key leaked**, rotation is the first step, not the last:
 
     1. Rotate the key (below) and re-enter it in every configured client.
-    2. Read `GET /api/journal` for the exposure window to see what was changed.
+    2. Read the [Journal](../journal/index.md) for the exposure window to see what was changed.
     3. List your saved backups and delete any the attacker may have created.
        An artifact taken with **Include credentials** is a credential file.
     4. Re-verify channel, stream, EPG and Channel Pipeline configuration against
        what you expect; a modification made with the key looks like your own.
-    5. If authentication was disabled during the window, treat everything in
-       `docs/auth_middleware.md` → "What `require_auth: false` permits" as
-       reachable too, not just the MCP surface.
+    5. If authentication was disabled during the window, treat everything the
+       [authentication middleware reference](https://github.com/MotWakorb/enhancedchannelmanager/blob/main/docs/auth_middleware.md)
+       lists as permitted in that mode as reachable too, not just the MCP
+       surface.
 
 Destructive MCP tools additionally require two calls. The first is
 mutation-free: it resolves and shows you exactly what would be affected and

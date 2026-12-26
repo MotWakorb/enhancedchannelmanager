@@ -2,7 +2,7 @@
 
 General Settings is the first destination under **Connections** in the
 Settings navigation. It holds the Dispatcharr connection, stats-polling
-cadence and timezone, and backend/frontend logging levels.
+cadence and timezone, and the **Backend Log Level** and **Frontend Log Level**.
 
 > First connecting ECM to Dispatcharr for the very first time? See
 > [Getting Started](../getting-started/index.md) instead. This article

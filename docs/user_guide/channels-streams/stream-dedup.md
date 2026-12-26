@@ -24,7 +24,7 @@ This is the other half of the table, and it is the half that generates support q
 | A multi-stream selection or a multi-stream drop | The check runs on a single stream only. Bulk duplicate handling is the Pending Merges queue, which is fed by M3U refresh, not by the panel |
 | Dropping a stream onto an existing **channel row** | You have already told ECM which channel you mean, so there is nothing to disambiguate |
 | **Run Pipeline** and **Run Rule** (manual Channel Pipeline runs) | The dedup hook is gated to the M3U refresh trigger. A manual run reports itself as an API-triggered run, and the hook is bypassed for it entirely. Channels are created without a duplicate check |
-| CSV import (`POST /api/channels/import-csv`) | The import path never reaches the matcher |
+| **Import CSV** (in the Channel Manager menu) | The import path never reaches the matcher |
 
 The two interactive surfaces that *do* run the check now say so when the check did not produce a prompt. See [What ECM tells you when there is no prompt](#what-ecm-tells-you-when-there-is-no-prompt).
 
@@ -127,8 +127,7 @@ Things to know:
 2. The subnav bar shows a **Pending Merges** item with a count badge next to it.
 3. Click **Pending Merges** to open the page.
 
-> **The subnav is not always there.** It renders only when the pending count is above zero, or when you are already on the Pending Merges page. With an empty queue there is no subnav bar at all, not a **Pending Merges** item showing zero, so "I cannot find the Pending Merges link" almost always means "there is nothing pending". The count polls every 30 seconds, so a queue filled by an M3U refresh that just finished can take up to that long to appear. Resolving the last row leaves the subnav on screen while you are still on the page, so you always have a way back to **Channels & Streams**. (`frontend/src/components/tabs/ChannelManagerTab.tsx`: the condition is at line 480 and gates the whole `<nav>` at line 517.)
-
+> **The subnav is not always there.** It renders only when the pending count is above zero, or when you are already on the Pending Merges page. With an empty queue there is no subnav bar at all, not a **Pending Merges** item showing zero, so "I cannot find the Pending Merges link" almost always means "there is nothing pending". The count polls every 30 seconds, so a queue filled by an M3U refresh that just finished can take up to that long to appear. Resolving the last row leaves the subnav on screen while you are still on the page, so you always have a way back to **Channels & Streams**.
 The page lists all pending rows with:
 
 - Stream name
@@ -268,7 +267,7 @@ If you use the ECM MCP server with an AI agent, the dedup surface is exposed thr
 
 MCP-driven accepts and dismisses are recorded in the audit log with `trigger_context='mcp_tool'` and attributed to the MCP token, so the journal distinguishes AI-agent decisions from operator decisions.
 
-**An agent has to read two more fields than it used to before reporting a merge as done.** `accept_channel_merge` returns `dispatcharr_updated` alongside the rest of the outcome, and `status` is no longer always `'merged'`. `status` describes the ECM queue row: `'merged'` when the merge applied and the row left the queue, `'pending'` when it did not and the row stayed, flagged. `dispatcharr_updated` is what says whether the stream actually reached the channel. It is `false` for the five unresolvable-name cases above, with `unapplied_reason` carrying the same operator-actionable sentence the notice shows, and `null` on a replay of a merge an earlier request already resolved. **A `'pending'` result is retryable**: calling `accept_channel_merge` on that id again once the cause has cleared is a fresh accept, not a no-op, and `list_pending_channel_merges` returns the row with its `unapplied_reason` set so an agent can find its own unfinished work. The tool's own docstring instructs the agent to relay the reason rather than report success, but an agent driving the REST API directly should check the fields itself. Field-by-field semantics are in [`docs/api.md`](https://github.com/MotWakorb/enhancedchannelmanager/blob/main/docs/api.md#post-apichannel-mergesidaccept).
+**An agent has to read two more fields than it used to before reporting a merge as done.** `accept_channel_merge` returns `dispatcharr_updated` alongside the rest of the outcome, and `status` is no longer always `'merged'`. `status` describes the ECM queue row: `'merged'` when the merge applied and the row left the queue, `'pending'` when it did not and the row stayed, flagged. `dispatcharr_updated` is what says whether the stream actually reached the channel. It is `false` for the five unresolvable-name cases above, with `unapplied_reason` carrying the same operator-actionable sentence the notice shows, and `null` on a replay of a merge an earlier request already resolved. **A `'pending'` result is retryable**: calling `accept_channel_merge` on that id again once the cause has cleared is a fresh accept, not a no-op, and `list_pending_channel_merges` returns the row with its `unapplied_reason` set so an agent can find its own unfinished work. The tool's own description instructs the agent to relay the reason rather than report success, but an agent driving the REST API directly should check the fields itself. Field-by-field semantics are in [`docs/api.md`](https://github.com/MotWakorb/enhancedchannelmanager/blob/main/docs/api.md#post-apichannel-mergesidaccept).
 
 ---
 
@@ -288,11 +287,11 @@ They are retained indefinitely in ECM's database as an audit trail; there is cur
 
 **Does the dedup feature affect the Channel Pipeline feature's own collision detection?**
 
-No. The Channel Pipeline feature has its own unattended collision detection (`match_scope_target_group` / separate-not-merge). The dedup feature described in this guide is the *attended* (operator-driven) path. The two systems are independent and do not share a matcher.
+No. The Channel Pipeline feature has its own unattended collision detection (the rule's **Scope merge lookups to a target group** option, and its separate-not-merge behavior). The dedup feature described in this guide is the *attended* (operator-driven) path. The two systems are independent and do not share a matcher.
 
 **What does the confidence score represent?**
 
-It is a fuzzy string similarity score (0–100%) computed by RapidFuzz `token_set_ratio` against the stream name and the candidate channel name. Higher is a closer match. The matcher cleans both names before scoring, so variations in spacing, letter case, and Dispatcharr's channel-number prefix are factored in. That cleaner is the matcher's own and is not the normalization engine; see the next question.
+It is a fuzzy string similarity score (0–100%) computed with RapidFuzz's token-set comparison against the stream name and the candidate channel name. Higher is a closer match. The matcher cleans both names before scoring, so variations in spacing, letter case, and Dispatcharr's channel-number prefix are factored in. That cleaner is the matcher's own and is not the normalization engine; see the next question.
 
 **Does turning off "Normalization Rules" weaken the duplicate check?**
 

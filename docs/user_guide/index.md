@@ -133,7 +133,7 @@ section that owns (or will own) its "Common tasks" tutorials.
 Settings is one primary destination with many pages. Some subsections already have a
 home in an existing section: Normalization ([`normalization/`](normalization/index.md)),
 Backup & Restore ([`backup-restore/`](backup-restore/index.md)), and MCP
-Integration ([`integrations/mcp.md`](integrations/mcp.md)). These are
+Integration ([MCP Integration](integrations/mcp.md)). These are
 cross-linked from the Settings landing page once it ships rather than
 duplicated there.
 
@@ -152,4 +152,4 @@ duplicated there.
 | On-call runbooks (incident response) | [`docs/runbooks/`](https://github.com/MotWakorb/enhancedchannelmanager/tree/main/docs/runbooks) |
 | Service-level objectives | [`docs/sre/slos.md`](https://github.com/MotWakorb/enhancedchannelmanager/blob/main/docs/sre/slos.md) |
 | Release notes | Discord release-notes channel (see [`docs/discord_release_notes.md`](https://github.com/MotWakorb/enhancedchannelmanager/blob/main/docs/discord_release_notes.md)) |
-| Error telemetry & how to opt out | [`error-telemetry-opt-out.md`](error-telemetry-opt-out.md) |
+| Error telemetry & how to opt out | [Error telemetry and how to opt out](error-telemetry-opt-out.md) |

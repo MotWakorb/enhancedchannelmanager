@@ -89,8 +89,8 @@ When the opt-out is enabled:
 What still happens with the opt-out on:
 
 - All **legacy** stats keep recording: bandwidth totals
-  (`BandwidthDaily`), per-channel bandwidth (`ChannelBandwidth`),
-  unique-client connections (`UniqueClientConnection`). These pre-date
+  (the daily totals), per-channel bandwidth, and unique-client
+  connections. These pre-date
   Stats v2 and are not part of the opt-out surface. The original
   Stats page panels (bandwidth chart, total clients, peak bitrate) keep
   working.
