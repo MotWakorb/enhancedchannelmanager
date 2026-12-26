@@ -2421,18 +2421,19 @@ _URL_SCAN_COST_FAMILIES = {
 
 @pytest.mark.parametrize("family", sorted(_URL_SCAN_COST_FAMILIES))
 def test_the_url_scan_cost_grows_linearly_with_the_input_length(family):
-    """Quadrupling the input must not multiply the cost by ~16.
+    """An eightfold input must not multiply the cost by ~64.
 
     The companion to the budget test above, stated as the complexity property
     rather than as a wall-clock number: the quadratic pattern grew by a clean x4
-    per doubling (measured 1k/2k/4k/8k/16k/32k/64k/128k), so a x4 input growth
-    cost x16. The threshold is x8 — above the linear x4 plus interpreter noise,
-    below the quadratic x16.
+    per doubling (measured 1k/2k/4k/8k/16k/32k/64k/128k), so a x8 input growth
+    costs x64. The threshold is x16 (tests/_cpu_cost), above the linear x8
+    plus interpreter noise, below the quadratic x64. The table above was
+    measured with the earlier x4 input step, where the limit was x8.
 
     Bead eskiw: CPU time on this thread, best of three with the two sizes
     measured alternately (tests/_cpu_cost.assert_linear_growth), not wall
-    clock. The linear scan finishes these in tens of MICROseconds, where a x8
-    ratio is noise rather than signal, so a negligible absolute cost (under
+    clock. The linear scan finishes these in tens of MICROseconds, where a
+    growth ratio is noise rather than signal, so a negligible absolute cost (under
     0.05 s) also passes. Every quadratic variant measured on these families
     took >1 s at 200k, so the floor cannot rescue a broken scan.
     """

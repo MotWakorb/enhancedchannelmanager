@@ -225,7 +225,7 @@ _ADVERSARIAL = [
 
 @pytest.mark.parametrize("build, repeats", _ADVERSARIAL, ids=range(len(_ADVERSARIAL)))
 def test_path_rule_is_linear_on_adversarial_input(build, repeats):
-    # Bead eskiw: CPU-time growth from a quarter of the input to all of it,
+    # Bead eskiw: CPU-time growth from an eighth of the input to all of it,
     # not a 2 s wall-clock bound that a loaded runner can cross.
     def call(r):
         text = build(r)

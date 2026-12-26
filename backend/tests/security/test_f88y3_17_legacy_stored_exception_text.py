@@ -1011,7 +1011,7 @@ def test_codeql_redos_credential_only_scrub_is_linear(tail):
     rule ran ``[^\\s"'<>]*/(?:live|...)/...`` unanchored, quadratic on a long
     run of non-delimiters such as ``!``. 50,000 of them took seconds.
 
-    Bead joe9v: checked as CPU-time growth (a quarter of the run against all
+    Bead joe9v: checked as CPU-time growth (an eighth of the run against all
     of it), not a single 0.5 CPU s budget, which measured the host too."""
     from log_utils import redact_stored_credentials
 

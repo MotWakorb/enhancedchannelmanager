@@ -392,7 +392,7 @@ def _stored(text):
 def test_label_chain_is_linear():
     for tail, masked in ((f"{USER}:{PW}@prov.example.com", True), ("x@prov.example.com", False)):
         # 600k characters: a chain re-read with a slice per label (quadratic)
-        # grows about x16 for a x4 chain; one pass grows about x4 (bead
+        # grows about x64 for a x8 chain; one pass grows about x8 (bead
         # eskiw: CPU-time growth, not a 3 s wall-clock bound).
         assert_linear_growth(
             lambda labels, tail=tail: _stored("to:" * labels + tail), 200_000, label=tail
@@ -435,7 +435,7 @@ _ADVERSARIAL_UNITS = [
 
 # Bead eskiw: these were absolute wall-clock bounds (3 s, 1 s), which a
 # loaded runner can cross and a fast host can keep a quadratic rule under.
-# Each guard now measures the CPU-time growth from a quarter of the input to
+# Each guard now measures the CPU-time growth from an eighth of the input to
 # all of it (tests/_cpu_cost.assert_linear_growth).
 
 

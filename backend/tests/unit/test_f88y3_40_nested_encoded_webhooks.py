@@ -169,7 +169,7 @@ _PATHOLOGICAL = [
 
 @pytest.mark.parametrize("build, repeats", _PATHOLOGICAL, ids=range(len(_PATHOLOGICAL)))
 def test_pathological_input_cost_grows_linearly(build, repeats):
-    """Bead joe9v: CPU-time growth from a quarter of the input to all of it,
+    """Bead joe9v: CPU-time growth from an eighth of the input to all of it,
     not a single 3 CPU s budget (0.9 CPU s was measured on a loaded host, a
     three-fold margin a busier runner can cross)."""
     def call(r):

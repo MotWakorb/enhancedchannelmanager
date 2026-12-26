@@ -344,6 +344,6 @@ def _log_path(text):
 
 @pytest.mark.parametrize("unit", _ADVERSARIAL_UNITS)
 def test_log_path_is_linear_on_adversarial_input(unit):
-    # Bead eskiw: CPU-time growth from a quarter of the input to all of it,
+    # Bead eskiw: CPU-time growth from an eighth of the input to all of it,
     # not a 3 s wall-clock bound that a loaded runner can cross.
     assert_linear_growth(lambda n: _log_path(unit * (n // len(unit))), 100_000, label=unit)

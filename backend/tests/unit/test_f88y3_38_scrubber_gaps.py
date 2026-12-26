@@ -194,7 +194,7 @@ _ADVERSARIAL = [
 
 @pytest.mark.parametrize("build, repeats", _ADVERSARIAL, ids=range(len(_ADVERSARIAL)))
 def test_rules_are_linear_on_adversarial_input(build, repeats):
-    """Bead joe9v: CPU-time growth from a quarter of the input to all of it,
+    """Bead joe9v: CPU-time growth from an eighth of the input to all of it,
     not a single 2 CPU s budget, which a loaded runner can cross and a fast
     host can keep a quadratic rule under."""
     def call(r):

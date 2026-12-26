@@ -402,7 +402,7 @@ def test_non_token_text_is_unchanged(text):
 
 
 def test_bot_token_rule_is_linear_on_adversarial_input():
-    # Bead eskiw: CPU-time growth from a quarter of the input to all of it,
+    # Bead eskiw: CPU-time growth from an eighth of the input to all of it,
     # not a 1 s wall-clock bound that a loaded runner can cross.
     payloads = [
         (lambda r: "1" * r + ":", 200_000),

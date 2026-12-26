@@ -564,8 +564,8 @@ _ADVERSARIAL_UNITS = [
 # Bead eskiw: these were absolute wall-clock bounds (3 s, 1 s). A quadratic
 # rule on 100,000 characters costs from a few to about 18 CPU s depending on
 # the host, so no absolute bound both survives a loaded runner and fails the
-# regression everywhere. Each guard now measures the CPU-time growth from a
-# quarter of the input to all of it (tests/_cpu_cost.assert_linear_growth).
+# regression everywhere. Each guard now measures the CPU-time growth from an
+# eighth of the input to all of it (tests/_cpu_cost.assert_linear_growth).
 
 
 def _redact_both(text):

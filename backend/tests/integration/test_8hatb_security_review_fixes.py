@@ -405,8 +405,8 @@ def test_codeql_validators_reject_long_adversarial_input_in_linear_time(build, m
     Bead joe9v: both halves are checked without a CPU budget (0.5 s, single
     shot). The refusal is counted: neither pattern is applied to the value.
     The bounded patterns are checked by growth: with the length refusal
-    lifted, quadrupling the value must not multiply the CPU cost by about
-    sixteen, as an unbounded, unanchored rule would."""
+    lifted, an eightfold value must not multiply the CPU cost by about
+    sixty-four, as an unbounded, unanchored rule would."""
     import notification_validation
     from notification_validation import is_valid_discord_webhook, is_valid_telegram_bot_token
 

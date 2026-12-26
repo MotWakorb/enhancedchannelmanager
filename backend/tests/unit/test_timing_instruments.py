@@ -10,7 +10,13 @@ import re
 import pytest
 
 import safe_regex
-from tests._cpu_cost import assert_linear_growth
+import tests._cpu_cost as cpu_cost
+from tests._cpu_cost import (
+    assert_linear_growth,
+    cpu_growth,
+    describe_growth,
+    grows_superlinearly,
+)
 from tests._safe_regex_spy import recording_safe_regex
 
 GENUINE_REDOS = r"(a|aa)+b"
@@ -69,5 +75,28 @@ def test_linear_growth_passes_a_linear_cost():
 
 
 def test_linear_growth_fails_a_quadratic_cost():
-    with pytest.raises(AssertionError, match="CPU s"):
-        assert_linear_growth(_quadratic, 40_000, label="quadratic")
+    # 80,000 characters: about 1.4 CPU s at full size and 20 ms at an eighth
+    # on a development host, so neither measurement is near the timer's or
+    # the scheduler's granularity. The measured costs are in the failure
+    # message: at 40,000 and x4 this once passed on an arm64 CI runner with
+    # nothing to show why.
+    small, large = cpu_growth(_quadratic, 80_000)
+    assert grows_superlinearly(small, large), describe_growth(small, large, "quadratic not flagged")
+
+
+@pytest.mark.parametrize("small, large, raises", [
+    (0.1, 6.4, True),     # quadratic at x8
+    (0.1, 1.7, True),     # just past the limit (x16)
+    (0.1, 1.5, False),    # just under it
+    (0.1, 0.9, False),    # linear with noise
+    (0.001, 0.04, False),  # past the limit but negligible
+])
+def test_linear_growth_raises_past_the_limit(monkeypatch, small, large, raises):
+    # assert_linear_growth is cpu_growth plus grows_superlinearly: with the
+    # measurement fixed, the raise is pinned without timing anything.
+    monkeypatch.setattr(cpu_cost, "cpu_growth", lambda make_call, size: (small, large))
+    if raises:
+        with pytest.raises(AssertionError, match="CPU s"):
+            assert_linear_growth(_linear, 8, label="fixed")
+    else:
+        assert_linear_growth(_linear, 8, label="fixed")
