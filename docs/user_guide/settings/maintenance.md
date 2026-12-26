@@ -56,7 +56,7 @@ health for tools that read it (Dispatcharr stream-ordering rules, Teamarr):
 Skipped, deferred and cancelled probes write nothing. Failure and Black Screen
 Scan writes happen only when a value changes; a successful probe still updates
 its stats every time, as before. Keys Dispatcharr set itself are kept. Field details are in
-`docs/dispatcharr_api.md` → *Stream stats push*.
+the [Dispatcharr API notes](https://github.com/MotWakorb/enhancedchannelmanager/blob/main/docs/dispatcharr_api.md), under *Stream stats push*.
 
 ECM checks current provider connections plus its own active probes, and can use
 an eligible secondary profile with independent login capacity when the default
@@ -130,8 +130,7 @@ it still feeds the Framerate sort and the Low FPS flag. To refresh:
 
 1. Go to **Settings → Scheduled Tasks → Stream Probe** and click **Run Now**,
    or probe the affected streams from wherever your workflow starts a probe.
-2. After the probe finishes, check the stream's FPS badge or
-   `GET /api/stream-stats/{stream_id}`. It now shows the measured rate.
+2. After the probe finishes, check the stream's FPS badge. It now shows the measured rate.
 3. Run **Smart Sort** again on channels whose order depended on the old
    values. If **Automatically reorder streams in channels after probe
    completes** is on, the probe does this for you.
@@ -388,8 +387,8 @@ ECM](#refresh-frame-rates-stored-by-an-older-ecm). Run the Stream Probe
 task, or probe the affected streams. Then run Smart Sort again, unless
 automatic reordering after a probe is on. **Skip recently probed streams
 (hours)** delays this refresh in the same way. After a re-probe,
-`GET /api/stream-stats/{stream_id}` shows `download_throughput_bps` next
-to the media bitrates. A throughput far above `bitrate` means that
+the stream's stored stats show `download_throughput_bps` next
+to the media bitrates (an API-only field; see the field table above). A throughput far above `bitrate` means that
 provider bursts on connect.
 
 What a successful probe does to the stored bitrates:
@@ -436,6 +435,11 @@ statistics entirely. That's a separate, more destructive action.
 3. Review the results (these are groups with no M3U account and no
    content, typically leftovers from a deleted M3U account) and remove
    the ones you don't need.
+
+   An empty group you created yourself, in ECM or in Dispatcharr, also
+   appears here. Dispatcharr 0.33 and later attach such groups to its
+   built-in `custom` account, but that account is not a provider, so ECM
+   does not count it as an M3U account for this scan.
 
 **Result:** The orphaned groups you remove no longer appear in the Channel
 Manager's group list.

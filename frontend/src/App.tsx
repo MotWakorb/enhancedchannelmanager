@@ -28,6 +28,7 @@ import { HttpError } from './services/httpClient';
 import type { Channel, ChannelGroup, ChannelProfile, Stream, StreamGroupInfo, M3UAccount, M3UGroupSetting, Logo, EPGData, StreamProfile, EPGSource, ChannelListFilterSettings, CommitProgress, CommitFailure, StagedProfileIntent } from './types';
 import packageJson from '../package.json';
 import { logger } from './utils/logger';
+import { uploadLogoConfirmingReplace } from './utils/logoUpload';
 import { setDateFormatLocale } from './utils/formatting';
 import { OPEN_TASK_EDITOR_EVENT, OPEN_TASK_EDITOR_STORAGE_KEY } from './utils/openTaskEditor';
 import { computeAutoRename } from './utils/channelRename';
@@ -2013,7 +2014,7 @@ function App() {
 
   // Handle logo upload (for Guide tab edit modal)
   const handleLogoUpload = useCallback(async (file: File) => {
-    const logo = await api.uploadLogo(file);
+    const logo = await uploadLogoConfirmingReplace(file);
     return logo;
   }, []);
 
@@ -3309,7 +3310,7 @@ function App() {
           )}
           {activeTab === 'epg-manager' && (
             <ErrorBoundary key="tab-epg-manager" scopeLabel="EPG Manager tab" reloadMode="reset">
-              <EPGManagerTab onSourcesChange={loadEpgSources} hideEpgUrls={hideEpgUrls} />
+              <EPGManagerTab onSourcesChange={loadEpgSources} hideEpgUrls={hideEpgUrls} readOnly={!adminNavVisible} />
             </ErrorBoundary>
           )}
           {activeTab === 'guide' && (
@@ -3350,7 +3351,7 @@ function App() {
           )}
           {activeTab === 'stats' && (
             <ErrorBoundary key="tab-stats" scopeLabel="Stats tab" reloadMode="reset">
-              <StatsTab />
+              <StatsTab canStopPlayback={adminNavVisible} />
             </ErrorBoundary>
           )}
           {activeTab === 'settings' && (

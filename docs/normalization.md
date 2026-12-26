@@ -191,45 +191,63 @@ does not clean up existing duplicates or install refresh automation.
 
 ### Condition types
 
-- **`contains`**: substring match, case-insensitive.
-- **`starts_with` / `ends_with`**: anchored substring, case-insensitive.
-- **`regex`**: Python regex via `safe_regex` (100 ms timeout, size-bounded). Patterns run against the post-policy input.
+A rule carries one condition (`condition_type`, `condition_value`, `case_sensitive`) or, in compound mode, a `conditions[]` list. The supported `condition_type` values are exactly these six (`backend/normalization_engine.py`, `_match_single_condition` and `_match_rule`). Matching is case-insensitive unless the rule is case-sensitive.
+
+- **`contains`**: the pattern appears anywhere in the name.
+- **`starts_with`**: the name begins with the pattern **and** the next character is a separator (space, tab, `:`, `-`, `|` or `/`). `ES` does not match `ESPN`. It also does not match when the pattern is the entire name.
+- **`ends_with`**: the name ends with the pattern **and** the character before it is one of the same separators. `HD` does not match `ADHD`. It also does not match when the pattern is the entire name.
+- **`regex`**: a regular expression run through `safe_regex` (100 ms timeout, patterns over 500 characters are not run). Patterns run against the post-policy input.
+- **`tag_group`**: matches when any tag in the tag group `tag_group_id` appears at `tag_match_position` (`prefix`, `suffix` or `contains`, the default). `require_delimiter` makes a prefix or suffix match demand a strong delimiter (`:`, `-`, `|`, `/`) instead of a bare space. This type is evaluated only as a rule's single condition. Inside `conditions[]` the engine does not evaluate it, so it never matches there.
+- **`always`**: matches every name. Its pattern is ignored.
 - For literal preferred-name aliases, use **Mapped channels**, not an `equals` condition (unsupported).
-- **Compound**: boolean combinations via the `conditions[]` JSON; useful when one rule needs to match multiple unrelated suffixes.
+- **Compound**: `conditions[]` is a list of `{type, value, negate, case_sensitive}` entries combined by `condition_logic` (`AND`, the default, or `OR`). When `conditions` is set it takes precedence over the single-condition fields. Entry types are the five above other than `tag_group`. Useful when one rule needs to match multiple unrelated suffixes.
 
 ### Action types
 
-- **`replace`**: replace the matched portion with a literal string.
-- **`remove`**: replace the matched portion with the empty string.
-- For an authoritative preferred spelling, use **Mapped channels**, not a `set` action (unsupported).
-- **Conditional else-action**: the `else_action_value` branch fires when the condition does *not* match. Useful for "strip suffix if present, pass through otherwise."
+The supported `action_type` values are exactly these seven (`_apply_action`):
 
-`action_value` and `else_action_value` are literal templates. They are **not** regexes and **not** linted for regex safety.
+- **`strip_prefix`**: remove the matched text from the start, plus any separators right after it. Does nothing unless the match begins at the start of the name. Refused (the name is left unchanged) when what remains is a single generic word such as `Network`.
+- **`strip_suffix`**: remove the matched text from the end, plus any separators right before it. Does nothing unless the match ends at the end of the name. The same generic-word refusal applies.
+- **`remove`**: replace the matched portion with the empty string.
+- **`replace`**: replace the matched portion with the literal `action_value`.
+- **`regex_replace`**: a regex substitution over the whole name using the rule's `condition_value` as the pattern. It requires `condition_type` to be `regex`; with any other condition type the rule does nothing. `$1`-style backreferences in `action_value` are converted to Python's `\1`.
+- **`normalize_prefix`**: keep the matched prefix but standardize the separator after it. `action_value` is the separator, defaulting to ` | `. Does nothing unless the match begins at the start of the name.
+- **`capitalize`**: recase the whole name. `action_value` is `upper`, `lower`, `sentence` or (the default, also used for any other value) smart title case.
+- For an authoritative preferred spelling, use **Mapped channels**, not a `set` action (unsupported).
+- **Conditional else-action**: `else_action_type` / `else_action_value` run when the condition does *not* match. Useful for "strip suffix if present, pass through otherwise." In the else branch `replace` replaces the entire name, `remove` and `normalize_prefix` do nothing (they need a matched span), and `strip_prefix` / `strip_suffix` strip only leading or trailing separators and whitespace.
+
+`action_value` and `else_action_value` are literal templates. They are **not** regexes and **not** linted for regex safety. In particular, normalization does not check `$N` references in a `regex_replace` replacement against the pattern's capture groups at save time.
 
 ### Pattern linting: what gets rejected and why
 
 Regex patterns go through two checks:
 
 - **Runtime**: `safe_regex.search/match/sub` with a 100 ms timeout (bd-eio04.5). A pattern that takes longer raises a `[SAFE_REGEX]` WARN log line and the rule acts as if it did not match for that input (no crash, no partial result).
-- **Write-time linter**: `POST /api/normalization/rules` and `PATCH /api/normalization/rules/{id}` run the pattern through the lint scanner (bd-eio04.7) and reject pathological patterns with HTTP 422 before they land on disk. Rejected classes include:
-  - Unbounded repetition of a group that contains another repetition (`(a+)+`, `(.*)*`): classic ReDoS shapes.
-  - Bounded repetitions with counts above a safety ceiling.
-  - Lookbehind + lookahead combinations that push the engine into backtracking spirals.
-  - Oversize literal patterns (>4 KB).
+- **Write-time linter**: `POST /api/normalization/rules` and `PATCH /api/normalization/rules/{id}` run the rule's regex through the lint scanner (bd-eio04.7) and reject it with HTTP 422 before it lands on disk. Two things are linted: `condition_value` when `condition_type` is `regex`, and the `value` of every `regex` entry in `conditions[]`. `action_value` and `else_action_value` are never linted. The linter runs three checks, in this order, and stops at the first that fails:
+  1. **Length**: the pattern is longer than 500 characters.
+  2. **Compile**: the pattern does not compile.
+  3. **Nested quantifier**: an unbounded repetition (`+`, `*`, `{n,}`) wraps a group that itself contains an unbounded repetition, and something after it can force a failure and backtracking. `(a+)+$` and `(.*)*x` are the classic ReDoS shapes. Bounded repetitions, lookarounds and long literals are not rejected on their own merits; only the 500-character cap applies to them.
 
 See the Regex section in [`docs/style_guide.md`](style_guide.md) for the full style rules and rewrites for the common rejected shapes. <!-- pending bd-eio04.8: style_guide.md is in-flight as of 2026-04-22. -->
 
 ### Error messages and fixes
 
-| 422 detail code | What it means | Fix |
-|-|-|-|
-| `regex:nested_quantifier` | Pattern contains a repetition inside a repetition (ReDoS shape) | Replace the inner group with a character class; use possessive/atomic matching where available. |
-| `regex:oversize_bounded_repetition` | `{N,M}` with `N` or `M` over the ceiling | Use an unbounded `+` with an anchor, or split the pattern. |
-| `regex:oversize_pattern` | Pattern length exceeds the safety ceiling | Split into multiple rules chained through the pipeline. |
-| `regex:invalid_pattern` | Python's regex compiler rejected the pattern | Check bracket/paren balance, escape special characters. |
-| `regex:runtime_timeout` | Not raised at save; logged at runtime as `[SAFE_REGEX] pattern timed out` | Rewrite the pattern (see style guide Regex section) then re-save to retrigger the linter. |
+A rejected save returns HTTP 422 with `detail.error.code` set to `REGEX_VALIDATION_ERROR`, `detail.error.message` set to the first violation's message, and `detail.error.details[]` holding one entry per violation (`field`, `code`, `message`, `severity`, `detail`). The rule is not saved. In the rule editor the save fails and shows an error notification titled "Normalization"; the per-violation `code` is in the response body.
 
-To surface already-saved rules that now fail the linter (e.g., a rule saved before the linter existed), call `GET /api/normalization/lint-findings`. The UI shows a **Flagged** badge next to any rule with open findings. This is a view-only scan. It does not disable or modify rules.
+| `details[].code` | What it means | Fix |
+|-|-|-|
+| `REGEX_TOO_LONG` | Pattern is longer than 500 characters (`detail` carries `pattern_len` and `max_pattern_len`) | Split into multiple rules chained through the pipeline. |
+| `REGEX_COMPILE_ERROR` | The pattern does not compile (`detail.compile_error` carries the compiler's message) | Check bracket/paren balance, escape special characters. |
+| `REGEX_NESTED_QUANTIFIER` | A repetition inside a repetition followed by a terminator (ReDoS shape) | Replace the inner group with a character class, or remove the inner repetition. |
+
+Other codes you may see in `regex_lint.py` do not come from normalization saves:
+
+- `REGEX_GROUP_REF_OUT_OF_RANGE` is raised for the Channel Pipeline name transform on Create Channel / Create Group actions, when the replacement references a capture group (`$N`) the pattern does not define. Normalization does not check replacement templates.
+- `REGEX_TRIVIALLY_MATCHES_ALL`, `REGEX_REDUNDANT_ESCAPE_CARET` and `OPERATOR_VALUE_LOOKS_LIKE_REGEX` are warning-level advisories from the Channel Pipeline rule analyzer. They never block a save.
+
+A pattern that times out is not a save-time error. At runtime it logs `[SAFE_REGEX] pattern timed out` and the rule acts as if it did not match (see [`[SAFE_REGEX]` log entries](#safe_regex-log-entries)). Rewrite the pattern (see the style guide Regex section), then re-save.
+
+To list already-saved rules that would now fail the linter (for example, a rule saved before the linter existed), call `GET /api/normalization/lint-findings`. A scan that runs at every ECM startup records the findings, and the endpoint returns the normalization ones, so a rule you fix shows as cleared only after the next restart. This is a view-only scan. It does not disable or modify rules. The web UI does not call this endpoint and has no **Flagged** badge, so the API is the only way to see these findings today.
 
 ## Re-normalize existing channels
 
@@ -254,9 +272,9 @@ Do **not** use it to force a one-off rename of a single channel. Edit the channe
 
 3. For each row you see:
    - `current_name`: what's stored today.
-   - `new_name`: what the current rule set would produce.
-   - `collision`: `true` if `new_name` matches another existing channel's name. In this case, `rename` is not a legal action; `merge` (into the colliding channel) or `skip` are the choices.
-   - Rule-trace drawer: click to expand and see which rule_ids fired, in order, with the input and output at each step.
+   - `proposed_name`: what the current rule set would produce.
+   - `collision`: `true` if `proposed_name` matches another existing channel's name (`collision_target_id` and `collision_target_name` identify it). In this case, `rename` is not a legal action; `merge` (into the colliding channel) or `skip` are the choices. `suggested_action` is `merge` for a collision and `rename` otherwise.
+   - Rule-trace drawer: click to expand and see the `transformations` list: which `rule_id`s fired, in order, with the `before` and `after` text at each step.
 
 4. If the row is correct and the output is what you want, select **rename** (or **merge** if there's a collision you want to fold into an existing channel).
 5. If the row is wrong, select **skip**. Unspecified rows default to **skip**. The endpoint will not touch a channel unless you explicitly asked.
@@ -270,12 +288,17 @@ The execute call takes an `actions[]` array keyed by `channel_id`. Only the chan
 - **Channel numbers**: preserved. A rename does not renumber; a merge folds the source channel's streams into the target and deletes the source, so the source's number becomes available.
 - **Channel groups**: preserved on rename; the merged channel stays in its original group on merge.
 - **Watch history / stats**: preserved on rename (same `channel_id`); on merge, the source's history is deleted with the source row. The target's history is not backfilled.
-- **Journal**: every rename and every merge is logged under the `normalization` category with the `rule_set_hash` computed at execute time. Use the **Journal** page (or `GET /api/journal?category=normalization`) to audit and to drive undo.
+- **Journal**: normalization writes no entries under a `normalization` category. Every execute run writes under the **`channel`** category:
+  - one `rename` entry per renamed channel (`before_value.name` and `after_value.name`; description ends "via normalization apply-to-channels");
+  - one `merge` entry per merged channel (source and target channel ids, names and stream counts in `before_value`; `streams_added` and `deleted_source_id` in `after_value`);
+  - one `bulk_apply_normalization` summary entry for the run, whose `before_value.rule_set_hash` is the hash computed at execute time and whose `after_value` holds the renamed, merged, skipped and error counts. The per-row `rename` and `merge` entries do not carry the hash.
+
+  Use the **Journal** page, or `GET /api/journal?category=channel&action_type=bulk_apply_normalization` for the run summaries, to audit. Add `search=normalization apply-to-channels` (matched against the description) to list the per-row entries; `action_type=rename` or `action_type=merge` narrows them further. A query with `category=normalization` returns nothing.
 
 ### Undo via journal, rollback
 
-- Each journal entry carries enough information to reverse the action: the `channel_id`, the `before_name`, the `after_name`, and the merge pointer if applicable.
-- The undo path is **manual**. There is no "undo all" button today. To reverse a rename, edit the channel back to `before_name` via the channels UI or `PATCH /api/channels/{id}`. To reverse a merge, you must recreate the source channel and re-link its streams; that is non-trivial and is the reason dry-run + per-row review is mandatory.
+- A journal entry records what is needed to reverse the action by hand: for a rename, the channel's `entity_id` and its name before and after (`before_value.name`, `after_value.name`); for a merge, the source and target channel ids and names and the stream counts. The Journal has no undo button.
+- The undo path is **manual**. There is no "undo all" button today. To reverse a rename, edit the channel back to its `before_value.name` via the channels UI or `PATCH /api/channels/{id}`. To reverse a merge, you must recreate the source channel and re-link its streams; that is non-trivial and is the reason dry-run + per-row review is mandatory.
 - If you need to roll back a whole run, the fastest path is a DB restore from backup (see [`docs/runbooks/v0.16.0-rollback.md`](runbooks/v0.16.0-rollback.md) for the rollback mechanics, though that runbook is for release rollback, not data rollback). File a bead before restoring so the scope is recorded.
 - To roll back the *policy* (not data): flip `ECM_NORMALIZATION_UNIFIED_POLICY` back to `false` and restart per [`docs/runbooks/normalization-unified-policy.md`](runbooks/normalization-unified-policy.md).
 
@@ -289,7 +312,7 @@ Work this checklist in order:
 2. **Homoglyph.** Cyrillic `А` (U+0410) and Latin `A` (U+0041) render identically. The default policy does NOT normalize homoglyphs: copy the exact bytes from the raw input into your pattern, OR enable the [confusables fold](#confusables-fold-opt-in-bd-sc5s4) (`ECM_NORMALIZATION_CONFUSABLES_FOLD=true`) so Cyrillic / Greek / math / fullwidth look-alikes collapse to Latin/ASCII before matching.
 3. **Cf code point you didn't see.** `​` (ZWSP) is invisible. If the policy strips it, your pattern against `RTL HD` won't see the `​` that was in the raw input, which is correct behavior, but if you're testing against a pre-policy byte stream, the pattern will miss. Always use Test Rules (which applies the policy) for debugging, not raw-byte regex checks.
 4. **Rule ordering.** Does an earlier rule in the pipeline already transform the input away from what your pattern expects? The Test Rules trace drawer shows the intermediate values; read it top-down.
-5. **Regex timeout.** Check logs for `[SAFE_REGEX]` WARN mentioning your rule_id. If present, the pattern is timing out on this input. Rewrite per style guide.
+5. **Regex timeout.** Check logs for a `[SAFE_REGEX]` WARN whose `pattern_excerpt` matches your pattern (the line carries no rule id). If present, the pattern is timing out on this input. Rewrite per style guide.
 
 ### "Channel Pipeline stopped stripping country prefixes / quality suffixes after upgrade" (bd-0tryb)
 
@@ -325,20 +348,22 @@ Leave both off if your provider uses spacing/case to distinguish genuinely diffe
 ### `[SAFE_REGEX]` log entries
 
 ```
-[SAFE_REGEX] pattern timed out rule_id=42 pattern=<redacted>
-[SAFE_REGEX] oversize pattern rejected field=condition_value
-[SAFE_REGEX] compile error at search pattern=<redacted>
+[SAFE_REGEX] pattern timed out pattern_sha256=<sha256> pattern_excerpt='<first part of the pattern>' text_len=48 timeout_ms=100 caller=<calling function>
+[SAFE_REGEX] oversize pattern rejected pattern_sha256=<sha256> pattern_excerpt='<first part of the pattern>' text_len=48 pattern_len=612 max_pattern_len=500 caller=<calling function>
+[SAFE_REGEX] compile error at search pattern_sha256=<sha256> pattern_excerpt='<first part of the pattern>' error=<compiler message> caller=<calling function>
 ```
 
+The lines identify the pattern by its SHA-256 and a short excerpt, never the full pattern, and they do not carry a rule id. To find the rule, match the excerpt against your rules.
+
 - **Timeout**: the pattern exceeded 100 ms against a specific input. The rule *did not match* for that input; the log is the only signal. Rewrite the pattern and re-save.
-- **Oversize**: caught at runtime as a secondary defense; the write-time linter should have caught it first. If you see this without a matching 422 on save, file a bead.
-- **Compile error**: pattern is malformed. The write-time linter should reject these; a compile error at runtime means the pattern was stored before the linter existed.
+- **Oversize**: the pattern is longer than 500 characters. Caught at runtime as a secondary defense; the write-time linter should have caught it first (`REGEX_TOO_LONG`). If you see this without a matching 422 on save, file a bead.
+- **Compile error**: pattern is malformed. The write-time linter should reject these (`REGEX_COMPILE_ERROR`); a compile error at runtime means the pattern was stored before the linter existed.
 
-### Flagged pre-lint rows
+### Pre-lint rows with findings
 
-`GET /api/normalization/lint-findings` returns one entry per saved rule that would fail the current linter. Rows are not disabled or modified automatically. The scan is view-only. The UI surfaces these in the rule list with a **Flagged** badge.
+`GET /api/normalization/lint-findings` returns one entry per finding on a saved rule that would fail the current linter. Rows are not disabled or modified automatically. The scan is view-only, and the web UI does not show these findings (there is no **Flagged** badge or other marker in the rule list).
 
-To clear a flag: edit the rule, fix the pattern per style guide, save. The linter runs on save and the finding is cleared when the pattern passes.
+To clear a finding: edit the rule, fix the pattern per style guide, save. The linter runs on save and rejects the save until the pattern passes. The stored finding itself is only rewritten by the startup scan, so it stays in the endpoint's output until the next ECM restart.
 
 ### Self-serve diagnosis: `trace_id` + metrics
 

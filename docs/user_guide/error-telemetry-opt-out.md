@@ -89,7 +89,7 @@ Changes take effect on the next settings reload (usually immediate; restart the 
 - The frontend reporter **short-circuits** before building the payload. No network call is issued.
 - The backend endpoint that receives these reports **returns 204** immediately without reading the body, validating it, incrementing any counter, or writing any log line.
 - The three `ecm_client_errors_*` metrics stay flat.
-- Your app still works the same way it did before. Crashes are still handled by the React `ErrorBoundary` and the user-visible fallback UI; you just don't get a counter increment.
+- Your app still works the same way it did before. Crashes are still handled by the same on-screen error fallback as before; you just don't get a counter increment.
 
 ## What can I learn from the data (if I leave it on)?
 

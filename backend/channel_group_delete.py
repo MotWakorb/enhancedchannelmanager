@@ -12,6 +12,7 @@ from channel_group_reparent import (
     UngroupedTargetUnavailable,
 )
 from database import get_session
+from group_delete_refusals import GROUP_VALIDATION_CAUSES, validation_messages
 from log_utils import get_registered_sensitive_value_forms, redact_exception_text
 from operator_names import (
     UNNAMED_GROUP, UNNAMED_M3U_ACCOUNT, UNREAD_GROUP, display_name, name_phrase,
@@ -22,11 +23,6 @@ from tls.redaction import redact_secret_values
 logger = logging.getLogger(__name__)
 
 _URL_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s\"'<>]+")
-_VALIDATION_FIELDS = ("error", "detail", "non_field_errors", "channel_group_id")
-_GROUP_VALIDATION_CAUSES = (
-    "Cannot delete group with associated channels",
-    "Cannot delete group with M3U account associations",
-)
 
 
 @dataclass(frozen=True)
@@ -222,17 +218,12 @@ def group_delete_failure_detail(
                 body = None
             # Never forward arbitrary metadata, nested objects, HTML, or the
             # exception string (HTTPX includes the request URL there).
-            messages = []
-            if isinstance(body, dict):
-                for field in _VALIDATION_FIELDS:
-                    value = body.get(field)
-                    values = value if isinstance(value, list) else [value]
-                    messages.extend(v for v in values if isinstance(v, str))
+            messages = validation_messages(body)
             # Normalize known producer reasons to fixed prose, rather than
             # trusting a validation message not to contain unregistered secrets.
             causes = [
                 cause
-                for cause in _GROUP_VALIDATION_CAUSES
+                for cause in GROUP_VALIDATION_CAUSES
                 if any(message.startswith(cause) for message in messages)
             ]
             if causes:

@@ -99,6 +99,9 @@ async def profile_boundary(monkeypatch, test_session):
     app = FastAPI()
     app.dependency_overrides[get_session] = lambda: test_session
     app.include_router(profiles.router)
+    # The profile writes live on their own router since bead vrjwg; ``main``
+    # mounts it behind the admin gate, which this adapter test does not need.
+    app.include_router(profiles.channel_profile_admin_router)
     app.include_router(channels.router)
     try:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://synthetic-ecm") as local:

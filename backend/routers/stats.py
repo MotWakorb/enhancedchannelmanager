@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from auth.dependencies import get_current_user
+from auth.dependencies import get_current_user, require_admin_for
 from auth.settings import get_auth_settings
 from bandwidth_tracker import (
     BandwidthTracker,
@@ -32,6 +32,11 @@ from routers.streams import _get_stream_channel_index
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/stats", tags=["Stats"])
+
+# bead vrjwg: stopping a channel or a viewer's connection ends playback for
+# whoever is watching, so both are admin-only. No MCP tool calls them.
+_ADMIN_STOP_CHANNEL = require_admin_for("stop a playing channel")
+_ADMIN_STOP_CLIENT = require_admin_for("disconnect a viewer")
 
 
 # =============================================================================
@@ -1144,7 +1149,7 @@ async def get_system_events(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.post("/channels/{channel_id}/stop")
+@router.post("/channels/{channel_id}/stop", dependencies=[_ADMIN_STOP_CHANNEL])
 async def stop_channel(channel_id: str):
     """Stop a channel and release all associated resources."""
     try:
@@ -1165,7 +1170,7 @@ async def stop_channel(channel_id: str):
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.post("/channels/{channel_id}/stop-client")
+@router.post("/channels/{channel_id}/stop-client", dependencies=[_ADMIN_STOP_CLIENT])
 async def stop_client(channel_id: str):
     """Stop a specific client connection."""
     try:

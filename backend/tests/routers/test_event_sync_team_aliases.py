@@ -99,7 +99,10 @@ class TestPutTeamAliases:
         assert response.json() == {"groups": [], "journalRowsUnwritten": 0}
 
     @pytest.mark.asyncio
-    async def test_storage_failure_uses_sanitized_app_level_503(self):
+    async def test_storage_failure_uses_sanitized_app_level_503(self, async_client):
+        # ``async_client`` is requested for its database-session override only:
+        # the route's admin gate (bead suwcv) resolves a session. This test
+        # sends through its own transport so app exceptions are not re-raised.
         from main import app
 
         secret = "mcp-secret-that-must-not-escape"

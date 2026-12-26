@@ -6,8 +6,8 @@ Two different settings look like they should do the same thing, but don't:
 
 | Setting | Where | What it actually controls |
 |-|-|-|
-| **Channel Sort** (`sort_field` / `sort_order`) | Rule → Output & Run phase | The order streams are *processed*, and (only when the rule's Create Channel action has a fixed starting number) the order channels are renumbered into that range. |
-| **Sort Group** action (`sort_group`) | Rule → Actions | Alphabetically sorts and renumbers **all** channels in a group, once per run, regardless of how the channels were created. |
+| **Channel Sort** (and its Ascending/Descending order) | Rule → Output & Run phase | The order streams are *processed*, and (only when the rule's Create Channel action has a fixed starting number) the order channels are renumbered into that range. |
+| **Sort Group** action | Rule → Actions | Alphabetically sorts and renumbers **all** channels in a group, once per run, regardless of how the channels were created. |
 
 If your Create Channel action's **Channel Number** is left on **Auto** (the
 default), Channel Sort's renumbering half is silently skipped. See
@@ -17,25 +17,25 @@ instead of relying on Channel Sort + a fixed number range.
 
 ## What Channel Sort actually does
 
-`sort_field` (e.g. "Stream Name") primarily controls **stream processing
+**Channel Sort** (e.g. "Stream Name") primarily controls **stream processing
 order** within a rule: the sequence channels get created/updated in as the
 engine walks matching streams. That has a real, visible side effect: when a
 rule's Create Channel action has a fixed starting number (a range like
 `400-99999`, not Auto), the engine renumbers the channels it created *for that
-rule* in `sort_field` order, starting at that number. That's Pass 3 of the
-Channel Pipeline engine.
+rule* in Channel Sort order, starting at that number. That's the third pass of
+the Channel Pipeline engine.
 
-What `sort_field` does **not** do: renumber channels for a rule using **Auto**
+What Channel Sort does **not** do: renumber channels for a rule using **Auto**
 numbering, or touch channels created by a different rule, or reorder channels
 that already have their final numbers from a previous run.
 
 ## The Auto gotcha
 
-`channel_number` on a Create Channel action defaults to `"auto"` (sequential
-numbering: Dispatcharr assigns the next available number). With `"auto"`,
+**Channel Number** on a Create Channel action defaults to **Auto** (sequential
+numbering: Dispatcharr assigns the next available number). With Auto,
 the engine has no fixed range to renumber into, so **the rule-level renumber
 pass is skipped entirely for that rule**, silently, with no warning in the
-UI or execution log. Your `sort_field` setting still affects processing
+execution log. Your Channel Sort setting still affects processing
 order, but the channel numbers you see afterward are whatever Dispatcharr
 assigned at creation time, not an alphabetical sequence.
 
@@ -61,12 +61,12 @@ Fields:
 
 | Field | Meaning |
 |-|-|
-| `order` | `asc` (A→Z, default) or `desc` (Z→A). |
-| `starting_number` | First channel number to assign. Leave blank to keep the group's current lowest channel number (or start at 1 if none is set yet). |
-| `strip_numbers` | Ignore leading channel numbers embedded in stream/channel names when sorting (default on). |
-| `ignore_country` | Ignore a country prefix like `US \|` or `UK:` when sorting (default off). |
+| **Order** | **A → Z (ascending)** (default) or **Z → A (descending)**. |
+| **Starting Channel Number** | First channel number to assign. Leave blank to keep the group's current lowest channel number (or start at 1 if none is set yet). |
+| **Ignore channel numbers in names when sorting** | Ignore leading channel numbers embedded in stream/channel names when sorting (default on). |
+| **Ignore country prefix when sorting** | Ignore a country prefix like `US \|` or `UK:` when sorting (default off). |
 
-Sort Group runs **after** the rule-level `sort_field` renumber pass, so if a
+Sort Group runs **after** the rule-level Channel Sort renumber pass, so if a
 rule somehow has both configured for overlapping channels, Sort Group's
 result wins. It's the more specific, per-action request.
 
@@ -76,27 +76,19 @@ This matches the original request that prompted this page: a Polish channel
 group numbered from 1, and a US channel group numbered from 400, each kept
 alphabetically sorted as new channels are created.
 
-In these examples `epg_id` is the id of an EPG source, as shown by the `list_epg_sources` MCP tool.
+In these examples the **Assign EPG** action points at the EPG source you want to use, picked from the source list in the action editor.
 
 **Rule 1: Polish channels**, actions in order:
 
-```json
-[
-  { "type": "create_channel", "name_template": "{stream_name}", "group_id": 1, "if_exists": "merge" },
-  { "type": "assign_epg", "epg_id": 1 },
-  { "type": "sort_group", "order": "asc", "starting_number": 1, "strip_numbers": true }
-]
-```
+1. **Create Channel**: Name Template `{stream_name}`, Target Group set to the Polish group, If Exists set to **Merge (create if new)**.
+2. **Assign EPG**: your EPG source.
+3. **Sort Group**: Order **A → Z (ascending)**, Starting Channel Number `1`, **Ignore channel numbers in names when sorting** on.
 
 **Rule 2: US channels**, actions in order:
 
-```json
-[
-  { "type": "create_channel", "name_template": "{stream_name}", "group_id": 2, "if_exists": "merge" },
-  { "type": "assign_epg", "epg_id": 1 },
-  { "type": "sort_group", "order": "asc", "starting_number": 400, "strip_numbers": true }
-]
-```
+1. **Create Channel**: Name Template `{stream_name}`, Target Group set to the US group, If Exists set to **Merge (create if new)**.
+2. **Assign EPG**: your EPG source.
+3. **Sort Group**: Order **A → Z (ascending)**, Starting Channel Number `400`, **Ignore channel numbers in names when sorting** on.
 
 Leave each rule's Create Channel **Channel Number on Auto**. Sort Group
 handles the final numbering, so there's no need to fight over a fixed range.
@@ -104,8 +96,8 @@ Leave the rule's own **Channel Sort** field blank (`"No sorting"`); it isn't
 needed here and only controls processing order, not the alphabetical
 renumber you actually want.
 
-Each run: streams are matched, channels are created/merged into group 1 or
-group 2, and then (once per group, after every stream in the run has been
+Each run: streams are matched, channels are created/merged into the Polish group or
+the US group, and then (once per group, after every stream in the run has been
 processed) Sort Group alphabetically sorts and renumbers the whole group.
 Because it renumbers the **whole group** each time (not just channels
 created this run), new channels always land in the right alphabetical slot

@@ -248,6 +248,8 @@ _DISPATCHARR_FIELD_LABELS: dict[str, str] = {
     "url": "URL",
     "server_url": "Server URL",
     "api_key": "API key",
+    # A Dispatcharr user's XC login, the "XC Password" field of its user form.
+    "custom_properties.xc_password": "XC password",
 }
 _WEBHOOK_HEADER_PREFIX = "headers."
 
@@ -310,6 +312,11 @@ CREDENTIAL_SECRET_KEYS: frozenset[str] = frozenset(
         "auth_token",
         "bearer_token",
         "passphrase",
+        # A Dispatcharr user's Xtream Codes login password, in clear in its
+        # ``custom_properties`` and returned by ``GET /api/accounts/users/``.
+        # Matching is by exact key name, so ``password`` alone missed it and
+        # standard artifacts carried it (bead gb50p).
+        "xc_password",
     }
 )
 PROVIDER_IDENTITY_KEYS: frozenset[str] = frozenset({"username"})

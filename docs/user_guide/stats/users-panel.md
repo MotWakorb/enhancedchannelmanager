@@ -63,7 +63,7 @@ Selecting a range restricts all rows to observations within that window. Watch t
 
 ### Polling cadence
 
-ECM's `BandwidthTracker` polls Dispatcharr for active channel activity on a fixed interval: **10 seconds by default** (configurable via `stats_poll_interval` in Settings). Each time a user is seen streaming a channel during a poll, ECM writes one row to the `session_telemetry` table recording:
+ECM's bandwidth tracker polls Dispatcharr for active channel activity on a fixed interval: **10 seconds by default** (configurable with **Poll interval (seconds)** under **Stats Polling** in General Settings). Each time a user is seen streaming a channel during a poll, ECM writes one row to the `session_telemetry` table recording:
 
 - The user's ID
 - The channel being watched

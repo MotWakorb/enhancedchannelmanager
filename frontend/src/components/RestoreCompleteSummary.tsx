@@ -66,6 +66,7 @@ interface RestoreCompleteSummaryProps {
 
 const ENTITY_LABELS: Record<RestoreEntityType, string> = {
   m3u_account: 'M3U accounts',
+  m3u_account_profile: 'M3U account profiles',
   epg_source: 'EPG sources',
   channel_group: 'Channel groups',
   channel_profile: 'Channel profiles',
@@ -115,6 +116,9 @@ const SKIP_REASON_LABELS: Record<RestoreSkipReason, string> = {
   // Bead lbkez. This install's outbound address policy refuses the alert
   // method's destination; a note names the method.
   destination_refused: 'Destination refused (outbound address policy)',
+  // Bead 56kbr. The profile's URL patterns were left out on purpose; a note
+  // names the account and the profile.
+  profile_patterns_withheld: 'URL patterns not restored (set them up again)',
 };
 
 const FAILURE_REASON_LABELS: Record<RestoreFailureReason, string> = {

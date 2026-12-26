@@ -218,3 +218,37 @@ describe('TaskEditorModal — Database Cleanup settings retention (zbnw7)', () =
     expect(api.getSettings).not.toHaveBeenCalled();
   });
 });
+
+// bead enhancedchannelmanager-j15fw: the backend refuses a non-admin save of
+// every retention window here (the settings windows since bead 69z37, the task
+// config because Database Cleanup is a privileged task). A non-admin sees them
+// disabled, with the notice the Settings pages use, instead of a late refusal.
+describe('TaskEditorModal — Database Cleanup retention for a non-admin (j15fw)', () => {
+  const NOTICE =
+    'Only an administrator can change these settings. They apply to every ECM user, so they are read-only for your account.';
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(api.getSettings).mockResolvedValue(storedSettings());
+  });
+
+  it('disables every retention field and shows the Settings notice', async () => {
+    render(<TaskEditorModal task={makeCleanupTask()} onClose={vi.fn()} onSaved={vi.fn()} readOnly />);
+    const snapshot = await screen.findByRole('spinbutton', { name: LABELS.snapshot });
+
+    expect(screen.getByText(NOTICE)).toBeInTheDocument();
+    expect(snapshot).toBeDisabled();
+    expect(screen.getByRole('spinbutton', { name: LABELS.changeLog })).toBeDisabled();
+    expect(screen.getByRole('spinbutton', { name: LABELS.clients })).toBeDisabled();
+    expect(screen.getByRole('spinbutton', { name: /event sync pending review retention/i })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: /compact database after cleanup/i })).toBeDisabled();
+  });
+
+  it('leaves the fields editable, with no notice, for an admin', async () => {
+    renderEditor();
+    const snapshot = await screen.findByRole('spinbutton', { name: LABELS.snapshot });
+
+    expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
+    expect(snapshot).not.toBeDisabled();
+  });
+});

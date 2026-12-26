@@ -75,9 +75,11 @@ interface SortableEPGSourceRowProps {
   onToggleActive: (source: EPGSource) => void;
   hideEpgUrls?: boolean;
   isTied?: boolean;
+  /** A non-admin may not change, refresh or delete a source (bead vrjwg). */
+  readOnly?: boolean;
 }
 
-function SortableEPGSourceRow({ source, onEdit, onDelete, onRefresh, onToggleActive, hideEpgUrls = false, isTied = false }: SortableEPGSourceRowProps) {
+function SortableEPGSourceRow({ source, onEdit, onDelete, onRefresh, onToggleActive, hideEpgUrls = false, isTied = false, readOnly = false }: SortableEPGSourceRowProps) {
   const {
     attributes,
     listeners,
@@ -155,11 +157,13 @@ function SortableEPGSourceRow({ source, onEdit, onDelete, onRefresh, onToggleAct
           onClick: () => { navigator.clipboard.writeText(source.url!); },
         }]
       : []),
-    {
-      label: 'Delete',
-      icon: 'delete',
-      onClick: () => onDelete(source),
-    },
+    ...(readOnly
+      ? []
+      : [{
+          label: 'Delete',
+          icon: 'delete',
+          onClick: () => onDelete(source),
+        }]),
   ];
 
   const getSourceTypeLabel = (type: EPGSourceType) => {
@@ -238,6 +242,7 @@ function SortableEPGSourceRow({ source, onEdit, onDelete, onRefresh, onToggleAct
           title={source.is_active ? 'Disable' : 'Enable'}
           aria-label={source.is_active ? 'Disable EPG source' : 'Enable EPG source'}
           aria-pressed={source.is_active}
+          disabled={readOnly}
         >
           <span className="material-icons" aria-hidden="true">
             {source.is_active ? 'toggle_on' : 'toggle_off'}
@@ -247,7 +252,7 @@ function SortableEPGSourceRow({ source, onEdit, onDelete, onRefresh, onToggleAct
           className="action-btn"
           onClick={() => onRefresh(source)}
           title="Refresh"
-          disabled={!source.is_active || source.status === 'fetching' || source.status === 'parsing'}
+          disabled={readOnly || !source.is_active || source.status === 'fetching' || source.status === 'parsing'}
           aria-label="Refresh EPG source"
         >
           <span className="material-icons" aria-hidden="true">refresh</span>
@@ -257,10 +262,13 @@ function SortableEPGSourceRow({ source, onEdit, onDelete, onRefresh, onToggleAct
           onClick={() => onEdit(source)}
           title="Edit"
           aria-label="Edit EPG source"
+          disabled={readOnly}
         >
           <span className="material-icons" aria-hidden="true">edit</span>
         </button>
-        <OverflowMenu items={rowMenuItems} label={`More actions for ${source.name}`} />
+        {rowMenuItems.length > 0 && (
+          <OverflowMenu items={rowMenuItems} label={`More actions for ${source.name}`} />
+        )}
       </div>
     </div>
   );
@@ -837,9 +845,15 @@ function SDLineupManager({ sourceId }: SDLineupManagerProps) {
 interface EPGManagerTabProps {
   onSourcesChange?: () => void;
   hideEpgUrls?: boolean;
+  /**
+   * The signed-in user is not an administrator (bead vrjwg). EPG sources are
+   * shared by every user, so their writes, refreshes and reorder are
+   * admin-only and the tab opens read-only.
+   */
+  readOnly?: boolean;
 }
 
-export function EPGManagerTab({ onSourcesChange, hideEpgUrls = false }: EPGManagerTabProps) {
+export function EPGManagerTab({ onSourcesChange, hideEpgUrls = false, readOnly = false }: EPGManagerTabProps) {
   const notifications = useNotifications();
   const [sources, setSources] = useState<EPGSource[]>([]);
   const [dummySources, setDummySources] = useState<EPGSource[]>([]);
@@ -1205,7 +1219,7 @@ export function EPGManagerTab({ onSourcesChange, hideEpgUrls = false }: EPGManag
   return (
     <div className="epg-manager-tab">
       <RouteHeaderSlot name="primary-action">
-        <button className="btn-primary" onClick={handleAddSource}>
+        <button className="btn-primary" onClick={handleAddSource} disabled={readOnly}>
           <span className="material-icons">add</span>
           Add Standard EPG
         </button>
@@ -1236,6 +1250,7 @@ export function EPGManagerTab({ onSourcesChange, hideEpgUrls = false }: EPGManag
           label="EPG source controls"
           sortView={sources.length > 1 ? <button
             className="btn-secondary"
+            disabled={readOnly}
             onClick={() => setIsReorderMode((v) => !v)}
             title={isReorderMode ? 'Exit reorder mode' : 'Reorder priority'}
           >
@@ -1243,12 +1258,12 @@ export function EPGManagerTab({ onSourcesChange, hideEpgUrls = false }: EPGManag
             {isReorderMode ? 'Done' : 'Reorder'}
           </button> : undefined}
           secondaryActions={<>
-            <button className="btn-secondary" onClick={handleRefreshAll} disabled={refreshingAll}>
+            <button className="btn-secondary" onClick={handleRefreshAll} disabled={readOnly || refreshingAll}>
               <span className={`material-icons ${refreshingAll ? 'spinning' : ''}`}>sync</span>
               {refreshingAll ? 'Refreshing...' : 'Refresh All'}
             </button>
             {sources.length > 1 && (
-              <button className="btn-secondary" onClick={() => setMigrationOpen(true)}>
+              <button className="btn-secondary" onClick={() => setMigrationOpen(true)} disabled={readOnly}>
                 <span className="material-icons">swap_horiz</span>
                 Migrate Guides
               </button>
@@ -1267,13 +1282,18 @@ export function EPGManagerTab({ onSourcesChange, hideEpgUrls = false }: EPGManag
           keeping it over the empty state also stops the outline skipping from
           the route h1 to the empty state's h3. */}
       <PageHeader className="page-header-heading-only" title="EPG Sources" />
+      {readOnly && (
+        <p className="settings-load-status" role="note" data-testid="epg-admin-only-notice">
+          Only an administrator can change EPG sources. They apply to every ECM user, so they are read-only for your account.
+        </p>
+      )}
 
       {sources.length === 0 ? (
         <div className="empty-state">
           <span className="material-icons">schedule</span>
           <h3>No EPG Sources</h3>
           <p>Add an EPG source to get program guide data for your channels.</p>
-          <button className="btn-primary" onClick={handleAddSource}>
+          <button className="btn-primary" onClick={handleAddSource} disabled={readOnly}>
             <span className="material-icons">add</span>
             Add Standard EPG
           </button>
@@ -1310,6 +1330,7 @@ export function EPGManagerTab({ onSourcesChange, hideEpgUrls = false }: EPGManag
                     onToggleActive={handleToggleActive}
                     hideEpgUrls={hideEpgUrls}
                     isTied={tiedPriorities.has(source.priority)}
+                    readOnly={readOnly}
                   />
                 ))}
               </SortableContext>
@@ -1325,6 +1346,7 @@ export function EPGManagerTab({ onSourcesChange, hideEpgUrls = false }: EPGManag
                 onToggleActive={handleToggleActive}
                 isTied={tiedPriorities.has(source.priority)}
                 hideEpgUrls={hideEpgUrls}
+                readOnly={readOnly}
               />
             ))
           )}
@@ -1376,6 +1398,7 @@ export function EPGManagerTab({ onSourcesChange, hideEpgUrls = false }: EPGManag
                   <button
                     className={`action-btn toggle ${source.is_active ? 'active' : ''}`}
                     onClick={() => handleToggleDummyActive(source)}
+                    disabled={readOnly}
                     title={source.is_active ? 'Disable' : 'Enable'}
                     aria-label={source.is_active ? 'Disable EPG source' : 'Enable EPG source'}
                     aria-pressed={source.is_active}
@@ -1387,6 +1410,7 @@ export function EPGManagerTab({ onSourcesChange, hideEpgUrls = false }: EPGManag
                   <button
                     className="action-btn"
                     onClick={() => handleEditDummySource(source)}
+                    disabled={readOnly}
                     title="Edit"
                     aria-label="Edit EPG source"
                   >
@@ -1395,6 +1419,7 @@ export function EPGManagerTab({ onSourcesChange, hideEpgUrls = false }: EPGManag
                   <button
                     className="action-btn delete"
                     onClick={() => handleDeleteDummySource(source)}
+                    disabled={readOnly}
                     title="Delete"
                     aria-label="Delete EPG source"
                   >

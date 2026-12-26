@@ -1172,6 +1172,35 @@ def test_manifest_provenance_is_recorded(manifest: dict):
     assert capture["recorded_by"] == "scripts/record_dispatcharr_openapi_manifest.py"
 
 
+def test_manifest_version_is_a_tested_series(manifest: dict):
+    """The recorded manifest and TESTED_DISPATCHARR_SERIES move together.
+
+    Re-recording the manifest from a new Dispatcharr without listing its series
+    leaves the connection test warning operators about the very version the
+    sweep was checked against; listing a series without re-recording claims a
+    test that never ran. Bead enhancedchannelmanager-pge24.
+    """
+    series = dispatcharr_client.dispatcharr_version_series(
+        manifest["capture"]["dispatcharr_version"]
+    )
+    assert series in dispatcharr_client.TESTED_DISPATCHARR_SERIES, (
+        f"The manifest was recorded from Dispatcharr {series}, which "
+        "TESTED_DISPATCHARR_SERIES does not list. Update both in the same change."
+    )
+
+
+def test_manifest_records_the_image_it_was_captured_from(manifest: dict):
+    """A capture names the exact image (by digest) and the version reply.
+
+    A floating tag (``:latest``, ``:dev``) is not reproducible; a digest is.
+    """
+    capture = manifest["capture"]
+    assert "@sha256:" in capture["image"], (
+        "manifest capture.image must be an image reference pinned by digest"
+    )
+    assert capture["version_response"]["version"] == capture["dispatcharr_version"]
+
+
 # ---------------------------------------------------------------------------
 # Negative coverage — every check above is proven able to FAIL
 # ---------------------------------------------------------------------------

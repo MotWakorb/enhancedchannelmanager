@@ -70,6 +70,7 @@ URL_CREDENTIAL_QUERY_KEYS = frozenset({
     "private_key", "pwd", "refresh_token", "secret", "secret_key", "sig",
     "signature", "smtp_password", "smtp_user", "telegram_bot_token",
     "telegram_chat_id", "token", "user", "username", "webhook_url",
+    "xc_password",
 })
 
 

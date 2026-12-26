@@ -1891,15 +1891,43 @@ export async function deleteLogo(id: number): Promise<void> {
   });
 }
 
-export async function uploadLogo(file: File): Promise<Logo> {
+/**
+ * Dispatcharr already holds a different logo file under this name (409 from
+ * Dispatcharr 0.30+). Resend with `overwrite: true` to replace it.
+ */
+export class LogoFileExistsError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'LogoFileExistsError';
+  }
+}
+
+export async function uploadLogo(
+  file: File,
+  options: { overwrite?: boolean } = {},
+): Promise<Logo> {
   const formData = new FormData();
   formData.append('file', file);
   formData.append('name', file.name);
+  if (options.overwrite) {
+    formData.append('overwrite', 'true');
+  }
 
   const response = await fetch(`${API_BASE}/channels/logos/upload`, {
     method: 'POST',
     body: formData,
   });
+
+  if (response.status === 409) {
+    let detail = `A logo file named '${file.name}' already exists in Dispatcharr.`;
+    try {
+      const body = await response.json();
+      if (typeof body?.detail === 'string' && body.detail) detail = body.detail;
+    } catch {
+      // Keep the default message when the body is not JSON.
+    }
+    throw new LogoFileExistsError(detail);
+  }
 
   if (!response.ok) {
     throw new Error(`API error: ${response.status} ${response.statusText}`);
@@ -4547,6 +4575,10 @@ export interface BackupRestoreResult {
 /** A restorable Dispatcharr/ECM entity type (one per distinct ID namespace). */
 export type RestoreEntityType =
   | 'm3u_account'
+  // An M3U account's profiles, restored through Dispatcharr's profile
+  // endpoints after each account (bead 56kbr). Report rows only: the rows come
+  // from each account's `profiles`, not from a category of their own.
+  | 'm3u_account_profile'
   | 'epg_source'
   | 'channel_group'
   | 'channel_profile'
@@ -4640,7 +4672,14 @@ export type RestoreSkipReason =
    * is skipped, not failed, so the rest of the restore stands; a restore note
    * names the method, never the host or the address.
    */
-  | 'destination_refused';
+  | 'destination_refused'
+  /**
+   * An M3U account profile whose URL patterns were not sent (bead 56kbr):
+   * they hold the account's login and the backup does not carry it, or the
+   * account already exists with a login the backup does not carry. A restore
+   * note names the account and the profile to set up again by hand.
+   */
+  | 'profile_patterns_withheld';
 
 /** Why an entity failed to apply. */
 export type RestoreFailureReason =

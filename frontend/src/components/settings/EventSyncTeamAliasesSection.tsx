@@ -25,7 +25,15 @@ import { logger } from '../../utils/logger';
 
 import './EventSyncTeamAliasesSection.css';
 
-export function EventSyncTeamAliasesSection() {
+interface EventSyncTeamAliasesSectionProps {
+  /**
+   * Show the dictionary without edit controls (bead suwcv). It is one
+   * install-wide setting, so the backend refuses a non-admin save.
+   */
+  readOnly?: boolean;
+}
+
+export function EventSyncTeamAliasesSection({ readOnly = false }: EventSyncTeamAliasesSectionProps = {}) {
   const notifications = useNotifications();
   const [groups, setGroups] = useState<EventSyncTeamAliasGroup[]>([]);
   const [termInputs, setTermInputs] = useState<Record<number, string>>({});
@@ -126,7 +134,11 @@ export function EventSyncTeamAliasesSection() {
           journal evidence proves the equivalence: a wrong alias can attach
           the wrong event.
         </span>
+        {readOnly && (
+          <p className="field-hint" role="note">Only an administrator can change the team aliases.</p>
+        )}
 
+        <fieldset className="settings-load-fields" disabled={readOnly}>
         {loading ? (
           <p className="team-aliases-empty empty-inline">Loading...</p>
         ) : groups.length === 0 ? (
@@ -218,6 +230,7 @@ export function EventSyncTeamAliasesSection() {
             {saving ? 'Saving…' : 'Save Team Aliases'}
           </button>
         </div>
+        </fieldset>
       </div>
     </div>
   );

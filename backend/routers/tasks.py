@@ -10,7 +10,7 @@ from typing import Literal, Optional
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, model_validator
 
-from auth import ResolveIsAdminIfEnabled, ResolveIsMcpServicePrincipalIfEnabled
+from auth import ResolveIsAdminIfEnabled, ResolveIsMcpServicePrincipalIfEnabled, require_admin_for
 from database import get_session
 from dispatcharr_client import get_client
 from log_utils import redact_exception, redact_exception_text, validator_refusal_text
@@ -19,11 +19,22 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Tasks"])
 
+# bead vrjwg: tasks and their schedules are shared by every user, so every task
+# write, run and cancel is admin-only at the route. The MCP principal is
+# admitted by this gate (the run_task, cancel_task and schedule tools call
+# these routes) and refused the privileged tasks below in the handler.
+#
+# Before vrjwg the routes were open to every signed-in user and the handler
+# admin-gated only the task ids below, so the checks on ``is_admin`` in the
+# handlers now refuse nobody the route gate has not already refused. They are
+# kept as defence in depth, with the MCP refusals they share a helper with.
+_ADMIN_TASK_CHANGE = require_admin_for("change scheduled tasks")
+_ADMIN_TASK_RUN = require_admin_for("run or cancel scheduled tasks")
+
 # Task ids that may ONLY be driven by an admin (or in auth-disabled setup mode).
 # These tasks delete application data, restore/produce credential-bearing backup
-# artifacts, or push config OUTBOUND to another instance. The generic run endpoint
-# remains reachable by ordinary users for ordinary tasks, so it admin-gates only
-# this explicit set and the dynamic privileged prefixes below.
+# artifacts, or push config OUTBOUND to another instance. Since bead vrjwg every
+# task route is admin-only, so this set matters for the MCP refusal below.
 #
 # 7ipq2.3: cross-instance sync tasks are registered PER TARGET as
 # ``dbas_sync_<sync_target_id>`` (ADR-013 S6 — dynamic ids, one per SyncTarget
@@ -695,7 +706,7 @@ async def get_task(task_id: str):
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.patch("/api/tasks/{task_id}", tags=["Tasks"])
+@router.patch("/api/tasks/{task_id}", tags=["Tasks"], dependencies=[_ADMIN_TASK_CHANGE])
 async def update_task(
     task_id: str,
     config: TaskConfigUpdate,
@@ -800,7 +811,7 @@ def _validate_run_parameters(task_id: str, parameters: Optional[dict]) -> None:
             raise HTTPException(status_code=422, detail=validator_refusal_text(e)) from e
 
 
-@router.post("/api/tasks/{task_id}/run", tags=["Tasks"])
+@router.post("/api/tasks/{task_id}/run", tags=["Tasks"], dependencies=[_ADMIN_TASK_RUN])
 async def run_task(
     task_id: str,
     request: Optional[TaskRunRequest] = None,
@@ -848,7 +859,7 @@ async def run_task(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.post("/api/tasks/{task_id}/cancel", tags=["Tasks"])
+@router.post("/api/tasks/{task_id}/cancel", tags=["Tasks"], dependencies=[_ADMIN_TASK_RUN])
 async def cancel_task(
     task_id: str,
     is_admin: bool = ResolveIsAdminIfEnabled,
@@ -1247,7 +1258,7 @@ async def list_task_schedules(task_id: str):
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.post("/api/tasks/{task_id}/schedules", tags=["Tasks"])
+@router.post("/api/tasks/{task_id}/schedules", tags=["Tasks"], dependencies=[_ADMIN_TASK_CHANGE])
 async def create_task_schedule(
     task_id: str,
     data: TaskScheduleCreate,
@@ -1345,7 +1356,7 @@ async def create_task_schedule(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.patch("/api/tasks/{task_id}/schedules/{schedule_id}", tags=["Tasks"])
+@router.patch("/api/tasks/{task_id}/schedules/{schedule_id}", tags=["Tasks"], dependencies=[_ADMIN_TASK_CHANGE])
 async def update_task_schedule(
     task_id: str,
     schedule_id: int,
@@ -1486,7 +1497,7 @@ async def update_task_schedule(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.delete("/api/tasks/{task_id}/schedules/{schedule_id}", tags=["Tasks"])
+@router.delete("/api/tasks/{task_id}/schedules/{schedule_id}", tags=["Tasks"], dependencies=[_ADMIN_TASK_CHANGE])
 async def delete_task_schedule(
     task_id: str,
     schedule_id: int,

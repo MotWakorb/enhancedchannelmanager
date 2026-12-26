@@ -14,6 +14,7 @@ import re
 
 import safe_regex
 import journal
+from group_delete_refusals import is_m3u_association_refusal
 from log_utils import redact_exception, redact_exception_text, redact_stored_credentials
 from operator_names import UNNAMED_M3U_ACCOUNT, display_name, name_phrase, usable_name
 from channel_number import (
@@ -4902,6 +4903,25 @@ class ActionExecutor:
                 entity_name=group_name,
             )
         except Exception as e:
+            if is_m3u_association_refusal(e):
+                # Dispatcharr 0.33+ keeps a group an M3U account links, even
+                # when it is empty (bead …-iu79c). Kept, like a group with channels.
+                logger.info(
+                    "[AUTO-CREATE-EXEC] Kept empty group %s: an M3U account links it",
+                    group_id,
+                )
+                return ActionResult(
+                    success=True,
+                    action_type="delete_empty_group",
+                    description=(
+                        f"{self._group_phrase(group_id, 'Group')} is linked to an "
+                        "M3U account in Dispatcharr, kept"
+                    ),
+                    entity_type="group",
+                    entity_id=group_id,
+                    entity_name=group_name,
+                    skipped=True,
+                )
             error_str = str(e)
             if "404" in error_str or "not found" in error_str.lower():
                 return ActionResult(

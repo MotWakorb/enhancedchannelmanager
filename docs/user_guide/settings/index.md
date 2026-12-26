@@ -90,13 +90,18 @@ Other ways to save settings follow the same rule:
   refused to a non-admin with "administrator access is required."
 - The MCP tool `set_m3u_account_priority` is refused to the MCP API key
   whenever authentication is on. An admin sets the priority in M3U Manager.
-- A request to `POST /api/settings` that changes any field is refused with
+- A direct API request to save settings that changes any field is refused with
   HTTP 403. The message lists each refused setting by its label on these
   pages, for example "Only an administrator can change these settings:
   Theme, Date format. Nothing was saved." A request that changes nothing
   is accepted.
 - Every restore path (Full Backup ZIP, YAML import, DBAS restore) already
   needed an administrator.
+
+The same rule covers the rest of ECM: the Event Sync team aliases, the
+**Scheduled Tasks** page (editing, **Run Now** and **Cancel**), and the
+shared actions on other pages. See
+[What each role can do](user-management.md#what-each-role-can-do).
 
 Reading settings is unchanged: any signed-in user can view every setting
 except stored secrets. With authentication off, there are no accounts, so

@@ -71,6 +71,7 @@ import json
 import logging
 
 from log_utils import redact_log_diagnostic
+from m3u_locked_account import is_locked_m3u_account
 
 from services.event_sync_preflight import (
     effective_group_resolver,
@@ -888,8 +889,8 @@ async def normalize_group_selections(client, all_settings: dict, cancel_check=No
         if cancel_check is not None and cancel_check():
             break
         aid = acct.get("id")
-        if aid is None:
-            continue
+        if aid is None or is_locked_m3u_account(acct):
+            continue  # the locked 'custom' account is not a provider (dfg1k)
         rows_to_write = []
         for row in acct.get("channel_groups", []):
             gid = row.get("channel_group")

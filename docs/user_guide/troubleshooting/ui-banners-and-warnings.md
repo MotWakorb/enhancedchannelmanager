@@ -63,9 +63,6 @@ resetting without changing anything just queues the same failure. The
 [Runaway Safety Cap](../channel-pipeline/runaway-safety-cap.md) is the setting
 that usually needs to come down.
 
-Without the UI, an administrator can reset it with
-`POST /api/channel-pipeline/reset-circuit-breaker`.
-
 ### Run-on-refresh is disabled
 
 > **Run-on-refresh is disabled** — the channel pipeline will not fire automatically after M3U refresh. Manual "Run Now" is unaffected.

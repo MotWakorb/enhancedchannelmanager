@@ -12,8 +12,12 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from auth.dependencies import require_admin_if_enabled
-from channel_group_delete import hide_associated_group, read_group_name
+from auth.dependencies import require_admin_for, require_admin_if_enabled
+from channel_group_delete import (
+    group_delete_failure_detail,
+    hide_associated_group,
+    read_group_name,
+)
 from operator_names import UNREAD_GROUP, name_phrase
 from channel_group_reparent import (
     UNGROUPED_TARGET_GROUP_NAME,
@@ -27,7 +31,6 @@ from log_utils import (
     exception_type_text,
     redact_exception,
     redact_exception_text,
-    stored_exception_text,
 )
 # The ONE journal writer, which CHECKS both of `journal`'s return values (bead
 # …-kz089, fix round 5). Imported from the channels router rather than
@@ -42,6 +45,12 @@ import journal_residue
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/channel-groups", tags=["Channel Groups"])
+
+# bead vrjwg: channel groups live in Dispatcharr and the hidden-group list is
+# ECM's, both shared by every user, so every write here is admin-only. The
+# reads stay open. The MCP principal is admitted by this gate; its effective
+# authority is ``auth.mcp_capabilities``.
+_ADMIN_GROUP_WRITE = require_admin_for("change channel groups")
 
 
 # ---------------------------------------------------------------------------
@@ -124,7 +133,7 @@ async def get_channel_groups():
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.post("")
+@router.post("", dependencies=[_ADMIN_GROUP_WRITE])
 async def create_channel_group(request: CreateChannelGroupRequest):
     """Create a channel group."""
     logger.debug("[GROUPS] POST /channel-groups - name=%s", request.name)
@@ -156,7 +165,7 @@ async def create_channel_group(request: CreateChannelGroupRequest):
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.patch("/{group_id}")
+@router.patch("/{group_id}", dependencies=[_ADMIN_GROUP_WRITE])
 async def update_channel_group(group_id: int, data: dict):
     """Update a channel group."""
     logger.debug("[GROUPS] PATCH /channel-groups/%s - data=%s", group_id, data)
@@ -493,7 +502,7 @@ async def get_orphaned_channel_groups():
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.delete("/orphaned")
+@router.delete("/orphaned", dependencies=[_ADMIN_GROUP_WRITE])
 async def delete_orphaned_channel_groups(request: DeleteOrphanedGroupsRequest | None = Body(None)):
     """Delete channel groups that are truly orphaned.
 
@@ -640,10 +649,14 @@ async def delete_orphaned_channel_groups(request: DeleteOrphanedGroupsRequest | 
                 deleted_groups.append({"id": group_id, "name": group_name, "reason": orphan["reason"]})
                 logger.info("[GROUPS-ORPHAN] Successfully deleted orphaned channel group: %s (%s) - %s", group_id, group_name, orphan['reason'])
             except Exception as group_err:
-                # Journaled below and returned: the safe mapping (f88y3.14).
+                # Journaled below and returned: fixed, scrubbed prose naming the
+                # group and any known Dispatcharr refusal, such as 0.33+'s
+                # M3U-association 400 (beads f88y3.14, iu79c).
                 failed_groups.append({
                     "id": group_id, "name": group_name,
-                    "error": stored_exception_text(group_err),
+                    "error": group_delete_failure_detail(
+                        group_err, group_id, group_name=group_name,
+                    ),
                 })
                 logger.error(
                     "[GROUPS-ORPHAN] Failed to delete orphaned channel group %s (%s): %s",
@@ -1023,7 +1036,7 @@ def _delete_failure_detail(
     )
 
 
-@router.delete("/{group_id}")
+@router.delete("/{group_id}", dependencies=[_ADMIN_GROUP_WRITE])
 async def delete_channel_group(
     group_id: int,
     delete_channels: bool = False,
@@ -1312,7 +1325,7 @@ async def delete_channel_group(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.post("/{group_id}/restore")
+@router.post("/{group_id}/restore", dependencies=[_ADMIN_GROUP_WRITE])
 async def restore_channel_group(group_id: int):
     """Restore a hidden channel group back to the visible list."""
     logger.debug("[GROUPS] POST /channel-groups/%s/restore", group_id)

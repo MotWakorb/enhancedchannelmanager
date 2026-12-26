@@ -433,6 +433,21 @@ _MCP_DENIAL_DETAIL_DEFAULT = (
     "route must be driven by a human operator admin."
 )
 
+_NON_ADMIN_DETAIL_DEFAULT = "Admin access required"
+
+
+def admin_only_refusal(action: str) -> str:
+    """The operator-facing 403 text for a non-admin refused ``action``.
+
+    ``action`` names the thing in words an operator recognises ("change the
+    Event Sync team aliases"), never a record id. Same shape as the refusal
+    ``POST /api/settings`` gives for an install-wide setting (bead 69z37).
+    """
+    return (
+        f"Only an administrator can {action}. Nothing was changed. "
+        "Ask an ECM administrator to do it."
+    )
+
 
 def instance_has_operator_identity(session: Session) -> bool:
     """Report whether the instance holds an identity a caller could take over.
@@ -473,6 +488,7 @@ def require_admin_if_enabled(
     mcp_denial_detail: str = _MCP_DENIAL_DETAIL_DEFAULT,
     enforce_when_auth_disabled: bool = False,
     always_require_auth: bool = False,
+    non_admin_detail: str = _NON_ADMIN_DETAIL_DEFAULT,
 ):
     """
     Factory function to create a dependency that requires admin when auth is enabled.
@@ -566,6 +582,10 @@ def require_admin_if_enabled(
     restore" sends incident triage the wrong way. Every message names the MCP
     principal so a caller can tell this refusal apart from a plain non-admin
     one.
+
+    ``non_admin_detail`` is the 403 body for an authenticated non-admin. Use
+    :func:`require_admin_for` rather than passing it directly, so the refusal
+    names what was refused (bead suwcv).
     """
     async def check_admin(
         request: Request,
@@ -618,7 +638,7 @@ def require_admin_if_enabled(
         if not user.is_admin:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Admin access required"
+                detail=non_admin_detail,
             )
         # kgz3k / 6n76m: the MCP service principal is is_admin=True but must be
         # denied the settings-write path (restore rewrites the whole settings
@@ -638,6 +658,17 @@ def require_admin_if_enabled(
 
 
 RequireAdminIfEnabled = Depends(require_admin_if_enabled())
+
+
+def require_admin_for(action: str):
+    """``RequireAdminIfEnabled`` whose non-admin 403 names what was refused.
+
+    The same gate in every other respect: it no-ops with auth disabled and
+    admits the MCP service principal, whose effective authority stays with
+    ``auth.mcp_capabilities``. ``action`` completes "Only an administrator
+    can ...", for example "change the Event Sync team aliases".
+    """
+    return Depends(require_admin_if_enabled(non_admin_detail=admin_only_refusal(action)))
 
 # kgz3k / bead 6n76m — admin gate that ALSO rejects the static MCP service
 # principal. Use for endpoints that write the settings blob wholesale (the

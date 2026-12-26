@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import or_
 
-from auth import ResolveIsAdminIfEnabled
+from auth import ResolveIsAdminIfEnabled, require_admin_for
 from config import get_settings, stream_sort_point_rules_for_evaluator
 from database import get_session
 from log_utils import redact_exception, redact_exception_text
@@ -24,6 +24,13 @@ from smart_sort_evaluator import stream_metadata_criteria
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/stream-stats", tags=["Stream Stats"])
+
+# bead vrjwg: removing struck-out streams edits every channel in Dispatcharr,
+# and clearing probe results deletes history every user's stream health views
+# read, so both are admin-only. The MCP principal is admitted by the gate (the
+# shipped cleanup_struck_out_streams tool calls the remove route).
+_ADMIN_STRUCK_OUT_REMOVE = require_admin_for("remove struck-out streams from channels")
+_ADMIN_PROBE_RESULTS_CLEAR = require_admin_for("clear stream probe results")
 
 
 # Pydantic models co-located with the router
@@ -168,7 +175,7 @@ async def get_struck_out_streams():
         session.close()
 
 
-@router.post("/struck-out/remove")
+@router.post("/struck-out/remove", dependencies=[_ADMIN_STRUCK_OUT_REMOVE])
 async def remove_struck_out_streams(request: RemoveStruckOutRequest):
     """Remove struck-out streams from all channels they belong to."""
     logger.debug("[STREAM-STATS] POST /api/stream-stats/struck-out/remove - %d streams", len(request.stream_ids))
@@ -778,7 +785,7 @@ async def dismiss_stream_stats(request: DismissStatsRequest):
         session.close()
 
 
-@router.post("/clear")
+@router.post("/clear", dependencies=[_ADMIN_PROBE_RESULTS_CLEAR])
 async def clear_stream_stats(request: ClearStatsRequest):
     """Clear (delete) probe stats for the specified streams.
 
@@ -807,7 +814,7 @@ async def clear_stream_stats(request: ClearStatsRequest):
         session.close()
 
 
-@router.post("/clear-all")
+@router.post("/clear-all", dependencies=[_ADMIN_PROBE_RESULTS_CLEAR])
 async def clear_all_stream_stats():
     """Clear (delete) all probe stats for all streams.
 

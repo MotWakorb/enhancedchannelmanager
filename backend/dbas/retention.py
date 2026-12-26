@@ -50,6 +50,10 @@ CHECKSUM FILES
     fails to delete keeps its own, and a local symlink in a checksum file's
     place is not followed (bead bx56s).
 
+LOCAL SYMLINKS
+    A local symlink named like a backup ZIP is not a backup (bead a0ifh): it
+    is neither deleted nor followed, and it does not count toward last-N.
+
 SECURITY — cloud delete
     Cloud listing + deletion route through the adapter's ``list_files`` /
     ``delete``, which already go through the ``.5`` SSRF chokepoint and are
@@ -242,7 +246,18 @@ def prune_local_backups(
         return {"deleted": 0, "failed": 0, "skipped_reason": None}
 
     # Filesystem-derived candidate set (reuse the list_saved_backups glob shape).
-    candidates = [p.name for p in target_dir.glob("ecm-backup-*.zip")]
+    # A symlink with a backup's name is not a backup (bead a0ifh): it is
+    # neither deleted nor counted. Counted, it would take one of the last-N
+    # slots and push a real backup out, and a link pointing at that backup
+    # would leave no backup at all (never-zero).
+    candidates = []
+    for p in target_dir.glob("ecm-backup-*.zip"):
+        if p.is_symlink():
+            logger.warning(
+                "[RETENTION] Ignored local '%s': it is a symbolic link, not a backup", p.name,
+            )
+            continue
+        candidates.append(p.name)
     _kept, pruned = select_prunable(candidates, last_n, max_age_days, now)
 
     deleted = 0
@@ -261,7 +276,12 @@ def prune_local_backups(
         try:
             path = (target_dir / filename).resolve()
             path.relative_to(safe_root)
-        except (ValueError, OSError):
+        except (ValueError, OSError, RuntimeError):
+            continue
+        # A link that replaced the file since it was listed is left alone
+        # (bead a0ifh, the rule the checksum file below follows): unlinking
+        # the resolved path would delete whatever it points to.
+        if path != safe_root / filename:
             continue
         try:
             path.unlink()

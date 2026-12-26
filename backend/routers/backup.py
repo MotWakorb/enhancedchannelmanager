@@ -92,6 +92,10 @@ from dbas.importers.logos import (
 )
 from dbas.restore_contracts import ChannelReattachMode
 from dbas.importers.settings_agents import is_safe_setting_key
+from dbas.m3u_account_profiles import (
+    GENERIC_PROFILE_FAILURE,
+    restore_profiles_for_legacy_account,
+)
 from database import (
     close_db,
     get_engine,
@@ -104,7 +108,17 @@ from database import (
     volume_free_bytes,
 )
 from dispatcharr_client import get_client, reset_client, upstream_error_detail
-from log_utils import redact_exception, redact_exception_text
+from log_utils import (
+    redact_exception,
+    redact_exception_text,
+    register_sensitive_values_from_object,
+    stored_exception_text,
+)
+from m3u_locked_account import provider_m3u_accounts
+from m3u_pattern_credentials import (
+    redact_account_profile_patterns,
+    resolve_profile_pattern_placeholders,
+)
 import upload_intake
 from operator_time import restored_timezone_note
 from yaml_safety import (
@@ -173,7 +187,7 @@ LEGACY_RESTORE_DIRS = ["uploads/logos", "tls", "m3u_uploads"]
 # scripts/check_version_consistency.py that used to fail the PR on divergence
 # were removed. Do NOT rename it, change its shape, or repurpose it. It is an INFORMATIONAL human-readable string ("which
 # ECM build produced this artifact") — it is NOT a compatibility gate.
-APP_VERSION = "0.18.2-0283"
+APP_VERSION = "0.18.2-0284"
 
 # DBAS backup-artifact schema version (ADR-008 D1 / ADR-012 D1). This is a
 # DEDICATED, MONOTONIC INTEGER that is DISTINCT from the human-readable
@@ -8583,6 +8597,9 @@ def _finish_yaml_export(
 ) -> str:
     """Redact, verify and dump a gathered export. Runs in a worker thread."""
     if not include_credentials:
+        # First, while the accounts still carry their login: the deep redactor
+        # below replaces it, and it is what the patterns are searched for.
+        export_data = _redact_m3u_profile_pattern_logins(export_data)
         export_data = _redact_credentials_deep(
             export_data, exempt_identity_keys=exempt_identity_keys
         )
@@ -8592,6 +8609,28 @@ def _finish_yaml_export(
     if category is not None:
         return _safe_dump_export(export_data, "Backup category '%s'" % category, category)
     return _safe_dump_export(export_data, "YAML export")
+
+
+def _redact_m3u_profile_pattern_logins(export_data: dict) -> dict:
+    """Take each M3U account's own login out of its profiles' URL patterns (bead vo5br).
+
+    A profile's ``search_pattern`` / ``replace_pattern`` can hold the account's
+    username and password as text, which no key-name rule sees. Each is
+    replaced by a placeholder the restore can resolve
+    (:mod:`m3u_pattern_credentials`). A degraded section (a ``_warning`` stub)
+    and anything that is not an account list pass through as they are.
+    """
+    dispatcharr = export_data.get("dispatcharr")
+    accounts = dispatcharr.get("m3u_accounts") if isinstance(dispatcharr, dict) else None
+    if not isinstance(accounts, list):
+        return export_data
+    return {
+        **export_data,
+        "dispatcharr": {
+            **dispatcharr,
+            "m3u_accounts": [redact_account_profile_patterns(account) for account in accounts],
+        },
+    }
 
 
 @router.get("/export-sections")
@@ -9630,8 +9669,11 @@ async def _restore_m3u_accounts(items: list) -> dict:
     if not client:
         return {"warnings": ["Dispatcharr not connected — skipped M3U accounts restore"]}
     warnings = []
-    # Delete existing
-    existing = await client.get_m3u_accounts() or []
+    # Dispatcharr's locked 'custom' account is neither deleted (Dispatcharr
+    # refuses, 400) nor recreated (that would add a second, unlocked
+    # 'custom' account); the destination keeps its own (bead dfg1k).
+    existing = provider_m3u_accounts(await client.get_m3u_accounts())
+    items = provider_m3u_accounts(items)
     for acct in existing:
         try:
             await client.delete_m3u_account(acct["id"])
@@ -9649,8 +9691,12 @@ async def _restore_m3u_accounts(items: list) -> dict:
         # importer has stripped sentinels since 6pilh; this path did not, and
         # became reachable for the IDENTITY half once the export redacted it.
         create_data, removed = strip_redaction_sentinels(create_data)
+        # Nor a profile-pattern placeholder (bead vo5br). Dispatcharr ignores
+        # ``profiles`` on create (read-only); the profiles are written below
+        # through their own endpoints, and reported there.
+        create_data, _ = resolve_profile_pattern_placeholders(create_data)
         try:
-            await client.create_m3u_account(create_data)
+            created = await client.create_m3u_account(create_data)
         except Exception as e:
             warnings.append("Failed to create M3U account %s: %s" % (
                 item.get("name"), _restore_warning_reason("create M3U account", e)))
@@ -9658,7 +9704,20 @@ async def _restore_m3u_accounts(items: list) -> dict:
         warnings.extend(
             _warn_credential_reentry("M3U account", item.get("name"), removed)
         )
+        # The account's profiles (bead 56kbr), with the DBAS restore's plan.
+        # ``item`` still holds any placeholder; the plan fills it from the
+        # login ``create_data`` carries, or names the profile instead.
+        warnings.extend(await restore_profiles_for_legacy_account(
+            client=client, item=item, created=created, create_data=create_data,
+            failure_text=_legacy_profile_failure_text,
+            register_login=register_sensitive_values_from_object,
+        ))
     return {"warnings": warnings}
+
+
+def _legacy_profile_failure_text(exc: Exception) -> str:
+    """A refused profile write as warning text: upstream status and scrubbed fields (f88y3)."""
+    return stored_exception_text(exc, fallback=GENERIC_PROFILE_FAILURE)
 
 
 async def _restore_epg_sources(items: list) -> dict:
@@ -9770,7 +9829,9 @@ async def _restore_stream_profiles(items: list) -> dict:
     for item in items:
         if item.get("name") in existing_names:
             continue  # Skip already existing
-        create_data = {k: v for k, v in item.items() if k not in ("id",)}
+        # Never create a locked profile: Dispatcharr 0.31+ refuses to edit or
+        # delete one (bead iu79c).
+        create_data = {k: v for k, v in item.items() if k not in ("id", "locked")}
         try:
             await client.create_stream_profile(create_data)
         except Exception as e:
@@ -10347,8 +10408,28 @@ async def delete_saved_backup(filename: str, _admin=RequireAdminIfEnabled):
     try:
         safe_root = BACKUPS_DIR.resolve()
         path = (BACKUPS_DIR / filename).resolve()
+    except (OSError, RuntimeError):
+        raise HTTPException(status_code=400, detail="Invalid filename")
+    # A symlink with a backup's name is refused (bead a0ifh), the rule the
+    # checksum-file delete below follows: unlinking the resolved path would
+    # delete whatever the link points to, such as another backup, so the
+    # resolved path must equal the literal one under the resolved root. The
+    # link and its target are both left alone. Checked before containment so
+    # a link pointing outside the folder gets the same message.
+    if path != safe_root / filename:
+        logger.warning(
+            "[BACKUP] Refused to delete saved backup '%s': it is a symbolic link", filename,
+        )
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"'{filename}' in the backups folder is a symbolic link, not a saved "
+                "backup file. Neither the link nor the file it points to was deleted."
+            ),
+        )
+    try:
         path.relative_to(safe_root)
-    except (ValueError, OSError):
+    except ValueError:
         raise HTTPException(status_code=400, detail="Invalid filename")
     if not path.exists():
         raise HTTPException(status_code=404, detail="Backup not found")
