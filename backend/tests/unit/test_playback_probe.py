@@ -1514,11 +1514,12 @@ class TestRunBudget:
 
 def test_playback_probe_has_the_same_privilege_tier_as_the_other_probe_tasks():
     """ECM is admin-only; the PO asked for the existing probe-task tier, not a new one."""
-    from routers.tasks import is_privileged_task_id, requires_admin_task_id
+    # Every task route is admin-only (bead vrjwg); the one remaining tier is
+    # whether the MCP principal is refused the task (bead 5k016).
+    from routers.tasks import is_privileged_task_id
 
     for task_id in ("stream_probe", "black_screen_scan", "failed_stream_reprobe"):
         assert is_privileged_task_id("playback_probe") == is_privileged_task_id(task_id)
-        assert requires_admin_task_id("playback_probe") == requires_admin_task_id(task_id)
 
 
 class TestUnsupportedFormat:

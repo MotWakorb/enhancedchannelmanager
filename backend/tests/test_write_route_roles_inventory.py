@@ -34,12 +34,11 @@ categories:
   stores nothing (the body was too large or too structured for a query string).
 * ``HANDLER_GATED``: refuses a non-admin's install-wide change inside the
   handler, because the route serves a read-shaped request too.
-* ``ACKNOWLEDGEMENT``: marks a notification read. Kept open so any signed-in
-  user can clear the bell, although read state is stored once for the
-  install rather than per user.
-* ``DEFERRED``: install-wide and should become admin-only, but was left out of
-  bead vrjwg to keep it reviewable. Each is a follow-up, not a decision to
-  keep it open; the list is pinned so it cannot grow quietly.
+
+There is no category for an install-wide write left open. Bead vrjwg parked
+sixteen as follow-ups; bead 5k016 gated them, marking notifications read
+included, because read state is stored once for the install rather than per
+user.
 """
 import pytest
 from route_resolution import iter_api_routes
@@ -50,8 +49,6 @@ PER_USER = "per_user"
 PUBLIC_FLOW = "public_flow"
 NO_STORED_WRITE = "no_stored_write"
 HANDLER_GATED = "handler_gated"
-ACKNOWLEDGEMENT = "acknowledgement"
-DEFERRED = "deferred"
 
 _MUTATING = {"POST", "PUT", "PATCH", "DELETE"}
 
@@ -137,30 +134,34 @@ OPEN_WRITES = {
         HANDLER_GATED, "Every field is admin-only (bead 69z37); the handler "
         "refuses a non-admin request that changes any of them and accepts one "
         "that changes nothing, which the Settings page sends on load."),
-    # --- install-wide, still open: follow-ups ------------------------------
-    ("POST", "/api/stream-stats/probe/all"): (
-        DEFERRED, "Starts a probe of every stream (provider load). Its M3U "
-        "refresh is already admin-only in the handler."),
-    ("POST", "/api/stream-stats/probe/bulk"): (DEFERRED, "Starts a probe of chosen streams."),
-    ("POST", "/api/stream-stats/probe/{stream_id}"): (DEFERRED, "Probes one stream."),
-    ("POST", "/api/stream-stats/probe/cancel"): (DEFERRED, "Cancels the running probe."),
-    ("POST", "/api/stream-stats/probe/pause"): (DEFERRED, "Pauses the running probe."),
-    ("POST", "/api/stream-stats/probe/resume"): (DEFERRED, "Resumes the paused probe."),
-    ("POST", "/api/stream-stats/probe/reset"): (DEFERRED, "Resets a stuck probe."),
-    ("POST", "/api/stream-stats/dismiss"): (DEFERRED, "Hides probe failures from every user's list."),
-    ("POST", "/api/stats/popularity/calculate"): (DEFERRED, "Recomputes shared popularity scores."),
-    ("POST", "/api/cache/invalidate"): (DEFERRED, "Clears the shared response cache."),
-    ("POST", "/api/notifications"): (DEFERRED, "Adds a notification every user sees."),
-    # --- acknowledging an alert ---------------------------------------------
-    ("PATCH", "/api/notifications/{notification_id}"): (
-        ACKNOWLEDGEMENT, "Marks a notification read or unread, the bell's own "
-        "control. Read state is stored once for the install, not per user."),
-    ("PATCH", "/api/notifications/mark-all-read"): (
-        ACKNOWLEDGEMENT, "Marks notifications read; see the single-notification route."),
-    ("DELETE", "/api/notifications/{notification_id}"): (DEFERRED, "Deletes a notification for every user."),
-    ("DELETE", "/api/notifications"): (DEFERRED, "Deletes notifications for every user."),
-    ("DELETE", "/api/notifications/by-source"): (DEFERRED, "Deletes a source's notifications for every user."),
 }
+
+# The routes bead 5k016 gated: the follow-ups vrjwg pinned as deferred, and the
+# notification read-state writes. Pinned like ``VRJWG_GATED`` below.
+FIVEK016_GATED = frozenset({
+    # Stream probes: one at a time for the whole install, and each loads the
+    # providers.
+    ("POST", "/api/stream-stats/probe/all"),
+    ("POST", "/api/stream-stats/probe/bulk"),
+    ("POST", "/api/stream-stats/probe/{stream_id}"),
+    ("POST", "/api/stream-stats/probe/cancel"),
+    ("POST", "/api/stream-stats/probe/pause"),
+    ("POST", "/api/stream-stats/probe/resume"),
+    ("POST", "/api/stream-stats/probe/reset"),
+    # Probe failures hidden from every user's list.
+    ("POST", "/api/stream-stats/dismiss"),
+    # Shared popularity scores and ECM's cached data.
+    ("POST", "/api/stats/popularity/calculate"),
+    ("POST", "/api/cache/invalidate"),
+    # Notifications every user sees, and their read state, which is stored
+    # once for the install rather than per user.
+    ("POST", "/api/notifications"),
+    ("DELETE", "/api/notifications/{notification_id}"),
+    ("DELETE", "/api/notifications"),
+    ("DELETE", "/api/notifications/by-source"),
+    ("PATCH", "/api/notifications/{notification_id}"),
+    ("PATCH", "/api/notifications/mark-all-read"),
+})
 
 # The routes bead vrjwg gated. Pinned so a later change cannot drop one back to
 # open without failing here, and so each is proved to carry a NAMED refusal.
@@ -244,10 +245,11 @@ def _non_admin_detail(route) -> str | None:
     return None
 
 
-def test_the_three_lists_do_not_overlap():
-    assert not (set(OPEN_WRITES) & AUTH_MODULE_ADMIN)
-    assert not (set(OPEN_WRITES) & VRJWG_GATED)
-    assert not (AUTH_MODULE_ADMIN & VRJWG_GATED)
+def test_the_lists_do_not_overlap():
+    lists = (set(OPEN_WRITES), AUTH_MODULE_ADMIN, VRJWG_GATED, FIVEK016_GATED)
+    for i, first in enumerate(lists):
+        for second in lists[i + 1:]:
+            assert not (first & second)
 
 
 def test_every_mutating_route_has_a_recorded_role():
@@ -265,7 +267,7 @@ def test_every_mutating_route_has_a_recorded_role():
 
 def test_no_listed_route_is_gone():
     live = set(_live_writes())
-    stale = sorted((set(OPEN_WRITES) | AUTH_MODULE_ADMIN | VRJWG_GATED) - live)
+    stale = sorted((set(OPEN_WRITES) | AUTH_MODULE_ADMIN | VRJWG_GATED | FIVEK016_GATED) - live)
     assert not stale, stale
 
 
@@ -286,37 +288,19 @@ def test_auth_module_admin_routes_carry_their_gate():
 
 
 def test_every_category_is_known_and_every_reason_is_written():
-    known = {PER_USER, PUBLIC_FLOW, NO_STORED_WRITE, HANDLER_GATED, ACKNOWLEDGEMENT, DEFERRED}
+    """No category parks an install-wide write as open (bead 5k016)."""
+    known = {PER_USER, PUBLIC_FLOW, NO_STORED_WRITE, HANDLER_GATED}
     for key, (category, reason) in OPEN_WRITES.items():
         assert category in known, key
         assert reason.strip(), key
 
 
-@pytest.mark.parametrize("key", sorted(VRJWG_GATED), ids=lambda k: f"{k[0]} {k[1]}")
-def test_each_vrjwg_route_is_admin_gated_with_a_named_refusal(key):
+@pytest.mark.parametrize(
+    "key", sorted(VRJWG_GATED | FIVEK016_GATED), ids=lambda k: f"{k[0]} {k[1]}",
+)
+def test_each_gated_route_is_admin_gated_with_a_named_refusal(key):
     """The non-admin refusal names the thing, not just "Admin access required"."""
     route = _live_writes()[key]
     assert _admin_gated(route), key
     detail = _non_admin_detail(route)
     assert detail is not None and detail.startswith("Only an administrator can "), detail
-
-
-def test_the_deferred_list_is_exactly_the_recorded_follow_ups():
-    """Pinned so an install-wide route cannot be parked here quietly."""
-    deferred = {key for key, (category, _reason) in OPEN_WRITES.items() if category == DEFERRED}
-    assert deferred == {
-        ("POST", "/api/stream-stats/probe/all"),
-        ("POST", "/api/stream-stats/probe/bulk"),
-        ("POST", "/api/stream-stats/probe/{stream_id}"),
-        ("POST", "/api/stream-stats/probe/cancel"),
-        ("POST", "/api/stream-stats/probe/pause"),
-        ("POST", "/api/stream-stats/probe/resume"),
-        ("POST", "/api/stream-stats/probe/reset"),
-        ("POST", "/api/stream-stats/dismiss"),
-        ("POST", "/api/stats/popularity/calculate"),
-        ("POST", "/api/cache/invalidate"),
-        ("POST", "/api/notifications"),
-        ("DELETE", "/api/notifications/{notification_id}"),
-        ("DELETE", "/api/notifications"),
-        ("DELETE", "/api/notifications/by-source"),
-    }

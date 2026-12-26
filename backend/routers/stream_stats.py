@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import or_
 
-from auth import ResolveIsAdminIfEnabled, require_admin_for
+from auth import require_admin_for
 from config import get_settings, stream_sort_point_rules_for_evaluator
 from database import get_session
 from log_utils import redact_exception, redact_exception_text
@@ -31,6 +31,15 @@ router = APIRouter(prefix="/api/stream-stats", tags=["Stream Stats"])
 # shipped cleanup_struck_out_streams tool calls the remove route).
 _ADMIN_STRUCK_OUT_REMOVE = require_admin_for("remove struck-out streams from channels")
 _ADMIN_PROBE_RESULTS_CLEAR = require_admin_for("clear stream probe results")
+
+# bead 5k016: there is one stream probe at a time for the whole install, and
+# each loads every provider it reaches, so starting and steering one is
+# admin-only. Dismissing a failure hides it from every user's list. The MCP
+# principal is admitted by these gates; ``auth.mcp_capabilities`` decides which
+# it reaches (the probe and dismiss tools call start, cancel, reset, dismiss).
+_ADMIN_PROBE_START = require_admin_for("probe streams")
+_ADMIN_PROBE_CONTROL = require_admin_for("cancel, pause, resume or reset a stream probe")
+_ADMIN_PROBE_DISMISS = require_admin_for("dismiss stream probe failures")
 
 
 # Pydantic models co-located with the router
@@ -568,7 +577,7 @@ async def get_stream_stats_by_ids(request: BulkStreamIdsRequest):
 
 # NOTE: /probe/bulk and /probe/all MUST be defined BEFORE /probe/{stream_id}
 # to avoid the path parameter matching "bulk" or "all" as a stream_id
-@router.post("/probe/bulk")
+@router.post("/probe/bulk", dependencies=[_ADMIN_PROBE_START])
 async def probe_bulk_streams(request: BulkProbeRequest):
     """Start an on-demand background probe for a specific list of streams.
 
@@ -607,10 +616,9 @@ async def probe_bulk_streams(request: BulkProbeRequest):
     }
 
 
-@router.post("/probe/all")
+@router.post("/probe/all", dependencies=[_ADMIN_PROBE_START])
 async def probe_all_streams_endpoint(
     request: ProbeAllRequest = ProbeAllRequest(),
-    is_admin: bool = ResolveIsAdminIfEnabled,
 ):
     """Trigger probe for all streams (background task).
 
@@ -618,11 +626,10 @@ async def probe_all_streams_endpoint(
     If channel_groups is empty, probes all groups.
     If stream_ids is provided, probes only those specific streams (useful for re-probing failed streams).
 
-    The M3U refresh that ``refresh_m3us_before_probe`` runs first is
-    admin-only, like ``POST /api/m3u/refresh`` (bead
-    enhancedchannelmanager-f88y3.10; a trade-off). A non-admin's
-    probe still runs, with the refresh skipped, and the response says so
-    (``m3u_refresh_skipped``). Probing itself is not gated.
+    Admin-only (bead 5k016), so the M3U refresh that
+    ``refresh_m3us_before_probe`` runs first is never a non-admin's: the
+    handler no longer skips it by role, as it did for a non-admin since bead
+    f88y3.10.
     """
     logger.debug("[STREAM-STATS-PROBE] POST /api/stream-stats/probe/all - groups=%s, stream_ids=%d", request.channel_groups, len(request.stream_ids) if request.stream_ids else 0)
 
@@ -638,12 +645,6 @@ async def probe_all_streams_endpoint(
     start_send_alerts = task_start_alerts_enabled("stream_probe")
 
     skip_m3u_refresh = request.skip_m3u_refresh
-    refresh_withheld = (
-        bool(prober.refresh_m3us_before_probe) and not skip_m3u_refresh and not is_admin
-    )
-    if refresh_withheld:
-        logger.info("[STREAM-STATS-PROBE] Skipping the pre-probe M3U refresh for a non-admin caller")
-        skip_m3u_refresh = True
 
     # Both endpoints use the same synchronous owner claim, including queued
     # workers and a reset owner still draining. Starting never resets another run.
@@ -658,15 +659,6 @@ async def probe_all_streams_endpoint(
     stream_ids_msg = ", stream_ids: %s" % len(request.stream_ids) if request.stream_ids else ""
     logger.info("[STREAM-STATS-PROBE] Starting background probe task (groups: %s, skip_m3u_refresh: %s%s)", request.channel_groups or 'all', skip_m3u_refresh, stream_ids_msg)
     logger.debug("[STREAM-STATS-PROBE] Background task created, returning response")
-    if refresh_withheld:
-        return {
-            "status": "started",
-            "message": (
-                "Background probe started; the M3U refresh before probing was "
-                "skipped because administrator access is required"
-            ),
-            "m3u_refresh_skipped": True,
-        }
     return {"status": "started", "message": "Background probe started"}
 
 
@@ -703,7 +695,7 @@ async def get_probe_history():
     return prober.get_probe_history()
 
 
-@router.post("/probe/cancel")
+@router.post("/probe/cancel", dependencies=[_ADMIN_PROBE_CONTROL])
 async def cancel_probe():
     """Cancel an in-progress probe operation."""
     logger.debug("[STREAM-STATS-PROBE] POST /api/stream-stats/probe/cancel")
@@ -714,7 +706,7 @@ async def cancel_probe():
     return prober.cancel_probe()
 
 
-@router.post("/probe/pause")
+@router.post("/probe/pause", dependencies=[_ADMIN_PROBE_CONTROL])
 async def pause_probe():
     """Pause an in-progress probe operation.
 
@@ -730,7 +722,7 @@ async def pause_probe():
     return prober.pause_probe()
 
 
-@router.post("/probe/resume")
+@router.post("/probe/resume", dependencies=[_ADMIN_PROBE_CONTROL])
 async def resume_probe():
     """Resume a paused probe operation."""
     logger.debug("[STREAM-STATS-PROBE] POST /api/stream-stats/probe/resume")
@@ -741,7 +733,7 @@ async def resume_probe():
     return prober.resume_probe()
 
 
-@router.post("/probe/reset")
+@router.post("/probe/reset", dependencies=[_ADMIN_PROBE_CONTROL])
 async def reset_probe_state():
     """Force reset the probe state if it gets stuck."""
     logger.debug("[STREAM-STATS-PROBE] POST /api/stream-stats/probe/reset")
@@ -752,7 +744,7 @@ async def reset_probe_state():
     return prober.force_reset_probe_state()
 
 
-@router.post("/dismiss")
+@router.post("/dismiss", dependencies=[_ADMIN_PROBE_DISMISS])
 async def dismiss_stream_stats(request: DismissStatsRequest):
     """Dismiss probe failures for the specified streams.
 
@@ -840,7 +832,7 @@ async def clear_all_stream_stats():
         session.close()
 
 
-@router.post("/probe/{stream_id}")
+@router.post("/probe/{stream_id}", dependencies=[_ADMIN_PROBE_START])
 async def probe_single_stream(stream_id: int):
     """Trigger on-demand probe for a single stream."""
     logger.debug("[STREAM-STATS-PROBE] POST /api/stream-stats/probe/%s", stream_id)

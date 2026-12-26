@@ -43,21 +43,22 @@ changes what every user shares needs the **Admin** role. That covers:
 - scheduled tasks: editing, scheduling, **Run Now** and **Cancel**;
 - stopping a playing channel or disconnecting a viewer in **Stats**;
 - clearing probe results and removing struck-out streams;
+- starting, pausing, resuming, cancelling or resetting a stream probe, and
+  hiding probe failures;
+- recalculating channel popularity and clearing ECM's cached data;
+- adding, deleting and marking notifications read. Every user shares one
+  notification list, so marking one read marks it read for everyone;
 - backups, restores, users and authentication.
 
 A signed-in user without the Admin role can still look around. They can
-open every page and read what is there, change their own password and
-profile, and mark notifications read. Controls they can't use are disabled,
+open every page and read what is there, and change their own password and
+profile. Controls they can't use are disabled,
 and pages that are entirely shared show a notice such as "Only an
 administrator can change these settings."
 
 If one of these actions is attempted anyway, ECM refuses it with a message
 that names what was refused, for example "Only an administrator can change
 EPG sources. Nothing was changed. Ask an ECM administrator to do it."
-
-Some actions are still open to every signed-in user: starting or stopping a
-stream probe, hiding probe failures, and deleting notifications. They will
-become admin-only in a later release.
 
 With authentication off there are no accounts, so everyone can do
 everything.
