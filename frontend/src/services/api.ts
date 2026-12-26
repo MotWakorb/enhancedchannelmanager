@@ -1891,15 +1891,43 @@ export async function deleteLogo(id: number): Promise<void> {
   });
 }
 
-export async function uploadLogo(file: File): Promise<Logo> {
+/**
+ * Dispatcharr already holds a different logo file under this name (409 from
+ * Dispatcharr 0.30+). Resend with `overwrite: true` to replace it.
+ */
+export class LogoFileExistsError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'LogoFileExistsError';
+  }
+}
+
+export async function uploadLogo(
+  file: File,
+  options: { overwrite?: boolean } = {},
+): Promise<Logo> {
   const formData = new FormData();
   formData.append('file', file);
   formData.append('name', file.name);
+  if (options.overwrite) {
+    formData.append('overwrite', 'true');
+  }
 
   const response = await fetch(`${API_BASE}/channels/logos/upload`, {
     method: 'POST',
     body: formData,
   });
+
+  if (response.status === 409) {
+    let detail = `A logo file named '${file.name}' already exists in Dispatcharr.`;
+    try {
+      const body = await response.json();
+      if (typeof body?.detail === 'string' && body.detail) detail = body.detail;
+    } catch {
+      // Keep the default message when the body is not JSON.
+    }
+    throw new LogoFileExistsError(detail);
+  }
 
   if (!response.ok) {
     throw new Error(`API error: ${response.status} ${response.statusText}`);

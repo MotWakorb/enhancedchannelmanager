@@ -142,7 +142,7 @@ from dbas.restore_contracts import (
     SkipDetail,
     SkipReason,
 )
-from dispatcharr_client import DispatcharrClient, logo_was_reused
+from dispatcharr_client import DispatcharrClient, LogoFileExistsError, logo_was_reused
 from log_utils import redact_exception_text, redact_log_diagnostic, stored_exception_text
 
 logger = logging.getLogger(__name__)
@@ -193,6 +193,13 @@ _UPLOAD_FAILURE_MESSAGE = "Upstream rejected the logo upload request."
 # The ``(HTTP <status>)`` every ``upstream_error_detail`` carries (bead
 # rd8k1): fixed text, so it is not a path leak.
 _UPSTREAM_STATUS_TOKEN_RE = re.compile(r"\(HTTP \d{3}\)")
+# Dispatcharr 0.30+ refused every name tried because those files already exist.
+_NAME_IN_USE_MESSAGE = (
+    "Dispatcharr already holds logo files under every name tried for this logo."
+)
+# Upload attempts per logo when Dispatcharr answers 409 (the first name plus
+# disambiguated retries). Bounded so one logo cannot loop.
+_MAX_NAME_IN_USE_ATTEMPTS = 4
 
 
 class LogoImportResult(BaseModel):
@@ -497,6 +504,35 @@ def _collision_free_upload_name(basename: str, tag, taken: set[str]) -> str:
             "%s-%d.%s" % (stem, counter, ext) if dot and stem else "%s-%d" % (first, counter)
         )
     return candidate
+
+
+async def _upload_under_free_name(
+    client, label, basename: str, upload_name: str, archive_logo: dict,
+    data: bytes, content_type: str, taken: set[str],
+):
+    """Upload, moving to the next free name when Dispatcharr answers 409.
+
+    Dispatcharr 0.30+ refuses a name whose file already exists on disk
+    (bead …-c69c5). The listed destination names are already avoided, so a
+    refusal means a file ECM cannot see. Replacing it could change another
+    logo's image and reusing it could bind channels to the wrong image, so
+    the upload moves to the next name :func:`_collision_free_upload_name`
+    gives. ``overwrite`` is never sent. Raises the last
+    :class:`LogoFileExistsError` after ``_MAX_NAME_IN_USE_ATTEMPTS``.
+    """
+    tag = _upload_tag(archive_logo)
+    for _ in range(_MAX_NAME_IN_USE_ATTEMPTS - 1):
+        try:
+            return await client.upload_logo_file(label, upload_name, data, content_type)
+        except LogoFileExistsError:
+            # ``taken`` already holds ``upload_name``; the next call skips it.
+            upload_name = _collision_free_upload_name(basename, tag, taken)
+            taken.add(upload_name.lower())
+            logger.info(
+                "[DBAS-LOGOS] Logo '%s': file name already in use upstream; "
+                "retrying under a disambiguated name.", label,
+            )
+    return await client.upload_logo_file(label, upload_name, data, content_type)
 
 
 def _dest_basename(row: dict) -> str | None:
@@ -1596,17 +1632,23 @@ async def import_logos(
         )
         taken_upload_names.add(upload_name.lower())
         try:
-            created = await client.upload_logo_file(
-                label, upload_name, data, content_type
+            created = await _upload_under_free_name(
+                client, label, basename, upload_name, archive_logo, data,
+                content_type, taken_upload_names,
             )
         except Exception as exc:  # noqa: BLE001 - per-entity failure, never a crash
-            reason_enum = _upstream_reason_for(exc)
+            if isinstance(exc, LogoFileExistsError):
+                reason_enum = FailureReason.UPSTREAM_API_ERROR
+                message = _NAME_IN_USE_MESSAGE
+            else:
+                reason_enum = _upstream_reason_for(exc)
+                message = _sanitize_failure(exc)
             cat.failed += 1
             cat.failure_details.append(
                 FailureDetail(
                     reason=reason_enum,
                     label=label,
-                    message=_sanitize_failure(exc),
+                    message=message,
                     source_export_id=source_id,
                 )
             )

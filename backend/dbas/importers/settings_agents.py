@@ -116,6 +116,11 @@ import logging
 from datetime import datetime, timezone
 
 from dbas.archive_keys import as_instant
+from dbas.dispatcharr_validation import (
+    SETTINGS_NEEDING_DESTINATION,
+    adjust_setting,
+    needs_destination_value,
+)
 from dbas.restore_contracts import (
     EntityType,
     FailureDetail,
@@ -1022,6 +1027,39 @@ async def import_upcoming_recordings(
 # ===========================================================================
 
 
+class _DestinationSettingValues:
+    """The destination's current settings values, read once and only if asked.
+
+    Used to keep the destination's own M3U hash key or proxy values when the
+    backup's are unusable (bead …-wh220). A failed read answers ``None`` for
+    every key, and the adjustment falls back to Dispatcharr's defaults. Values
+    are never logged.
+    """
+
+    def __init__(self, client: DispatcharrClient):
+        self._client = client
+        self._values: dict | None = None
+
+    async def get(self, setting_name: str):
+        if self._values is None:
+            self._values = {}
+            try:
+                rows = await self._client.get_core_settings()
+            except Exception as exc:  # noqa: BLE001 - best-effort read
+                logger.warning(
+                    "[DBAS-SETTINGS] Could not read destination settings values (%s); "
+                    "using Dispatcharr defaults where the backup's are unusable.",
+                    type(exc).__name__,
+                )
+                rows = []
+            if isinstance(rows, dict):
+                rows = rows.get("results") or []
+            for row in rows if isinstance(rows, list) else []:
+                if isinstance(row, dict) and isinstance(row.get("key"), str):
+                    self._values[row["key"]] = row.get("value")
+        return self._values.get(setting_name)
+
+
 async def _apply_settings_blob(
     *,
     archive_settings: dict,
@@ -1056,6 +1094,7 @@ async def _apply_settings_blob(
     scope). NEVER logs/echoes a setting VALUE.
     """
     cat = report.category(SETTINGS_CATEGORY_TYPE)
+    destination_values = _DestinationSettingValues(client)
 
     if not selected:
         logger.info("[DBAS-SETTINGS] %s not selected; skipping.", source_label)
@@ -1156,6 +1195,18 @@ async def _apply_settings_blob(
                 _safe_key_label(setting_index, setting_name),
             )
             continue
+
+        # Fix or report what a newer destination would refuse (bead …-wh220).
+        # Runs before the dry-run branch so the preview reports the same notes
+        # and sends nothing the apply would not.
+        if setting_name in SETTINGS_NEEDING_DESTINATION:
+            destination_value = None
+            if needs_destination_value(setting_name, setting_value):
+                destination_value = await destination_values.get(setting_name)
+            setting_value, adjust_notes = adjust_setting(
+                setting_name, setting_value, destination_value
+            )
+            report.notes.extend(f"{source_label}: {note}" for note in adjust_notes)
 
         if is_dry_run:
             cat.would_update += 1

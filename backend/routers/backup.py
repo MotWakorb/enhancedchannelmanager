@@ -9829,7 +9829,9 @@ async def _restore_stream_profiles(items: list) -> dict:
     for item in items:
         if item.get("name") in existing_names:
             continue  # Skip already existing
-        create_data = {k: v for k, v in item.items() if k not in ("id",)}
+        # Never create a locked profile: Dispatcharr 0.31+ refuses to edit or
+        # delete one (bead iu79c).
+        create_data = {k: v for k, v in item.items() if k not in ("id", "locked")}
         try:
             await client.create_stream_profile(create_data)
         except Exception as e:

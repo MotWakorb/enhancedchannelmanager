@@ -26,6 +26,7 @@ import type { Channel, ChannelGroup, ChannelProfile, Stream, StreamStats, M3UAcc
 import { EMPTY_STAGED_SIDE_EFFECTS } from '../types/editMode';
 import { ImmediateActionNote } from './ImmediateActionNote';
 import { logger } from '../utils/logger';
+import { uploadLogoConfirmingReplace } from '../utils/logoUpload';
 import { getStreamDragData, hasStreamDragData, clearStreamDragData } from '../utils/dragStore';
 import { computeAutoRename, nameCarriesChannelNumber } from '../utils/channelRename';
 import { planChannelNumberShift, channelNumberSlot } from '../utils/channelNumberShift';
@@ -6828,7 +6829,7 @@ export function ChannelsPane({
           }}
           onLogoUpload={async (file: File) => {
             try {
-              const newLogo = await api.uploadLogo(file);
+              const newLogo = await uploadLogoConfirmingReplace(file);
               if (onLogosChange) {
                 onLogosChange();
               }

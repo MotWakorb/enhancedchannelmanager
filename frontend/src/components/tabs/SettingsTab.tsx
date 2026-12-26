@@ -2456,8 +2456,9 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
       const result = await api.deleteOrphanedChannelGroups(selectedGroupIds);
 
       if (result.failed_groups.length > 0) {
-        const failedNames = result.failed_groups.map(g => g.name).join(', ');
-        notifications.warning(`${result.message}. Failed to delete: ${failedNames}`);
+        // Each error already names its group and Dispatcharr's reason.
+        const failures = result.failed_groups.map(g => g.error || g.name).join(' ');
+        notifications.warning(`${result.message}. Failed to delete: ${failures}`);
       } else {
         notifications.success(result.message);
       }

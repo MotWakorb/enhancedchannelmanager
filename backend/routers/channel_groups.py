@@ -13,7 +13,11 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from auth.dependencies import require_admin_if_enabled
-from channel_group_delete import hide_associated_group, read_group_name
+from channel_group_delete import (
+    group_delete_failure_detail,
+    hide_associated_group,
+    read_group_name,
+)
 from operator_names import UNREAD_GROUP, name_phrase
 from channel_group_reparent import (
     UNGROUPED_TARGET_GROUP_NAME,
@@ -27,7 +31,6 @@ from log_utils import (
     exception_type_text,
     redact_exception,
     redact_exception_text,
-    stored_exception_text,
 )
 # The ONE journal writer, which CHECKS both of `journal`'s return values (bead
 # …-kz089, fix round 5). Imported from the channels router rather than
@@ -640,10 +643,14 @@ async def delete_orphaned_channel_groups(request: DeleteOrphanedGroupsRequest | 
                 deleted_groups.append({"id": group_id, "name": group_name, "reason": orphan["reason"]})
                 logger.info("[GROUPS-ORPHAN] Successfully deleted orphaned channel group: %s (%s) - %s", group_id, group_name, orphan['reason'])
             except Exception as group_err:
-                # Journaled below and returned: the safe mapping (f88y3.14).
+                # Journaled below and returned: fixed, scrubbed prose naming the
+                # group and any known Dispatcharr refusal, such as 0.33+'s
+                # M3U-association 400 (beads f88y3.14, iu79c).
                 failed_groups.append({
                     "id": group_id, "name": group_name,
-                    "error": stored_exception_text(group_err),
+                    "error": group_delete_failure_detail(
+                        group_err, group_id, group_name=group_name,
+                    ),
                 })
                 logger.error(
                     "[GROUPS-ORPHAN] Failed to delete orphaned channel group %s (%s): %s",

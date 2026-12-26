@@ -112,10 +112,21 @@ from dbas.restore_contracts import (
     SkipDetail,
     SkipReason,
 )
-from dispatcharr_client import DispatcharrClient
+from dbas.dispatcharr_validation import credential_charset_ok
+from dispatcharr_client import DispatcharrClient, dispatcharr_version_series
 from log_utils import redact_exception_text, stored_exception_text
 
 logger = logging.getLogger(__name__)
+
+# Dispatcharr 0.29 began refusing usernames and XC passwords outside
+# [A-Za-z0-9._@-] (apps/accounts/serializers.py SAFE_CREDENTIAL_RE).
+_CREDENTIAL_CHARSET_SINCE = (0, 29)
+_XC_PASSWORD_KEY = "xc_password"
+_USERNAME_CHARSET_MESSAGE = (
+    "Not restored: this Dispatcharr allows only letters, digits, periods, "
+    "underscores, at signs and hyphens in a username. Create the user again "
+    "under an allowed name."
+)
 
 # The operator-facing label for this category. Distinct from ECM's own users.
 CATEGORY_LABEL = "dispatcharr_users"
@@ -418,6 +429,48 @@ async def _assert_capability(client: DispatcharrClient) -> set[str]:
     return write_fields
 
 
+async def _destination_enforces_credential_charset(client: DispatcharrClient) -> bool:
+    """True unless the destination reports a version older than 0.29.
+
+    An undeterminable version counts as enforcing (bead …-wh220): predicting a
+    refusal that does not happen costs one reported user, while missing one
+    costs a failed create the dry run said would succeed.
+    """
+    try:
+        info = await client.get_version(retry_on_401=False)
+    except Exception as exc:  # noqa: BLE001 - version is advisory here
+        logger.info(
+            "[DBAS-USERS] Destination version unavailable (%s); applying the "
+            "0.29+ username rules.", type(exc).__name__,
+        )
+        return True
+    series = dispatcharr_version_series(info.get("version") if isinstance(info, dict) else None)
+    if series is None:
+        return True
+    major, minor = (int(part) for part in series.split("."))
+    return (major, minor) >= _CREDENTIAL_CHARSET_SINCE
+
+
+def _xc_password_refused(archive_user: dict) -> bool:
+    """True when the archived XC password is one 0.29+ refuses (empty passes)."""
+    props = archive_user.get("custom_properties")
+    if not isinstance(props, dict):
+        return False
+    xc_password = props.get(_XC_PASSWORD_KEY)
+    return bool(xc_password) and not credential_charset_ok(xc_password)
+
+
+def _without_xc_password(payload: dict) -> dict:
+    """``payload`` with ``custom_properties.xc_password`` removed (copies)."""
+    props = payload.get("custom_properties")
+    if not isinstance(props, dict) or _XC_PASSWORD_KEY not in props:
+        return payload
+    return {
+        **payload,
+        "custom_properties": {k: v for k, v in props.items() if k != _XC_PASSWORD_KEY},
+    }
+
+
 def _operator_username(operator: dict) -> str | None:
     """Return the auth subject's username, or None if unknowable.
 
@@ -506,6 +559,7 @@ async def import_users(
         for u in existing
         if isinstance(u, dict) and u.get("username")
     }
+    enforce_charset = await _destination_enforces_credential_charset(client)
 
     for archive_user in archive_users:
         username = archive_user.get("username")
@@ -526,6 +580,34 @@ async def import_users(
         if username in existing_usernames:
             _skip(cat, SkipReason.ALREADY_EXISTS_IDENTICAL, label, archive_user.get("id"), is_dry_run)
             continue
+
+        # Dispatcharr 0.29+ refuses this username (bead …-wh220). A fact about
+        # the archive and the destination, so it is reported on the dry run
+        # too; the category is non-fatal, so the rest of the restore goes on.
+        if enforce_charset and not credential_charset_ok(username):
+            cat.failed += 1
+            cat.failure_details.append(
+                FailureDetail(
+                    reason=FailureReason.VALIDATION_ERROR,
+                    label=label,
+                    message=_USERNAME_CHARSET_MESSAGE,
+                    source_export_id=archive_user.get("id"),
+                )
+            )
+            logger.warning(
+                "[DBAS-USERS] User '%s' not restored: username uses characters "
+                "this Dispatcharr refuses.", label,
+            )
+            continue
+        drop_xc_password = enforce_charset and _xc_password_refused(archive_user)
+        if drop_xc_password:
+            # Dropping the credential only narrows access: the user cannot sign
+            # in over XC until the operator sets a new one. Never echoed.
+            report.notes.append(
+                "%s: '%s' is restored without its XC password, which uses "
+                "characters this Dispatcharr refuses. Set a new XC password for "
+                "this user." % (CATEGORY_LABEL, label)
+            )
 
         # Policy 9 — resolve the LIST-VALUED channel_profiles FK BEFORE the
         # dry-run branch, so the preview and the apply reach the same verdict
@@ -611,6 +693,8 @@ async def import_users(
             )
             continue
 
+        if drop_xc_password:
+            payload = _without_xc_password(payload)
         generated_password = _generate_password()
         try:
             created = await client.create_user(payload, password=generated_password)
