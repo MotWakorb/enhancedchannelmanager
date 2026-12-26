@@ -2070,3 +2070,27 @@ describe('StatsTab — condensed Live Stats provider table (bd-49obj)', () => {
     expect(container.querySelector('.provider-live-table tr.unknown-bucket')).toBeInTheDocument();
   });
 });
+
+// bead enhancedchannelmanager-vrjwg: stopping a channel ends playback for every
+// viewer, so the backend refuses it to a non-admin. The button is disabled.
+describe('StatsTab — stop channel for a non-admin (vrjwg)', () => {
+  it('disables Stop channel when playback control is not allowed', async () => {
+    vi.mocked(api.getChannelStats).mockResolvedValue(
+      buildChannelStatsResponse({ stream_name: 'US: TNT', m3u_account_id: 6, stream_id: 555 }),
+    );
+    render(<StatsTab canStopPlayback={false} />);
+
+    const stop = await screen.findByRole('button', { name: 'Stop channel' });
+    expect(stop).toBeDisabled();
+    expect(stop).toHaveAttribute('title', 'Only an administrator can stop a playing channel.');
+  });
+
+  it('leaves Stop channel enabled by default', async () => {
+    vi.mocked(api.getChannelStats).mockResolvedValue(
+      buildChannelStatsResponse({ stream_name: 'US: TNT', m3u_account_id: 6, stream_id: 555 }),
+    );
+    render(<StatsTab />);
+
+    expect(await screen.findByRole('button', { name: 'Stop channel' })).not.toBeDisabled();
+  });
+});

@@ -667,9 +667,54 @@ _EVENT_SYNC_CONFIGURATION = {
     ("PUT", "/api/event-sync/team-aliases"),
 }
 
+# bead vrjwg (policy 2026-12-25: non-admins don't use ECM): install-wide writes
+# that were open to every signed-in user. Plain admin tier, each with a named
+# refusal; the full role audit is ``tests/test_write_route_roles_inventory.py``.
+# The principal is admitted at the dependency, as for ``_CHANNEL_AUTOMATION``:
+# shipped tools drive the channel-group, profile bulk-update, EPG refresh and
+# link, struck-out cleanup and task routes. EFFECTIVE authority is still
+# ``auth.mcp_capabilities``, which keeps the EPG source and Schedules Direct
+# lineup writes human-only and does not list the rest.
+_INSTALL_WIDE_WRITES = {
+    ("POST", "/api/channel-groups"),
+    ("PATCH", "/api/channel-groups/{group_id}"),
+    ("DELETE", "/api/channel-groups/{group_id}"),
+    ("DELETE", "/api/channel-groups/orphaned"),
+    ("POST", "/api/channel-groups/{group_id}/restore"),
+    ("POST", "/api/channel-profiles"),
+    ("PATCH", "/api/channel-profiles/{profile_id}"),
+    ("DELETE", "/api/channel-profiles/{profile_id}"),
+    ("PATCH", "/api/channel-profiles/{profile_id}/channels/bulk-update"),
+    ("PATCH", "/api/channel-profiles/{profile_id}/channels/{channel_id}"),
+    ("PATCH", "/api/created-channel-profiles/{profile_id}/channels/bulk-update"),
+    ("PATCH", "/api/created-channel-profiles/{profile_id}/channels/{channel_id}"),
+    ("POST", "/api/stream-profiles"),
+    ("POST", "/api/epg/sources"),
+    ("PATCH", "/api/epg/sources/{source_id}"),
+    ("DELETE", "/api/epg/sources/{source_id}"),
+    ("POST", "/api/epg/sources/{source_id}/refresh"),
+    ("POST", "/api/epg/sources/{source_id}/sd-lineups"),
+    ("DELETE", "/api/epg/sources/{source_id}/sd-lineups"),
+    ("POST", "/api/epg/sources/{source_id}/sd-lineups/search"),
+    ("POST", "/api/epg/import"),
+    ("POST", "/api/epg/channels/{channel_id}/link"),
+    ("POST", "/api/stream-stats/struck-out/remove"),
+    ("POST", "/api/stats/channels/{channel_id}/stop"),
+    ("POST", "/api/stats/channels/{channel_id}/stop-client"),
+    ("POST", "/api/stream-stats/clear"),
+    ("POST", "/api/stream-stats/clear-all"),
+    ("PATCH", "/api/tasks/{task_id}"),
+    ("POST", "/api/tasks/{task_id}/run"),
+    ("POST", "/api/tasks/{task_id}/cancel"),
+    ("POST", "/api/tasks/{task_id}/schedules"),
+    ("PATCH", "/api/tasks/{task_id}/schedules/{schedule_id}"),
+    ("DELETE", "/api/tasks/{task_id}/schedules/{schedule_id}"),
+}
+
 MCP_ADMITTED: frozenset = frozenset(
     _CHANNEL_AUTOMATION
     | _EVENT_SYNC_CONFIGURATION
+    | _INSTALL_WIDE_WRITES
     | _PIPELINE_AUTOMATION
     | _REVIEW_QUEUES
     | _EMBY_LOGO_MAINTENANCE

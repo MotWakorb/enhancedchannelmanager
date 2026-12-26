@@ -11,7 +11,7 @@ ECM uses a global auth middleware in `main.py` that blocks unauthenticated reque
 - Method-independent public paths live in `AUTH_EXEMPT_PATHS` in `main.py`. The classifier also permits GET-only generated XMLTV feeds, described below.
 - The middleware respects `RequireAuthIfEnabled` semantics: skips enforcement when `auth.require_auth=False` or `auth.setup_complete=False`
 - Token validation uses `decode_token_safe()` from `auth/dependencies.py` (non-raising, returns payload or None)
-- Per-endpoint `RequireAuthIfEnabled` / `RequireAdminIfEnabled` DI dependencies still exist for role-based checks (e.g., admin-only routes in `backup.py`)
+- Per-endpoint `RequireAuthIfEnabled` / `RequireAdminIfEnabled` DI dependencies still exist for role-based checks (e.g., admin-only routes in `backup.py`). A new write route also needs a role decision; see "Roles on write routes" below.
 
 **The exempt set is pinned by a test.** `AUTH_EXEMPT_PATHS` uses an exact
 string match, with no prefix logic and no second layer behind it for routers
@@ -80,6 +80,54 @@ called, or when an entry matches no registered route.
 `/api/` route in every mode with the handler stubbed out, and fails if the
 sidecar credential is admitted off the allow-list, or if a human admin or an
 anonymous caller meets the sidecar refusal.
+
+## Roles on write routes: install-wide writes are admin-only
+
+The middleware checks authentication, not role. A write route with no admin
+dependency is open to every signed-in user. The policy since 2026-12-25 is
+that non-admins don't use ECM, so a write that changes something every user
+shares is admin-only when authentication is on (beads
+`enhancedchannelmanager-69z37`, `-suwcv`, `-vrjwg`).
+
+**How to gate a write route.** Use `auth.require_admin_for(action)`:
+
+```python
+_ADMIN_GROUP_WRITE = require_admin_for("change channel groups")
+
+@router.post("", dependencies=[_ADMIN_GROUP_WRITE])
+```
+
+It is `RequireAdminIfEnabled` with a non-admin `403` that names what was
+refused: "Only an administrator can change channel groups. Nothing was
+changed. Ask an ECM administrator to do it." Name the thing in words an
+operator recognises, never a record id. Like `RequireAdminIfEnabled`, it no-ops
+with authentication off and admits the MCP service principal. The principal's
+effective authority stays with `auth.mcp_capabilities`, so gating a route this
+way never breaks an MCP tool that the capability matrix allows.
+
+A router module that does not already import `auth` must not start: every
+router is in an import cycle with `auth` through the `routers` registry, and a
+new import edge is a new CodeQL cyclic-import alert. Put its writes on a
+separate `APIRouter` and list it in `routers.ADMIN_WRITE_ROUTERS` with its
+action. `main` mounts each entry with `require_admin_for(action)`. The Event
+Sync team aliases and the stream and channel profile writes work this way.
+
+**Every write route has a recorded role.**
+`backend/tests/test_write_route_roles_inventory.py` walks the live app and
+fails when a `POST`, `PUT`, `PATCH` or `DELETE` route is neither admin-gated nor
+listed in `OPEN_WRITES` with a category and reason:
+
+| Category | Meaning | Examples |
+|-|-|-|
+| `per_user` | Changes only the caller's own account or session | change password, `PUT /api/auth/me`, link or unlink an identity, logout, token refresh, the client-error and session-start beacons |
+| `public_flow` | Runs before there is a session, with its own guard | login, setup, forgot and reset password, first-run restore |
+| `no_stored_write` | A POST that computes or reads and stores nothing | rule analyze and validate, previews, `POST /api/epg/match`, `by-ids` reads |
+| `handler_gated` | Refuses a non-admin change in the handler | `POST /api/settings` (field-level, bead 69z37) |
+| `acknowledgement` | Marks a notification read | `PATCH /api/notifications/{id}`, `mark-all-read` |
+| `deferred` | Install-wide, still open, pinned as a follow-up | probe controls, dismiss probe failures, popularity recalculation, cache invalidation, notification create and delete |
+
+`tests/test_admin_gate_inventory.py` still records the MCP verdict of every
+admin-gated route. A newly gated route goes in both files.
 
 ## Generated XMLTV feeds
 

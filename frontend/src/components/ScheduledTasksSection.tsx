@@ -20,7 +20,10 @@ import '../components/ModalBase.css';
 
 interface ScheduledTasksSectionProps {
   userTimezone?: string;
-  /** False for a signed-in non-administrator (bead j15fw). */
+  /**
+   * False for a signed-in non-administrator. Every task write, run and
+   * cancel is admin-only (beads j15fw, vrjwg); the list stays readable.
+   */
   isAdmin?: boolean;
 }
 
@@ -65,8 +68,10 @@ function formatSchedule(task: TaskStatus): { summary: string; details: string[] 
   return { summary: 'Not scheduled', details: [] };
 }
 
-function TaskCard({ task, onRunNow, onCancel, /* onToggleEnabled - reserved for future use */ onEdit, onFixWontRun, isFixing, isRunning }: {
+function TaskCard({ task, onRunNow, onCancel, /* onToggleEnabled - reserved for future use */ onEdit, onFixWontRun, isFixing, isRunning, readOnly = false }: {
   task: TaskStatus;
+  /** A non-admin may not run, cancel or fix a task (bead vrjwg). */
+  readOnly?: boolean;
   onRunNow: (taskId: string) => void;
   onCancel: (taskId: string) => void;
   onToggleEnabled: (taskId: string, enabled: boolean) => void;
@@ -152,7 +157,7 @@ function TaskCard({ task, onRunNow, onCancel, /* onToggleEnabled - reserved for 
           <TaskStatusPill
             task={task}
             running={isRunning}
-            onFixIt={onFixWontRun}
+            onFixIt={readOnly ? undefined : onFixWontRun}
             fixing={isFixing}
           />
           {/* Run Now / Cancel button - hidden for stream_probe */}
@@ -160,6 +165,8 @@ function TaskCard({ task, onRunNow, onCancel, /* onToggleEnabled - reserved for 
             (isRunning || task.status === 'running') ? (
               <button
                 onClick={() => onCancel(task.task_id)}
+                disabled={readOnly}
+                title={readOnly ? 'Only an administrator can cancel a task.' : undefined}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -179,6 +186,8 @@ function TaskCard({ task, onRunNow, onCancel, /* onToggleEnabled - reserved for 
             ) : (
               <button
                 onClick={() => onRunNow(task.task_id)}
+                disabled={readOnly}
+                title={readOnly ? 'Only an administrator can run a task.' : undefined}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -727,6 +736,7 @@ export function ScheduledTasksSection({ userTimezone: _userTimezone, isAdmin = t
             onFixWontRun={handleFixWontRun}
             isFixing={fixingTasks.has(task.task_id)}
             isRunning={runningTasks.has(task.task_id)}
+            readOnly={!isAdmin}
           />
         ))
       )}

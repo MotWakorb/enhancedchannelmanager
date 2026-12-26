@@ -98,6 +98,11 @@ Other ways to save settings follow the same rule:
 - Every restore path (Full Backup ZIP, YAML import, DBAS restore) already
   needed an administrator.
 
+The same rule covers the rest of ECM: the Event Sync team aliases, the
+**Scheduled Tasks** page (editing, **Run Now** and **Cancel**), and the
+shared actions on other pages. See
+[What each role can do](user-management.md#what-each-role-can-do).
+
 Reading settings is unchanged: any signed-in user can view every setting
 except stored secrets. With authentication off, there are no accounts, so
 everyone can change everything as before.

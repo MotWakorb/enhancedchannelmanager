@@ -5824,7 +5824,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
               type="button"
               className="btn-secondary"
               onClick={handleClearAllProbeStats}
-              disabled={probingAll}
+              disabled={probingAll || !isAdminUser}
               aria-describedby={probingAll ? 'probe-running-reason' : undefined}
               style={{
                 display: 'flex',
@@ -6071,7 +6071,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
                 <button
                   className="btn-danger"
                   onClick={handleCleanupOrphanedGroups}
-                  disabled={cleaningOrphaned || loadingOrphaned}
+                  disabled={cleaningOrphaned || loadingOrphaned || !isAdminUser}
                 >
                   <span className="material-icons">delete_forever</span>
                   {cleaningOrphaned ? 'Cleaning...' : `Delete ${orphanedGroups.length} Orphaned Group(s)`}
@@ -6210,7 +6210,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
                   <button
                     className="btn-danger"
                     onClick={handleRemoveStruckOut}
-                    disabled={selectedStruckOut.size === 0 || removingStruckOut}
+                    disabled={selectedStruckOut.size === 0 || removingStruckOut || !isAdminUser}
                   >
                     <span className="material-icons">delete_forever</span>
                     {removingStruckOut ? 'Removing...' : `Remove ${selectedStruckOut.size} Stream(s) from All Channels`}
@@ -6770,7 +6770,8 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
                             {probeResultsType === 'failed' && (
                               <button
                                 onClick={() => handleClearStream(stream.id)}
-                                title="Clear probe stats for this stream"
+                                disabled={!isAdminUser}
+                                title={isAdminUser ? 'Clear probe stats for this stream' : 'Only an administrator can clear stream probe results.'}
                                 style={{
                                   padding: '0.3rem 0.6rem',
                                   fontSize: '12px',

@@ -85,6 +85,24 @@ describe('ScheduledTasksSection — non-admin', () => {
     expect(screen.getByRole('checkbox', { name: /compact database after cleanup/i })).toBeDisabled();
   });
 
+  // bead vrjwg: every task route is admin-only, so the whole editor and the
+  // card's Run Now are read-only for a non-admin.
+  it('disables Run Now and opens the whole editor read-only', async () => {
+    render(<ScheduledTasksSection isAdmin={false} />);
+    expect(await screen.findByRole('button', { name: /run now/i })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: /edit$/i }));
+    expect(await screen.findByText(NOTICE)).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: /enable task/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /add schedule/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /save changes/i })).toBeDisabled();
+  });
+
+  it('keeps Run Now enabled for an admin', async () => {
+    render(<ScheduledTasksSection />);
+    expect(await screen.findByRole('button', { name: /run now/i })).not.toBeDisabled();
+  });
+
   it('keeps the editor editable for an admin', async () => {
     render(<ScheduledTasksSection />);
     fireEvent.click(await screen.findByRole('button', { name: /edit$/i }));

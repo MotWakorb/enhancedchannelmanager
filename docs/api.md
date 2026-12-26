@@ -53,6 +53,27 @@ The channel, channel group, channel profile, EPG and M3U routes that forward a r
 
 ECM's Dispatcharr client has already retried by the time these are returned: a 401 gets one token refresh and re-issue, and a 429 gets a bounded backoff honouring `Retry-After`. So a 502 or 503 here means that retry failed too. A channel-group delete that fails after moving or deleting some of the group's channels uses the same status but its own detail (naming what already happened), and does not carry `Retry-After`.
 
+## Who may write
+
+When authentication is on, a write that changes something every user shares is admin-only (policy of 2026-12-25; beads `enhancedchannelmanager-69z37`, `-suwcv`, `-vrjwg`). An anonymous caller gets `401`. A signed-in non-admin gets `403`, and for the routes below the `detail` names what was refused, for example `"Only an administrator can change channel groups. Nothing was changed. Ask an ECM administrator to do it."` Bead vrjwg added the gate to:
+
+| Routes | Refusal names |
+|-|-|
+| `POST /api/channel-groups`, `PATCH` and `DELETE /api/channel-groups/{id}`, `DELETE /api/channel-groups/orphaned`, `POST /api/channel-groups/{id}/restore` | change channel groups |
+| `POST /api/channel-profiles`, `PATCH` and `DELETE /api/channel-profiles/{id}`, `PATCH /api/channel-profiles/{id}/channels/bulk-update` and `/channels/{channel_id}`, and the same two under `/api/created-channel-profiles` | change channel profiles |
+| `POST /api/stream-profiles` | create stream profiles |
+| `POST /api/epg/sources`, `PATCH` and `DELETE /api/epg/sources/{id}` | change EPG sources |
+| `POST /api/epg/sources/{id}/refresh`, `POST /api/epg/import` | refresh or import EPG data |
+| `POST` and `DELETE /api/epg/sources/{id}/sd-lineups`, `POST /api/epg/sources/{id}/sd-lineups/search` | manage Schedules Direct lineups |
+| `POST /api/epg/channels/{id}/link` | link channels to EPG data |
+| `POST /api/stream-stats/struck-out/remove` | remove struck-out streams from channels |
+| `POST /api/stream-stats/clear`, `POST /api/stream-stats/clear-all` | clear stream probe results |
+| `POST /api/stats/channels/{id}/stop` / `stop-client` | stop a playing channel / disconnect a viewer |
+| `PATCH /api/tasks/{id}`, `POST /api/tasks/{id}/schedules`, `PATCH` and `DELETE /api/tasks/{id}/schedules/{schedule_id}` | change scheduled tasks |
+| `POST /api/tasks/{id}/run`, `POST /api/tasks/{id}/cancel` | run or cancel scheduled tasks |
+
+The MCP key passes these gates; which routes it reaches is still decided by its capability matrix, so no MCP tool lost access. Reads stay open to every signed-in user. With `require_auth` false nothing changes. Still open to every signed-in user: the user's own password, profile, identities and session; marking notifications read; and, as follow-ups, the stream-probe controls, `POST /api/stream-stats/dismiss`, `POST /api/stats/popularity/calculate`, `POST /api/cache/invalidate` and notification create and delete. `docs/auth_middleware.md` describes the inventory that pins every write route's role.
+
 ## Channels
 
 | Endpoint | Description |
@@ -1089,7 +1110,7 @@ MCP mirror: `list_event_sync_exclusions` / `create_event_sync_exclusion` / `dele
 | `PATCH /api/m3u/server-groups/{id}` | Update server group |
 | `DELETE /api/m3u/server-groups/{id}` | Delete server group |
 
-**Authorization (bead `enhancedchannelmanager-f88y3.10`):** every route above that writes (account create, update, patch and delete, the three refresh triggers, filter, profile and server-group create, update and delete, group-settings, the upload and the auto-sync toggle) requires an admin when authentication is enabled: an anonymous caller gets `401` and an authenticated non-admin gets `403` `Admin access required`. The reads stay open to any authenticated caller. The MCP service principal passes the gate; its capability matrix admits it only to the two refresh triggers and group-settings, and keeps account create, patch and delete human-only. With `require_auth` false nothing changes. The same refresh is also admin-only through the `m3u_refresh` task (`POST /api/tasks/m3u_refresh/run`, `/cancel`, `PATCH /api/tasks/m3u_refresh` and its schedule writes; the MCP principal passes) and through `POST /api/stream-stats/probe/all`, which skips the pre-probe refresh for a non-admin. The `stream_probe` task does the same: a run, schedule, schedule update or `PATCH /api/tasks/stream_probe` a non-admin makes gets `requested_by_non_admin: true` in its parameters (a non-admin cannot clear it), and that run skips the refresh and reports `m3u_refresh_skipped` with a reason in its result details.
+**Authorization (bead `enhancedchannelmanager-f88y3.10`):** every route above that writes (account create, update, patch and delete, the three refresh triggers, filter, profile and server-group create, update and delete, group-settings, the upload and the auto-sync toggle) requires an admin when authentication is enabled: an anonymous caller gets `401` and an authenticated non-admin gets `403` `Admin access required`. The reads stay open to any authenticated caller. The MCP service principal passes the gate; its capability matrix admits it only to the two refresh triggers and group-settings, and keeps account create, patch and delete human-only. With `require_auth` false nothing changes. The same refresh is also admin-only through the `m3u_refresh` task (`POST /api/tasks/m3u_refresh/run`, `/cancel`, `PATCH /api/tasks/m3u_refresh` and its schedule writes; the MCP principal passes) and through `POST /api/stream-stats/probe/all`, which skips the pre-probe refresh for a non-admin. The `stream_probe` task does the same: a run, schedule, schedule update or `PATCH /api/tasks/stream_probe` a non-admin makes gets `requested_by_non_admin: true` in its parameters (a non-admin cannot clear it), and that run skips the refresh and reports `m3u_refresh_skipped` with a reason in its result details. Since bead `enhancedchannelmanager-vrjwg` every task route is admin-only (see [Who may write](#who-may-write)), so a non-admin can no longer make such a write; the flag stays for runs stamped earlier.
 
 **Filter, profile and server-group request bodies (bead `enhancedchannelmanager-2vqp5`):** the filter create and update, profile create and update, and server-group create and update routes take a JSON object. A body that is not valid JSON, is not an object, or gives a known field the wrong type (`filter_type`, `regex_pattern`, `search_pattern`, `replace_pattern` and `name` strings; `exclude` and `is_active` booleans; `order` and `max_streams` integers; `custom_properties` an object; `account_ids` a list of integers) answers **422** naming the field, and nothing is sent to Dispatcharr. These used to answer 500. Every field is optional at ECM: only the keys you send are forwarded, other fields pass through unchanged, and Dispatcharr still decides which fields a create requires (its rejection answers 400, see "Dispatcharr errors").
 

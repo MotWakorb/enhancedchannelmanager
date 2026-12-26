@@ -6,6 +6,7 @@ Updated in each phase as new routers are extracted from main.py.
 from routers.journal import router as journal_router
 from routers.tags import router as tags_router
 from routers.profiles import router as profiles_router
+from routers import profiles as _profiles
 from routers.normalization import router as normalization_router
 from routers.streams import router as streams_router
 from routers.alert_methods import router as alert_methods_router
@@ -77,4 +78,7 @@ all_routers = [
 # cycle (every router is in one with ``auth`` through this registry).
 ADMIN_WRITE_ROUTERS = [
     (_event_sync_aliases.admin_router, _event_sync_aliases.ADMIN_ACTION),
+    # bead vrjwg
+    (_profiles.stream_profile_admin_router, _profiles.STREAM_PROFILE_ADMIN_ACTION),
+    (_profiles.channel_profile_admin_router, _profiles.CHANNEL_PROFILE_ADMIN_ACTION),
 ]
