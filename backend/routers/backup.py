@@ -2492,7 +2492,10 @@ def _iter_open_file(handle: BinaryIO):
 
 
 class _TempFileStreamingResponse(StreamingResponse):
-    """A ``StreamingResponse`` of an open (already unlinked) file it closes when done.
+    """A ``StreamingResponse`` of an open file it closes when done.
+
+    Used for a temp file already unlinked and for a saved backup opened with
+    ``O_NOFOLLOW`` (bead z3dju), so the bytes served are the opened file's.
 
     Closing in ``__call__``'s ``finally`` covers a finished response, a client
     that disconnects partway (Starlette raises out of ``__call__`` then, and a
@@ -9900,9 +9903,17 @@ async def list_saved_backups(_admin=RequireAdminIfEnabled):
     """
     if not BACKUPS_DIR.exists():
         return []
+    # A symlink with a backup's name is not a backup (beads a0ifh, z3dju):
+    # download and delete refuse it, and listing it would show its target's
+    # size and date under the link's name. A broken or looping link would
+    # also fail the stat below and with it the whole listing.
     files = sorted(
-        list(BACKUPS_DIR.glob("ecm-backup-*.yaml"))
-        + list(BACKUPS_DIR.glob("ecm-backup-*.zip")),
+        (
+            f
+            for f in list(BACKUPS_DIR.glob("ecm-backup-*.yaml"))
+            + list(BACKUPS_DIR.glob("ecm-backup-*.zip"))
+            if not f.is_symlink()
+        ),
         key=lambda f: f.name,
         reverse=True,
     )
@@ -10364,28 +10375,70 @@ async def download_saved_backup(filename: str, _admin=RequireAdminIfEnabled):
     """Download a saved backup file (YAML export or ZIP archive)."""
     # Two-layer guard, inlined (CodeQL py/path-injection, CWE-22/23/36/73/99 —
     # the containment barrier is not tracked across a function-return boundary,
-    # so the barrier and the read_bytes/read_text sinks must live in this same
-    # function). Mirrors origin/dev's proven-passing inline pattern.
+    # so the barrier and the os.open sink must live in this same function).
+    # Mirrors origin/dev's proven-passing inline pattern.
     # Layer 1 (defense in depth): strict regex allowlist (fullmatch so a trailing
     # newline cannot pass the anchor).
     if not _BACKUP_FILENAME_RE.fullmatch(filename):
         raise HTTPException(status_code=400, detail="Invalid filename")
-    # Layer 2: canonicalize + verify containment under BACKUPS_DIR.
-    try:
-        safe_root = BACKUPS_DIR.resolve()
-        path = (BACKUPS_DIR / filename).resolve()
-        path.relative_to(safe_root)
-    except (ValueError, OSError):
+    link_refusal = HTTPException(
+        status_code=400,
+        detail=(
+            f"'{filename}' in the backups folder is a symbolic link, not a saved "
+            "backup file. Nothing was downloaded."
+        ),
+    )
+    # Layer 2: canonicalize + verify containment under BACKUPS_DIR, the
+    # realpath + startswith(root + os.sep) form CodeQL py/path-injection
+    # recognises as a barrier. A symlink with a backup's name is refused
+    # (bead z3dju, the rule a0ifh's delete follows): reading the resolved path
+    # would serve whatever the link points to, such as another backup, under
+    # this name, so the resolved path must equal the literal one under the
+    # resolved root. Checked before containment so a link pointing outside
+    # the folder gets the same message.
+    safe_root = os.path.realpath(BACKUPS_DIR)
+    literal = os.path.join(safe_root, filename)
+    path = os.path.realpath(literal)
+    if path != literal:
+        logger.warning(
+            "[BACKUP] Refused to download saved backup '%s': it is a symbolic link", filename,
+        )
+        raise link_refusal
+    if not path.startswith(safe_root + os.sep):
         raise HTTPException(status_code=400, detail="Invalid filename")
-    if not path.exists():
-        raise HTTPException(status_code=404, detail="Backup not found")
+    # Open once and serve from that open file. O_NOFOLLOW refuses a link that
+    # the check above cannot see (a self-looping one) or that replaced the
+    # file after it; O_NONBLOCK keeps a FIFO with a backup's name from
+    # blocking the request, and fstat refuses anything but a regular file.
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            logger.warning(
+                "[BACKUP] Refused to download saved backup '%s': it is a symbolic link",
+                filename,
+            )
+            raise link_refusal
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR):
+            raise HTTPException(status_code=404, detail="Backup not found")
+        raise
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise HTTPException(status_code=404, detail="Backup not found")
+        handle = os.fdopen(descriptor, "rb")
+    except (Exception, asyncio.CancelledError):
+        os.close(descriptor)
+        raise
     if filename.endswith(".zip"):
-        return StreamingResponse(
-            io.BytesIO(path.read_bytes()),
+        # Streamed from the open file in chunks, closed when the response
+        # finishes or the client goes away.
+        return _TempFileStreamingResponse(
+            handle,
             media_type="application/zip",
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
-    content = path.read_text()
+    with handle:
+        content = handle.read().decode("utf-8")
     return PlainTextResponse(
         content=content,
         media_type="text/yaml",
@@ -10404,36 +10457,43 @@ async def delete_saved_backup(filename: str, _admin=RequireAdminIfEnabled):
     # newline cannot pass the anchor).
     if not _BACKUP_FILENAME_RE.fullmatch(filename):
         raise HTTPException(status_code=400, detail="Invalid filename")
-    # Layer 2: canonicalize + verify containment under BACKUPS_DIR.
-    try:
-        safe_root = BACKUPS_DIR.resolve()
-        path = (BACKUPS_DIR / filename).resolve()
-    except (OSError, RuntimeError):
-        raise HTTPException(status_code=400, detail="Invalid filename")
+    link_refusal = HTTPException(
+        status_code=400,
+        detail=(
+            f"'{filename}' in the backups folder is a symbolic link, not a saved "
+            "backup file. Neither the link nor the file it points to was deleted."
+        ),
+    )
+    # Layer 2: canonicalize + verify containment under BACKUPS_DIR, the
+    # realpath + startswith(root + os.sep) form CodeQL py/path-injection
+    # recognises as a barrier.
+    safe_root = os.path.realpath(BACKUPS_DIR)
+    literal = os.path.join(safe_root, filename)
+    path = os.path.realpath(literal)
     # A symlink with a backup's name is refused (bead a0ifh), the rule the
     # checksum-file delete below follows: unlinking the resolved path would
     # delete whatever the link points to, such as another backup, so the
     # resolved path must equal the literal one under the resolved root. The
     # link and its target are both left alone. Checked before containment so
     # a link pointing outside the folder gets the same message.
-    if path != safe_root / filename:
+    if path != literal:
         logger.warning(
             "[BACKUP] Refused to delete saved backup '%s': it is a symbolic link", filename,
         )
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"'{filename}' in the backups folder is a symbolic link, not a saved "
-                "backup file. Neither the link nor the file it points to was deleted."
-            ),
-        )
-    try:
-        path.relative_to(safe_root)
-    except ValueError:
+        raise link_refusal
+    if not path.startswith(safe_root + os.sep):
         raise HTTPException(status_code=400, detail="Invalid filename")
-    if not path.exists():
+    # realpath leaves a self-looping link as it is, so the check above cannot
+    # see it (bead z3dju); the entry itself is checked too. A link swapped in
+    # after this is still safe: unlink removes a link, never its target.
+    if os.path.islink(path):
+        logger.warning(
+            "[BACKUP] Refused to delete saved backup '%s': it is a symbolic link", filename,
+        )
+        raise link_refusal
+    if not os.path.exists(path):
         raise HTTPException(status_code=404, detail="Backup not found")
-    path.unlink()
+    os.unlink(path)
     logger.info("[BACKUP] Deleted saved backup: %s", filename)
     # The backup's <name>.sha256 checksum file goes with it (bead 73rsh), the
     # way retention removes it (bead 0o3kq): only after the backup itself, from
