@@ -246,9 +246,10 @@ def _pattern_problem(search: object, replace: object) -> str | None:
         return "it has no replace pattern in the backup"
     if len(search) > MAX_PATTERN_LENGTH or len(replace) > MAX_PATTERN_LENGTH:
         return "a URL pattern is longer than the %d characters Dispatcharr stores" % MAX_PATTERN_LENGTH
-    try:
-        safe_regex.compile(search, max_pattern_len=MAX_PATTERN_LENGTH)
-    except safe_regex.SafeRegexError:
+    # The non-logging check: ``search`` holds the backup's login once its
+    # placeholders are filled, and safe_regex.compile logs a refused
+    # pattern's excerpt.
+    if not safe_regex.pattern_compiles(search, max_pattern_len=MAX_PATTERN_LENGTH):
         return "its search pattern is not a valid regular expression"
     return None
 

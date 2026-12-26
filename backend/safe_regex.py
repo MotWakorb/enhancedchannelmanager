@@ -73,6 +73,7 @@ __all__ = [
     "match",
     "sub",
     "compile",
+    "pattern_compiles",
     "SafeRegexError",
     "RegexTimeoutError",
     "PatternTooLongError",
@@ -471,6 +472,24 @@ def sub(
                 message=str(exc),  # stored-exception-text: the regex or template error of the operator's own pattern
             ))
         return text
+
+
+def pattern_compiles(pattern: str, *, max_pattern_len: int = DEFAULT_MAX_PATTERN_LEN) -> bool:
+    """True when *pattern* is at most *max_pattern_len* long and compiles.
+
+    Logs nothing at all, not an excerpt and not a hash: this is the check for
+    a pattern that can hold a login, such as an M3U account profile's search
+    pattern after the account's username and password are filled back in
+    (beads 56kbr, vo5br). :func:`compile` logs an excerpt of a pattern it
+    refuses, which is right for an operator's own rule and wrong here.
+    """
+    if not isinstance(pattern, str) or len(pattern) > max_pattern_len:
+        return False
+    try:
+        _regex.compile(pattern)
+    except _regex.error:
+        return False
+    return True
 
 
 def compile(  # noqa: A001 — intentional parity with re/regex.compile

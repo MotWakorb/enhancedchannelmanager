@@ -249,11 +249,9 @@ def restore_pattern_credentials(text: str, username: object, password: object) -
 
 
 def _search_pattern_parses(text: str) -> bool:
-    try:
-        safe_regex.compile(text, max_pattern_len=MAX_REDACTED_PATTERN_LENGTH)
-    except safe_regex.SafeRegexError:
-        return False
-    return True
+    # The non-logging check: a redacted pattern still holds any other login
+    # typed into it, and safe_regex.compile logs a refused pattern's excerpt.
+    return safe_regex.pattern_compiles(text, max_pattern_len=MAX_REDACTED_PATTERN_LENGTH)
 
 
 def redact_account_profile_patterns(account: object) -> object:
