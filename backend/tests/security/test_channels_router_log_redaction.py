@@ -199,8 +199,8 @@ async def test_clear_auto_created_failed_channel_errors_are_safe(async_client, c
         assert secret not in response.text, f"{secret!r} leaked: {response.text[:400]!r}"
     errors = {entry["id"]: entry["error"] for entry in response.json()["failed_channels"]}
     assert errors == {
-        7: "Failed to clear auto_created flag: name: This field is required. "
-           "streams: Invalid stream [URL omitted]",
+        7: "Failed to clear auto_created flag: Dispatcharr rejected the request (HTTP 400): "
+           "name: This field is required. streams: Invalid stream [URL omitted]",
         8: "Failed to clear auto_created flag: Dispatcharr returned an error (HTTP 500).",
         9: "Failed to clear auto_created flag; see the server log for details.",
     }

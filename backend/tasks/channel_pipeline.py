@@ -15,7 +15,7 @@ from sqlalchemy import or_
 from config import get_settings, save_settings
 from dispatcharr_client import get_client
 from log_throttle import should_log
-from log_utils import redact_exception, stored_exception_text
+from log_utils import redact_exception, stored_exception_text, validator_refusal_text
 from operator_time import operator_today
 from task_scheduler import TaskScheduler, TaskResult, ScheduleConfig, ScheduleType
 from task_registry import register_task
@@ -691,7 +691,6 @@ class ChannelPipelineTask(TaskScheduler):
             get_channel_pipeline_engine,
             init_channel_pipeline_engine,
         )
-        from log_utils import validator_refusal_text
         from selected_pipeline_rules import SelectedRuleValidationError
 
         # The refusal is stored on the execution row: ECM's own validator

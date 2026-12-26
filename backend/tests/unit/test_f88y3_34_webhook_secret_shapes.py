@@ -16,8 +16,6 @@ they are pinned here too so a vocabulary change cannot drop them.
 
 The secrets are built from patterned parts (docs/pytest_conventions.md).
 """
-import time
-
 import pytest
 
 import log_utils
@@ -28,6 +26,7 @@ from obfuscate import (
     redact_text_url_credentials,
     redact_url_credentials,
 )
+from tests._cpu_cost import assert_linear_growth
 
 TEAM_ID = "T0" + "FAKE" + "7EAM"
 BOT_ID = "B0" + "FAKE" + "8OOK"
@@ -210,22 +209,30 @@ def test_ordinary_urls_keep_their_path(url):
     assert redact_text_url_credentials("GET " + url + " ok") == "GET " + url + " ok"
 
 
+# (build, repeats): each input is built from a repeat count, so the same shape
+# is measured at two sizes; the count given is the one this guard always used.
 _ADVERSARIAL = [
-    "https://h/services/" + ("T" + "A" * 9 + "/") * 20_000,
-    "https://h/" + "hooks/" * 30_000 + "a" * 20,
-    "https://h/hooks/" + "a" * 200_000,
-    "https://h/" + "IncomingWebhook/" * 12_000,
-    "https://h/workflows/" + (TEAM_ID + "/" + APP_ID + "/") * 8_000,
-    "https://h/" + "with/key/" * 20_000,
-    "https://h/" + "api/webhook/" * 15_000,
-    "https://h/hooks/catch/" * 9_000,
+    (lambda r: "https://h/services/" + ("T" + "A" * 9 + "/") * r, 20_000),
+    (lambda r: "https://h/" + "hooks/" * r + "a" * 20, 30_000),
+    (lambda r: "https://h/hooks/" + "a" * r, 200_000),
+    (lambda r: "https://h/" + "IncomingWebhook/" * r, 12_000),
+    (lambda r: "https://h/workflows/" + (TEAM_ID + "/" + APP_ID + "/") * r, 8_000),
+    (lambda r: "https://h/" + "with/key/" * r, 20_000),
+    (lambda r: "https://h/" + "api/webhook/" * r, 15_000),
+    (lambda r: "https://h/hooks/catch/" * r, 9_000),
 ]
 
 
-@pytest.mark.parametrize("text", _ADVERSARIAL, ids=range(len(_ADVERSARIAL)))
-def test_path_rule_is_linear_on_adversarial_input(text):
-    start = time.perf_counter()
-    redact_url_credentials(text)
-    obfuscate_url(text)
-    log_utils._redact_persistent_string(text)
-    assert time.perf_counter() - start < 2.0
+@pytest.mark.parametrize("build, repeats", _ADVERSARIAL, ids=range(len(_ADVERSARIAL)))
+def test_path_rule_is_linear_on_adversarial_input(build, repeats):
+    # Bead eskiw: CPU-time growth from an eighth of the input to all of it,
+    # not a 2 s wall-clock bound that a loaded runner can cross.
+    def call(r):
+        text = build(r)
+        return lambda: (
+            redact_url_credentials(text),
+            obfuscate_url(text),
+            log_utils._redact_persistent_string(text),
+        )
+
+    assert_linear_growth(call, repeats, label=build(2))

@@ -70,6 +70,38 @@ because it has no sensitive data to redact):
 | Turn on HTTPS with a Let's Encrypt or manual certificate | [TLS Certificates](tls-certificates.md) *(admin only)* | Administration |
 | Connect Claude to ECM via MCP | [MCP Integration](mcp-integration.md) *(admin only)* | Administration |
 
+## Who can change settings
+
+ECM keeps one set of settings for the whole install. When you change the
+theme, a log level or a probe limit, every user sees the change. So when
+authentication is on, **only an administrator can change a setting**,
+theme and date format included.
+
+A signed-in user who is not an administrator can still open the General,
+Appearance, Channel Defaults, Channel Normalization, Channel Pipeline,
+Notification Settings and Integrations pages, and the Maintenance page's probe and Strike
+Rule settings. Those pages open read-only. A notice at the top of each says
+"Only an administrator can change these settings," every field is disabled,
+and so is **Save Settings**.
+
+Other ways to save settings follow the same rule:
+
+- In **M3U Manager**, saving account priorities or linked accounts is
+  refused to a non-admin with "administrator access is required."
+- The MCP tool `set_m3u_account_priority` is refused to the MCP API key
+  whenever authentication is on. An admin sets the priority in M3U Manager.
+- A request to `POST /api/settings` that changes any field is refused with
+  HTTP 403. The message lists each refused setting by its label on these
+  pages, for example "Only an administrator can change these settings:
+  Theme, Date format. Nothing was saved." A request that changes nothing
+  is accepted.
+- Every restore path (Full Backup ZIP, YAML import, DBAS restore) already
+  needed an administrator.
+
+Reading settings is unchanged: any signed-in user can view every setting
+except stored secrets. With authentication off, there are no accounts, so
+everyone can change everything as before.
+
 ## A note on "Security"
 
 There is no longer a Settings → Security destination. Its one control (the

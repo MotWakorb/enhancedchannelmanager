@@ -812,7 +812,7 @@ test('SETTINGS-EDIT-LOSS preserves an early deep link through initialization', a
   // the scroll-anchoring correction the initialization's layout change made
   // in between: the target ended 62px high (bead i3pzd). Count the pane's
   // scrollend events so the gated load is released only once the scroll has
-  // finished. A load that lands mid-scroll is a separate case.
+  // finished. A load that lands mid-scroll is the next test's case.
   await page.addInitScript(() => {
     (window as unknown as { __settingsScrollEnds: number }).__settingsScrollEnds = 0;
     document.addEventListener('scrollend', event => {
@@ -846,6 +846,64 @@ test('SETTINGS-EDIT-LOSS preserves an early deep link through initialization', a
     expect(after.documentScroll).toBe(0);
     await expect(page).toHaveURL(/section=plex-integration/);
     await capture(page, info, 'SETTINGS-early-deeplink');
+  } finally { release(); }
+});
+
+test('SETTINGS-EDIT-LOSS deep link stays aligned when initialization finishes mid-scroll', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  // The case the test above no longer reaches (bead 70yrj): the gated load
+  // lands while the smooth scroll is still running. Its banner leaves, scroll
+  // anchoring corrects scrollTop, and the smooth scroll's remaining frames
+  // head for the absolute destination it computed before the shift, leaving
+  // the target ~62px high. The page records, at the moment the banner leaves,
+  // how many scrollend events the pane has fired, so the spec can prove the
+  // load really landed mid-scroll rather than trusting the release timing.
+  await page.addInitScript(() => {
+    const probe = window as unknown as { __scrolls: number; __scrollEnds: number; __endsWhenLoaded: number | null };
+    probe.__scrolls = 0;
+    probe.__scrollEnds = 0;
+    probe.__endsWhenLoaded = null;
+    const onPane = (event: Event) => (event.target as Element).classList?.contains('settings-content');
+    document.addEventListener('scroll', event => { if (onPane(event)) probe.__scrolls += 1; }, true);
+    document.addEventListener('scrollend', event => { if (onPane(event)) probe.__scrollEnds += 1; }, true);
+    new MutationObserver(() => {
+      if (probe.__endsWhenLoaded === null && probe.__scrolls > 0
+        && !document.querySelector('[role="status"][aria-label="Settings loading"]')) {
+        probe.__endsWhenLoaded = probe.__scrollEnds;
+      }
+    }).observe(document, { childList: true, subtree: true });
+  });
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let gets = 0;
+  try {
+    await openSynthetic(page, 'settings/integrations?section=plex-integration', 'dark', settingsFixtures, async route => {
+      if (new URL(route.request().url()).pathname === '/api/settings' && ++gets === 2) await gate;
+    });
+    await expect(page.getByRole('status', { name: 'Settings loading' })).toBeVisible();
+    const probe = () => page.evaluate(() => {
+      const p = window as unknown as { __scrolls: number; __scrollEnds: number; __endsWhenLoaded: number | null };
+      return { scrolls: p.__scrolls, scrollEnds: p.__scrollEnds, endsWhenLoaded: p.__endsWhenLoaded };
+    });
+    // Release as soon as the deep-link scroll has started, while it is moving.
+    await expect.poll(async () => (await probe()).scrolls, { intervals: [5] }).toBeGreaterThan(0);
+    release();
+    await expect(page.getByLabel('Plex base URL', { exact: true })).toBeEnabled();
+    // Precondition: the banner left before the first scrollend, i.e. mid-scroll.
+    expect((await probe()).endsWhenLoaded).toBe(0);
+    await expect.poll(async () => (await probe()).scrollEnds).toBeGreaterThan(0);
+    const target = page.locator('#plex-integration');
+    // Settled alignment: within 1px of the 12px scroll margin, read once the
+    // pane has stopped moving (two equal reads a frame apart).
+    await expect.poll(() => target.evaluate(async element => {
+      const read = () => element.getBoundingClientRect().top
+        - document.querySelector('.settings-content')!.getBoundingClientRect().top;
+      const first = read();
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const second = read();
+      return first === second ? Math.abs(second - 12) : Number.POSITIVE_INFINITY;
+    })).toBeLessThanOrEqual(1);
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
   } finally { release(); }
 });
 

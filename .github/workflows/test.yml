@@ -438,8 +438,8 @@ jobs:
   # Lint, typecheck and vitest, and nothing else. No browser is installed and
   # no Playwright spec runs here: `npx playwright install --with-deps chromium`
   # hung for 2h35m on a dev run and has no business sitting on a required
-  # check. The modal-typography inventory spec and `playwright.visual.config.ts`
-  # still exist and are runnable by hand; they are simply not wired to CI.
+  # check. The `playwright.visual.config.ts` specs, the modal-typography
+  # inventory included, run in the non-required browser-specs job below.
   frontend:
     name: Frontend Tests
     runs-on: ubuntu-latest
@@ -690,10 +690,12 @@ jobs:
           PLAYWRIGHT_HTML_OPEN: never
         run: npm run test:e2e:backend-free -- --reporter=list,html
 
+      # The heatmap fixture plus the two modal-harness specs, each of which
+      # builds and previews the harness itself (bead rfi5g).
       - name: Visual fixture specs
         id: visual
         if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
-        timeout-minutes: 10
+        timeout-minutes: 15
         env:
           PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/visual
           PLAYWRIGHT_HTML_OPEN: never

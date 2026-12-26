@@ -9,6 +9,7 @@ import io
 import json
 import logging
 import os
+import stat
 import tarfile
 import tempfile
 import time
@@ -5692,6 +5693,12 @@ _DEBUG_BUNDLE_PAGE_SIZE = 100
 _DEBUG_BUNDLE_FETCH_CONCURRENCY = 8
 _DEBUG_BUNDLE_JOB_TTL_SECONDS = 1800  # 30 minutes
 _DEBUG_BUNDLE_MAX_RETAINED_JOBS = 4
+# Finished bundles wait for download in the temp directory under these names.
+# One older than twice the TTL belongs to no job (see
+# sweep_orphaned_debug_bundles).
+_DEBUG_BUNDLE_ARTIFACT_PREFIX = "ecm-debug-bundle-"
+_DEBUG_BUNDLE_ARTIFACT_SUFFIX = ".tar.gz"
+_DEBUG_BUNDLE_ORPHAN_AGE_SECONDS = 2 * _DEBUG_BUNDLE_JOB_TTL_SECONDS
 # The accepted design sizes the default rotating set at 50 MiB. Keep bundle
 # ingestion at that bound even if an operator configures a larger on-disk set.
 _DEBUG_BUNDLE_LOG_BYTES_LIMIT = 50 * 1024 * 1024
@@ -5787,9 +5794,58 @@ def _remove_debug_bundle_job(job_id: str) -> None:
         job.artifact_path = None
 
 
-def _clear_debug_bundle_jobs_for_tests() -> None:
+def discard_debug_bundle_jobs() -> None:
+    """Drop every debug-bundle job and delete its artifact. Run at shutdown:
+    the jobs live only in this process, so nothing could download them later."""
     for job_id in list(_DEBUG_BUNDLE_JOBS):
         _remove_debug_bundle_job(job_id)
+
+
+def _clear_debug_bundle_jobs_for_tests() -> None:
+    discard_debug_bundle_jobs()
+
+
+def sweep_orphaned_debug_bundles() -> int:
+    """Delete debug-bundle artifacts no job can still own; return how many.
+
+    Run at startup and before each new bundle job (bead pdkke). A job's
+    artifact goes when it is downloaded, expires, or the job is discarded, but
+    a process killed before that leaves it in the temp directory. Only regular
+    files named like an artifact, owned by this user and older than
+    ``_DEBUG_BUNDLE_ORPHAN_AGE_SECONDS`` (twice the job TTL, so never a live
+    job's, even another ECM process's) are removed; a symlink is never
+    followed. Never raises.
+    """
+    directory = tempfile.gettempdir()
+    cutoff = time.time() - _DEBUG_BUNDLE_ORPHAN_AGE_SECONDS
+    uid = os.getuid()
+    removed = 0
+    try:
+        entries = list(os.scandir(directory))
+    except OSError as exc:
+        logger.debug("[AUTO-CREATE] Debug bundle sweep could not list the temp directory: %s",
+                     redact_exception_text(exc))
+        return 0
+    for entry in entries:
+        name = entry.name
+        if not (name.startswith(_DEBUG_BUNDLE_ARTIFACT_PREFIX)
+                and name.endswith(_DEBUG_BUNDLE_ARTIFACT_SUFFIX)):
+            continue
+        try:
+            info = entry.stat(follow_symlinks=False)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != uid
+                    or info.st_mtime >= cutoff):
+                continue
+            os.unlink(entry.path)
+            removed += 1
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            logger.debug("[AUTO-CREATE] Debug bundle sweep skipped one file: %s",
+                         redact_exception_text(exc))
+    if removed:
+        logger.info("[AUTO-CREATE] Removed %s orphaned debug bundle artifact(s)", removed)
+    return removed
 
 
 def _expire_debug_bundle_job(job_id: str, expected_job: _DebugBundleJob) -> None:
@@ -5839,10 +5895,23 @@ def _debug_bundle_principal_key(admin) -> str:
     return f"user:{admin.id}"
 
 
-def _persist_debug_bundle(payload: bytes) -> str:
-    descriptor, path = tempfile.mkstemp(
-        prefix="ecm-debug-bundle-", suffix=".tar.gz"
+def _allocate_debug_bundle_file() -> tuple[int, str]:
+    """Create an empty, private artifact file; return its descriptor and path."""
+    return tempfile.mkstemp(
+        prefix=_DEBUG_BUNDLE_ARTIFACT_PREFIX, suffix=_DEBUG_BUNDLE_ARTIFACT_SUFFIX
     )
+
+
+def _persist_debug_bundle(payload: bytes) -> str:
+    descriptor, path = _allocate_debug_bundle_file()
+    return _write_debug_bundle_file(descriptor, path, payload)
+
+
+def _write_debug_bundle_file(descriptor: int, path: str, payload: bytes) -> str:
+    """Write ``payload`` through ``descriptor``, fsync it and close it.
+
+    Closes the descriptor in every case and unlinks ``path`` on failure.
+    """
     try:
         os.fchmod(descriptor, 0o600)
         view = memoryview(payload)
@@ -7067,7 +7136,23 @@ async def _run_debug_bundle_job(job_id: str) -> None:
         return
     try:
         filename, payload = await _build_debug_bundle()
-        artifact_path = await asyncio.to_thread(_persist_debug_bundle, payload)
+        # The path exists before the write starts (bead pdkke). A cancellation
+        # here does not stop the write, which is shielded so the worker thread
+        # always runs and closes the descriptor; the path is removed now.
+        # Otherwise the file was left in the temp directory with nothing
+        # holding its name.
+        descriptor, artifact_path = _allocate_debug_bundle_file()
+        try:
+            await asyncio.shield(asyncio.to_thread(
+                _write_debug_bundle_file, descriptor, artifact_path, payload,
+            ))
+        except (Exception, asyncio.CancelledError):
+            try:
+                os.unlink(artifact_path)
+            except FileNotFoundError:
+                # The failed write already removed it.
+                pass
+            raise
         payload_size = len(payload)
         del payload
         if _DEBUG_BUNDLE_JOBS.get(job_id) is not job:
@@ -7112,6 +7197,7 @@ async def start_debug_bundle(
     available.
     """
     _prune_old_debug_bundle_jobs()
+    await asyncio.to_thread(sweep_orphaned_debug_bundles)
     owner_key = _debug_bundle_principal_key(admin)
     for existing_job_id, existing_job in _DEBUG_BUNDLE_JOBS.items():
         if existing_job.status == "running":

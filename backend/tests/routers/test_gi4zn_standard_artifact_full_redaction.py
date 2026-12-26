@@ -2361,15 +2361,15 @@ def test_the_url_scan_does_not_degrade_on_a_long_scheme_legal_run():
 
     The budget is deliberately loose (2 s against a ~25 s break and a ~0.05 ms
     pass) so it cannot flake on a loaded runner, while still being unable to
-    pass while the quadratic pattern is in place.
+    pass while the quadratic pattern is in place. Bead eskiw: it is measured
+    in CPU time on this thread, so time spent descheduled does not count.
     """
-    import time as _time
+    from tests._cpu_cost import cpu_seconds
 
     payload = "a" * 200_000 + " https://clean.example.test/x"
 
-    started = _time.perf_counter()
     result = backup_mod._scrub_credential_urls(payload)
-    elapsed = _time.perf_counter() - started
+    elapsed = cpu_seconds(lambda: backup_mod._scrub_credential_urls(payload), repeats=1)
 
     # The value carries no credential, so it must come back untouched...
     assert result is None
@@ -2421,42 +2421,31 @@ _URL_SCAN_COST_FAMILIES = {
 
 @pytest.mark.parametrize("family", sorted(_URL_SCAN_COST_FAMILIES))
 def test_the_url_scan_cost_grows_linearly_with_the_input_length(family):
-    """Quadrupling the input must not multiply the cost by ~16.
+    """An eightfold input must not multiply the cost by ~64.
 
     The companion to the budget test above, stated as the complexity property
     rather than as a wall-clock number: the quadratic pattern grew by a clean x4
-    per doubling (measured 1k/2k/4k/8k/16k/32k/64k/128k), so a x4 input growth
-    cost x16. The threshold is x8 — above the linear x4 plus interpreter noise,
-    below the quadratic x16.
+    per doubling (measured 1k/2k/4k/8k/16k/32k/64k/128k), so a x8 input growth
+    costs x64. The threshold is x16 (tests/_cpu_cost), above the linear x8
+    plus interpreter noise, below the quadratic x64. The table above was
+    measured with the earlier x4 input step, where the limit was x8.
+
+    Bead eskiw: CPU time on this thread, best of three with the two sizes
+    measured alternately (tests/_cpu_cost.assert_linear_growth), not wall
+    clock. The linear scan finishes these in tens of MICROseconds, where a
+    growth ratio is noise rather than signal, so a negligible absolute cost (under
+    0.05 s) also passes. Every quadratic variant measured on these families
+    took >1 s at 200k, so the floor cannot rescue a broken scan.
     """
-    import time as _time
+    from tests._cpu_cost import assert_linear_growth
 
     build = _URL_SCAN_COST_FAMILIES[family]
 
-    def cost(length: int) -> float:
+    def call(length: int):
         payload = build(length)
-        samples = []
-        for _ in range(3):
-            started = _time.perf_counter()
-            backup_mod._scrub_credential_urls(payload)
-            samples.append(_time.perf_counter() - started)
-        # Best of three: the floor is the signal, scheduler noise is not.
-        return min(samples)
+        return lambda: backup_mod._scrub_credential_urls(payload)
 
-    small = cost(50_000)
-    large = cost(200_000)
-
-    # The linear scan finishes these in tens of MICROseconds, where a x8 ratio
-    # is scheduler noise rather than signal, so a negligible absolute cost also
-    # passes. Every quadratic variant measured on these families took >1 s at
-    # 200k — three orders of magnitude above the floor — so the floor cannot
-    # rescue a broken scan.
-    assert large < max(small * 8, 0.05), (
-        "quadrupling the %r input multiplied the scan cost by %.1fx "
-        "(%.4f s -> %.4f s); a linear scan multiplies it by ~4x and a "
-        "quadratic one by ~16x"
-        % (family, large / small if small else 0, small, large)
-    )
+    assert_linear_growth(call, 200_000, label=family)
 
 
 # Bead 1pqgo: a restore looks up an archived outbound host; never on the network.

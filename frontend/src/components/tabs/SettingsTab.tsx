@@ -541,6 +541,10 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
   // out of its own settings.) ProtectedRoute renders a spinner until the auth
   // check settles, so this tab never mounts with an unresolved user.
   const isAdminUser = !user || user.is_admin;
+  // bead enhancedchannelmanager-69z37: every field this tab saves through
+  // POST /api/settings is install-wide, so the backend refuses a non-admin
+  // change to any of them. A non-admin sees those fields read-only.
+  const sharedFieldsLocked = settingsLoading || !settingsInitialized || !isAdminUser;
   const restartToastIdRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -2598,7 +2602,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
         </div>
       </div>
 
-      <fieldset className="settings-load-fields" disabled={settingsLoading || !settingsInitialized}>
+      <fieldset className="settings-load-fields" disabled={sharedFieldsLocked}>
       <div className="settings-section">
         <div className="settings-section-header">
           <span className="material-icons">speed</span>
@@ -2663,7 +2667,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
           <h3>Logging</h3>
         </div>
 
-        <fieldset className="settings-load-fields" disabled={settingsLoading || !settingsInitialized}>
+        <fieldset className="settings-load-fields" disabled={sharedFieldsLocked}>
         <div className="form-group-vertical">
           <label htmlFor="backendLogLevel">Backend Log Level</label>
           <span className="form-description">
@@ -2726,7 +2730,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
 
       <div className="settings-actions">
         <div className="settings-actions-left" />
-        <button className="btn-primary" onClick={handleSave} disabled={loading || settingsLoading || !settingsInitialized}>
+        <button className="btn-primary" onClick={handleSave} disabled={loading || sharedFieldsLocked}>
           <span className="material-icons">save</span>
           {loading ? 'Saving...' : 'Save Settings'}
         </button>
@@ -2736,7 +2740,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
 
   const renderAppearancePage = () => (
     <div className="settings-page">
-      <fieldset className="settings-load-fields" disabled={settingsLoading || !settingsInitialized}>
+      <fieldset className="settings-load-fields" disabled={sharedFieldsLocked}>
       <div className="settings-section">
         <div className="settings-section-header">
           <span className="material-icons">palette</span>
@@ -3092,7 +3096,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
 
       <div className="settings-actions">
         <div className="settings-actions-left" />
-        <button className="btn-primary" onClick={handleSave} disabled={loading || settingsLoading || !settingsInitialized}>
+        <button className="btn-primary" onClick={handleSave} disabled={loading || sharedFieldsLocked}>
           <span className="material-icons">save</span>
           {loading ? 'Saving...' : 'Save Settings'}
         </button>
@@ -3102,7 +3106,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
 
   const renderChannelDefaultsPage = () => (
     <div className="settings-page">
-      <fieldset className="settings-load-fields" disabled={settingsLoading || !settingsInitialized}>
+      <fieldset className="settings-load-fields" disabled={sharedFieldsLocked}>
 
       <div className="settings-section">
         <div className="settings-section-header">
@@ -3748,7 +3752,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
 
       <div className="settings-actions">
         <div className="settings-actions-left" />
-        <button className="btn-primary" onClick={handleSave} disabled={loading || settingsLoading || !settingsInitialized}>
+        <button className="btn-primary" onClick={handleSave} disabled={loading || sharedFieldsLocked}>
           <span className="material-icons">save</span>
           {loading ? 'Saving...' : 'Save Settings'}
         </button>
@@ -3759,7 +3763,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
 
   const renderNormalizationPage = () => (
     <div className="settings-page">
-      <fieldset className="settings-load-fields" disabled={settingsLoading || !settingsInitialized}>
+      <fieldset className="settings-load-fields" disabled={sharedFieldsLocked}>
       <div className="settings-section">
         <div className="settings-section-header">
           <span className="material-icons">auto_fix_high</span>
@@ -3853,7 +3857,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
 
       <div className="settings-actions">
         <div className="settings-actions-left" />
-        <button className="btn-primary" onClick={handleSave} disabled={loading || settingsLoading || !settingsInitialized}>
+        <button className="btn-primary" onClick={handleSave} disabled={loading || sharedFieldsLocked}>
           <span className="material-icons">save</span>
           {loading ? 'Saving...' : 'Save Settings'}
         </button>
@@ -3914,7 +3918,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
 
   const renderChannelPipelinePage = () => (
     <div className="settings-page">
-      <fieldset className="settings-load-fields" disabled={settingsLoading || !settingsInitialized}>
+      <fieldset className="settings-load-fields" disabled={sharedFieldsLocked}>
 
       {/* Stream Name Exclusion List */}
       <div className="settings-section">
@@ -4121,7 +4125,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
 
       <div className="settings-actions">
         <div className="settings-actions-left" />
-        <button className="btn-primary" onClick={handleSave} disabled={loading || settingsLoading || !settingsInitialized}>
+        <button className="btn-primary" onClick={handleSave} disabled={loading || sharedFieldsLocked}>
           <span className="material-icons">save</span>
           {loading ? 'Saving...' : 'Save Settings'}
         </button>
@@ -4131,7 +4135,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
 
   const renderEmailSettingsPage = () => (
     <div className="settings-page">
-      <fieldset className="settings-load-fields" disabled={settingsLoading || !settingsInitialized}>
+      <fieldset className="settings-load-fields" disabled={sharedFieldsLocked}>
 
       {/* bead qsqfv: the origin ECM puts into links it emails out. Lives on
           this page because every link it governs today leaves in an email, and
@@ -4428,7 +4432,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
         <button
           className="btn-primary"
           onClick={handleSave}
-          disabled={loading || settingsLoading || !settingsInitialized}
+          disabled={loading || sharedFieldsLocked}
         >
           {loading ? 'Saving...' : 'Save Settings'}
         </button>
@@ -4442,7 +4446,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
   // connection on the General page (the primary upstream).
   const renderIntegrationsPage = () => (
     <div className="settings-page">
-      <fieldset className="settings-load-fields" disabled={settingsLoading || !settingsInitialized}>
+      <fieldset className="settings-load-fields" disabled={sharedFieldsLocked}>
 
       {/* Emby Integration */}
       <div id="emby-integration" className="settings-section" data-testid="emby-integration-section">
@@ -4875,7 +4879,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
 
       <div className="settings-actions">
         <div className="settings-actions-left" />
-        <button className="btn-primary" onClick={handleSave} disabled={loading || settingsLoading || !settingsInitialized}>
+        <button className="btn-primary" onClick={handleSave} disabled={loading || sharedFieldsLocked}>
           <span className="material-icons">save</span>
           {loading ? 'Saving...' : 'Save Settings'}
         </button>
@@ -5313,7 +5317,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
     <div className="settings-page">
 
       {/* Stream Probing Section */}
-      <fieldset className="settings-load-fields" disabled={settingsLoading || !settingsInitialized}>
+      <fieldset className="settings-load-fields" disabled={sharedFieldsLocked}>
       <div className="settings-section">
         <div className="settings-section-header">
           <span className="material-icons">speed</span>
@@ -6099,7 +6103,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
             <input
               id="strikeThreshold"
               type="number"
-              disabled={settingsLoading || !settingsInitialized}
+              disabled={sharedFieldsLocked}
               min="0"
               max="20"
               value={strikeThreshold}
@@ -6585,7 +6589,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
 
       <div className="settings-actions">
         <div className="settings-actions-left" />
-        <button className="btn-primary" onClick={handleSave} disabled={loading || settingsLoading || !settingsInitialized}>
+        <button className="btn-primary" onClick={handleSave} disabled={loading || sharedFieldsLocked}>
           <span className="material-icons">save</span>
           {loading ? 'Saving...' : 'Save Settings'}
         </button>
@@ -6603,6 +6607,9 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
         ref={settingsContentRef}
       >
         <div className="settings-content-main" data-settings-page={activePage}>
+        {usesSharedSettings && !isAdminUser && <div className="settings-load-status" role="note" data-testid="settings-admin-only-notice">
+          Only an administrator can change these settings. They apply to every ECM user, so they are read-only for your account.
+        </div>}
         {usesSharedSettings && settingsLoading && <div className="settings-load-status" role="status" aria-label="Settings loading">
           Loading shared settings… Please wait before editing shared fields.
         </div>}
@@ -6642,7 +6649,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
               })
               .catch(() => setSaveFeedback('revert-error'));
           }}>Cancel changes</button>
-          <button type="button" className="btn-primary" disabled={loading || settingsLoading || !settingsInitialized} onClick={() => void handleSave()}>
+          <button type="button" className="btn-primary" disabled={loading || sharedFieldsLocked} onClick={() => void handleSave()}>
             {loading ? 'Saving…' : 'Save changes'}
           </button>
         </div>}

@@ -173,7 +173,7 @@ LEGACY_RESTORE_DIRS = ["uploads/logos", "tls", "m3u_uploads"]
 # scripts/check_version_consistency.py that used to fail the PR on divergence
 # were removed. Do NOT rename it, change its shape, or repurpose it. It is an INFORMATIONAL human-readable string ("which
 # ECM build produced this artifact") — it is NOT a compatibility gate.
-APP_VERSION = "0.18.2-0282"
+APP_VERSION = "0.18.2-0283"
 
 # DBAS backup-artifact schema version (ADR-008 D1 / ADR-012 D1). This is a
 # DEDICATED, MONOTONIC INTEGER that is DISTINCT from the human-readable
@@ -10354,4 +10354,29 @@ async def delete_saved_backup(filename: str, _admin=RequireAdminIfEnabled):
         raise HTTPException(status_code=404, detail="Backup not found")
     path.unlink()
     logger.info("[BACKUP] Deleted saved backup: %s", filename)
+    # The backup's <name>.sha256 checksum file goes with it (bead 73rsh), the
+    # way retention removes it (bead 0o3kq): only after the backup itself, from
+    # the same folder, behind the same containment check. Its name is the
+    # allowlisted filename plus a fixed suffix. A missing one is not an error.
+    # A symlink in its place is left alone: unlinking the resolved path would
+    # delete whatever it points to, so the resolved path must equal the
+    # literal one under the resolved root. The containment check is the
+    # realpath + startswith(root + os.sep) form, inline at the unlink, which
+    # CodeQL py/path-injection recognises as a barrier.
+    sidecar_name = filename + ".sha256"
+    sidecar_root = os.path.realpath(BACKUPS_DIR)
+    sidecar = os.path.realpath(os.path.join(sidecar_root, sidecar_name))
+    if sidecar.startswith(sidecar_root + os.sep) and sidecar == os.path.join(
+        sidecar_root, sidecar_name
+    ):
+        try:
+            os.unlink(sidecar)
+        except FileNotFoundError:
+            # A backup written without a checksum file: nothing to delete.
+            pass
+        except OSError as e:
+            logger.warning(
+                "[BACKUP] Failed to delete checksum file '%s': %s",
+                sidecar_name, redact_exception_text(e),
+            )
     return {"status": "ok", "deleted": filename}

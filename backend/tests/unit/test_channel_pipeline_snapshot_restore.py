@@ -253,9 +253,13 @@ class TestRestoreIdempotency:
 
 
 def _http_status_error(status: int, channel_id: int) -> httpx.HTTPStatusError:
-    """The shape the real client raises for a Dispatcharr 4xx/5xx answer."""
+    """The shape the real client raises for a Dispatcharr 4xx/5xx answer,
+    including the tag it puts on every request it sends (rd8k1)."""
+    from dispatcharr_client import DISPATCHARR_UPSTREAM_NAME, UPSTREAM_NAME_EXTENSION
+
     request = httpx.Request(
         "PATCH", f"http://dispatcharr.invalid/api/channels/channels/{channel_id}/",
+        extensions={UPSTREAM_NAME_EXTENSION: DISPATCHARR_UPSTREAM_NAME},
     )
     return httpx.HTTPStatusError(
         f"Server error '{status}'", request=request,

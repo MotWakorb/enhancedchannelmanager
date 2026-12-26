@@ -71,7 +71,7 @@ _DETAIL_CANONICAL_MESSAGE_RE = re.compile(
     r"^(This field is required\.|This field may not be blank\.|This field may not be null\."
     r"|Ensure this field has (no more than|at least) \d+ characters\.)$"
 )
-_DETAIL_WITHHELD_MESSAGE = "Dispatcharr rejected this value."
+_DETAIL_WITHHELD_TEMPLATE = "{upstream} rejected this value."
 _DETAIL_MAX_CHARS = 500
 _DETAIL_MAX_MESSAGE_CHARS = 200
 _DETAIL_MAX_MESSAGES_PER_FIELD = 5
@@ -82,12 +82,37 @@ _DETAIL_MAX_NODES = 500
 _DETAIL_SCAN_CHARS = _DETAIL_MAX_MESSAGE_CHARS * 4
 _DETAIL_ELLIPSIS = "..."
 _GENERIC_UPSTREAM_DETAIL = {
-    400: "Dispatcharr rejected the request (HTTP 400).",
-    401: "Dispatcharr refused the request (HTTP 401).",
-    403: "Dispatcharr refused the request (HTTP 403).",
-    404: "Dispatcharr could not find the requested item (HTTP 404).",
-    409: "Dispatcharr reported a conflict (HTTP 409).",
+    400: "{upstream} rejected the request (HTTP 400).",
+    401: "{upstream} refused the request (HTTP 401).",
+    403: "{upstream} refused the request (HTTP 403).",
+    404: "{upstream} could not find the requested item (HTTP 404).",
+    409: "{upstream} reported a conflict (HTTP 409).",
 }
+
+# Which upstream an error came from, as operators know it (bead rd8k1). Only
+# ECM's own code names it, from this fixed list: never text from the error.
+DISPATCHARR_UPSTREAM_NAME = "Dispatcharr"
+ACME_UPSTREAM_NAME = "The ACME certificate authority"
+# Any other upstream, or one ECM cannot tell.
+UNNAMED_UPSTREAM_NAME = "The remote server"
+_KNOWN_UPSTREAM_NAMES = frozenset({DISPATCHARR_UPSTREAM_NAME, ACME_UPSTREAM_NAME})
+# Request extension the Dispatcharr client sets on every request it sends, so
+# an ``httpx.HTTPStatusError`` raised from its response names Dispatcharr.
+UPSTREAM_NAME_EXTENSION = "ecm_upstream_name"
+# The fixed prefix of each hand-built ``"<prefix> failed: <status> - <body>"``
+# client error, by upstream. A guard test fails when a backend module raises
+# one whose prefix is not here (tests/security/test_rd8k1_*).
+_FAILURE_PREFIX_UPSTREAMS = {
+    "Channel creation": DISPATCHARR_UPSTREAM_NAME,
+    "Channel group creation": DISPATCHARR_UPSTREAM_NAME,
+    "Stream creation": DISPATCHARR_UPSTREAM_NAME,
+    "Logo upload": DISPATCHARR_UPSTREAM_NAME,
+    "User creation": DISPATCHARR_UPSTREAM_NAME,
+    "ACME request": ACME_UPSTREAM_NAME,
+}
+_FAILURE_PREFIX_RE = re.compile(
+    "(%s) $" % "|".join(re.escape(prefix) for prefix in _FAILURE_PREFIX_UPSTREAMS)
+)
 
 
 def _invalidate_epg_match_cache() -> None:
@@ -109,12 +134,12 @@ def _invalidate_epg_match_cache() -> None:
         )
 
 
-def _generic_upstream_detail(status_code: int) -> str:
+def _generic_upstream_detail(status_code: int, upstream: str = DISPATCHARR_UPSTREAM_NAME) -> str:
     if status_code in _GENERIC_UPSTREAM_DETAIL:
-        return _GENERIC_UPSTREAM_DETAIL[status_code]
+        return _GENERIC_UPSTREAM_DETAIL[status_code].format(upstream=upstream)
     if 400 <= status_code < 500:
-        return f"Dispatcharr rejected the request (HTTP {status_code})."
-    return f"Dispatcharr returned an error (HTTP {status_code})."
+        return f"{upstream} rejected the request (HTTP {status_code})."
+    return f"{upstream} returned an error (HTTP {status_code})."
 
 
 def _cap(text: str, limit: int) -> str:
@@ -214,12 +239,14 @@ def _is_credential_field(path: str) -> bool:
 
 
 def _collect_field_errors(
-    node: object, path: str, depth: int, out: list, budget: list
+    node: object, path: str, depth: int, out: list, budget: list,
+    upstream: str = DISPATCHARR_UPSTREAM_NAME,
 ) -> None:
     """Append ``(path, [messages])`` for string leaves; drop every other leaf.
 
     ``budget`` is a one-element list holding the container children still
-    allowed to be examined, shared by the whole walk.
+    allowed to be examined, shared by the whole walk. ``upstream`` names the
+    source in the message that replaces a credential field's own.
     """
     if len(out) >= _DETAIL_MAX_FIELDS or depth > _DETAIL_MAX_DEPTH:
         return
@@ -230,8 +257,9 @@ def _collect_field_errors(
         if not messages:
             return
         if _is_credential_field(path):
+            withheld = _DETAIL_WITHHELD_TEMPLATE.format(upstream=upstream)
             messages = [
-                m if _DETAIL_CANONICAL_MESSAGE_RE.match(m.strip()) else _DETAIL_WITHHELD_MESSAGE
+                m if _DETAIL_CANONICAL_MESSAGE_RE.match(m.strip()) else withheld
                 for m in messages
             ]
         scrubbed = [s for s in (_scrub_upstream_text(m) for m in messages) if s]
@@ -252,56 +280,88 @@ def _collect_field_errors(
         if name is None:
             continue
         _collect_field_errors(
-            value, f"{path}.{name}" if path else name, depth + 1, out, budget
+            value, f"{path}.{name}" if path else name, depth + 1, out, budget, upstream
         )
 
 
-def _format_upstream_detail(status_code: int, body: str) -> str:
-    """Turn an upstream error body into an operator-safe HTTPException detail.
+def _safe_upstream_message(body: str, upstream: str = DISPATCHARR_UPSTREAM_NAME) -> Optional[str]:
+    """The scrubbed, bounded message of an upstream error body, or None.
 
     Dispatcharr returns DRF-style validation errors as JSON, e.g.
     ``{"channel_group_id": ["Invalid pk \"999\" - object does not exist."]}``.
     Those keep their field names, with each message scrubbed and capped. A
     lone ``{"detail": "..."}`` or a list of strings is relayed the same way.
     Anything else (HTML, plain text, non-string leaves, a shape with nothing
-    safe left in it) becomes a fixed message for the status. The raw body is
-    never returned.
+    safe left in it) gives None. The raw body is never returned.
     """
-    generic = _generic_upstream_detail(status_code)
     try:
         parsed = json.loads((body or "").strip())
     except (ValueError, TypeError, RecursionError):
-        return generic
+        return None
 
     if isinstance(parsed, dict) and set(parsed) == {"detail"} and isinstance(parsed["detail"], str):
-        detail = _scrub_upstream_text(parsed["detail"])
-        return detail or generic
+        return _scrub_upstream_text(parsed["detail"]) or None
     if isinstance(parsed, list) and parsed and all(isinstance(m, str) for m in parsed):
         messages = [_scrub_upstream_text(m) for m in parsed[:_DETAIL_MAX_MESSAGES_PER_FIELD]]
-        return _cap("; ".join(m for m in messages if m), _DETAIL_MAX_CHARS) or generic
+        return _cap("; ".join(m for m in messages if m), _DETAIL_MAX_CHARS) or None
     if not isinstance(parsed, (dict, list)):
-        return generic
+        return None
 
     fields: list = []
-    _collect_field_errors(parsed, "", 1, fields, [_DETAIL_MAX_NODES])
+    _collect_field_errors(parsed, "", 1, fields, [_DETAIL_MAX_NODES], upstream)
     parts = [f"{path}: {'; '.join(messages)}" for path, messages in fields]
-    return _cap(" ".join(parts), _DETAIL_MAX_CHARS) if parts else generic
+    return _cap(" ".join(parts), _DETAIL_MAX_CHARS) if parts else None
+
+
+def _format_upstream_detail(status_code: int, body: str) -> str:
+    """Turn a Dispatcharr error body into an operator-safe HTTPException detail.
+
+    The body's safe message (:func:`_safe_upstream_message`), or the fixed
+    message for the status when nothing safe is left. The HTTP response that
+    carries this detail has a status of its own.
+    """
+    return _safe_upstream_message(body) or _generic_upstream_detail(status_code)
+
+
+def _upstream_failure(exc: Exception) -> tuple[Optional[int], str, str]:
+    """``(status, body, upstream name)`` of an upstream error; status None if none.
+
+    The name comes only from ECM's own code: the tag the Dispatcharr client
+    puts on its requests, or the fixed prefix of a hand-built client error.
+    Anything else is :data:`UNNAMED_UPSTREAM_NAME`.
+    """
+    if isinstance(exc, httpx.HTTPStatusError):
+        try:
+            tag = exc.request.extensions.get(UPSTREAM_NAME_EXTENSION)
+        except (AttributeError, RuntimeError, TypeError):  # no request, or a stub
+            tag = None
+        upstream = tag if tag in _KNOWN_UPSTREAM_NAMES else UNNAMED_UPSTREAM_NAME
+        return exc.response.status_code, exc.response.text, upstream
+    text = str(exc)  # local-exception-text: parsed for the status; only the safe mapping is kept
+    match = _UPSTREAM_FAILURE_RE.search(text)
+    if not match:
+        return None, "", UNNAMED_UPSTREAM_NAME
+    prefix = _FAILURE_PREFIX_RE.search(text, 0, match.start())
+    upstream = _FAILURE_PREFIX_UPSTREAMS[prefix.group(1)] if prefix else UNNAMED_UPSTREAM_NAME
+    return int(match.group(1)), match.group(2), upstream
 
 
 def _upstream_status_and_body(exc: Exception) -> tuple[Optional[int], str]:
-    if isinstance(exc, httpx.HTTPStatusError):
-        return exc.response.status_code, exc.response.text
-    match = _UPSTREAM_FAILURE_RE.search(str(exc))
-    if match:
-        return int(match.group(1)), match.group(2)
-    return None, ""
+    status_code, body, _upstream = _upstream_failure(exc)
+    return status_code, body
 
 
 def upstream_error_detail(exc: Exception) -> Optional[str]:
-    """Return an operator-safe description of a Dispatcharr error, any status.
+    """Return an operator-safe description of an upstream error, any status.
 
-    For surfaces other than ``HTTPException`` (restore warnings, per-item
-    results) that need the same safe mapping ``upstream_http_exception`` uses.
+    For surfaces other than ``HTTPException`` (task history, restore reports,
+    per-item results) that store the text without the response status. It
+    always starts with a fixed sentence naming the upstream and the HTTP
+    status, e.g. ``"Dispatcharr rejected the request (HTTP 400)."``; when the
+    body has a safe message, the message follows a colon in place of the
+    period (bead rd8k1). The upstream is Dispatcharr, the ACME certificate
+    authority, or "The remote server" for any other (see
+    :func:`_upstream_failure`).
 
     Args:
         exc: An ``httpx.HTTPStatusError`` or a client ``"... failed: <status> -
@@ -311,10 +371,14 @@ def upstream_error_detail(exc: Exception) -> Optional[str]:
         The safe detail, or ``None`` when ``exc`` carries no upstream status.
         The caller then supplies its own fixed message.
     """
-    status_code, body = _upstream_status_and_body(exc)
+    status_code, body, upstream = _upstream_failure(exc)
     if status_code is None:
         return None
-    return _format_upstream_detail(status_code, body)
+    generic = _generic_upstream_detail(status_code, upstream)
+    message = _safe_upstream_message(body, upstream)
+    if not message:
+        return generic
+    return f"{generic[:-1]}: {message}"
 
 
 _STORED_ERROR_MAX_CHARS = 4000
@@ -917,6 +981,14 @@ def _prune_orphaned_connections(http) -> int:
     return len(orphans)
 
 
+def _tag_dispatcharr_request(request) -> None:
+    """Mark a request as Dispatcharr's, for :func:`upstream_error_detail` (rd8k1)."""
+    try:
+        request.extensions[UPSTREAM_NAME_EXTENSION] = DISPATCHARR_UPSTREAM_NAME
+    except (AttributeError, RuntimeError, TypeError):  # no request, or a stub
+        pass
+
+
 async def _run_cancel_safe(call: Callable[[], Awaitable[_T]]) -> _T:
     """Await ``call()`` so that cancelling the caller cannot strand a pool slot.
 
@@ -1061,16 +1133,21 @@ def _classify_logo_create_failure(response: httpx.Response) -> str:
 
 # The connection pool. httpx ignores ``AsyncClient(limits=...)`` once a
 # transport is passed, so these go to the socket-layer transport that
-# ``SSRFPinnedTransport`` builds (bead 8mpbh).
+# ``SSRFPinnedTransport`` builds (bead 8mpbh). Every connection the pool may
+# open is kept alive between requests: with fewer, each burst of concurrent
+# requests closed the extras on release and reopened them on the next burst,
+# about one TCP connection per request (bead r7glh). Idle ones still close
+# after ``keepalive_expiry``.
+_POOL_MAX_CONNECTIONS = 20
 _POOL_LIMITS = httpx.Limits(
-    max_connections=20,
-    max_keepalive_connections=5,
+    max_connections=_POOL_MAX_CONNECTIONS,
+    max_keepalive_connections=_POOL_MAX_CONNECTIONS,
     keepalive_expiry=5.0,
 )
 
 
-def _socket_transport() -> httpx.AsyncHTTPTransport:
-    return httpx.AsyncHTTPTransport(limits=_POOL_LIMITS)
+def _socket_transport(verify: bool = True) -> httpx.AsyncHTTPTransport:
+    return httpx.AsyncHTTPTransport(limits=_POOL_LIMITS, verify=verify)
 
 
 class _TimeoutDefault:
@@ -1083,8 +1160,16 @@ _CLIENT_TIMEOUT_DEFAULT = _TimeoutDefault()
 class DispatcharrClient:
     """API client for Dispatcharr with JWT authentication."""
 
-    def __init__(self, settings: DispatcharrSettings):
+    def __init__(self, settings: DispatcharrSettings, *, verify: bool = True):
+        """Build a client for ``settings.url``.
+
+        ``verify=False`` skips TLS certificate verification: only for a
+        cross-instance sync target marked insecure, whose caller writes the
+        per-cycle audit row (``tasks.dbas_sync_client``). Self-heal rebuilds
+        with the same setting.
+        """
         self.settings = settings
+        self._tls_verify = verify
         from log_utils import register_sensitive_values_from_object
 
         register_sensitive_values_from_object(settings.model_dump())
@@ -1109,8 +1194,8 @@ class DispatcharrClient:
         self._client = http
         # The client and transport this object built. Self-heal only rebuilds a
         # client it can reproduce faithfully: once a caller swaps in its own
-        # client or transport (the DBAS sync client pins an SSRF transport,
-        # tests inject mock transports), a rebuild would silently drop it.
+        # client or transport (tests inject mock transports), a rebuild would
+        # silently drop it.
         self._owned_client = http
         self._owned_transport = getattr(http, "_transport", None)
         # Lock to prevent multiple concurrent authentication attempts
@@ -1126,11 +1211,13 @@ class DispatcharrClient:
         to the checked one with the hostname kept for SNI, certificate
         verification and ``Host:``. Pooled keep-alive connections to that
         address are reused. With a transport given, httpx no longer reads the
-        ``HTTP(S)_PROXY`` environment variables.
+        ``HTTP(S)_PROXY`` environment variables. The socket layer carries the
+        pool limits and this client's TLS verification setting.
         """
+        verify = getattr(self, "_tls_verify", True)
         return httpx.AsyncClient(
             timeout=30.0,
-            transport=SSRFPinnedTransport(inner_factory=_socket_transport),
+            transport=SSRFPinnedTransport(inner_factory=lambda: _socket_transport(verify)),
         )
 
     async def _http_call(
@@ -1181,6 +1268,9 @@ class DispatcharrClient:
 
         try:
             result = await _run_cancel_safe(exchange)
+        except httpx.HTTPStatusError as exc:
+            _tag_dispatcharr_request(exc.request)
+            raise
         except httpx.PoolTimeout:
             self._note_pool_timeout(http)
             raise
@@ -1193,6 +1283,9 @@ class DispatcharrClient:
             logger.info(
                 "[DISPATCHARR] Requests are no longer refused by the outbound address policy"
             )
+        if isinstance(result, httpx.Response):
+            # A later raise_for_status() on it then names Dispatcharr (rd8k1).
+            _tag_dispatcharr_request(result.request)
         return result
 
     def _outbound_refusal(self, exc: SSRFError) -> OutboundRefusedError:

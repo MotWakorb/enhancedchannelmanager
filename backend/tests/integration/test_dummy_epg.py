@@ -4,7 +4,11 @@ endpoints. Covers edge cases the unit tests can't exercise end-to-end:
 nested conditionals, invalid regex in conditionals, and backwards
 compatibility with the legacy {name_normalize} syntax.
 """
+import time
+
 import pytest
+
+from tests._safe_regex_spy import HANG_GUARD_SECONDS, recording_safe_regex
 
 
 class TestNestedConditionals:
@@ -232,15 +236,25 @@ class TestRedosResiliencePreview:
 
     _GENUINE_REDOS_PATTERN = r"(a|aa)+b"
     _ADVERSARIAL_TEXT = "a" * 30 + "!"
-    _WALL_CLOCK_BUDGET_MS = 2000  # generous for integration roundtrip
+    # Bead eskiw: each request is checked to hit the safe_regex timeout
+    # (tests/_safe_regex_spy.py) rather than to finish inside a 2 s wall-clock
+    # budget, which a loaded runner can exceed. The hang guard is catastrophic.
+
+    async def _preview(self, async_client, body):
+        with recording_safe_regex() as record:
+            start = time.monotonic()
+            response = await async_client.post("/api/dummy-epg/preview", json=body)
+            elapsed = time.monotonic() - start
+        assert response.status_code == 200
+        assert record.timeouts, record
+        assert elapsed < HANG_GUARD_SECONDS
+        return response.json()
 
     @pytest.mark.asyncio
     async def test_evil_substitution_pair_does_not_stall(self, async_client):
         """Substitution pair with catastrophic backtracking pattern is
         gracefully dropped — the sample_name flows through unchanged."""
-        import time as _time
-        start = _time.monotonic()
-        response = await async_client.post("/api/dummy-epg/preview", json={
+        body = await self._preview(async_client, {
             "sample_name": self._ADVERSARIAL_TEXT,
             "substitution_pairs": [
                 {"find": self._GENUINE_REDOS_PATTERN, "replace": "X", "is_regex": True, "enabled": True},
@@ -250,18 +264,13 @@ class TestRedosResiliencePreview:
             "event_timezone": "UTC",
             "program_duration": 180,
         })
-        elapsed_ms = (_time.monotonic() - start) * 1000
-        assert response.status_code == 200
-        assert response.json()["substituted_name"] == self._ADVERSARIAL_TEXT
-        assert elapsed_ms < self._WALL_CLOCK_BUDGET_MS, f"elapsed {elapsed_ms:.0f}ms"
+        assert body["substituted_name"] == self._ADVERSARIAL_TEXT
 
     @pytest.mark.asyncio
     async def test_evil_title_pattern_does_not_stall(self, async_client):
         """Catastrophic title_pattern collapses to no-match (matched=False)
         and the preview returns fallback rendering."""
-        import time as _time
-        start = _time.monotonic()
-        response = await async_client.post("/api/dummy-epg/preview", json={
+        body = await self._preview(async_client, {
             "sample_name": self._ADVERSARIAL_TEXT,
             "title_pattern": self._GENUINE_REDOS_PATTERN,
             "title_template": "{name}",
@@ -269,28 +278,19 @@ class TestRedosResiliencePreview:
             "event_timezone": "UTC",
             "program_duration": 180,
         })
-        elapsed_ms = (_time.monotonic() - start) * 1000
-        assert response.status_code == 200
-        body = response.json()
         assert body["matched"] is False
         assert body["rendered"]["fallback_title"] == "fallback"
-        assert elapsed_ms < self._WALL_CLOCK_BUDGET_MS, f"elapsed {elapsed_ms:.0f}ms"
 
     @pytest.mark.asyncio
     async def test_evil_conditional_regex_does_not_stall(self, async_client):
         """{if:name~(a|aa)+b} conditional in a title_template renders as
         false (empty) without stalling the request."""
-        import time as _time
         tpl = "OK-{if:name~" + self._GENUINE_REDOS_PATTERN + "}HIT{/if}"
-        start = _time.monotonic()
-        response = await async_client.post("/api/dummy-epg/preview", json={
+        body = await self._preview(async_client, {
             "sample_name": self._ADVERSARIAL_TEXT,
             "title_pattern": r"(?P<name>.+)",
             "title_template": tpl,
             "event_timezone": "UTC",
             "program_duration": 180,
         })
-        elapsed_ms = (_time.monotonic() - start) * 1000
-        assert response.status_code == 200
-        assert response.json()["rendered"]["title"] == "OK-"
-        assert elapsed_ms < self._WALL_CLOCK_BUDGET_MS, f"elapsed {elapsed_ms:.0f}ms"
+        assert body["rendered"]["title"] == "OK-"

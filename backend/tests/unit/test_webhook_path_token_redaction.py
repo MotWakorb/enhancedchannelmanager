@@ -9,8 +9,6 @@ the Alert Methods dialog and tested before it is saved is never registered
 with the literal sweep, so an aiohttp error quoting the request URL logged it.
 Every token here is UNREGISTERED, so a pass proves the path rule caught it.
 """
-import time
-
 import aiohttp
 import pytest
 from multidict import CIMultiDict, CIMultiDictProxy
@@ -29,6 +27,7 @@ from obfuscate import (
     redact_text_url_credentials,
     redact_url_credentials,
 )
+from tests._cpu_cost import assert_linear_growth
 
 TG_ID = "7123456789"
 TG_SECRET = "AAHunregisteredS15secretZ9x8w7v6u5t"
@@ -150,19 +149,24 @@ def test_ordinary_urls_keep_their_path(url):
 # ReDoS: the new rule stays linear on adversarial input.
 # ---------------------------------------------------------------------------
 
+# Each input is built from its length, so the same shape is measured at two
+# sizes; 100,000 characters is the size this guard always used.
 _ADVERSARIAL = [
-    "https://h/bot" + "1" * 100_000,
-    "https://h/bot" + "1" * 50_000 + ":" + "a" * 50_000 + "/x",
-    "https://h/" + "bot1:" * 20_000,
-    "https://h/api/" + "webhooks/" * 11_000,
-    "https://h/api/" + "v1/" * 33_000 + "webhooks/1/2",
-    "https://h/bot1%3" * 7_000,
+    lambda n: "https://h/bot" + "1" * n,
+    lambda n: "https://h/bot" + "1" * (n // 2) + ":" + "a" * (n // 2) + "/x",
+    lambda n: "https://h/" + "bot1:" * (n // 5),
+    lambda n: "https://h/api/" + "webhooks/" * (n // 9),
+    lambda n: "https://h/api/" + "v1/" * (n // 3) + "webhooks/1/2",
+    lambda n: "https://h/bot1%3" * (n // 14),
 ]
 
 
-@pytest.mark.parametrize("text", _ADVERSARIAL, ids=range(len(_ADVERSARIAL)))
-def test_path_rule_is_linear_on_adversarial_input(text):
-    start = time.perf_counter()
-    redact_url_credentials(text)
-    obfuscate_url(text)
-    assert time.perf_counter() - start < 2.0
+@pytest.mark.parametrize("shape", _ADVERSARIAL, ids=range(len(_ADVERSARIAL)))
+def test_path_rule_is_linear_on_adversarial_input(shape):
+    # Bead eskiw: CPU-time growth from an eighth of the input to all of it,
+    # not a 2 s wall-clock bound that a loaded runner can cross.
+    def call(n):
+        text = shape(n)
+        return lambda: (redact_url_credentials(text), obfuscate_url(text))
+
+    assert_linear_growth(call, 100_000, label=shape(16))

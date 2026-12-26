@@ -22,6 +22,7 @@ import pytest
 
 import log_utils
 from tests._app_log_capture import app_log_sinks  # noqa: F401 -- fixture
+from tests._cpu_cost import assert_linear_growth
 
 LOGGER_NAME = "f88y3_29.arbitrary_call_site"
 # Telegram bot token shape: ``<id>:<35+ char run>``. The run is the secret.
@@ -401,15 +402,17 @@ def test_non_token_text_is_unchanged(text):
 
 
 def test_bot_token_rule_is_linear_on_adversarial_input():
-    import time
-
+    # Bead eskiw: CPU-time growth from an eighth of the input to all of it,
+    # not a 1 s wall-clock bound that a loaded runner can cross.
     payloads = [
-        "1" * 200_000 + ":",
-        ("1234567:" + "a" * 29 + " ") * 5_000,
-        ("bot" + "9" * 12) * 13_000,
-        "1:" * 100_000,
+        (lambda r: "1" * r + ":", 200_000),
+        (lambda r: ("1234567:" + "a" * 29 + " ") * r, 5_000),
+        (lambda r: ("bot" + "9" * 12) * r, 13_000),
+        (lambda r: "1:" * r, 100_000),
     ]
-    for payload in payloads:
-        started = time.perf_counter()
-        log_utils._TELEGRAM_BOT_TOKEN_RE.sub("", payload)
-        assert time.perf_counter() - started < 1.0
+    for build, repeats in payloads:
+        def call(r, build=build):
+            payload = build(r)
+            return lambda: log_utils._TELEGRAM_BOT_TOKEN_RE.sub("", payload)
+
+        assert_linear_growth(call, repeats, label=build(2))

@@ -88,6 +88,7 @@ from credential_sentinel import (
 from obfuscate import redact_url_credentials
 from operator_time import is_accepted_timezone_name
 from profile_recovery import recovery_destination
+from settings_field_labels import settings_field_label
 from notification_validation import (
     TELEGRAM_BOT_TOKEN_ERROR,
     is_redirect_status,
@@ -152,11 +153,10 @@ _rebuild_lock = asyncio.Lock()
 # key — could rewrite outbound base URLs + API keys, turning the runtime
 # media-server pollers into an SSRF + key-exfiltration primitive.
 #
-# We can't admin-gate the whole endpoint (that would break a non-admin
-# saving their own theme), and we can't split the endpoint without
-# a frontend rewrite. So the gate is FIELD-LEVEL: a non-admin (auth enabled)
-# may change ONLY non-admin-only fields; any attempt to CHANGE an admin-only
-# field is rejected 403. ``SettingsRequest`` field name -> ``DispatcharrSettings``
+# The gate is FIELD-LEVEL: a non-admin (auth enabled) may change ONLY
+# allow-listed fields (none since bead 69z37); any attempt to CHANGE another
+# field is rejected 403 with the refused settings named by their UI labels.
+# A request that changes nothing passes. ``SettingsRequest`` field name -> ``DispatcharrSettings``
 # attribute name; only the attribute on the LEFT is compared against the
 # stored value, so a field whose value is unchanged never trips the gate
 # (lets a non-admin POST the full settings blob the UI already holds).
@@ -230,18 +230,24 @@ _ADMIN_ONLY_PROTECTED_FIELDS: tuple[str, ...] = (
     "smtp_password",
 )
 # Bead phnto: the fields a NON-admin may change, listed explicitly. The gate
-# is an allow-list: a field on neither this list nor the two admin lists
-# above (one added to ``SettingsRequest`` and never classified) is refused to
-# a non-admin, compared against the same-named stored attribute, rather than
-# silently writable. ``test_phnto_settings_allow_list.py`` fails until every
-# ``SettingsRequest`` field is on exactly one of the three lists.
+# is an allow-list: a field on none of the lists here (one added to
+# ``SettingsRequest`` and never classified) is refused to a non-admin,
+# compared against the same-named stored attribute, rather than silently
+# writable. ``test_phnto_settings_allow_list.py`` fails until every
+# ``SettingsRequest`` field is on exactly one list.
 #
-# This list is exactly what a non-admin could change before the gate became
-# an allow-list (every field the deny-list did not name), so no caller loses
-# a write. Several of these are install-wide rather than personal; moving any
-# of them to ``_ADMIN_ONLY_SETTINGS_FIELDS`` is a product decision.
-_NON_ADMIN_SETTINGS_FIELDS: frozenset[str] = frozenset({
-    # Personal display preferences.
+# Bead 69z37: the list is empty. ECM stores ONE settings blob for the whole
+# install, so every field here, theme and date format included, is the value
+# every user sees; none affects only the user who saves it. A field belongs on
+# this list only if it is stored per user, which none is today.
+_NON_ADMIN_SETTINGS_FIELDS: frozenset[str] = frozenset()
+# Bead 69z37: the install-wide fields a non-admin could change until 69z37.
+# They are admin-only like ``_ADMIN_ONLY_SETTINGS_FIELDS`` (the gate refuses
+# a non-admin change to any field off the allow-list) but are kept apart from
+# it because that dict also decides which changes get a before/after journal
+# entry, and these never did.
+_ADMIN_ONLY_OPERATIONAL_FIELDS: frozenset[str] = frozenset({
+    # Display options (stored install-wide, not per user).
     "theme",
     "date_format",
     "timezone_preference",
@@ -309,7 +315,7 @@ _NON_ADMIN_SETTINGS_FIELDS: frozenset[str] = frozenset({
     "use_resdet_for_resolution",
     "playback_reconnect_threshold",
     "playback_start_failure_threshold",
-    # Install-wide operational knobs a non-admin could already change.
+    # Logging, polling, outbound identity and telemetry.
     "backend_log_level",
     "stats_poll_interval",
     "stream_user_agent",
@@ -432,7 +438,8 @@ def _assert_admin_for_changed_fields(
     so an unclassified field is refused too) is compared against the stored
     value, and any real change is refused with 403. Secret fields are
     change-attempts whenever a non-empty value is supplied (preserve-on-omit
-    makes an empty/omitted secret a no-op).
+    makes an empty/omitted secret a no-op). The 403 detail names each refused
+    setting by its Settings UI label (:func:`_admin_only_refusal`).
     """
     if is_admin:
         return
@@ -441,6 +448,12 @@ def _assert_admin_for_changed_fields(
     changed: list[str] = []
     for req_field in type(request).model_fields:
         if req_field in _NON_ADMIN_SETTINGS_FIELDS or req_field in protected:
+            continue
+        if req_field == "normalization_settings":
+            # Stored as two attributes under other names, so it is compared
+            # the way the write path applies it.
+            if _normalization_settings_change(request.normalization_settings, current):
+                changed.append(req_field)
             continue
         attr = _ADMIN_ONLY_SETTINGS_FIELDS.get(req_field, req_field)
         new_value = getattr(request, req_field)
@@ -467,14 +480,55 @@ def _assert_admin_for_changed_fields(
             "[SETTINGS] Non-admin caller attempted to change admin-only "
             "field(s): %s — rejected 403", ", ".join(sorted(set(changed)))
         )
-        raise HTTPException(
-            status_code=403,
-            detail=(
-                "Admin access required to change connection, integration, or "
-                "notification settings, or the timezone. Non-admin users may "
-                "only update personal preferences (theme, date format)."
-            ),
-        )
+        raise HTTPException(status_code=403, detail=_admin_only_refusal(changed))
+
+
+def _comparable_normalization_tags(tags) -> list[dict]:
+    """Custom normalization tags as ``{"value", "mode"}`` dicts, as they are saved."""
+    comparable = []
+    for tag in tags or []:
+        if isinstance(tag, Mapping):
+            comparable.append({"value": tag.get("value"), "mode": tag.get("mode", "both")})
+        else:
+            comparable.append({"value": tag.value, "mode": tag.mode})
+    return comparable
+
+
+def _normalization_settings_change(
+    value: Optional["NormalizationSettings"], current: DispatcharrSettings
+) -> bool:
+    """Whether a request's ``normalization_settings`` would change what is stored.
+
+    The request object maps onto two stored attributes, ``disabled_builtin_tags``
+    and ``custom_normalization_tags``. As on the write path (bead xb9i7), an
+    omitted object, or an omitted half within it, keeps the stored value and
+    so is no change.
+    """
+    if value is None:
+        return False
+    sent = value.model_fields_set
+    if "disabledBuiltinTags" in sent and list(value.disabledBuiltinTags) != list(
+        getattr(current, "disabled_builtin_tags", None) or []
+    ):
+        return True
+    return "customTags" in sent and _comparable_normalization_tags(
+        value.customTags
+    ) != _comparable_normalization_tags(getattr(current, "custom_normalization_tags", None))
+
+
+def _admin_only_refusal(changed: list[str]) -> str:
+    """The operator-facing 403 text naming each refused setting by its UI label.
+
+    Labels come from :mod:`settings_field_labels`, in request-field order, each
+    named once (``api_key`` and ``dispatcharr_api_key`` share one label). Only
+    labels are named, never a value.
+    """
+    labels = list(dict.fromkeys(settings_field_label(field) for field in changed))
+    noun = "this setting" if len(labels) == 1 else "these settings"
+    return (
+        f"Only an administrator can change {noun}: {', '.join(labels)}. "
+        "Nothing was saved. Ask an ECM administrator to make the change."
+    )
 
 
 def _validate_outbound_base_url_on_save(field_label: str, raw_url: str) -> str:
@@ -1810,11 +1864,10 @@ async def update_settings(
 ):
     """Update Dispatcharr connection settings.
 
-    kgz3k: this endpoint mixes admin-only configuration (outbound URLs,
-    secrets, notification credentials) with per-user preferences. A
-    field-level admin gate (``_assert_admin_for_changed_fields``) rejects a
-    non-admin — including the MCP service principal — who attempts to change
-    any admin-only field, while still letting a non-admin save personal prefs.
+    kgz3k / 69z37: every field is install-wide, so a field-level admin gate
+    (``_assert_admin_for_changed_fields``) refuses a non-admin — including
+    the MCP service principal — who attempts to change any of them. A
+    non-admin request that changes nothing still passes.
     Every non-empty outbound base URL is SSRF-validated on save. Discord and
     Telegram destinations are Alert Methods since GH #1026; an old client that
     still sends their fields here has them ignored.

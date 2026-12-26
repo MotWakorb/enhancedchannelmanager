@@ -505,13 +505,18 @@ what it does run.
   red on `dev` as of build 0.18.2-0234** (measured with no backend, one
   worker, no retries), which is why the new job does not run them yet: they
   time out waiting for `.channels-pane` to mount.
-- `e2e/visual/heatmap.spec.ts` runs in the new job
-  (`npm run test:visual:backend-free`). `e2e/visual/modal-typography-inventory.spec.ts`
-  and `e2e/visual/modal-responsive-contract.spec.ts` stay manual-only, via
-  `npm run test:visual` (`playwright.visual.config.ts`), because both are red
-  on `dev`: the harness catalog has 92 entries against the 84 the inventory
-  expects, and the `cp-event-sync-review-discard` dialog no longer renders in
-  the harness.
+- `e2e/visual/heatmap.spec.ts`, `e2e/visual/modal-typography-inventory.spec.ts`
+  and `e2e/visual/modal-responsive-contract.spec.ts` run in the new job
+  (`npm run test:visual:backend-free`). The two modal specs joined in bead
+  `enhancedchannelmanager-rfi5g`. Until then they were red on `dev` with no
+  product regression behind most of it: the inventory still pinned 84 catalog
+  entries after eight dialogs had been catalogued (92), its focus-debt lists
+  still named three dialogs whose focus had since been fixed, and the
+  `cp-event-sync-review-discard` harness recipe still waited for
+  `role="alertdialog"` after the dialog moved to a `ModalOverlay`-owned
+  `role="dialog"`. One finding was a product defect: the profile-conflict
+  review dialog's bare text rendered at the 16px document default, and it now
+  takes the body type role.
 - `frozen-chrome.spec.ts`, `route-typography-scale.spec.ts`,
   `contrast-aa.spec.ts`, `cross-route-css-leak.spec.ts` and
   `control-typeface.spec.ts` are **manual-only**.
@@ -1189,7 +1194,7 @@ one red config does not hide the others:
 | --- | --- |
 | `npm run test:e2e:verification` | `playwright.verification.config.ts`: the eight specs in its `testMatch`, against per-test synthetic routed backend state (see the next section) |
 | `npm run test:e2e:backend-free` | `desktop-visual-repairs.spec.ts`, `edit-mode-checkbox-bounds.spec.ts` and `sr-only-hidden.spec.ts` on an exact build (`E2E_START_SERVER=true E2E_EXACT_BUILD=true`), one worker, no retries |
-| `npm run test:visual:backend-free` | `e2e/visual/heatmap.spec.ts` under `playwright.visual.config.ts` |
+| `npm run test:visual:backend-free` | `e2e/visual/heatmap.spec.ts`, `modal-typography-inventory.spec.ts` and `modal-responsive-contract.spec.ts` under `playwright.visual.config.ts`; the two modal specs build and preview the dev-only modal harness (`frontend/vite.harness.config.ts`, port 4273) themselves |
 
 **When it runs.** On a pull request or push whose changed paths include a
 browser-spec input: anything under `frontend/` or `e2e/`, the root

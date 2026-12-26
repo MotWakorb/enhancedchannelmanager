@@ -361,15 +361,17 @@ async def test_full_form_read_then_post_still_saves(real_settings, is_admin):
     """The Settings UI and the MCP ``set_m3u_account_priority`` tool GET the
     settings and POST the whole blob back with no secret in it. That resends
     every destination unchanged, so it saves and keeps every secret. The MCP
-    principal reads as non-admin on this endpoint."""
+    principal reads as non-admin on this endpoint, and since bead 69z37 a
+    non-admin may change no field, so its round trip echoes the blob as read."""
     before = _install_every_pair().model_dump()
     body = await _get(is_admin=is_admin)
-    body["m3u_account_priorities"] = {"7": 5}
+    expected_priorities = {"7": 5} if is_admin else before["m3u_account_priorities"]
+    body["m3u_account_priorities"] = expected_priorities
 
     reloaded = await _save(body, is_admin=is_admin)
 
     after = reloaded.model_dump()
-    assert after["m3u_account_priorities"] == {"7": 5}
+    assert after["m3u_account_priorities"] == expected_priorities
     drift = {
         k: (after[k], before[k]) for k in before
         if k != "m3u_account_priorities" and after[k] != before[k]

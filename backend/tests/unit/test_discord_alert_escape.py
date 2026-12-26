@@ -18,7 +18,6 @@ on the path every alert takes.
 Each source test drives the real message builder, then the real Discord
 renderer with the HTTP session mocked, and asserts on the JSON ECM posts.
 """
-import time
 from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -176,15 +175,14 @@ class TestEscapeToFit:
                 return real.sub(repl, text)
 
         monkeypatch.setattr(discord_markdown, "_MARKDOWN_SPECIAL_RE", Spy())
-        start = time.perf_counter()
         fitted = discord_markdown.escape_to_fit("*" * 5_000_000, limit, multiline=multiline)
-        elapsed = time.perf_counter() - start
 
         assert len(fitted) <= limit
         assert fitted.endswith("\\*\u2026")
         # No scan sees more than the 4 x limit cut, never the 5 MB value.
+        # Bead eskiw: this count is the guard; the 1 s wall-clock bound that
+        # sat beside it measured the runner and is gone.
         assert max(scanned) <= 4 * limit
-        assert elapsed < 1.0
 
 
 # ---------------------------------------------------------------------------

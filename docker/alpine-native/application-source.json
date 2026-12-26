@@ -585,7 +585,7 @@
     {
       "executable": false,
       "path": "backend/alert_methods_webhook.py",
-      "sha256": "0a69ceb914cdd8191a86cf1c694d9bb01cbd5c3f133284aa3cff19a79e3708d5",
+      "sha256": "17f982a86fd45c50ef3f47e5bc9d35381cb957c548f153fadf443276d56a0507",
       "type": "file"
     },
     {
@@ -735,7 +735,7 @@
     {
       "executable": false,
       "path": "backend/channel_pipeline_executor.py",
-      "sha256": "5da10b458c5ece64be96c0d8e970ceb881c2be137fc5e3682756e5e5538239d3",
+      "sha256": "a873f162219e2f448dead9f4b37d5bfb772b5ed18c1a41c9ae90762462082250",
       "type": "file"
     },
     {
@@ -978,7 +978,7 @@
     {
       "executable": false,
       "path": "backend/dbas/importers/logos.py",
-      "sha256": "1c1911de228a0fd98be21d56b023dcd00d5a576a376385bd1fb3b486109d7f99",
+      "sha256": "3d570d1c4ae4a625cbcc59d68e5650692e8d51408ef83c8cfa5c84a81645cd38",
       "type": "file"
     },
     {
@@ -1032,7 +1032,7 @@
     {
       "executable": false,
       "path": "backend/dbas/retention.py",
-      "sha256": "17d039cfa9010480be1899ae4b0eaa70f9c1243010fea20faa531016a26c9f99",
+      "sha256": "4720921fdf7b47ea16712f668a38cb3724b435e7925537401b0a2f3c0f3c5170",
       "type": "file"
     },
     {
@@ -1050,7 +1050,7 @@
     {
       "executable": false,
       "path": "backend/dispatcharr_client.py",
-      "sha256": "475b44c0a90407633600907178573111c3bc2b6a277abcf2ee23f0f1296da247",
+      "sha256": "a6b17cbd0c8c9dabe3801feed6866fe09a43b39aefaa072a9468ce85b1610acd",
       "type": "file"
     },
     {
@@ -1128,7 +1128,7 @@
     {
       "executable": false,
       "path": "backend/log_utils.py",
-      "sha256": "8091f2cf72171db1d5f4a24ab41d1511b07cba7613bbe48fdd481744c7a1cbd7",
+      "sha256": "9b2a433572655e556fddea98acbaf24902872284d97a326de239ae042c21a9f9",
       "type": "file"
     },
     {
@@ -1152,7 +1152,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "ac64efc9d5a934b0a6fe7c6648a8c479e1292c091382e7505dfe564da540f8e4",
+      "sha256": "aeefc726a55a9aa368ea6ca683f9b58b0fd80f81949ddde1f84da4de00ca7621",
       "type": "file"
     },
     {
@@ -1326,7 +1326,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "a1a53caedd2c5eae048f04c970a0f4e72052b7afd3030941d10722eb9ec4c13d",
+      "sha256": "1cb7e4673476daac7a376e16886a419782c595fd3fdf7d3a59da11eab0549772",
       "type": "file"
     },
     {
@@ -1344,7 +1344,7 @@
     {
       "executable": false,
       "path": "backend/routers/channel_pipeline.py",
-      "sha256": "f75460c550f873693c23d34fe5875f87ce1c34f10ee233b564c36677f6048287",
+      "sha256": "96b87f7d4cd06bba224c9b64f8f1328db78627a9b627c19b4267900a78978954",
       "type": "file"
     },
     {
@@ -1458,7 +1458,7 @@
     {
       "executable": false,
       "path": "backend/routers/settings.py",
-      "sha256": "e4680ab41e9b86c914dddf2a52ddea9be1628daab4a1767f6905aa0e0344f89b",
+      "sha256": "a8fcd8c346a01091f4b18e3ff8311c43b1a06cdd622bc19724e67a0acdbc1870",
       "type": "file"
     },
     {
@@ -1751,6 +1751,12 @@
     },
     {
       "executable": false,
+      "path": "backend/settings_field_labels.py",
+      "sha256": "1aba2d75d215743c2266c889756414d1098820638fed0a2b896a4e0af0d1cf60",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "backend/smart_sort_evaluator.py",
       "sha256": "c5b03ec1770c46c15954bc72efb12da8ac607f37e89fe994b5b31b954a7cd2ef",
       "type": "file"
@@ -1806,7 +1812,7 @@
     {
       "executable": false,
       "path": "backend/tasks/channel_pipeline.py",
-      "sha256": "2e22c94942432035d80c1cd2e24bbf2d9860ff817312f2b5899713707a12599a",
+      "sha256": "b70fe2a8728d59a1355797a07751767c5eea5645183f8847aed186f765512ebf",
       "type": "file"
     },
     {
@@ -1836,7 +1842,7 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_sync_client.py",
-      "sha256": "41cc949cc9324feab20677cf85abef3220020411ac285425e7f387893aac5204",
+      "sha256": "fe08f57dbea3f48c5272745cb9a1800af3baab92d5c888ed69836a62d2ca5f56",
       "type": "file"
     },
     {
@@ -2076,7 +2082,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "0b641f673813febbc0098960939fc6e1a6691a686cceb9e024b4e311daa47370",
+      "sha256": "9cef1bf043fb18533a7a67fe9b380c0ed693a4530a000b8731387b5ab5d3edc8",
       "type": "file"
     },
     {
@@ -3348,7 +3354,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/ProfileConflictReviewModal.css",
-      "sha256": "c2a54c5d872fd41a18f9fde17357b8396cd07715260836d127a63f9eaead454d",
+      "sha256": "58fc09935e077cad13a5d6fa385fdfeb4c7af99bc3bb6708dff9a6068519364a",
       "type": "file"
     },
     {
@@ -3672,13 +3678,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/StickySectionNav.test.tsx",
-      "sha256": "7c75d2d756a47c7bd30360d9d20140b32d35dfd1f8ea790c0e88e1444485e936",
+      "sha256": "679bb3e8b84438499bbbf5f88c35449e12b3b54a9c656f4e61cea46d65b50d84",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/StickySectionNav.tsx",
-      "sha256": "8a92b77f7d4546ffc1b0aed3ef895d930455a6d1beec388d090b3c9eb090ae0a",
+      "sha256": "898afbedec6ab7ae1becdf740e11bf8827cffb4bd1b12ce0661a85361a68af1f",
       "type": "file"
     },
     {
@@ -5064,7 +5070,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/mcpToolCategories.ts",
-      "sha256": "5237da80fc95f68fe5a898163e034b389e8819a5cfa02bc7a80c4d477465ad06",
+      "sha256": "e41dff651a4a875431445149226ffd860f7151805a0ab82f73b5b43b7cdd2d61",
       "type": "file"
     },
     {
@@ -5268,7 +5274,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/M3UManagerTab.tsx",
-      "sha256": "2058961b00e1da926c6b486e8f692bb9c367e8b4262e8d64399d913331feb710",
+      "sha256": "5c93a17380363ca150dd131279b18e75e95b66413a6927e63d621525c8b908ee",
       "type": "file"
     },
     {
@@ -5375,6 +5381,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/tabs/SettingsTab.adminOnlySettings.test.tsx",
+      "sha256": "e42a5bf7e4420d51c919208379507e1314749ec399ccf2eeba5aa0d07de5c344",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.alertMethodGate.test.tsx",
       "sha256": "bb17391e472a3dc4555e175cf2763bf8af60d2591e363bde2db31af237f0717f",
       "type": "file"
@@ -5460,7 +5472,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.timezoneControl.test.tsx",
-      "sha256": "d834e9e948e521e6834afe623a70abf70e2adb1bb2e385d77d276da90f2e9b67",
+      "sha256": "acc19ab4700a269486e9f04c43744ba3ef5e28e46b867f88eb4c3eb023e04d34",
       "type": "file"
     },
     {
@@ -5478,7 +5490,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.tsx",
-      "sha256": "94f8d9c83b6ed9cfa23257879141b58b921f1ab10f1e72ac91578dbfc132e3d0",
+      "sha256": "d261aaae93b60312a30288ec10aa1a71de091d9a50bdc821bfeffef89b33d623",
       "type": "file"
     },
     {
@@ -5724,7 +5736,7 @@
     {
       "executable": false,
       "path": "frontend/src/devHarness/dialogRenderers.tsx",
-      "sha256": "90ba69fedf1622cae7f7b71df541b901f56b79481119e1b8ec233b5eaf4036b2",
+      "sha256": "2104e416dd4a47d6a0fd4b915d01b3f421d77bb51302511ab1478f9a9187e363",
       "type": "file"
     },
     {
@@ -5814,13 +5826,13 @@
     {
       "executable": false,
       "path": "frontend/src/hooks/useChannelPipelineExecution.test.ts",
-      "sha256": "04b353835938f6e443c8712b5106eec7a8fba3938b1e20f3df23c649dde48d6e",
+      "sha256": "b31a4777d305e07a89aa3ac068fd16fc3b128b4c24ebf59162b6723a27f266c9",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/hooks/useChannelPipelineExecution.ts",
-      "sha256": "009fe573742180366ec464e291a660254af2708b0dc302fb90a2b3be9b0d4517",
+      "sha256": "1b5359d15330159c795cfbb7829088202614aefe6a2b1b310a2d5cb910caa0ca",
       "type": "file"
     },
     {
@@ -6162,7 +6174,7 @@
     {
       "executable": false,
       "path": "frontend/src/services/channelPipelineApi.ts",
-      "sha256": "092ecfd8f37ab33ae5826f7cca9bb74da16b977088b82a1a6bd9c13e9ce621ee",
+      "sha256": "e7a19ed15ccc8d6689d66ce5835bf26ce2fb7e38f4674682e1fb8f93f2a0a0ba",
       "type": "file"
     },
     {
@@ -6980,7 +6992,7 @@
     {
       "executable": false,
       "path": "mcp-server/log_redaction.py",
-      "sha256": "fba0987c86e2cb229d232fe5088ab7d8440813d05d4aed0fd7637b9b1aebd7dc",
+      "sha256": "c28ef829eeae4b3c6357fbeff6bf380b220daaa1ce588eb53384ed135fed9c3e",
       "type": "file"
     },
     {
@@ -7143,6 +7155,12 @@
       "executable": false,
       "path": "mcp-server/tests/test_2uwi3_group_ref_error_propagation.py",
       "sha256": "93cf298bbe1033cb6c92553b95cd827c27797b5812d33da575d3ef28fc7d5c70",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "mcp-server/tests/test_69z37_m3u_priority_refusal.py",
+      "sha256": "644fe25a48cfd43525bab58178794f2513152ddf9b1347be7098412d7142b8b0",
       "type": "file"
     },
     {
@@ -7730,7 +7748,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/m3u.py",
-      "sha256": "ae12127d9d2e1746c3fc964d74f59bc7535b9f99001c6d02cb943258eeb6ec1c",
+      "sha256": "6303cea76a70e9df3c82db06548393f6de5e9d4c50ff8fabdcb7d787a152e9e6",
       "type": "file"
     },
     {
@@ -13070,5 +13088,60 @@
     "previous_manifest_sha256": "6119ec638e813f343a87024aed3df298e7144433436e77d5b2aa2229ee2f6219",
     "scope": "Backup checksum-file retention, cloud listing pages, Dispatcharr login name length, log masking and the MCP scrubber copy, persisted exception text, generic webhook hygiene, the M3U digest webhook and patterns, and test timing guards (beads 0o3kq, ine6c, vqnrh, bc8fz, poaft, f88y3.39, f88y3.41, f88y3.18, f88y3.25, 0m06f.7.3, wf6dq.16, bov0q, h6iu8.2, i3pzd, bkhf7, ip0eg, ka3qx). backend/dbas/retention.py deletes a pruned backup's .sha256 checksum file locally and at the cloud target. backend/cloud_storage/gdrive_adapter.py and backend/cloud_storage/dropbox_adapter.py follow every listing page up to 100. backend/routers/backup.py explains six pass-only handlers, keeps a restored webhook URL on webhook rows and carries the version. backend/auth/routes.py cuts a Dispatcharr login's account names to fit users.username, and frontend/src/components/StreamDedupModal.tsx shows a request's error only on its own prompt. backend/obfuscate.py, backend/log_utils.py and mcp-server/log_redaction.py mask a URL broken across a line break and short or punctuated hook tokens, and keep the case of text joined to a URL scheme; mcp-server/log_redaction.py is regenerated by scripts/sync_mcp_log_redaction.py and keeps up to 256 registered values (added test mcp-server/tests/test_f88y3_41_registered_store.py). backend/tls/acme_client.py stores a failed request's error type only; backend/log_utils.py keeps a validator refusal's text only when ECM raised it, used by backend/task_engine.py, backend/routers/tasks.py, backend/routers/channel_pipeline.py, backend/tasks/channel_pipeline.py and backend/channel_pipeline_executor.py; backend/tls/storage.py, backend/dbas/preflight.py, backend/regex_lint.py, backend/safe_regex.py and the OneDrive, Google Drive and Dropbox adapters mark their fixed stored text. backend/alert_methods_webhook.py and frontend/src/components/settings/AlertMethodModal.tsx refuse forwarding headers, send one User-Agent and bound the document; backend/credential_sentinel.py widens and floors the header-value harvest. backend/tasks/m3u_digest.py sends webhook copies concurrently and drops a timing-out pattern for the run, backend/safe_regex.py can raise on a timeout, backend/routers/m3u_digest.py cleans stored pattern lists, and frontend/src/components/settings/DigestPatternList.tsx with frontend/src/utils/regexEscape.ts tests Python-style patterns and keeps a refused one (added test frontend/src/components/settings/DigestPatternList.test.tsx). backend/log_utils.py no longer re-exports two unused obfuscate patterns. frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx ends no test with a run in flight. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). Two inventoried files are added: one MCP test file and one frontend test. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
     "version": "0.18.2-0282"
+  },
+  "settings_admin_gate_backup_sidecars_and_upstream_status": {
+    "added_files": [
+      "backend/settings_field_labels.py",
+      "frontend/src/components/tabs/SettingsTab.adminOnlySettings.test.tsx",
+      "mcp-server/tests/test_69z37_m3u_priority_refusal.py"
+    ],
+    "base_commit": "a60857ad5af0edb602173c49f2ca82f2a305f902",
+    "beads": [
+      "enhancedchannelmanager-73rsh",
+      "enhancedchannelmanager-rd8k1",
+      "enhancedchannelmanager-r7glh",
+      "enhancedchannelmanager-xgp4y",
+      "enhancedchannelmanager-pdkke",
+      "enhancedchannelmanager-70yrj",
+      "enhancedchannelmanager-7vyvv",
+      "enhancedchannelmanager-rfi5g",
+      "enhancedchannelmanager-eskiw",
+      "enhancedchannelmanager-joe9v",
+      "enhancedchannelmanager-wmmrm",
+      "enhancedchannelmanager-69z37",
+      "enhancedchannelmanager-bx56s",
+      "enhancedchannelmanager-x2hdi"
+    ],
+    "changed_files": {
+      "backend/alert_methods_webhook.py": "0a69ceb914cdd8191a86cf1c694d9bb01cbd5c3f133284aa3cff19a79e3708d5",
+      "backend/channel_pipeline_executor.py": "5da10b458c5ece64be96c0d8e970ceb881c2be137fc5e3682756e5e5538239d3",
+      "backend/dbas/importers/logos.py": "1c1911de228a0fd98be21d56b023dcd00d5a576a376385bd1fb3b486109d7f99",
+      "backend/dbas/retention.py": "17d039cfa9010480be1899ae4b0eaa70f9c1243010fea20faa531016a26c9f99",
+      "backend/dispatcharr_client.py": "475b44c0a90407633600907178573111c3bc2b6a277abcf2ee23f0f1296da247",
+      "backend/log_utils.py": "8091f2cf72171db1d5f4a24ab41d1511b07cba7613bbe48fdd481744c7a1cbd7",
+      "backend/main.py": "ac64efc9d5a934b0a6fe7c6648a8c479e1292c091382e7505dfe564da540f8e4",
+      "backend/routers/backup.py": "a1a53caedd2c5eae048f04c970a0f4e72052b7afd3030941d10722eb9ec4c13d",
+      "backend/routers/channel_pipeline.py": "f75460c550f873693c23d34fe5875f87ce1c34f10ee233b564c36677f6048287",
+      "backend/routers/settings.py": "e4680ab41e9b86c914dddf2a52ddea9be1628daab4a1767f6905aa0e0344f89b",
+      "backend/tasks/channel_pipeline.py": "2e22c94942432035d80c1cd2e24bbf2d9860ff817312f2b5899713707a12599a",
+      "backend/tasks/dbas_sync_client.py": "41cc949cc9324feab20677cf85abef3220020411ac285425e7f387893aac5204",
+      "frontend/package.json": "0b641f673813febbc0098960939fc6e1a6691a686cceb9e024b4e311daa47370",
+      "frontend/src/components/ProfileConflictReviewModal.css": "c2a54c5d872fd41a18f9fde17357b8396cd07715260836d127a63f9eaead454d",
+      "frontend/src/components/StickySectionNav.test.tsx": "7c75d2d756a47c7bd30360d9d20140b32d35dfd1f8ea790c0e88e1444485e936",
+      "frontend/src/components/StickySectionNav.tsx": "8a92b77f7d4546ffc1b0aed3ef895d930455a6d1beec388d090b3c9eb090ae0a",
+      "frontend/src/components/settings/mcpToolCategories.ts": "5237da80fc95f68fe5a898163e034b389e8819a5cfa02bc7a80c4d477465ad06",
+      "frontend/src/components/tabs/M3UManagerTab.tsx": "2058961b00e1da926c6b486e8f692bb9c367e8b4262e8d64399d913331feb710",
+      "frontend/src/components/tabs/SettingsTab.timezoneControl.test.tsx": "d834e9e948e521e6834afe623a70abf70e2adb1bb2e385d77d276da90f2e9b67",
+      "frontend/src/components/tabs/SettingsTab.tsx": "94f8d9c83b6ed9cfa23257879141b58b921f1ab10f1e72ac91578dbfc132e3d0",
+      "frontend/src/devHarness/dialogRenderers.tsx": "90ba69fedf1622cae7f7b71df541b901f56b79481119e1b8ec233b5eaf4036b2",
+      "frontend/src/hooks/useChannelPipelineExecution.test.ts": "04b353835938f6e443c8712b5106eec7a8fba3938b1e20f3df23c649dde48d6e",
+      "frontend/src/hooks/useChannelPipelineExecution.ts": "009fe573742180366ec464e291a660254af2708b0dc302fb90a2b3be9b0d4517",
+      "frontend/src/services/channelPipelineApi.ts": "092ecfd8f37ab33ae5826f7cca9bb74da16b977088b82a1a6bd9c13e9ce621ee",
+      "mcp-server/log_redaction.py": "fba0987c86e2cb229d232fe5088ab7d8440813d05d4aed0fd7637b9b1aebd7dc",
+      "mcp-server/tools/m3u.py": "ae12127d9d2e1746c3fc964d74f59bc7535b9f99001c6d02cb943258eeb6ec1c"
+    },
+    "previous_manifest_sha256": "dccd07b6b7a5074b0af80c1ec79bd21b9b77b48c334ada4794677b92b026e44c",
+    "scope": "The settings write gate, saved-backup checksum files, stored upstream error text, the Dispatcharr connection pool, the cross-instance sync transport, debug bundle files, the Settings deep-link scroll, the Channel Pipeline run poll, the modal harness and test timing guards (beads 73rsh, rd8k1, r7glh, xgp4y, pdkke, 70yrj, 7vyvv, rfi5g, eskiw, joe9v, wmmrm, 69z37, bx56s, x2hdi). backend/routers/settings.py refuses every changed setting from a non-admin or the MCP service principal and names each one by the labels in backend/settings_field_labels.py (added); frontend/src/components/tabs/SettingsTab.tsx shows those settings read-only to a non-admin (added test frontend/src/components/tabs/SettingsTab.adminOnlySettings.test.tsx, updated frontend/src/components/tabs/SettingsTab.timezoneControl.test.tsx), frontend/src/components/tabs/M3UManagerTab.tsx explains a refused save, mcp-server/tools/m3u.py explains the set_m3u_account_priority refusal (added test mcp-server/tests/test_69z37_m3u_priority_refusal.py) and frontend/src/components/settings/mcpToolCategories.ts records it. backend/routers/backup.py deletes a saved backup's .sha256 file after the backup, never through a symlink, and carries the version; backend/dbas/retention.py applies the same symlink rule to local retention. backend/dispatcharr_client.py keeps the HTTP status and names the upstream in stored error detail, keeps all 20 pool connections alive and takes a verify setting; backend/channel_pipeline_executor.py and backend/dbas/importers/logos.py follow the new detail wording. backend/tasks/dbas_sync_client.py builds an ordinary DispatcharrClient on the shared pinned transport. backend/routers/channel_pipeline.py deletes a cancelled or failed debug bundle's file, discards bundles at shutdown and sweeps orphans, wired in backend/main.py, which also carries the version. frontend/src/components/StickySectionNav.tsx re-aligns a smooth deep-link scroll once after scrollend (updated test frontend/src/components/StickySectionNav.test.tsx). frontend/src/hooks/useChannelPipelineExecution.ts and frontend/src/services/channelPipelineApi.ts abort a run's requests on unmount (updated test frontend/src/hooks/useChannelPipelineExecution.test.ts). frontend/src/devHarness/dialogRenderers.tsx waits for the review-discard dialog's current role and frontend/src/components/ProfileConflictReviewModal.css sets the dialog body type role. backend/log_utils.py imports obfuscate one way, backend/tasks/channel_pipeline.py imports validator_refusal_text at module top, backend/alert_methods_webhook.py documents its known import cycle, and mcp-server/log_redaction.py is regenerated by scripts/sync_mcp_log_redaction.py. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). Three inventoried files are added: one backend module, one MCP test file and one frontend test. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
+    "version": "0.18.2-0283"
   }
 }

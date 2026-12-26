@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1281
+    assert len(manifest["files"]) == 1284
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -531,6 +531,107 @@ OUTBOUND_UPLOAD_HARDENING_CHANGED_FILES = frozenset(
 )
 
 
+SETTINGS_ADMIN_GATE_BACKUP_SIDECARS_AND_UPSTREAM_STATUS_ADDED_FILES = frozenset(
+    {
+        "backend/settings_field_labels.py",
+        "frontend/src/components/tabs/SettingsTab.adminOnlySettings.test.tsx",
+        "mcp-server/tests/test_69z37_m3u_priority_refusal.py",
+    }
+)
+SETTINGS_ADMIN_GATE_BACKUP_SIDECARS_AND_UPSTREAM_STATUS_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/alert_methods_webhook.py",
+        "backend/channel_pipeline_executor.py",
+        "backend/dbas/importers/logos.py",
+        "backend/dbas/retention.py",
+        "backend/dispatcharr_client.py",
+        "backend/log_utils.py",
+        "backend/routers/channel_pipeline.py",
+        "backend/routers/settings.py",
+        "backend/tasks/channel_pipeline.py",
+        "backend/tasks/dbas_sync_client.py",
+        "frontend/src/components/ProfileConflictReviewModal.css",
+        "frontend/src/components/StickySectionNav.test.tsx",
+        "frontend/src/components/StickySectionNav.tsx",
+        "frontend/src/components/settings/mcpToolCategories.ts",
+        "frontend/src/components/tabs/M3UManagerTab.tsx",
+        "frontend/src/components/tabs/SettingsTab.timezoneControl.test.tsx",
+        "frontend/src/components/tabs/SettingsTab.tsx",
+        "frontend/src/devHarness/dialogRenderers.tsx",
+        "frontend/src/hooks/useChannelPipelineExecution.test.ts",
+        "frontend/src/hooks/useChannelPipelineExecution.ts",
+        "frontend/src/services/channelPipelineApi.ts",
+        "mcp-server/log_redaction.py",
+        "mcp-server/tools/m3u.py",
+    }
+)
+
+
+def _before_settings_admin_gate_backup_sidecars_and_upstream_status(manifest):
+    key = "settings_admin_gate_backup_sidecars_and_upstream_status"
+    update = manifest[key]
+    assert update["base_commit"] == "a60857ad5af0edb602173c49f2ca82f2a305f902"
+    assert update["beads"] == [
+        "enhancedchannelmanager-73rsh",
+        "enhancedchannelmanager-rd8k1",
+        "enhancedchannelmanager-r7glh",
+        "enhancedchannelmanager-xgp4y",
+        "enhancedchannelmanager-pdkke",
+        "enhancedchannelmanager-70yrj",
+        "enhancedchannelmanager-7vyvv",
+        "enhancedchannelmanager-rfi5g",
+        "enhancedchannelmanager-eskiw",
+        "enhancedchannelmanager-joe9v",
+        "enhancedchannelmanager-wmmrm",
+        "enhancedchannelmanager-69z37",
+        "enhancedchannelmanager-bx56s",
+        "enhancedchannelmanager-x2hdi",
+    ]
+    assert update["version"] == "0.18.2-0283"
+    assert update["previous_manifest_sha256"] == (
+        "dccd07b6b7a5074b0af80c1ec79bd21b9b77b48c334ada4794677b92b026e44c"
+    )
+    assert (
+        set(update["added_files"])
+        == SETTINGS_ADMIN_GATE_BACKUP_SIDECARS_AND_UPSTREAM_STATUS_ADDED_FILES
+    )
+    assert (
+        set(update["changed_files"])
+        == SETTINGS_ADMIN_GATE_BACKUP_SIDECARS_AND_UPSTREAM_STATUS_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1281
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_settings_admin_gate_backup_sidecars_and_upstream_status_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_settings_admin_gate_backup_sidecars_and_upstream_status(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["settings_admin_gate_backup_sidecars_and_upstream_status"]
+        == manifest["settings_admin_gate_backup_sidecars_and_upstream_status"]
+    )
+
+
 CLOUD_LISTING_REDACTION_PARITY_AND_TIMING_GUARDS_ADDED_FILES = frozenset(
     {
         "frontend/src/components/settings/DigestPatternList.test.tsx",
@@ -574,6 +675,7 @@ CLOUD_LISTING_REDACTION_PARITY_AND_TIMING_GUARDS_CHANGED_FILES = frozenset(
 
 
 def _before_cloud_listing_redaction_parity_and_timing_guards(manifest):
+    manifest = _before_settings_admin_gate_backup_sidecars_and_upstream_status(manifest)
     key = "cloud_listing_redaction_parity_and_timing_guards"
     update = manifest[key]
     assert update["base_commit"] == "1e64e56cb140327ce9b4669c057ce309f61a7341"

@@ -13,6 +13,7 @@ import pytest
 import regex as _re
 
 import safe_regex
+from tests._safe_regex_spy import HANG_GUARD_SECONDS, recording_safe_regex
 
 
 # =========================================================================
@@ -52,11 +53,15 @@ class TestTimeoutBehavior:
     # redundant nesting and short-circuits this particular fixture to
     # None in sub-millisecond time, so the timeout never actually fires.
     # This test still validates the contract (no match, no exception,
-    # well under the 500ms CI budget). See the genuine-ReDoS fixture
-    # below for empirical verification that the timeout plumbing works.
+    # evaluated with the timeout). See the genuine-ReDoS fixture below for
+    # empirical verification that the timeout plumbing works.
+    #
+    # Bead eskiw: no wall-clock budget. The tests check what the budget
+    # stood for, by count (tests/_safe_regex_spy.py): every evaluation
+    # carried the timeout, and the genuine fixture timed out at 100 ms.
+    # The 30 s hang guard is the only time bound.
     ADVERSARIAL_PATTERN = r"(a+)+b"
     ADVERSARIAL_TEXT = "a" * 30 + "!"
-    WALL_CLOCK_BUDGET_MS = 500  # 5x the 100ms timeout_ms default.
 
     # A pattern the 'regex' library cannot optimize away — genuine
     # catastrophic backtracking. Used to empirically prove the timeout
@@ -64,55 +69,65 @@ class TestTimeoutBehavior:
     REAL_REDOS_PATTERN = r"(a|aa)+b"
     REAL_REDOS_TEXT = "a" * 30 + "!"
 
+    def test_default_budget_is_100_ms(self):
+        """The counted guards (tests/_safe_regex_spy.py) compare timeouts with
+        this constant; the wall-clock budgets they replaced (500 ms) were
+        sized against 100 ms, so a larger default must fail here."""
+        assert safe_regex.DEFAULT_TIMEOUT_MS == 100
+
     def test_timeout_returns_none_for_search(self):
-        """Adversarial search returns None well within the wall-clock budget, 5x in a row."""
+        """Adversarial search returns None, evaluated under the timeout, 5x in a row."""
         for iteration in range(5):
-            start = time.monotonic()
-            result = safe_regex.search(self.ADVERSARIAL_PATTERN, self.ADVERSARIAL_TEXT)
-            elapsed_ms = (time.monotonic() - start) * 1000
+            with recording_safe_regex() as record:
+                start = time.monotonic()
+                result = safe_regex.search(self.ADVERSARIAL_PATTERN, self.ADVERSARIAL_TEXT)
+                elapsed = time.monotonic() - start
             assert result is None, f"iter={iteration} expected None, got {result!r}"
-            assert elapsed_ms < self.WALL_CLOCK_BUDGET_MS, (
-                f"iter={iteration}: elapsed {elapsed_ms:.1f}ms exceeded "
-                f"budget {self.WALL_CLOCK_BUDGET_MS}ms"
-            )
+            assert record.guarded == 1, record
+            assert elapsed < HANG_GUARD_SECONDS
 
     def test_timeout_sub_returns_original(self):
         """Adversarial sub returns the input text unchanged (sentinel)."""
         text = self.ADVERSARIAL_TEXT
-        start = time.monotonic()
-        result = safe_regex.sub(self.ADVERSARIAL_PATTERN, "REPLACED", text)
-        elapsed_ms = (time.monotonic() - start) * 1000
+        with recording_safe_regex() as record:
+            start = time.monotonic()
+            result = safe_regex.sub(self.ADVERSARIAL_PATTERN, "REPLACED", text)
+            elapsed = time.monotonic() - start
         # For the fixture the library optimizes, result is text with no
         # change (no match found). For a genuine catastrophic pattern
         # that times out, sentinel is also the original text.
         assert result == text
-        assert elapsed_ms < self.WALL_CLOCK_BUDGET_MS
+        assert record.guarded == 1, record
+        assert elapsed < HANG_GUARD_SECONDS
 
     def test_genuine_redos_search_returns_none(self):
         """
         Pattern the 'regex' library cannot optimize — genuinely triggers
         the timeout. Verifies the timeout plumbing empirically (vs the
-        library's short-circuit). Returns None (sentinel) within budget.
+        library's short-circuit): the 100 ms timeout fired and the
+        sentinel came back.
         """
-        start = time.monotonic()
-        result = safe_regex.search(self.REAL_REDOS_PATTERN, self.REAL_REDOS_TEXT)
-        elapsed_ms = (time.monotonic() - start) * 1000
+        with recording_safe_regex() as record:
+            start = time.monotonic()
+            result = safe_regex.search(self.REAL_REDOS_PATTERN, self.REAL_REDOS_TEXT)
+            elapsed = time.monotonic() - start
         assert result is None
-        # Genuine timeout costs the full 100ms budget plus some overhead;
-        # CI jitter cap is 500ms.
-        assert elapsed_ms < self.WALL_CLOCK_BUDGET_MS, (
-            f"genuine-ReDoS elapsed {elapsed_ms:.1f}ms exceeded "
-            f"budget {self.WALL_CLOCK_BUDGET_MS}ms"
-        )
+        assert record.timeouts == [safe_regex.DEFAULT_TIMEOUT_MS], record
+        # The library got the 100 ms budget, in its unit (seconds).
+        assert record.seconds == [safe_regex.DEFAULT_TIMEOUT_MS / 1000], record
+        assert elapsed < HANG_GUARD_SECONDS
 
     def test_genuine_redos_sub_returns_original(self):
         """Genuine ReDoS sub returns input text unchanged (sentinel)."""
         text = self.REAL_REDOS_TEXT
-        start = time.monotonic()
-        result = safe_regex.sub(self.REAL_REDOS_PATTERN, "REPLACED", text)
-        elapsed_ms = (time.monotonic() - start) * 1000
+        with recording_safe_regex() as record:
+            start = time.monotonic()
+            result = safe_regex.sub(self.REAL_REDOS_PATTERN, "REPLACED", text)
+            elapsed = time.monotonic() - start
         assert result == text
-        assert elapsed_ms < self.WALL_CLOCK_BUDGET_MS
+        assert record.timeouts == [safe_regex.DEFAULT_TIMEOUT_MS], record
+        assert record.seconds == [safe_regex.DEFAULT_TIMEOUT_MS / 1000], record
+        assert elapsed < HANG_GUARD_SECONDS
 
 
 # =========================================================================

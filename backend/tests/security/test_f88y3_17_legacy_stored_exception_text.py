@@ -1009,16 +1009,22 @@ def test_s9_8_credential_only_scrub_catches_xtream_codes_paths(text_in, kept):
 def test_codeql_redos_credential_only_scrub_is_linear(tail):
     """CodeQL py/polynomial-redos (PR #1130): the scheme-less Xtream Codes
     rule ran ``[^\\s"'<>]*/(?:live|...)/...`` unanchored, quadratic on a long
-    run of non-delimiters such as ``!``. 50,000 of them took seconds."""
+    run of non-delimiters such as ``!``. 50,000 of them took seconds.
+
+    Bead joe9v: checked as CPU-time growth (an eighth of the run against all
+    of it), not a single 0.5 CPU s budget, which measured the host too."""
     from log_utils import redact_stored_credentials
 
-    from tests._cpu_cost import cpu_seconds
+    from tests._cpu_cost import assert_linear_growth
 
     adversarial = "!" * 50_000 + tail
     out = redact_stored_credentials(adversarial)
-    # CPU time on this thread, not wall clock (bead ip0eg).
-    elapsed = cpu_seconds(lambda: redact_stored_credentials(adversarial))
-    assert elapsed < 0.5, f"{elapsed:.2f}s CPU"
+
+    def call(n):
+        text = "!" * n + tail
+        return lambda: redact_stored_credentials(text)
+
+    assert_linear_growth(call, 50_000, label=tail)
     assert "Q9secretVAL" not in out
     assert out.startswith("!" * 1000)
 

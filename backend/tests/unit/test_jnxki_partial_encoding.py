@@ -19,7 +19,6 @@ THE AUTHORITY RULE: in an authority (after ``scheme://`` up to the first
 password holding an encoded ``@`` therefore never leaves a piece behind.
 """
 import re
-import time
 from urllib.parse import quote, unquote
 
 import pytest
@@ -32,7 +31,7 @@ from log_utils import (
     redact_stored_credentials,
 )
 
-from tests._cpu_cost import cpu_seconds
+from tests._cpu_cost import assert_linear_growth, cpu_seconds
 
 USER = "aliceQ7k"
 PW = "s3cretPW"
@@ -562,52 +561,67 @@ _ADVERSARIAL_UNITS = [
 ]
 
 
+# Bead eskiw: these were absolute wall-clock bounds (3 s, 1 s). A quadratic
+# rule on 100,000 characters costs from a few to about 18 CPU s depending on
+# the host, so no absolute bound both survives a loaded runner and fails the
+# regression everywhere. Each guard now measures the CPU-time growth from an
+# eighth of the input to all of it (tests/_cpu_cost.assert_linear_growth).
+
+
+def _redact_both(text):
+    return lambda: (redact_stored_credentials(text), redact_log_diagnostic(text))
+
+
 @pytest.mark.parametrize("unit", _ADVERSARIAL_UNITS)
 def test_redactors_are_linear_on_adversarial_input(unit):
-    text = unit * (100_000 // len(unit))
-    start = time.perf_counter()
-    redact_stored_credentials(text)
-    redact_log_diagnostic(text)
-    assert time.perf_counter() - start < 3.0
+    assert_linear_growth(lambda n: _redact_both(unit * (n // len(unit))), 100_000, label=unit)
+
+
+def _scan(pattern, text):
+    def call():
+        for _ in pattern.finditer(text):
+            pass
+    return call
 
 
 @pytest.mark.parametrize("unit", _ADVERSARIAL_UNITS)
 def test_patterns_are_linear_on_adversarial_input(unit):
-    text = unit * (100_000 // len(unit))
     tails = ("", "://", "%3A%2F%2F", ":%2F%2F", "@", "%40", ":", "%40a.b", ":x%40a.bc", "@a_b:1")
     for tail in tails:
-        sample = text + tail
         for pattern in (
             obfuscate._URL_RE,
             obfuscate._PERCENT_ENCODED_URL_RE,
             log_utils._SCHEMELESS_USERINFO_RE,
         ):
-            start = time.perf_counter()
-            for _ in pattern.finditer(sample):
-                pass
-            assert time.perf_counter() - start < 1.0, (pattern.pattern, unit, tail)
+            assert_linear_growth(
+                lambda n, pattern=pattern, tail=tail: _scan(pattern, unit * (n // len(unit)) + tail),
+                100_000,
+                label=(pattern.pattern, unit, tail),
+            )
 
 
-@pytest.mark.parametrize("sample", [
-    "http://" + "a%40" * 25_000,
-    "http://" + "%2525" * 20_000 + "40",
-    "http://" + "%25" * 33_000 + "40@h",
-    "a" * 100_000 + "%3A" + "b" * 100_000 + "%40",
-    "a%3A" + "%40" * 33_000,
-    "a%3A" + "%40a" * 25_000,
-    "a%3A" + "b%40" * 25_000 + "!",
-    "a:b%40" + "a_" * 50_000,
-    "a:b@" + "_" * 100_000,
-    "a:b@" + "_" * 100_000 + ":1",
-    "%68" * 33_000 + "%3A%2F%2F",
-    "http:" + "%2F" * 33_000,
-    "to%3A" * 20_000 + f"{USER}%3A{PW}%40prov.example.com",
-], ids=lambda s: s[:16])
-def test_long_near_miss_runs_are_linear(sample):
-    start = time.perf_counter()
-    redact_stored_credentials(sample)
-    redact_log_diagnostic(sample)
-    assert time.perf_counter() - start < 3.0, sample[:40]
+# Each sample is built from its length, so the same shape is measured at two
+# sizes (the 100,000-character size is the one these guards always used).
+_NEAR_MISS_SHAPES = [
+    lambda n: "http://" + "a%40" * (n // 4),
+    lambda n: "http://" + "%2525" * (n // 5) + "40",
+    lambda n: "http://" + "%25" * (n // 3) + "40@h",
+    lambda n: "a" * n + "%3A" + "b" * n + "%40",
+    lambda n: "a%3A" + "%40" * (n // 3),
+    lambda n: "a%3A" + "%40a" * (n // 4),
+    lambda n: "a%3A" + "b%40" * (n // 4) + "!",
+    lambda n: "a:b%40" + "a_" * (n // 2),
+    lambda n: "a:b@" + "_" * n,
+    lambda n: "a:b@" + "_" * n + ":1",
+    lambda n: "%68" * (n // 3) + "%3A%2F%2F",
+    lambda n: "http:" + "%2F" * (n // 3),
+    lambda n: "to%3A" * (n // 5) + f"{USER}%3A{PW}%40prov.example.com",
+]
+
+
+@pytest.mark.parametrize("shape", _NEAR_MISS_SHAPES, ids=lambda s: s(16)[:16])
+def test_long_near_miss_runs_are_linear(shape):
+    assert_linear_growth(lambda n: _redact_both(shape(n)), 100_000, label=shape(16))
 
 
 def test_encoded_label_chain_cost_grows_linearly():

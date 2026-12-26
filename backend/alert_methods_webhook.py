@@ -50,6 +50,12 @@ from urllib.parse import urlsplit
 # _transport(); httpx is imported to drive it.
 import httpx  # ssrf-ok: every request goes through security.stream_outbound.SSRFPinnedTransport
 
+# Known import cycle, kept on purpose. A method module registers itself with
+# alert_methods, so it imports alert_methods. The way back starts and ends in
+# function-level imports: alert_methods -> database -> tasks (the heal's
+# register_task import) -> tasks.m3u_refresh -> tasks.m3u_digest -> this
+# module. Breaking it means reshaping the database/tasks hub that most of the
+# backend's one large cycle runs through, out of proportion to a CodeQL note.
 from alert_methods import (
     AlertMessage,
     AlertMethod,

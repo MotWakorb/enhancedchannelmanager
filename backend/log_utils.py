@@ -25,12 +25,10 @@ from pathlib import Path
 from urllib.parse import quote, quote_plus, unquote, urlsplit, urlunsplit
 
 from credential_sentinel import REDACTION_SENTINEL, collect_credential_values
-from obfuscate import (
-    _ENCODED_ESCAPE,
-    _redact_reencoded_urls,
-    _redact_schemeless_url_paths,
-    _scheme_as_written,
-)
+# One import style for obfuscate (CodeQL py/import-and-import-from): the
+# module, read by attribute at call time, so a test that patches one of its
+# rules reaches every caller here.
+import obfuscate
 
 _ORIGINAL_FACTORY = logging.getLogRecordFactory()
 
@@ -437,8 +435,6 @@ def _redact_persistent_string(value: str, min_form_length: int = 0) -> str:
     across a line break (enhancedchannelmanager-poaft).
     """
     try:
-        import obfuscate
-
         redacted = value
         for form in get_registered_sensitive_value_forms():
             if len(form) >= min_form_length:
@@ -450,16 +446,15 @@ def _redact_persistent_string(value: str, min_form_length: int = 0) -> str:
 
 def _redact_persistent_rules(value: str) -> str:
     """The structural rules of :func:`_redact_persistent_string`, for one text."""
-    import obfuscate
     from cloud_storage.upload_security import redact_secrets
 
     redacted = obfuscate.redact_text_url_credentials(redact_secrets(value))
     # A webhook or bot token path with no scheme
     # (``hooks.slack.com/services/...``) (enhancedchannelmanager-f88y3.40).
-    redacted = _redact_schemeless_url_paths(redacted)
+    redacted = obfuscate._redact_schemeless_url_paths(redacted)
     redacted = _redact_xc_path_shapes(redacted)
     redacted = _redact_schemeless_userinfo(redacted)
-    redacted = _redact_reencoded_urls(redacted, _redact_decoded_url_layer)
+    redacted = obfuscate._redact_reencoded_urls(redacted, _redact_decoded_url_layer)
     # A Telegram bot token quoted bare (``<id>:<secret>``), outside a Bot
     # API URL (enhancedchannelmanager-f88y3.29).
     return _TELEGRAM_BOT_TOKEN_RE.sub(
@@ -481,10 +476,8 @@ def redact_log_diagnostic(value: str) -> str:
     parameter, Xtream Codes path shape, userinfo), but not elsewhere.
     """
     try:
-        from obfuscate import _MIN_LITERAL_SWEEP_LENGTH, obfuscate_text
-
-        return obfuscate_text(
-            _redact_persistent_string(value, _MIN_LITERAL_SWEEP_LENGTH)
+        return obfuscate.obfuscate_text(
+            _redact_persistent_string(value, obfuscate._MIN_LITERAL_SWEEP_LENGTH)
         )
     except Exception:  # noqa: BLE001 - never let diagnostic scrubbing interrupt recovery
         return "***REDACTED***"
@@ -514,9 +507,7 @@ def redact_stored_credentials(value):
     if not isinstance(value, str) or not value:
         return value
     try:
-        from obfuscate import _MIN_LITERAL_SWEEP_LENGTH
-
-        redacted = _redact_persistent_string(value, _MIN_LITERAL_SWEEP_LENGTH)
+        redacted = _redact_persistent_string(value, obfuscate._MIN_LITERAL_SWEEP_LENGTH)
         # An Xtream Codes pair (``host:port/series/<user>/<pass>/...``) is
         # masked here whatever follows it, with or without a scheme; the URL
         # and log rules need a stream id after the pair. Only the pair is
@@ -524,7 +515,7 @@ def redact_stored_credentials(value):
         # (enhancedchannelmanager-f88y3.26). The same rule then runs inside a
         # percent-encoded or JSON-escaped URL.
         redacted = _redact_stored_xc_pairs(redacted)
-        redacted = _redact_reencoded_urls(redacted, _redact_stored_decoded_layer)
+        redacted = obfuscate._redact_reencoded_urls(redacted, _redact_stored_decoded_layer)
         return _redact_unregistered_credential_shapes(redacted)
     except Exception:  # noqa: BLE001 - fail closed, never return the raw text
         return "***REDACTED***"
@@ -704,7 +695,7 @@ def _mask_unregistered_url_shapes(url: str) -> str:
     if masked_segments == segments and fragment == parts.fragment:
         return url
     return urlunsplit((
-        _scheme_as_written(url, parts.scheme), parts.netloc, "/".join(masked_segments),
+        obfuscate._scheme_as_written(url, parts.scheme), parts.netloc, "/".join(masked_segments),
         parts.query, fragment,
     ))
 
@@ -718,13 +709,11 @@ def _redact_unregistered_credential_shapes(text: str) -> str:
     name), and a secret-looking value after a credential word and ``changed
     to`` / ``is now`` (:func:`_prose_value_looks_secret`). The host, the other
     segments, a segment's file extension and the query stay. Idempotent."""
-    from obfuscate import _URL_RE
-
     text = _TELEGRAM_BOT_TOKEN_RE.sub(
         lambda match: (match.group("prefix") or "") + REDACTION_SENTINEL, text
     )
     if "://" in text:
-        text = _URL_RE.sub(lambda match: _mask_unregistered_url_shapes(match.group(0)), text)
+        text = obfuscate._URL_RE.sub(lambda match: _mask_unregistered_url_shapes(match.group(0)), text)
     for pattern in _PROSE_CREDENTIAL_RES:
         text = pattern.sub(_mask_prose_value, text)
     return text
@@ -984,9 +973,7 @@ def _mask_xc_path_token(match) -> str:
     token = match.group(0)
     if "/" not in token and "%2" not in token:
         return token
-    from obfuscate import _XC_KINDS
-
-    pair_kinds = _XC_KINDS | _XC_PAIR_EXTRA_KINDS
+    pair_kinds = obfuscate._XC_KINDS | _XC_PAIR_EXTRA_KINDS
     # Even indexes are segments, odd indexes the separators between them.
     parts = _PATH_SEPARATOR_RE.split(token)
     following = _next_non_empty_segments(parts)
@@ -1119,14 +1106,14 @@ def _redact_xc_path_shapes(text: str) -> str:
 # unambiguous (a label cannot contain ``.``).
 _USERINFO_DELIMITERS = r"\s\"'<>/\\,;()\[\]{}=|`"
 # A host's port, its ``:`` raw or encoded (``host:8080``, ``host%3A8080``).
-_PORT = r"(?::|" + _ENCODED_ESCAPE + r"3[Aa])[0-9]{1,5}"
+_PORT = r"(?::|" + obfuscate._ENCODED_ESCAPE + r"3[Aa])[0-9]{1,5}"
 _SCHEMELESS_USERINFO_RE = re.compile(
     r"(?<![^" + _USERINFO_DELIMITERS + r"])"
     r"(?P<user>(?:[^" + _USERINFO_DELIMITERS + r":@%]"
     r"|%(?!(?:25){0,2}3[Aa]))+)"
-    r"(?P<colon>:|" + _ENCODED_ESCAPE + r"3[Aa])"
+    r"(?P<colon>:|" + obfuscate._ENCODED_ESCAPE + r"3[Aa])"
     r"(?P<password>[^" + _USERINFO_DELIMITERS + r"]+)"
-    r"(?P<at>@|" + _ENCODED_ESCAPE + r"40)(?P<host>"
+    r"(?P<at>@|" + obfuscate._ENCODED_ESCAPE + r"40)(?P<host>"
     r"\[[0-9A-Fa-f:.]{2,64}(?:%[A-Za-z0-9._~\-]{1,32})?\](?:" + _PORT + r")?"
     r"|[0-9]{1,3}(?:\.[0-9]{1,3}){3}(?:" + _PORT + r")?"
     r"|(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z][A-Za-z0-9-]{0,62}"
@@ -1137,9 +1124,9 @@ _SCHEMELESS_USERINFO_RE = re.compile(
 )
 # A userinfo ``:`` or ``@``, raw or encoded up to three times, and an encoded
 # ``//`` after a scheme, both slashes at one level.
-_USERINFO_COLON_RE = re.compile(r":|" + _ENCODED_ESCAPE + r"3[Aa]")
-_USERINFO_AT_RE = re.compile(r"@|" + _ENCODED_ESCAPE + r"40")
-_ENCODED_DOUBLE_SLASH_RE = re.compile(r"(?P<level>" + _ENCODED_ESCAPE + r")2[Ff](?P=level)2[Ff]")
+_USERINFO_COLON_RE = re.compile(r":|" + obfuscate._ENCODED_ESCAPE + r"3[Aa]")
+_USERINFO_AT_RE = re.compile(r"@|" + obfuscate._ENCODED_ESCAPE + r"40")
+_ENCODED_DOUBLE_SLASH_RE = re.compile(r"(?P<level>" + obfuscate._ENCODED_ESCAPE + r")2[Ff](?P=level)2[Ff]")
 _USERINFO_LABEL_WORDS = frozenset({
     "mailto", "sip", "sips", "xmpp", "tel", "im", "email", "e-mail", "mail",
     "to", "from", "cc", "bcc", "contact", "reply-to", "sender", "re", "fw", "fwd",
@@ -1226,8 +1213,6 @@ def _redact_schemeless_userinfo(text: str) -> str:
 
 def _redact_decoded_url_layer(text: str) -> str:
     """The URL rules of the persistent scrub, for a decoded span."""
-    import obfuscate
-
     redacted = obfuscate.redact_text_url_credentials(text)
     redacted = _redact_xc_path_shapes(redacted)
     return _redact_schemeless_userinfo(redacted)

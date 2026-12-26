@@ -543,7 +543,8 @@ async def test_self_heal_rebuilds_with_the_configured_timeout_and_limits(clock):
     # limits reach the pool behind the pinning transport.
     assert isinstance(new._transport, SSRFPinnedTransport)
     pool = dispatcharr_client._pool_of(new)
-    assert (pool._max_connections, pool._max_keepalive_connections, pool._keepalive_expiry) == (20, 5, 5.0)
+    # Keep-alive equals the connection cap (bead r7glh).
+    assert (pool._max_connections, pool._max_keepalive_connections, pool._keepalive_expiry) == (20, 20, 5.0)
     assert client.access_token == "synthetic-kept-token"
     assert client.base_url == _URL
     await _settle()

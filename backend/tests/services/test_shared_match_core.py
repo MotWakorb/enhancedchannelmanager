@@ -234,23 +234,57 @@ class TestNormalizeBoundedRuntime:
     event loop. The old pattern backtracked O(n^2) on whitespace padding
     (~1.5 s on 16k chars). These tests pin bounded runtime + the length cap."""
 
-    def test_whitespace_heavy_input_completes_fast(self):
-        # 16k of whitespace then a single char — the pathological shape that
-        # drove the old pattern to ~1.5 s. Must now complete well under a small
-        # fixed bound. Generous ceiling (0.1 s) to stay non-flaky on a loaded
-        # CI box while still catching a regression to superlinear behavior.
-        # CPU time, not wall clock (bead ip0eg): a descheduled test thread
-        # does not count against the bound.
-        pathological = " " * 16000 + "X"
-        elapsed = cpu_seconds(lambda: _normalize(pathological, mode=NameCleanMode.LOCALS))
-        assert elapsed < 0.1, f"_normalize took {elapsed:.3f}s CPU — expected linear-time"
+    # Bead joe9v: these held a single 0.1 CPU s budget. What keeps the cost
+    # bounded is that no regex sees more than _NORMALIZE_MAX_LEN characters,
+    # so that is counted directly; the CPU bound is catastrophic only.
+    _CATASTROPHIC_CPU_SECONDS = 5.0
 
-    def test_repeated_token_delim_input_completes_fast(self):
+    def _longest_regex_input(self, monkeypatch, text):
+        import re
+
+        import services.dedup_matcher as dedup_matcher
+
+        seen = [0]
+
+        class Spy:
+            def __init__(self, real):
+                self._real = real
+
+            def __getattr__(self, name):
+                attr = getattr(self._real, name)
+                if not callable(attr):
+                    return attr
+
+                def call(subject_or_repl, *args, **kwargs):
+                    for value in (subject_or_repl, *args):
+                        if isinstance(value, str):
+                            seen[0] = max(seen[0], len(value))
+                    return attr(subject_or_repl, *args, **kwargs)
+                return call
+
+        for name, value in vars(dedup_matcher).items():
+            if isinstance(value, re.Pattern):
+                monkeypatch.setattr(dedup_matcher, name, Spy(value))
+        _normalize(text, mode=NameCleanMode.LOCALS)
+        return seen[0]
+
+    def test_whitespace_heavy_input_completes_fast(self, monkeypatch):
+        # 16k of whitespace then a single char — the pathological shape that
+        # drove the old pattern to ~1.5 s.
+        pathological = " " * 16000 + "X"
+        longest = self._longest_regex_input(monkeypatch, pathological)
+        assert 0 < longest <= _NORMALIZE_MAX_LEN
+        elapsed = cpu_seconds(lambda: _normalize(pathological, mode=NameCleanMode.LOCALS), repeats=1)
+        assert elapsed < self._CATASTROPHIC_CPU_SECONDS, f"_normalize took {elapsed:.3f}s CPU"
+
+    def test_repeated_token_delim_input_completes_fast(self, monkeypatch):
         # Many 'US | ' source tags + leading pipes: stresses the bounded prefix
         # loop and the alternation. Still linear / loop-bounded.
         pathological = ("|" + " " * 4) * 8000 + "US | " * 8000 + "WBAY"
-        elapsed = cpu_seconds(lambda: _normalize(pathological, mode=NameCleanMode.LOCALS))
-        assert elapsed < 0.1, f"_normalize took {elapsed:.3f}s CPU — expected bounded"
+        longest = self._longest_regex_input(monkeypatch, pathological)
+        assert 0 < longest <= _NORMALIZE_MAX_LEN
+        elapsed = cpu_seconds(lambda: _normalize(pathological, mode=NameCleanMode.LOCALS), repeats=1)
+        assert elapsed < self._CATASTROPHIC_CPU_SECONDS, f"_normalize took {elapsed:.3f}s CPU"
 
     def test_input_truncated_to_max_len(self):
         # A name longer than the cap is truncated before any regex work.

@@ -867,9 +867,11 @@ async def test_upload_failure_recorded_as_per_entity_failure():
     assert cat.failed == 1
     detail = cat.failure_details[0]
     assert detail.reason == FailureReason.UPSTREAM_API_ERROR
-    # The upstream URL/token must NOT leak into the operator-facing message.
+    # The upstream URL/token must NOT leak into the operator-facing message;
+    # the status does stay (bead rd8k1).
     assert "token" not in detail.message
-    assert "http" not in detail.message.lower()
+    assert "secret" not in detail.message and "://" not in detail.message
+    assert detail.message == "Dispatcharr returned an error (HTTP 500)."
 
 
 @pytest.mark.asyncio

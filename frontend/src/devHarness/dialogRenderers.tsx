@@ -921,7 +921,9 @@ const RENDERERS = {
       click('', { selector: '.event-sync-review-selector' }),
       click('Discard selected'),
     ],
-    expect: '[role="alertdialog"]',
+    // A ModalOverlay-owned role="dialog" since 888b9a9d2 (rtst2.6), which moved
+    // the role off the inner alertdialog container; see modalOverlayManifest.
+    expect: '[role="dialog"][aria-modal="true"]',
   },
 
   'cp-rollback-confirm': {

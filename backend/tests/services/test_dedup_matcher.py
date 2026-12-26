@@ -617,18 +617,28 @@ class TestAiringKeyValidation:
     def test_padded_non_matching_input_stays_cheap(self):
         # Bounded operation check through the production wrapper: 500
         # distinct whitespace-padded names near the 512-char cap.
-        import time
-        names = [
-            (f"CHANNEL {i}" + " " * 200 + "NEWS 24" + " " * 200 + f"{i % 10}:30")[:512]
-            for i in range(500)
-        ]
-        best = float("inf")
-        for _ in range(3):
-            started = time.perf_counter()
-            for name in names:
-                assert airing_key(_normalize(name)) is None
-            best = min(best, time.perf_counter() - started)
-        assert best < 0.5, f"airing gate took {best:.3f}s for 500 padded names"
+        #
+        # Bead joe9v: checked as CPU-time growth with the padding (50 to 200
+        # spaces a side), not a single 0.5 s wall-clock budget. The healthy
+        # gate costs about 3 ms; a leading unanchored ``\s*`` (the PR #1016
+        # shape) costs about 0.36 s, under that budget, but its cost grows
+        # about x12 with the padding where the linear scan's grows about x3.5.
+        from tests._cpu_cost import assert_linear_growth
+
+        def names(pad):
+            return [
+                (f"CHANNEL {i}" + " " * pad + "NEWS 24" + " " * pad + f"{i % 10}:30")[:512]
+                for i in range(500)
+            ]
+
+        for name in names(200):
+            assert airing_key(_normalize(name)) is None
+
+        def gate(pad):
+            padded = names(pad)
+            return lambda: [airing_key(_normalize(name)) for name in padded]
+
+        assert_linear_growth(gate, 200, label="airing gate padding")
 
 
 class TestAiringGateCounterexamples:

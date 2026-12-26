@@ -513,8 +513,12 @@ async def test_a_partial_save_does_not_revalidate_an_omitted_timezone(real_setti
 
 @pytest.mark.asyncio
 async def test_non_admin_partial_save_is_not_refused_for_fields_it_omitted(real_settings):
-    """A non-admin (or the MCP key) saving only a preference was refused 403
-    because the omitted admin-only fields read as changes back to defaults."""
+    """A non-admin (or the MCP key) partial save was refused 403 because the
+    omitted admin-only fields read as changes back to defaults.
+
+    Since bead 69z37 a non-admin may change no field, so the partial save
+    here changes nothing, and a partial save that does change one field is
+    refused naming that field alone, never the fields it omitted."""
     _store(
         url="http://dispatcharr.test:9191",
         username="admin",
@@ -526,12 +530,22 @@ async def test_non_admin_partial_save_is_not_refused_for_fields_it_omitted(real_
         user_timezone="America/Chicago",
     )
 
-    reloaded = await _save(
+    refused = await _post(
         {"url": "http://dispatcharr.test:9191", "username": "admin", "theme": "light"},
         is_admin=False,
     )
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["detail"] == (
+        "Only an administrator can change this setting: Theme. "
+        "Nothing was saved. Ask an ECM administrator to make the change."
+    )
 
-    assert reloaded.theme == "light"
+    reloaded = await _save(
+        {"url": "http://dispatcharr.test:9191", "username": "admin"},
+        is_admin=False,
+    )
+
+    assert reloaded.theme == "dark"
     assert reloaded.smtp_port == 2525
     assert reloaded.smtp_host == "mail.example.com"
     assert reloaded.emby_enabled is True

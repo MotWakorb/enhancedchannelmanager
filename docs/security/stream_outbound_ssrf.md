@@ -137,9 +137,16 @@ cannot be judged); loosening or keeping the mode is not checked.
 
 Keep-alive pooling still works: the transport keeps one socket-layer pool per
 origin, keyed by the checked address, so consecutive requests that resolve to
-the same address reuse a connection. The pool limits (20 connections, 5
-keep-alive, 5 s expiry) are passed to that socket-layer transport, because
-httpx ignores `AsyncClient(limits=...)` once a transport is given. The cost is
+the same address reuse a connection. The pool limits (20 connections, all 20
+kept alive between requests, 5 s expiry; before bead r7glh only 5 were kept, so
+a burst of concurrent requests reopened the rest each time) are passed to that
+socket-layer transport, because
+httpx ignores `AsyncClient(limits=...)` once a transport is given. The
+cross-instance sync client for a sync target (`tasks/dbas_sync_client.py`) is
+built the same way, with the target's TLS verification setting carried to the
+socket layer (bead xgp4y); before that it had its own transport, which
+resolved the name on the event loop with no retry for a transient lookup
+failure and without these pool limits. The cost is
 one lookup per request, run in a worker thread and bounded by the request's
 connect timeout (see "DNS and preview startup"). Because the transport is
 explicit, the `HTTP_PROXY` and `HTTPS_PROXY` environment variables no longer

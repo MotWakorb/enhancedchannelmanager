@@ -3876,15 +3876,34 @@ class TestDebugBundle:
     """Tests for POST /api/auto-creation/debug-bundle and GET /{job_id} (bd-cns7j 202+poll)."""
 
     @pytest.fixture(autouse=True)
-    def _clear_jobs(self, debug_bundle_admin):
+    async def _clear_jobs(self, debug_bundle_admin, tmp_path, monkeypatch):
         # Each test starts with an empty job dict so state never leaks across
         # tests (the dict is module-level by design so the in-memory job
         # lookup survives between requests within a single process).
+        #
+        # Bundles are written to tmp_path, never the system temp directory,
+        # and a test must leave none behind once its jobs and workers are gone
+        # (bead pdkke: hundreds of /tmp/ecm-debug-bundle-*.tar.gz piled up).
+        import asyncio as _asyncio
+        import os as _os
+        import tempfile as _tempfile
         from routers import channel_pipeline as router_module
 
+        bundle_dir = tmp_path / "debug-bundle-tmp"
+        bundle_dir.mkdir()
+        monkeypatch.setattr(_tempfile, "tempdir", str(bundle_dir))
         router_module._clear_debug_bundle_jobs_for_tests()
         yield
+        workers = [
+            t for t in router_module._BACKGROUND_TASKS
+            if t.get_name().startswith("debug-bundle-")
+        ]
+        for task in workers:
+            task.cancel()
+        await _asyncio.gather(*workers, return_exceptions=True)
         router_module._clear_debug_bundle_jobs_for_tests()
+        left = [n for n in _os.listdir(bundle_dir) if n.startswith("ecm-debug-bundle-")]
+        assert left == [], f"debug bundle artifacts left behind: {left}"
 
     @pytest.mark.asyncio
     async def test_post_returns_202_and_job_id(self, async_client):

@@ -105,6 +105,16 @@ export function useChannelPipelineExecution(
 
   const refreshIntervalRef = useRef<number | null>(null);
 
+  /** One controller per in-flight runPipeline; unmount aborts them all (bead 7vyvv). */
+  const runControllersRef = useRef(new Set<AbortController>());
+  useEffect(() => {
+    const controllers = runControllersRef.current;
+    return () => {
+      controllers.forEach(controller => controller.abort());
+      controllers.clear();
+    };
+  }, []);
+
   // Track whether we've done the initial fetch
   const hasFetchedRef = useRef(false);
 
@@ -151,9 +161,9 @@ export function useChannelPipelineExecution(
    * splice the latest snapshot into the executions list so the UI updates
    * incrementally without waiting for the final fetchExecutions() call.
    *
-   * Cancellation: callers (or component unmount) can abort the polling by
-   * passing an AbortSignal — we honor it both before each fetch and inside
-   * the inter-poll sleep.
+   * Cancellation: runPipeline passes the signal its hook aborts on unmount.
+   * It is honoured before each fetch, by the fetch itself, after each fetch
+   * (a late answer is discarded) and inside the inter-poll sleep.
    */
   const pollExecutionUntilTerminal = useCallback(async (
     executionId: number,
@@ -169,11 +179,13 @@ export function useChannelPipelineExecution(
       if (signal?.aborted) return undefined;
       let snapshot: ChannelPipelineExecution | undefined;
       try {
-        snapshot = await api.getChannelPipelineExecution(executionId);
+        snapshot = await api.getChannelPipelineExecution(executionId, signal);
       } catch {
         // Transient fetch failure — fall through to retry until cap.
         snapshot = undefined;
       }
+      // An answer that arrives after the abort belongs to nobody (bead 7vyvv).
+      if (signal?.aborted) return undefined;
       if (snapshot) {
         // Splice into list so the UI sees the row update without a full refetch.
         setExecutions(prev => {
@@ -193,11 +205,16 @@ export function useChannelPipelineExecution(
         return snapshot;
       }
       await new Promise<void>((resolve) => {
-        const t = window.setTimeout(resolve, POLL_INTERVAL_MS);
-        signal?.addEventListener('abort', () => {
+        const onAbort = () => {
           window.clearTimeout(t);
           resolve();
-        }, { once: true });
+        };
+        // Detach on the timer path too, or every poll leaves a listener behind.
+        const t = window.setTimeout(() => {
+          signal?.removeEventListener('abort', onAbort);
+          resolve();
+        }, POLL_INTERVAL_MS);
+        signal?.addEventListener('abort', onAbort, { once: true });
       });
     }
   }, []);
@@ -208,6 +225,12 @@ export function useChannelPipelineExecution(
     selected?: boolean;
     previewTrigger?: 'm3u_refresh';
   }): Promise<RunPipelineResponse | undefined> => {
+    // Unmounting aborts this (see the effect below): the enqueue request and
+    // the poll stop, and the run resolves undefined without touching state.
+    // It stops the client watching; a run the server queued still runs.
+    const controller = new AbortController();
+    const { signal } = controller;
+    runControllersRef.current.add(controller);
     setIsRunning(true);
     setError(null);
     let pipelineError: string | null = null;
@@ -219,35 +242,43 @@ export function useChannelPipelineExecution(
         ? await api.runSelectedChannelPipelineRules({
             dryRun: options.dryRun,
             ruleIds: options.ruleIds ?? [],
+            signal,
           })
         : await api.runChannelPipeline({
             dryRun: options?.dryRun,
             ruleIds: options?.ruleIds,
             previewTrigger: options?.previewTrigger,
+            signal,
           });
-      const terminal = await pollExecutionUntilTerminal(enqueued.execution_id);
-      return terminal;
+      if (signal.aborted) return undefined;
+      const terminal = await pollExecutionUntilTerminal(enqueued.execution_id, signal);
+      return signal.aborted ? undefined : terminal;
     } catch (err) {
+      if (signal.aborted) return undefined;
       pipelineError = err instanceof Error ? err.message : 'Failed to run pipeline';
       setError(pipelineError);
       return undefined;
     } finally {
-      // Always refetch — both on success and on error — so the UI list is
-      // never stale after a POST attempt (bd-enfsy fix: previously only
-      // refetched inside the try block, leaving the list stale on 504/500
-      // until the user manually reloaded the browser). fetchExecutions
-      // internally clears the hook's error state, so re-apply our pipeline
-      // error after the refresh succeeds — otherwise the user's visible
-      // error message disappears the instant the refetch completes.
-      try {
-        await fetchExecutions();
-      } catch {
-        // Ignore: already in finally, don't shadow the original error.
+      runControllersRef.current.delete(controller);
+      // An unmounted hook has no list to refresh and no state to set.
+      if (!signal.aborted) {
+        // Always refetch — both on success and on error — so the UI list is
+        // never stale after a POST attempt (bd-enfsy fix: previously only
+        // refetched inside the try block, leaving the list stale on 504/500
+        // until the user manually reloaded the browser). fetchExecutions
+        // internally clears the hook's error state, so re-apply our pipeline
+        // error after the refresh succeeds — otherwise the user's visible
+        // error message disappears the instant the refetch completes.
+        try {
+          await fetchExecutions();
+        } catch {
+          // Ignore: already in finally, don't shadow the original error.
+        }
+        if (pipelineError) {
+          setError(pipelineError);
+        }
+        setIsRunning(false);
       }
-      if (pipelineError) {
-        setError(pipelineError);
-      }
-      setIsRunning(false);
     }
   }, [fetchExecutions, pollExecutionUntilTerminal]);
 

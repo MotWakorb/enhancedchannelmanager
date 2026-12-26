@@ -824,7 +824,6 @@ def _redact_persistent_string(value: str, min_form_length: int = 0) -> str:
     across a line break (enhancedchannelmanager-poaft).
     """
     try:
-
         redacted = value
         for form in get_registered_sensitive_value_forms():
             if len(form) >= min_form_length:
@@ -997,7 +996,6 @@ def _mask_xc_path_token(match) -> str:
     token = match.group(0)
     if "/" not in token and "%2" not in token:
         return token
-
     pair_kinds = _XC_KINDS | _XC_PAIR_EXTRA_KINDS
     # Even indexes are segments, odd indexes the separators between them.
     parts = _PATH_SEPARATOR_RE.split(token)
@@ -1160,7 +1158,6 @@ def _redact_schemeless_userinfo(text: str) -> str:
 
 def _redact_decoded_url_layer(text: str) -> str:
     """The URL rules of the persistent scrub, for a decoded span."""
-
     redacted = redact_text_url_credentials(text)
     redacted = _redact_xc_path_shapes(redacted)
     return _redact_schemeless_userinfo(redacted)

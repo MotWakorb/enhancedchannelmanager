@@ -404,3 +404,112 @@ describe('StickySectionNav — the deep link fires once per navigation (bead ue1
     await waitFor(() => expect(screen.getByRole('status')).toBeEmptyDOMElement());
   });
 });
+
+/**
+ * bead enhancedchannelmanager-70yrj — a smooth deep-link scroll ends ON its
+ * target even when the layout above the target shifts while it runs.
+ *
+ * Measured in Chromium on Settings: the gated settings load landed mid-scroll,
+ * its "Settings loading" banner left, scroll anchoring corrected scrollTop,
+ * and the smooth scroll's remaining frames still headed for the absolute
+ * destination computed before the shift. The target ended 62px high. The fix
+ * re-aligns once, instantly, after `scrollend`, and only when the target moved
+ * within the scrolled content during the scroll.
+ *
+ * Geometry is modelled, not measured: the container's top is at 100, and the
+ * target's rect is derived from its position in the content (`contentTop`)
+ * minus the container's scrollTop, as a browser would report it.
+ */
+describe('StickySectionNav — re-aligns after a layout shift during a smooth scroll (bead 70yrj)', () => {
+  let scrollTo: ReturnType<typeof vi.fn<(...args: unknown[]) => void>>;
+  let contentTop: number;
+
+  beforeEach(() => {
+    vi.stubGlobal('IntersectionObserver', IntersectionObserverMock);
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: false }));
+    frames = installFrameClock();
+    window.history.replaceState(null, '', '#stats?section=stats-section-watch-history');
+    scrollTo = vi.fn<(...args: unknown[]) => void>();
+    Element.prototype.scrollTo = scrollTo;
+    contentTop = 744;
+  });
+
+  /** Renders the deep-linked page and runs the deep-link frame. */
+  const openDeepLink = async (expectedTop = 744) => {
+    const ref = createRef<HTMLDivElement>();
+    render(<div ref={ref}>
+      <StickySectionNav containerRef={ref} selector=".target" routeKey="stats" />
+      <section className="target"><h2>Current activity</h2></section>
+      <section className="target"><h2>Watch history</h2></section>
+    </div>);
+    await screen.findByRole('button', { name: 'Watch history' });
+    const container = ref.current!;
+    Object.defineProperties(container, { clientHeight: { value: 500 }, scrollHeight: { value: 3000 } });
+    vi.spyOn(container, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 100, 1000, 500));
+    const target = document.getElementById('stats-section-watch-history')!;
+    vi.spyOn(target, 'getBoundingClientRect')
+      .mockImplementation(() => new DOMRect(0, 100 + contentTop - container.scrollTop, 700, 180));
+    await flushFrames();
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: expectedTop, behavior: 'smooth' });
+    return container;
+  };
+
+  it('re-aligns once, instantly, when the target moved during the scroll', async () => {
+    const container = await openDeepLink();
+    // Mid-scroll, a 62px banner above the target leaves; the smooth scroll
+    // still lands on the destination it computed first.
+    contentTop = 682;
+    container.scrollTop = 744;
+    fireEvent(container, new Event('scrollend'));
+
+    expect(scrollTo).toHaveBeenCalledTimes(2);
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 682, behavior: 'auto' });
+
+    // Once: a later scrollend (the reader's own scrolling) is left alone.
+    contentTop = 600;
+    fireEvent(container, new Event('scrollend'));
+    expect(scrollTo).toHaveBeenCalledTimes(2);
+  });
+
+  it('does nothing after scrollend when the layout held still', async () => {
+    const container = await openDeepLink();
+    container.scrollTop = 744;
+    fireEvent(container, new Event('scrollend'));
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not override a reader who takes over the scroll', async () => {
+    const container = await openDeepLink();
+    fireEvent.wheel(container);
+    contentTop = 682;
+    container.scrollTop = 300;
+    fireEvent(container, new Event('scrollend'));
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+  });
+
+  it('arms nothing when the container is already at the target', async () => {
+    contentTop = 0;
+    const container = await openDeepLink(0);
+    // Already in place: the scroll is a no-op, so no scrollend is coming for
+    // it, and a later one belongs to the reader.
+    contentTop = 200;
+    fireEvent(container, new Event('scrollend'));
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps instant scrolling under reduced motion and arms no re-align', async () => {
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: true }));
+    const ref = createRef<HTMLDivElement>();
+    render(<div ref={ref}>
+      <StickySectionNav containerRef={ref} selector=".target" routeKey="stats" />
+      <section className="target"><h2>Current activity</h2></section>
+      <section className="target"><h2>Watch history</h2></section>
+    </div>);
+    await screen.findByRole('button', { name: 'Watch history' });
+    await flushFrames();
+    expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ behavior: 'auto' }));
+    fireEvent(ref.current!, new Event('scrollend'));
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+  });
+});

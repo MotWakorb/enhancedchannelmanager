@@ -223,11 +223,15 @@ TIMING_REPS = 3      # min-of-N to shed scheduler noise
 
 
 def _best_of(call, reps=TIMING_REPS):
+    # Bead joe9v: CPU time on this thread, not wall clock. The baseline and
+    # the hostile run are measured at different moments, so wall-clock time
+    # let a load change between them skew the ratio; time spent descheduled
+    # is not counted now.
     best = float("inf")
     for _ in range(reps):
-        started = time.perf_counter()
+        started = time.thread_time()
         call()
-        best = min(best, time.perf_counter() - started)
+        best = min(best, time.thread_time() - started)
     return best
 
 

@@ -13,7 +13,6 @@ empty after a restart until the accounts are fetched again).
 """
 import json
 import re
-import time
 from urllib.parse import unquote, urlsplit
 
 import pytest
@@ -25,6 +24,7 @@ from log_utils import (
     redact_stored_credentials,
 )
 from obfuscate import _JSON_ESCAPED_URL_RE, _PERCENT_ENCODED_URL_RE, _URL_RE
+from tests._cpu_cost import assert_linear_growth
 
 USER = "aliceQ7k"
 PW = "pwZ9x2Lm"
@@ -350,18 +350,13 @@ def test_credential_behind_a_label_word_is_masked(label):
 
 def test_label_chain_cost_grows_linearly():
     # Four times the chain must cost well under sixteen times as much (a
-    # quadratic re-read would); best of three runs to damp timer noise.
-    def best(labels):
+    # quadratic re-read would). Bead eskiw: CPU time, best of three, the two
+    # sizes measured alternately, not a wall-clock ratio.
+    def call(labels):
         text = "to:" * labels + f"{USER}:{PW}@prov.example.com"
-        runs = []
-        for _ in range(3):
-            start = time.perf_counter()
-            log_utils._redact_schemeless_userinfo(text)
-            runs.append(time.perf_counter() - start)
-        return min(runs)
+        return lambda: log_utils._redact_schemeless_userinfo(text)
 
-    small, large = best(100_000), best(400_000)
-    assert large < 8 * small, (small, large)
+    assert_linear_growth(call, 400_000, label="label chain")
 
 
 @pytest.mark.parametrize("text, expected", [
@@ -390,14 +385,20 @@ def test_label_word_before_clock_time_is_kept():
     assert redact_stored_credentials(text) == text
 
 
+def _stored(text):
+    return lambda: redact_stored_credentials(text)
+
+
 def test_label_chain_is_linear():
     for tail, masked in ((f"{USER}:{PW}@prov.example.com", True), ("x@prov.example.com", False)):
         # 600k characters: a chain re-read with a slice per label (quadratic)
-        # takes many seconds here; one pass takes a fraction of one.
+        # grows about x64 for a x8 chain; one pass grows about x8 (bead
+        # eskiw: CPU-time growth, not a 3 s wall-clock bound).
+        assert_linear_growth(
+            lambda labels, tail=tail: _stored("to:" * labels + tail), 200_000, label=tail
+        )
         text = "to:" * 200_000 + tail
-        start = time.perf_counter()
         out = redact_stored_credentials(text)
-        assert time.perf_counter() - start < 3.0
         # A label chain ending in an e-mail address stays; one ending in a
         # credential loses only the credential.
         assert (out == "to:" * 200_000 + f"{SENTINEL}@prov.example.com") is masked
@@ -432,48 +433,59 @@ _ADVERSARIAL_UNITS = [
 ]
 
 
+# Bead eskiw: these were absolute wall-clock bounds (3 s, 1 s), which a
+# loaded runner can cross and a fast host can keep a quadratic rule under.
+# Each guard now measures the CPU-time growth from an eighth of the input to
+# all of it (tests/_cpu_cost.assert_linear_growth).
+
+
+def _redact_both(text):
+    return lambda: (redact_stored_credentials(text), redact_log_diagnostic(text))
+
+
+def _scan(pattern, text):
+    def call():
+        for _ in pattern.finditer(text):
+            pass
+    return call
+
+
 @pytest.mark.parametrize("unit", _ADVERSARIAL_UNITS)
 def test_redactors_are_linear_on_adversarial_input(unit):
-    text = unit * (100_000 // len(unit))
-    start = time.perf_counter()
-    redact_stored_credentials(text)
-    redact_log_diagnostic(text)
-    assert time.perf_counter() - start < 3.0
+    assert_linear_growth(lambda n: _redact_both(unit * (n // len(unit))), 100_000, label=unit)
 
 
 @pytest.mark.parametrize("unit", _ADVERSARIAL_UNITS)
 def test_new_patterns_are_linear_on_adversarial_input(unit):
-    text = unit * (100_000 // len(unit))
     tails = (
         "", "://", "%3A%2F%2F", ":\\/\\/", "@", ":", "@a.b", ":x@a.bc",
     )
     for tail in tails:
-        sample = text + tail
         for pattern in (
             _URL_RE,
             _PERCENT_ENCODED_URL_RE,
             _JSON_ESCAPED_URL_RE,
             log_utils._SCHEMELESS_USERINFO_RE,
         ):
-            start = time.perf_counter()
-            for _ in pattern.finditer(sample):
-                pass
-            assert time.perf_counter() - start < 1.0, (pattern.pattern, unit, tail)
+            assert_linear_growth(
+                lambda n, pattern=pattern, tail=tail: _scan(pattern, unit * (n // len(unit)) + tail),
+                100_000,
+                label=(pattern.pattern, unit, tail),
+            )
 
 
 def test_long_near_miss_userinfo_runs_are_linear():
-    samples = [
-        "a" * 100_000 + ":" + "b" * 100_000 + "@",
-        "a:" + "@" * 100_000,
-        "a:" + "@a" * 50_000,
-        "a:@" + "a." * 50_000 + "!",
-        "a:b@" + "a-" * 50_000,
-        "a:b@" + "1." * 50_000,
-        "http://" + "a" * 100_000 + "@",
-        "http%3A%2F%2F" + "a%3A" * 25_000,
+    shapes = [
+        lambda n: "a" * n + ":" + "b" * n + "@",
+        lambda n: "a:" + "@" * n,
+        lambda n: "a:" + "@a" * (n // 2),
+        lambda n: "a:@" + "a." * (n // 2) + "!",
+        lambda n: "a:b@" + "a-" * (n // 2),
+        lambda n: "a:b@" + "1." * (n // 2),
+        lambda n: "http://" + "a" * n + "@",
+        lambda n: "http%3A%2F%2F" + "a%3A" * (n // 4),
     ]
-    for sample in samples:
-        start = time.perf_counter()
-        redact_stored_credentials(sample)
-        redact_log_diagnostic(sample)
-        assert time.perf_counter() - start < 3.0, sample[:40]
+    for shape in shapes:
+        assert_linear_growth(
+            lambda n, shape=shape: _redact_both(shape(n)), 100_000, label=shape(16)
+        )

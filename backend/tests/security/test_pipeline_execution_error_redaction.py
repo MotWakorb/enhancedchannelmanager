@@ -213,12 +213,14 @@ async def _api_views(async_client, SessionLocal, execution_id: int) -> str:
     [
         (
             {"type": "create_channel", "name_template": "{stream_name}", "group_id": GROUP_ID},
-            "create_channel", ({"name": "x"},), "Dispatcharr rejected the channel: ",
+            "create_channel", ({"name": "x"},),
+            "Failed to create channel 'Snooker bvv0m': Dispatcharr rejected the request (HTTP 400): ",
             "create_channel_error",
         ),
         (
             {"type": "create_group", "name_template": "New Group bvv0m"},
-            "create_channel_group", ("x",), "Dispatcharr rejected the group: ",
+            "create_channel_group", ("x",),
+            "Failed to create group 'New Group bvv0m': Dispatcharr rejected the request (HTTP 400): ",
             "create_group_error",
         ),
     ],

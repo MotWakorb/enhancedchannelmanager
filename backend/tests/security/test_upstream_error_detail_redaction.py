@@ -23,7 +23,9 @@ import httpx
 import pytest
 
 import dispatcharr_client
-from dispatcharr_client import upstream_http_exception
+from dispatcharr_client import UPSTREAM_NAME_EXTENSION, upstream_http_exception
+
+DISPATCHARR_TAG = {UPSTREAM_NAME_EXTENSION: dispatcharr_client.DISPATCHARR_UPSTREAM_NAME}
 
 XC_USER = "synthetic-xc-user-0tdde-7f3a"
 XC_PASS = "synthetic-xc-pass-0tdde-91c2"
@@ -33,7 +35,8 @@ XC_URL = f"http://{HOST}:8080/get.php?username={XC_USER}&password={XC_PASS}&type
 
 
 def _status_error(status: int, body: str, method: str = "PATCH") -> httpx.HTTPStatusError:
-    request = httpx.Request(method, "http://disp.invalid/api/thing/1/")
+    # Tagged as the Dispatcharr client tags every request it sends (rd8k1).
+    request = httpx.Request(method, "http://disp.invalid/api/thing/1/", extensions=DISPATCHARR_TAG)
     response = httpx.Response(status, request=request, text=body)
     return httpx.HTTPStatusError(f"{status} Client Error", request=request, response=response)
 
@@ -529,7 +532,9 @@ class TestRoutesNeverEchoRawBodies:
 
     @pytest.mark.asyncio
     async def test_epg_grid_upstream_error_does_not_quote_the_request(self, async_client):
-        request = httpx.Request("GET", f"http://{HOST}/api/epg/grid/?token={TOKEN}")
+        request = httpx.Request(
+            "GET", f"http://{HOST}/api/epg/grid/?token={TOKEN}", extensions=DISPATCHARR_TAG,
+        )
         upstream = httpx.Response(400, request=request, text=f"<html>{XC_URL}</html>")
         mock_client = AsyncMock()
         mock_client.get_epg_grid.side_effect = httpx.HTTPStatusError(
@@ -591,4 +596,7 @@ class TestBackupRestoreWarnings:
         assert len(result["warnings"]) == 1
         warning = result["warnings"][0]
         _assert_no_credentials(warning)
-        assert warning == "Failed to create channel group News: name: Conflicts with [URL omitted]"
+        assert warning == (
+            "Failed to create channel group News: "
+            "Dispatcharr rejected the request (HTTP 400): name: Conflicts with [URL omitted]"
+        )

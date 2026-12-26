@@ -46,8 +46,9 @@ PER-DESTINATION
 CHECKSUM FILES
     A pruned ZIP's ``<zip>.sha256`` checksum file is deleted right after the
     ZIP, from the same folder (bead 0o3kq). Nothing else is: a kept ZIP keeps
-    its checksum file, one whose ZIP is already gone is left, and a ZIP that
-    fails to delete keeps its own.
+    its checksum file, one whose ZIP is already gone is left, a ZIP that
+    fails to delete keeps its own, and a local symlink in a checksum file's
+    place is not followed (bead bx56s).
 
 SECURITY — cloud delete
     Cloud listing + deletion route through the adapter's ``list_files`` /
@@ -274,12 +275,17 @@ def prune_local_backups(
         # The checksum file goes only after its ZIP has (bead 0o3kq): a ZIP
         # that could not be deleted keeps it. Its name is the allowlisted ZIP
         # name plus a fixed suffix, contained under the same root. A backup
-        # written without one is not an error.
+        # written without one is not an error. A symlink in its place is left
+        # alone (bead bx56s, the rule manual delete follows since bead 73rsh):
+        # unlinking the resolved path would delete whatever it points to, so
+        # the resolved path must equal the literal one under the resolved root.
         sidecar_name = filename + SIDECAR_SUFFIX
         try:
             sidecar = (target_dir / sidecar_name).resolve()
             sidecar.relative_to(safe_root)
         except (ValueError, OSError):
+            continue
+        if sidecar != safe_root / sidecar_name:
             continue
         try:
             sidecar.unlink(missing_ok=True)

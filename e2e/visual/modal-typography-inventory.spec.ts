@@ -77,8 +77,17 @@ test('all catalogued modal text has a reviewed type-scale owner at 1280x720', as
       }).__MODAL_HARNESS__.catalog,
   )
 
-  expect(catalog).toHaveLength(84)
+  // Pinned so a catalog change is a reviewed edit here. 92 since bead rfi5g:
+  // eight dialogs catalogued by their own feature commits after the pin was 84
+  // (profile-conflict-review, alert-method-editor, digest-group-picker,
+  // cp-rollback-field-result, sync-targets-card-delete,
+  // cp-event-sync-review-discard, cp-yaml-delete, cp-yaml-reload).
+  expect(catalog).toHaveLength(92)
+  // The two YAML confirmations need a dirty textarea, which the click/wait
+  // harness cannot produce; dialogCatalog.ts records the reviewed reason.
   expect(catalog.filter((entry) => entry.status === 'gap').map((entry) => entry.id)).toEqual([
+    'cp-yaml-delete',
+    'cp-yaml-reload',
     'modal-overlay-base',
   ])
   const residuals: string[] = []
@@ -163,9 +172,10 @@ test('every rendered ModalOverlay catalog state has an accessible named semantic
   // These catalog states predate the owned-focus rollout and are explicitly
   // retained as focus debt. The exact comparison below makes both additions
   // and removals review-visible while every state still runs the same probe.
+  // Paid off (bead rfi5g): dbas-restore and dbas-restore-saved by 041be02e4
+  // (04c0u.12.3), cp-rollback-confirm (initial focus and Tab recapture) by
+  // d6e57de0c (hjtln.30).
   const reviewedInitialFocusDebt = new Set([
-    'dbas-restore',
-    'dbas-restore-saved',
     'stream-dedup',
     'cp-bulk-rule-settings',
     'cp-event-sync-autosync-fix',
@@ -180,7 +190,6 @@ test('every rendered ModalOverlay catalog state has an accessible named semantic
     'cp-export-dialog',
     'cp-execution-details',
     'cp-event-sync-run-confirm',
-    'cp-rollback-confirm',
     'cp-revert-confirm',
     'cp-revert-result',
   ])
@@ -196,7 +205,6 @@ test('every rendered ModalOverlay catalog state has an accessible named semantic
     'cp-export-dialog',
     'cp-execution-details',
     'cp-event-sync-run-confirm',
-    'cp-rollback-confirm',
     'cp-revert-confirm',
     'cp-revert-result',
   ])

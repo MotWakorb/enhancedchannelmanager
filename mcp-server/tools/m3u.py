@@ -425,6 +425,13 @@ def register(mcp: FastMCP):
         (Settings -> Stream Sort). It has no effect unless "m3u_priority" is
         enabled in the stream sort configuration.
 
+        REFUSED TO THE MCP KEY WHENEVER ECM authentication is enabled: the
+        priorities order streams for every user, every ``POST /api/settings``
+        field is admin-only for writes, and the MCP key is non-admin on that
+        endpoint. The tool then says so, names the account and confirms
+        nothing was changed. HUMAN PATH: an ECM admin sets the priority in
+        M3U Manager. With authentication disabled the write goes through.
+
         Args:
             account_id: The M3U account ID
             priority: Priority value, 1-100 (higher = preferred streams from this
@@ -432,6 +439,7 @@ def register(mcp: FastMCP):
         """
         if priority < 0 or priority > 100:
             return "Priority must be between 0 and 100 (0 clears the account's priority)."
+        name = str(account_id)
         try:
             client = get_ecm_client()
             # Best-effort display name only — deliberately NOT allowed to block the
@@ -449,9 +457,9 @@ def register(mcp: FastMCP):
                 pass  # Account may be gone; still allow clearing a stale priority entry.
 
             # Read-modify-write the full settings blob, mirroring the frontend's
-            # M3UManagerTab save pattern ({...settings, m3u_account_priorities}) —
-            # m3u_account_priorities isn't in the admin-only settings field list,
-            # so the MCP service principal is permitted to write it. This fetch
+            # M3UManagerTab save pattern ({...settings, m3u_account_priorities}).
+            # With authentication enabled ECM refuses the change to the MCP key
+            # (403, handled below); every other field is echoed unchanged. This fetch
             # must raise on failure (unlike _get_priorities' advisory read) —
             # swallowing it here would POST a settings blob missing every other
             # field, resetting them to defaults.
@@ -469,6 +477,14 @@ def register(mcp: FastMCP):
                 return f"Priority cleared for M3U account {account_id} ('{name}')."
             return f"M3U account {account_id} ('{name}') priority set to {priority}."
         except Exception as e:
+            if _is_mcp_refusal(e):
+                logger.info("[MCP] set_m3u_account_priority refused to the MCP key (403)")
+                return (
+                    f"ECM refused to set the priority of M3U account '{name}' "
+                    f"(id={account_id}): M3U account priorities apply to every user, "
+                    "so only an ECM admin can change them. Nothing was changed. An "
+                    "ECM admin can set it in M3U Manager."
+                )
             logger.error("[MCP] set_m3u_account_priority failed: %s", e)
             return f"Error setting priority for M3U account {account_id}: {e}"
 

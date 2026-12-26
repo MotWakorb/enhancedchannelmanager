@@ -46,6 +46,7 @@ from channel_pipeline_executor import ActionExecutor
 from channel_pipeline_engine import _sort_key
 
 from tests._cpu_cost import cpu_seconds
+from tests._safe_regex_spy import HANG_GUARD_SECONDS, recording_safe_regex
 
 
 # =========================================================================
@@ -67,10 +68,12 @@ _EVIL_INPUT_MISMATCH = "a" * 50 + "!"
 _EVIL_PATTERN_ALT = r"(a|aa)+b"
 _EVIL_INPUT_ALT = "a" * 40 + "!"
 
-# Wall-clock ceiling for adversarial assertions. 500 ms is generous for
-# safe_regex's 100 ms default (plus Python overhead); anything above
-# suggests the timeout plumbing did not engage.
-_MAX_ADVERSARIAL_SECONDS = 0.5
+# Bead eskiw: the adversarial assertions used a 500 ms wall-clock ceiling
+# per 100 ms timeout, which a loaded runner can cross. They now check by
+# count that the timeout plumbing engaged (tests/_safe_regex_spy.py): one
+# 100 ms timeout per evaluation of the genuine fixture. HANG_GUARD_SECONDS
+# is the only time bound, catastrophic only.
+_ONE_TIMEOUT = [safe_regex.DEFAULT_TIMEOUT_MS]
 
 
 # Benign pattern/text strategy for property-based equivalence tests.
@@ -146,15 +149,17 @@ class TestExpandDatePlaceholders:
         """
         The inner pattern in _expand_date_placeholders is hardcoded
         (safe), but the text is user-supplied. We verify the method
-        completes within a generous wall-clock bound even for long
+        scans it under the safe_regex timeout and completes even for long
         malicious-looking input.
         """
         ev = _evaluator_with_channels()
         bad_text = "{" * 200 + "a" * 400
-        start = time.perf_counter()
-        result = ev._expand_date_placeholders(bad_text, allow_ranges=False)
-        elapsed = time.perf_counter() - start
-        assert elapsed < _MAX_ADVERSARIAL_SECONDS
+        with recording_safe_regex() as record:
+            start = time.monotonic()
+            result = ev._expand_date_placeholders(bad_text, allow_ranges=False)
+            elapsed = time.monotonic() - start
+        assert record.guarded >= 1, record
+        assert elapsed < HANG_GUARD_SECONDS
         # Either expansion happened or it didn't; both are acceptable —
         # what matters is no unhandled exception and no hang.
         assert isinstance(result, str)
@@ -204,14 +209,15 @@ class TestEvaluateRegex:
         timeout WARN must be emitted.
         """
         ev = _evaluator_with_channels()
-        start = time.perf_counter()
-        with caplog.at_level(logging.WARNING, logger="safe_regex"):
+        start = time.monotonic()
+        with caplog.at_level(logging.WARNING, logger="safe_regex"), recording_safe_regex() as record:
             r = ev._evaluate_regex(
                 _EVIL_PATTERN_ALT, _EVIL_INPUT_ALT,
                 case_sensitive=False, cond_type="regex",
             )
-        elapsed = time.perf_counter() - start
-        assert elapsed < _MAX_ADVERSARIAL_SECONDS
+        elapsed = time.monotonic() - start
+        assert record.timeouts == _ONE_TIMEOUT, record
+        assert elapsed < HANG_GUARD_SECONDS
         assert r.matched is False
         # Timeout counter proxy: safe_regex WARN emitted.
         assert any("[SAFE_REGEX]" in m for m in caplog.messages)
@@ -259,17 +265,17 @@ class TestEvaluateChannelExistsRegex:
         # Fill with many channels to ensure the per-channel loop gets
         # exercised at least once before the evil pattern times out.
         ev = _evaluator_with_channels([{"id": i, "name": _EVIL_INPUT_ALT} for i in range(5)])
-        start = time.perf_counter()
-        with caplog.at_level(logging.WARNING, logger="safe_regex"):
+        start = time.monotonic()
+        with caplog.at_level(logging.WARNING, logger="safe_regex"), recording_safe_regex() as record:
             r = ev._evaluate_channel_exists_regex(
                 _EVIL_PATTERN_ALT, case_sensitive=False,
                 cond_type="channel_exists_regex",
             )
-        elapsed = time.perf_counter() - start
-        # Per-channel budget is 100 ms; 5 channels => worst-case ~0.6s,
-        # but typical short-circuit is far faster. Assert the whole
-        # call finishes within a generous ceiling.
-        assert elapsed < _MAX_ADVERSARIAL_SECONDS * 6
+        elapsed = time.monotonic() - start
+        # Per-channel budget is 100 ms: each of the 5 channels times out
+        # once, so the whole call is bounded by five timeouts.
+        assert record.timeouts == _ONE_TIMEOUT * 5, record
+        assert elapsed < HANG_GUARD_SECONDS
         assert r.matched is False
 
 
@@ -315,8 +321,8 @@ class TestApplyNameTransform:
     def test_adversarial_pattern_returns_original_stripped(self, caplog):
         exe = _executor_with_channels()
         original = _EVIL_INPUT_ALT
-        start = time.perf_counter()
-        with caplog.at_level(logging.WARNING, logger="safe_regex"):
+        start = time.monotonic()
+        with caplog.at_level(logging.WARNING, logger="safe_regex"), recording_safe_regex() as record:
             out = exe._apply_name_transform(
                 original,
                 {
@@ -324,8 +330,9 @@ class TestApplyNameTransform:
                     "name_transform_replacement": "",
                 },
             )
-        elapsed = time.perf_counter() - start
-        assert elapsed < _MAX_ADVERSARIAL_SECONDS
+        elapsed = time.monotonic() - start
+        assert record.timeouts == _ONE_TIMEOUT, record
+        assert elapsed < HANG_GUARD_SECONDS
         # Fallback contract: safe_regex.sub returns input unchanged on
         # timeout; _apply_name_transform then strips whitespace.
         assert out == original.strip()
@@ -371,11 +378,12 @@ class TestExecuteSetVariableRegexExtract:
         stream_ctx = _minimal_stream_context(_EVIL_INPUT_ALT)
         exec_ctx = ExecutionContext()
         template_ctx = {"stream_name": stream_ctx.stream_name}
-        start = time.perf_counter()
-        with caplog.at_level(logging.WARNING, logger="safe_regex"):
+        start = time.monotonic()
+        with caplog.at_level(logging.WARNING, logger="safe_regex"), recording_safe_regex() as record:
             result = await exe._execute_set_variable(action, stream_ctx, exec_ctx, template_ctx)
-        elapsed = time.perf_counter() - start
-        assert elapsed < _MAX_ADVERSARIAL_SECONDS
+        elapsed = time.monotonic() - start
+        assert record.timeouts == _ONE_TIMEOUT, record
+        assert elapsed < HANG_GUARD_SECONDS
         # Sentinel contract: fallback sets variable to empty string.
         assert result.success is True
         assert exec_ctx.custom_variables["v"] == ""
@@ -418,11 +426,12 @@ class TestExecuteSetVariableRegexReplace:
         stream_ctx = _minimal_stream_context(_EVIL_INPUT_ALT)
         exec_ctx = ExecutionContext()
         template_ctx = {"stream_name": stream_ctx.stream_name}
-        start = time.perf_counter()
-        with caplog.at_level(logging.WARNING, logger="safe_regex"):
+        start = time.monotonic()
+        with caplog.at_level(logging.WARNING, logger="safe_regex"), recording_safe_regex() as record:
             result = await exe._execute_set_variable(action, stream_ctx, exec_ctx, template_ctx)
-        elapsed = time.perf_counter() - start
-        assert elapsed < _MAX_ADVERSARIAL_SECONDS
+        elapsed = time.monotonic() - start
+        assert record.timeouts == _ONE_TIMEOUT, record
+        assert elapsed < HANG_GUARD_SECONDS
         assert result.success is True
         # Sentinel contract: safe_regex.sub returns input unchanged on
         # timeout — variable ends up set to the original source value.
@@ -456,12 +465,13 @@ class TestFindChannelByRegex:
         exe = _executor_with_channels([
             {"id": i, "name": _EVIL_INPUT_ALT} for i in range(5)
         ])
-        start = time.perf_counter()
-        with caplog.at_level(logging.WARNING, logger="safe_regex"):
+        start = time.monotonic()
+        with caplog.at_level(logging.WARNING, logger="safe_regex"), recording_safe_regex() as record:
             ch = exe._find_channel_by_regex(_EVIL_PATTERN_ALT)
-        elapsed = time.perf_counter() - start
-        # Each of up to 5 channels gets its own 100 ms budget.
-        assert elapsed < _MAX_ADVERSARIAL_SECONDS * 6
+        elapsed = time.monotonic() - start
+        # Each of the 5 channels gets its own 100 ms budget, and uses it once.
+        assert record.timeouts == _ONE_TIMEOUT * 5, record
+        assert elapsed < HANG_GUARD_SECONDS
         assert ch is None
 
 
@@ -493,11 +503,12 @@ class TestSortKeyHotPath:
 
     def test_adversarial_pattern_returns_sentinel_fast(self, caplog):
         stream = _minimal_stream_context(_EVIL_INPUT_ALT)
-        start = time.perf_counter()
-        with caplog.at_level(logging.WARNING, logger="safe_regex"):
+        start = time.monotonic()
+        with caplog.at_level(logging.WARNING, logger="safe_regex"), recording_safe_regex() as record:
             key = _sort_key(stream, "stream_name_regex", sort_regex=_EVIL_PATTERN_ALT)
-        elapsed = time.perf_counter() - start
-        assert elapsed < _MAX_ADVERSARIAL_SECONDS
+        elapsed = time.monotonic() - start
+        assert record.timeouts == _ONE_TIMEOUT, record
+        assert elapsed < HANG_GUARD_SECONDS
         assert key == (-1, 0, "")
 
     @hyp_settings(
@@ -552,11 +563,12 @@ class TestSmokeAutoCreationEvaluator:
         ctx = _minimal_stream_context(_EVIL_INPUT_ALT)
         cond = Condition(type=ConditionType.STREAM_NAME_MATCHES,
                          value=_EVIL_PATTERN_ALT, case_sensitive=False)
-        start = time.perf_counter()
-        with caplog.at_level(logging.WARNING, logger="safe_regex"):
+        start = time.monotonic()
+        with caplog.at_level(logging.WARNING, logger="safe_regex"), recording_safe_regex() as record:
             result = ev.evaluate(cond, ctx)
-        elapsed = time.perf_counter() - start
-        assert elapsed < _MAX_ADVERSARIAL_SECONDS
+        elapsed = time.monotonic() - start
+        assert record.timeouts == _ONE_TIMEOUT, record
+        assert elapsed < HANG_GUARD_SECONDS
         # Fallback: no match. Rule skips, does not crash.
         assert result.matched is False
 
@@ -568,11 +580,12 @@ class TestSmokeAutoCreationEvaluator:
         ctx = _minimal_stream_context("irrelevant")
         cond = Condition(type=ConditionType.CHANNEL_EXISTS_MATCHING,
                          value=_EVIL_PATTERN_ALT, case_sensitive=False)
-        start = time.perf_counter()
-        with caplog.at_level(logging.WARNING, logger="safe_regex"):
+        start = time.monotonic()
+        with caplog.at_level(logging.WARNING, logger="safe_regex"), recording_safe_regex() as record:
             result = ev.evaluate(cond, ctx)
-        elapsed = time.perf_counter() - start
-        assert elapsed < _MAX_ADVERSARIAL_SECONDS * 2
+        elapsed = time.monotonic() - start
+        assert record.timeouts == _ONE_TIMEOUT, record
+        assert elapsed < HANG_GUARD_SECONDS
         assert result.matched is False
 
 
@@ -591,15 +604,16 @@ class TestSmokeAutoCreationExecutor:
     def test_name_transform_adversarial_returns_stripped_original(self, caplog):
         exe = _executor_with_channels()
         src = _EVIL_INPUT_ALT
-        start = time.perf_counter()
-        with caplog.at_level(logging.WARNING, logger="safe_regex"):
+        start = time.monotonic()
+        with caplog.at_level(logging.WARNING, logger="safe_regex"), recording_safe_regex() as record:
             got = exe._apply_name_transform(
                 src,
                 {"name_transform_pattern": _EVIL_PATTERN_ALT,
                  "name_transform_replacement": "X"},
             )
-        elapsed = time.perf_counter() - start
-        assert elapsed < _MAX_ADVERSARIAL_SECONDS
+        elapsed = time.monotonic() - start
+        assert record.timeouts == _ONE_TIMEOUT, record
+        assert elapsed < HANG_GUARD_SECONDS
         # Fallback: original string unchanged (trailing whitespace stripped).
         assert got == src.strip()
 
@@ -607,11 +621,12 @@ class TestSmokeAutoCreationExecutor:
         exe = _executor_with_channels([
             {"id": i, "name": _EVIL_INPUT_ALT} for i in range(3)
         ])
-        start = time.perf_counter()
-        with caplog.at_level(logging.WARNING, logger="safe_regex"):
+        start = time.monotonic()
+        with caplog.at_level(logging.WARNING, logger="safe_regex"), recording_safe_regex() as record:
             got = exe._find_channel_by_regex(_EVIL_PATTERN_ALT)
-        elapsed = time.perf_counter() - start
-        assert elapsed < _MAX_ADVERSARIAL_SECONDS * 4
+        elapsed = time.monotonic() - start
+        assert record.timeouts == _ONE_TIMEOUT * 3, record
+        assert elapsed < HANG_GUARD_SECONDS
         assert got is None
 
 
@@ -623,13 +638,14 @@ class TestSmokeChannelPipelineEngineSortKey:
         streams = [_minimal_stream_context(f"{_EVIL_INPUT_ALT} #{i}") for i in range(4)]
         # Pre-compile once (the hot-path mitigation the engine uses).
         compiled = safe_regex.compile(_EVIL_PATTERN_ALT)
-        start = time.perf_counter()
-        with caplog.at_level(logging.WARNING, logger="safe_regex"):
+        start = time.monotonic()
+        with caplog.at_level(logging.WARNING, logger="safe_regex"), recording_safe_regex() as record:
             streams.sort(key=lambda s: _sort_key(s, "stream_name_regex", compiled))
-        elapsed = time.perf_counter() - start
-        # Python's Timsort calls the key func O(n) times; per-call budget
-        # 100 ms => worst-case under 1 second for 4 streams.
-        assert elapsed < _MAX_ADVERSARIAL_SECONDS * 4
+        elapsed = time.monotonic() - start
+        # Python's sort calls the key func once per item; each call spends
+        # one 100 ms timeout, so 4 streams spend exactly 4.
+        assert record.timeouts == _ONE_TIMEOUT * 4, record
+        assert elapsed < HANG_GUARD_SECONDS
         # All keys collapsed to the sentinel form.
         keys = [_sort_key(s, "stream_name_regex", compiled) for s in streams]
         for k in keys:
@@ -641,14 +657,11 @@ class TestSmokeChannelPipelineEngineSortKey:
         The compile-once optimization in ``_run_rules`` combined with
         safe_regex.search's compiled-pattern fast path should keep a
         1000-stream sort well below 50 ms. Baseline (stdlib re) is
-        ~0.5 ms; compiled safe_regex measures ~2 ms locally. The 50 ms
-        ceiling is a generous regression guard for CI jitter — the
-        absolute cost remains imperceptible next to a real
-        auto-creation run's API + DB work.
+        ~0.5 ms; compiled safe_regex measures ~2 ms locally.
 
-        Bead ip0eg: the mitigation itself is asserted by count, and the
-        budget is CPU time on this thread, so a loaded host that
-        deschedules the test cannot fail it.
+        Beads ip0eg and joe9v: the mitigation itself is asserted by count
+        (no module-level dispatch or compile, one guarded search per
+        stream), and the CPU bound left is catastrophic only.
         """
         streams = []
         for i in range(1000):
@@ -667,15 +680,19 @@ class TestSmokeChannelPipelineEngineSortKey:
         def sort_all():
             streams.sort(key=lambda s: _sort_key(s, "stream_name_regex", compiled))
 
-        with pytest.MonkeyPatch.context() as patch:
+        with pytest.MonkeyPatch.context() as patch, recording_safe_regex() as record:
             patch.setattr(safe_regex._regex, "search", counted(module_search))
             patch.setattr(safe_regex._regex, "compile", counted(module_compile))
             sort_all()
         # The compiled pattern goes straight to its bound method: no
         # module-level dispatch or compile per stream.
         assert dispatched == [], dispatched[:5]
+        # Bead joe9v: one guarded search per stream, counted, instead of a
+        # single 50 ms CPU budget. The CPU bound left is catastrophic only
+        # (about 2 ms is the healthy cost).
+        assert record.guarded == len(streams), record.guarded
         elapsed = cpu_seconds(sort_all)
-        assert elapsed < 0.050, (
-            f"1000-stream sort exceeded 50ms CPU budget: {elapsed * 1000:.2f}ms — "
+        assert elapsed < 1.0, (
+            f"1000-stream sort took {elapsed * 1000:.2f}ms CPU — "
             f"the hot-path mitigation in channel_pipeline_engine may have regressed."
         )
