@@ -131,6 +131,31 @@ async def test_a_user_without_an_xc_login_is_not_an_action_item():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("is_dry_run", [False, True])
+async def test_the_placeholder_is_not_called_a_refused_xc_password_on_0_35(is_dry_run):
+    """Dispatcharr 0.29+ refuses an XC password with asterisks (bead wh220).
+
+    The placeholder has them, but it is not the user's password. The user is
+    the re-entry action item, not a "characters this Dispatcharr refuses" note.
+    """
+    client = _client()
+    client.get_version = AsyncMock(return_value={"version": "0.35.1"})
+    report = RestoreReport(is_dry_run=is_dry_run)
+    await import_users(
+        archive_users=[_user(REDACTION_SENTINEL)],
+        client=client,
+        selected=True,
+        report=report,
+        ledger=RollbackLedger(restore_id="gb50p-wh220"),
+        remap=IdRemapTable(),
+        is_dry_run=is_dry_run,
+    )
+    assert not any("refuses" in note for note in report.notes)
+    (detail,) = report.credential_reentry_details
+    assert (detail.label, detail.fields) == ("zz-viewer", ["custom_properties.xc_password"])
+
+
+@pytest.mark.asyncio
 async def test_the_read_only_api_key_is_not_reported():
     """``api_key`` is read-only upstream, so there is nowhere to re-enter it."""
     _, report = await _restore([_user(REDACTION_SENTINEL)])

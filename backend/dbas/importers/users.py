@@ -101,7 +101,7 @@ import logging
 import secrets
 from collections.abc import Callable
 
-from credential_sentinel import strip_redaction_sentinels
+from credential_sentinel import is_redaction_sentinel, strip_redaction_sentinels
 from dbas.restore_contracts import (
     EntityType,
     FailureDetail,
@@ -452,11 +452,19 @@ async def _destination_enforces_credential_charset(client: DispatcharrClient) ->
 
 
 def _xc_password_refused(archive_user: dict) -> bool:
-    """True when the archived XC password is one 0.29+ refuses (empty passes)."""
+    """True when the archived XC password is one 0.29+ refuses (empty passes).
+
+    The redaction placeholder is not a password: a standard backup carries it
+    in place of the real one (bead gb50p), and the payload build strips it and
+    reports the user as needing the XC password re-entered. Judged by the
+    charset rule it would fail on its asterisks and add a second, wrong note.
+    """
     props = archive_user.get("custom_properties")
     if not isinstance(props, dict):
         return False
     xc_password = props.get(_XC_PASSWORD_KEY)
+    if is_redaction_sentinel(xc_password):
+        return False
     return bool(xc_password) and not credential_charset_ok(xc_password)
 
 
