@@ -573,6 +573,7 @@ DISPATCHARR_035_ADMIN_WRITES_AND_PROFILE_RESTORE_CHANGED_FILES = frozenset(
         "backend/routers/stats.py",
         "backend/routers/stream_stats.py",
         "backend/routers/tasks.py",
+        "backend/safe_regex.py",
         "backend/services/profile_reconcile.py",
         "backend/tasks/yaml_backup.py",
         "frontend/src/App.tsx",
