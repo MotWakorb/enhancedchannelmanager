@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1294
+    assert len(manifest["files"]) == 1298
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -531,6 +531,105 @@ OUTBOUND_UPLOAD_HARDENING_CHANGED_FILES = frozenset(
 )
 
 
+COMPOUND_CONDITIONS_DOWNLOAD_LINKS_USER_PROFILE_REMAP_AND_ADMIN_WRITES_ADDED_FILES = frozenset(
+    {
+        "frontend/src/components/ChannelProfilesListModal.nonAdmin.test.tsx",
+        "frontend/src/components/ChannelsPane.nonAdmin.test.tsx",
+        "frontend/src/components/settings/NormalizationEngineSection.compoundTagGroup.test.tsx",
+        "frontend/src/components/settings/NormalizationEngineSection.saveError.test.tsx",
+    }
+)
+COMPOUND_CONDITIONS_DOWNLOAD_LINKS_USER_PROFILE_REMAP_AND_ADMIN_WRITES_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/dbas/dispatcharr_validation.py",
+        "backend/dbas/importers/users.py",
+        "backend/dbas/m3u_account_profiles.py",
+        "backend/dbas/restore_orchestrator.py",
+        "backend/normalization_engine.py",
+        "backend/routers/__init__.py",
+        "backend/routers/channel_groups.py",
+        "backend/routers/health.py",
+        "backend/routers/normalization.py",
+        "backend/routers/notifications.py",
+        "backend/routers/stats.py",
+        "backend/routers/stream_stats.py",
+        "backend/routers/tasks.py",
+        "frontend/src/App.tsx",
+        "frontend/src/components/ChannelProfilesListModal.tsx",
+        "frontend/src/components/ChannelsPane.tsx",
+        "frontend/src/components/SelectionActionBar.tsx",
+        "frontend/src/components/settings/NormalizationEngineSection.tsx",
+        "frontend/src/components/tabs/ChannelManagerTab.tsx",
+        "frontend/src/components/tabs/EPGManagerTab.test.tsx",
+        "frontend/src/components/tabs/EPGManagerTab.tsx",
+        "frontend/src/services/httpClient.test.ts",
+        "frontend/src/services/httpClient.ts",
+        "frontend/src/shared/common.css",
+        "mcp-server/tools/normalization.py",
+    }
+)
+
+
+def _before_compound_conditions_download_links_user_profile_remap_and_admin_writes(
+    manifest,
+):
+    key = "compound_conditions_download_links_user_profile_remap_and_admin_writes"
+    update = manifest[key]
+    assert update["base_commit"] == "fe4934b7d9134dbdb37f8a763ce4ec1fda11143a"
+    assert update["beads"] == [
+        "enhancedchannelmanager-zduak",
+        "enhancedchannelmanager-jv882",
+        "enhancedchannelmanager-z3dju",
+        "enhancedchannelmanager-v24bg",
+        "enhancedchannelmanager-5k016",
+    ]
+    assert update["version"] == "0.18.2-0285"
+    assert update["previous_manifest_sha256"] == (
+        "3ec3c790b834402aad9ca1c7c9e21e822e959f79d74a4ffef030f50098fbfbbf"
+    )
+    assert (
+        set(update["added_files"])
+        == COMPOUND_CONDITIONS_DOWNLOAD_LINKS_USER_PROFILE_REMAP_AND_ADMIN_WRITES_ADDED_FILES
+    )
+    assert (
+        set(update["changed_files"])
+        == COMPOUND_CONDITIONS_DOWNLOAD_LINKS_USER_PROFILE_REMAP_AND_ADMIN_WRITES_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1294
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_compound_conditions_download_links_user_profile_remap_and_admin_writes_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_compound_conditions_download_links_user_profile_remap_and_admin_writes(
+        manifest
+    )
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["compound_conditions_download_links_user_profile_remap_and_admin_writes"]
+        == manifest["compound_conditions_download_links_user_profile_remap_and_admin_writes"]
+    )
+
+
 DISPATCHARR_035_ADMIN_WRITES_AND_PROFILE_RESTORE_ADDED_FILES = frozenset(
     {
         "backend/dbas/dispatcharr_validation.py",
@@ -597,6 +696,9 @@ DISPATCHARR_035_ADMIN_WRITES_AND_PROFILE_RESTORE_CHANGED_FILES = frozenset(
 
 
 def _before_dispatcharr_035_admin_writes_and_profile_restore(manifest):
+    manifest = _before_compound_conditions_download_links_user_profile_remap_and_admin_writes(
+        manifest
+    )
     key = "dispatcharr_035_admin_writes_and_profile_restore"
     update = manifest[key]
     assert update["base_commit"] == "06957e67ee37201330fd3b273704433648a1f67c"
