@@ -245,7 +245,16 @@ function formatProgramTime(date: Date): string {
   return date.toLocaleTimeString(getDateLocale(), { hour: 'numeric', minute: '2-digit' });
 }
 
-export function StatsTab() {
+interface StatsTabProps {
+  /**
+   * Stopping a channel or disconnecting a viewer ends playback for whoever is
+   * watching, so both are admin-only (bead vrjwg). False for a signed-in
+   * non-administrator.
+   */
+  canStopPlayback?: boolean;
+}
+
+export function StatsTab({ canStopPlayback = true }: StatsTabProps = {}) {
   const statsContentRef = useRef<HTMLDivElement>(null);
   // Data state
   const [channelStats, setChannelStats] = useState<ChannelStatsResponse | null>(null);
@@ -1224,7 +1233,8 @@ export function StatsTab() {
                     <button
                       className="stop-btn"
                       onClick={() => handleStopChannel(channel.channel_id)}
-                      title="Stop channel"
+                      disabled={!canStopPlayback}
+                      title={canStopPlayback ? 'Stop channel' : 'Only an administrator can stop a playing channel.'}
                       aria-label="Stop channel"
                     >
                       <span className="material-icons" aria-hidden="true">stop</span>
@@ -1663,8 +1673,10 @@ export function StatsTab() {
                             <button
                               className="client-disconnect-btn"
                               onClick={() => handleDisconnectClient(channel.channel_id)}
-                              disabled={disconnectingChannelId === channel.channel_id}
-                              title="Disconnect a client from this channel"
+                              disabled={!canStopPlayback || disconnectingChannelId === channel.channel_id}
+                              title={canStopPlayback
+                                ? 'Disconnect a client from this channel'
+                                : 'Only an administrator can disconnect a viewer.'}
                               aria-label="Disconnect client"
                             >
                               <span className="material-icons" aria-hidden="true">

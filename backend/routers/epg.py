@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 
 from alert_methods import send_alert
-from auth import RequireAdminIfEnabled
+from auth import RequireAdminIfEnabled, require_admin_for
 from auth import get_jwt_secret_key
 from cache import get_cache
 from config import validate_url_scheme
@@ -64,6 +64,17 @@ from services.bounded_body import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/epg", tags=["EPG"])
+
+# bead vrjwg: EPG sources, their Schedules Direct lineups and channel EPG links
+# live in Dispatcharr and are shared by every user, so these writes are
+# admin-only. A source URL is fetched by Dispatcharr, and the lineup routes
+# spend the stored Schedules Direct credentials. The MCP principal is admitted
+# by these gates; ``auth.mcp_capabilities`` keeps the source and lineup writes
+# human-only.
+_ADMIN_EPG_SOURCE_WRITE = require_admin_for("change EPG sources")
+_ADMIN_EPG_LINEUP_WRITE = require_admin_for("manage Schedules Direct lineups")
+_ADMIN_EPG_REFRESH = require_admin_for("refresh or import EPG data")
+_ADMIN_EPG_LINK = require_admin_for("link channels to EPG data")
 
 # ECM's own reads of an XMLTV source URL: the LCN lookups and the guide
 # migration header (bead nhwb1). Each request and each redirect hop goes
@@ -258,7 +269,7 @@ async def get_epg_source(source_id: int):
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.post("/sources")
+@router.post("/sources", dependencies=[_ADMIN_EPG_SOURCE_WRITE])
 async def create_epg_source(request: Request):
     """Create an EPG source (including dummy sources).
 
@@ -311,7 +322,7 @@ async def create_epg_source(request: Request):
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.patch("/sources/{source_id}")
+@router.patch("/sources/{source_id}", dependencies=[_ADMIN_EPG_SOURCE_WRITE])
 async def update_epg_source(source_id: int, request: Request):
     """Update an EPG source."""
     logger.debug("[EPG] PATCH /api/epg/sources/%s", source_id)
@@ -361,7 +372,7 @@ async def update_epg_source(source_id: int, request: Request):
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.delete("/sources/{source_id}")
+@router.delete("/sources/{source_id}", dependencies=[_ADMIN_EPG_SOURCE_WRITE])
 async def delete_epg_source(source_id: int):
     """Delete an EPG source."""
     logger.debug("[EPG] DELETE /api/epg/sources/%s", source_id)
@@ -442,7 +453,7 @@ async def get_sd_lineups(source_id: int):
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.post("/sources/{source_id}/sd-lineups")
+@router.post("/sources/{source_id}/sd-lineups", dependencies=[_ADMIN_EPG_LINEUP_WRITE])
 async def add_sd_lineup(source_id: int, request: SDLineupRequest):
     """Add an SD lineup to the account."""
     logger.debug("[EPG] POST /api/epg/sources/%s/sd-lineups lineup=%s", source_id, request.lineup)
@@ -470,7 +481,7 @@ async def add_sd_lineup(source_id: int, request: SDLineupRequest):
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.delete("/sources/{source_id}/sd-lineups")
+@router.delete("/sources/{source_id}/sd-lineups", dependencies=[_ADMIN_EPG_LINEUP_WRITE])
 async def delete_sd_lineup(source_id: int, request: SDLineupRequest):
     """Remove an SD lineup from the account."""
     logger.debug("[EPG] DELETE /api/epg/sources/%s/sd-lineups lineup=%s", source_id, request.lineup)
@@ -498,7 +509,7 @@ async def delete_sd_lineup(source_id: int, request: SDLineupRequest):
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.post("/sources/{source_id}/sd-lineups/search")
+@router.post("/sources/{source_id}/sd-lineups/search", dependencies=[_ADMIN_EPG_LINEUP_WRITE])
 async def search_sd_lineups(source_id: int, request: SDLineupSearchRequest):
     """Search SD headends/lineups by country + postal code."""
     logger.debug(
@@ -682,7 +693,7 @@ def _refresh_trigger_failed_message(source_name: str | None, stored: str) -> str
     )
 
 
-@router.post("/sources/{source_id}/refresh")
+@router.post("/sources/{source_id}/refresh", dependencies=[_ADMIN_EPG_REFRESH])
 async def refresh_epg_source(source_id: int):
     """Trigger refresh for a single EPG source.
 
@@ -743,7 +754,7 @@ async def refresh_epg_source(source_id: int):
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.post("/import")
+@router.post("/import", dependencies=[_ADMIN_EPG_REFRESH])
 async def trigger_epg_import():
     """Trigger EPG data import."""
     logger.debug("[EPG] POST /api/epg/import")
@@ -2118,7 +2129,7 @@ async def audit_epg_duplicates():
         raise HTTPException(status_code=500, detail="EPG duplicate audit failed")
 
 
-@router.post("/channels/{channel_id}/link")
+@router.post("/channels/{channel_id}/link", dependencies=[_ADMIN_EPG_LINK])
 async def link_channel_to_epg(channel_id: int, request: EPGLinkRequest):
     """Link a channel to a chosen EPG candidate (sets its ``epg_data_id``).
 

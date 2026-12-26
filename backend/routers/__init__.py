@@ -6,6 +6,7 @@ Updated in each phase as new routers are extracted from main.py.
 from routers.journal import router as journal_router
 from routers.tags import router as tags_router
 from routers.profiles import router as profiles_router
+from routers import profiles as _profiles
 from routers.normalization import router as normalization_router
 from routers.streams import router as streams_router
 from routers.alert_methods import router as alert_methods_router
@@ -35,6 +36,7 @@ from routers.emby import router as emby_router
 # ti939.4.2 — appended at the END (not beside event_sync_reviews) to stay
 # clear of the in-flight exclusions PR's insertion point.
 from routers.event_sync_aliases import router as event_sync_aliases_router
+from routers import event_sync_aliases as _event_sync_aliases
 
 all_routers = [
     tasks_router,
@@ -67,4 +69,16 @@ all_routers = [
     session_starts_router,
     emby_router,
     event_sync_aliases_router,
+]
+
+# Routers whose every route is admin-only (bead suwcv). ``main`` mounts each
+# behind ``auth.require_admin_for(action)``, so the non-admin refusal names the
+# action. A router module that does not otherwise import ``auth`` puts its
+# writes here rather than importing ``auth`` itself, which would add an import
+# cycle (every router is in one with ``auth`` through this registry).
+ADMIN_WRITE_ROUTERS = [
+    (_event_sync_aliases.admin_router, _event_sync_aliases.ADMIN_ACTION),
+    # bead vrjwg
+    (_profiles.stream_profile_admin_router, _profiles.STREAM_PROFILE_ADMIN_ACTION),
+    (_profiles.channel_profile_admin_router, _profiles.CHANNEL_PROFILE_ADMIN_ACTION),
 ]

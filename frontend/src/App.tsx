@@ -3310,7 +3310,7 @@ function App() {
           )}
           {activeTab === 'epg-manager' && (
             <ErrorBoundary key="tab-epg-manager" scopeLabel="EPG Manager tab" reloadMode="reset">
-              <EPGManagerTab onSourcesChange={loadEpgSources} hideEpgUrls={hideEpgUrls} />
+              <EPGManagerTab onSourcesChange={loadEpgSources} hideEpgUrls={hideEpgUrls} readOnly={!adminNavVisible} />
             </ErrorBoundary>
           )}
           {activeTab === 'guide' && (
@@ -3351,7 +3351,7 @@ function App() {
           )}
           {activeTab === 'stats' && (
             <ErrorBoundary key="tab-stats" scopeLabel="Stats tab" reloadMode="reset">
-              <StatsTab />
+              <StatsTab canStopPlayback={adminNavVisible} />
             </ErrorBoundary>
           )}
           {activeTab === 'settings' && (

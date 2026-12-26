@@ -26,9 +26,18 @@ interface TaskEditorModalProps {
   onSaved: () => void;
   /** Open with the Add Schedule sub-editor already showing (vkktd.4 Fix-it path). */
   openAddSchedule?: boolean;
+  /**
+   * The signed-in user is not an administrator. Every task write is
+   * admin-only (beads j15fw, vrjwg), so the editor opens read-only.
+   */
+  readOnly?: boolean;
 }
 
-export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: TaskEditorModalProps) {
+/** The notice the Settings pages show a non-admin (bead 69z37). */
+const ADMIN_ONLY_NOTICE =
+  'Only an administrator can change these settings. They apply to every ECM user, so they are read-only for your account.';
+
+export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule, readOnly = false }: TaskEditorModalProps) {
   const { titleId: taskTitleId, containerRef: taskContainerRef } = useOwnedDialog();
   // Task state
   const [enabled, setEnabled] = useState(task.enabled);
@@ -70,7 +79,7 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
   // Schedules state
   const [schedules, setSchedules] = useState<TaskSchedule[]>(task.schedules || []);
   const [editingSchedule, setEditingSchedule] = useState<TaskSchedule | null>(null);
-  const [isAddingSchedule, setIsAddingSchedule] = useState(!!openAddSchedule);
+  const [isAddingSchedule, setIsAddingSchedule] = useState(!!openAddSchedule && !readOnly);
   const { titleId: addScheduleTitleId, containerRef: addScheduleContainerRef } = useOwnedDialog(isAddingSchedule);
   const { titleId: editScheduleTitleId, containerRef: editScheduleContainerRef } = useOwnedDialog(Boolean(editingSchedule));
 
@@ -520,6 +529,15 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
           <div className="task-description">
             {task.task_description}
           </div>
+
+          {/* Every task write is admin-only (beads j15fw, vrjwg), so a
+              non-admin sees the whole editor read-only. */}
+          {readOnly && (
+            <p className="settings-load-status" role="note" data-testid="task-editor-admin-only-notice">
+              {ADMIN_ONLY_NOTICE}
+            </p>
+          )}
+          <fieldset className="settings-load-fields" disabled={readOnly}>
 
           {/* Enable/Disable Task */}
           <div className="enable-section">
@@ -1005,6 +1023,7 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
             </div>
           )}
 
+          </fieldset>
         </div>
 
         {/* Footer */}
@@ -1015,7 +1034,7 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
           <button
             className="modal-btn modal-btn-primary"
             onClick={handleSaveTask}
-            disabled={saving || retentionInvalid || settingsRetentionInvalid}
+            disabled={readOnly || saving || retentionInvalid || settingsRetentionInvalid}
           >
             {saving ? 'Saving...' : 'Save Changes'}
           </button>

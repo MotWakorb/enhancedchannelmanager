@@ -17,6 +17,17 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Stream Profiles"])
 
+# bead vrjwg: stream and channel profiles live in Dispatcharr and are shared by
+# every user, so every write here is admin-only. The reads stay on ``router``.
+# The writes are on the two routers below, which ``main`` mounts behind
+# ``auth.require_admin_for`` with their actions (``routers.ADMIN_WRITE_ROUTERS``),
+# so this module need not import ``auth``. The MCP principal is admitted by
+# that gate; ``auth.mcp_capabilities`` decides which routes it reaches.
+stream_profile_admin_router = APIRouter(tags=["Stream Profiles"])
+STREAM_PROFILE_ADMIN_ACTION = "create stream profiles"
+channel_profile_admin_router = APIRouter(tags=["Stream Profiles"])
+CHANNEL_PROFILE_ADMIN_ACTION = "change channel profiles"
+
 
 # Stream Profiles
 @router.get("/api/stream-profiles")
@@ -35,7 +46,7 @@ async def get_stream_profiles():
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.post("/api/stream-profiles")
+@stream_profile_admin_router.post("/api/stream-profiles")
 async def create_stream_profile(request: Request):
     """Create a new stream profile in Dispatcharr."""
     logger.debug("[PROFILES] POST /stream-profiles")
@@ -83,7 +94,7 @@ async def _get_channel_profiles(client: DispatcharrClient):
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.post("/api/channel-profiles", tags=["Channel Profiles"])
+@channel_profile_admin_router.post("/api/channel-profiles", tags=["Channel Profiles"])
 async def create_channel_profile(request: Request):
     """Create a new channel profile."""
     logger.debug("[PROFILES] POST /channel-profiles")
@@ -133,7 +144,7 @@ async def _get_channel_profile(client: DispatcharrClient, profile_id: int):
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.patch("/api/channel-profiles/{profile_id}", tags=["Channel Profiles"])
+@channel_profile_admin_router.patch("/api/channel-profiles/{profile_id}", tags=["Channel Profiles"])
 async def update_channel_profile(profile_id: int, request: Request):
     """Update a channel profile."""
     logger.debug("[PROFILES] PATCH /channel-profiles/%s", profile_id)
@@ -159,7 +170,7 @@ async def update_channel_profile(profile_id: int, request: Request):
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.delete("/api/channel-profiles/{profile_id}", tags=["Channel Profiles"])
+@channel_profile_admin_router.delete("/api/channel-profiles/{profile_id}", tags=["Channel Profiles"])
 async def delete_channel_profile(profile_id: int):
     """Delete a channel profile."""
     logger.debug("[PROFILES] DELETE /channel-profiles/%s", profile_id)
@@ -184,7 +195,9 @@ async def delete_channel_profile(profile_id: int):
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.patch("/api/channel-profiles/{profile_id}/channels/bulk-update", tags=["Channel Profiles"])
+@channel_profile_admin_router.patch(
+    "/api/channel-profiles/{profile_id}/channels/bulk-update", tags=["Channel Profiles"],
+)
 async def bulk_update_profile_channels(profile_id: int, request: Request):
     """Bulk enable/disable channels for a profile."""
     return await _bulk_update_profile_channels(get_client(), profile_id, request)
@@ -213,7 +226,9 @@ async def _bulk_update_profile_channels(client: DispatcharrClient, profile_id: i
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.patch("/api/channel-profiles/{profile_id}/channels/{channel_id}", tags=["Channel Profiles"])
+@channel_profile_admin_router.patch(
+    "/api/channel-profiles/{profile_id}/channels/{channel_id}", tags=["Channel Profiles"],
+)
 async def update_profile_channel(profile_id: int, channel_id: int, request: Request):
     """Enable/disable a single channel for a profile."""
     return await _update_profile_channel(get_client(), profile_id, channel_id, request)
@@ -277,12 +292,16 @@ async def get_recovery_profile(profile_id: int, response: Response, client: Disp
     return await _get_channel_profile(client, profile_id)
 
 
-@router.patch("/api/created-channel-profiles/{profile_id}/channels/bulk-update", tags=["Channel Profiles"])
+@channel_profile_admin_router.patch(
+    "/api/created-channel-profiles/{profile_id}/channels/bulk-update", tags=["Channel Profiles"],
+)
 async def bulk_update_recovery_profile(profile_id: int, request: Request, client: DispatcharrClient = Depends(_recovery_client)):
     return await _bulk_update_profile_channels(client, profile_id, request)
 
 
-@router.patch("/api/created-channel-profiles/{profile_id}/channels/{channel_id}", tags=["Channel Profiles"])
+@channel_profile_admin_router.patch(
+    "/api/created-channel-profiles/{profile_id}/channels/{channel_id}", tags=["Channel Profiles"],
+)
 async def update_recovery_profile(
     profile_id: int, channel_id: int, request: Request, client: DispatcharrClient = Depends(_recovery_client),
 ):
