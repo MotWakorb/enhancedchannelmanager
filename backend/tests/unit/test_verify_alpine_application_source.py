@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1284
+    assert len(manifest["files"]) == 1294
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -531,6 +531,133 @@ OUTBOUND_UPLOAD_HARDENING_CHANGED_FILES = frozenset(
 )
 
 
+DISPATCHARR_035_ADMIN_WRITES_AND_PROFILE_RESTORE_ADDED_FILES = frozenset(
+    {
+        "backend/dbas/dispatcharr_validation.py",
+        "backend/dbas/m3u_account_profiles.py",
+        "backend/group_delete_refusals.py",
+        "backend/logo_upload_errors.py",
+        "backend/m3u_locked_account.py",
+        "backend/m3u_pattern_credentials.py",
+        "frontend/src/components/RestoreCompleteSummary.56kbr.test.tsx",
+        "frontend/src/components/ScheduledTasksSection.nonAdmin.test.tsx",
+        "frontend/src/utils/logoUpload.test.ts",
+        "frontend/src/utils/logoUpload.ts",
+    }
+)
+DISPATCHARR_035_ADMIN_WRITES_AND_PROFILE_RESTORE_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/auth/__init__.py",
+        "backend/auth/dependencies.py",
+        "backend/channel_group_delete.py",
+        "backend/channel_pipeline_executor.py",
+        "backend/credential_sentinel.py",
+        "backend/dbas/importers/groups_profiles.py",
+        "backend/dbas/importers/logos.py",
+        "backend/dbas/importers/m3u_accounts.py",
+        "backend/dbas/importers/settings_agents.py",
+        "backend/dbas/importers/users.py",
+        "backend/dbas/restore_contracts.py",
+        "backend/dbas/restore_orchestrator.py",
+        "backend/dbas/retention.py",
+        "backend/dispatcharr_client.py",
+        "backend/log_utils.py",
+        "backend/routers/__init__.py",
+        "backend/routers/channel_groups.py",
+        "backend/routers/channels.py",
+        "backend/routers/epg.py",
+        "backend/routers/event_sync_aliases.py",
+        "backend/routers/m3u.py",
+        "backend/routers/profiles.py",
+        "backend/routers/stats.py",
+        "backend/routers/stream_stats.py",
+        "backend/routers/tasks.py",
+        "backend/services/profile_reconcile.py",
+        "backend/tasks/yaml_backup.py",
+        "frontend/src/App.tsx",
+        "frontend/src/components/ChannelsPane.tsx",
+        "frontend/src/components/LogoModal.tsx",
+        "frontend/src/components/RestoreCompleteSummary.tsx",
+        "frontend/src/components/ScheduledTasksSection.tsx",
+        "frontend/src/components/TaskEditorModal.dataRetention.test.tsx",
+        "frontend/src/components/TaskEditorModal.tsx",
+        "frontend/src/components/settings/EventSyncTeamAliasesSection.test.tsx",
+        "frontend/src/components/settings/EventSyncTeamAliasesSection.tsx",
+        "frontend/src/components/tabs/EPGManagerTab.test.tsx",
+        "frontend/src/components/tabs/EPGManagerTab.tsx",
+        "frontend/src/components/tabs/SettingsTab.tsx",
+        "frontend/src/components/tabs/StatsTab.test.tsx",
+        "frontend/src/components/tabs/StatsTab.tsx",
+        "frontend/src/services/api.ts",
+        "mcp-server/log_redaction.py",
+    }
+)
+
+
+def _before_dispatcharr_035_admin_writes_and_profile_restore(manifest):
+    key = "dispatcharr_035_admin_writes_and_profile_restore"
+    update = manifest[key]
+    assert update["base_commit"] == "06957e67ee37201330fd3b273704433648a1f67c"
+    assert update["beads"] == [
+        "enhancedchannelmanager-gb50p",
+        "enhancedchannelmanager-shx57",
+        "enhancedchannelmanager-vo5br",
+        "enhancedchannelmanager-56kbr",
+        "enhancedchannelmanager-pge24",
+        "enhancedchannelmanager-dfg1k",
+        "enhancedchannelmanager-c69c5",
+        "enhancedchannelmanager-wh220",
+        "enhancedchannelmanager-iu79c",
+        "enhancedchannelmanager-a0ifh",
+        "enhancedchannelmanager-suwcv",
+        "enhancedchannelmanager-j15fw",
+        "enhancedchannelmanager-vrjwg",
+        "enhancedchannelmanager-ke9lo",
+        "enhancedchannelmanager-vgbwm",
+        "enhancedchannelmanager-otahr",
+    ]
+    assert update["version"] == "0.18.2-0284"
+    assert update["previous_manifest_sha256"] == (
+        "47605b8dd27cf229bcbf87b8cdbbbf95ce5492cba9baea18bf8ebfdd88156167"
+    )
+    assert set(update["added_files"]) == DISPATCHARR_035_ADMIN_WRITES_AND_PROFILE_RESTORE_ADDED_FILES
+    assert (
+        set(update["changed_files"])
+        == DISPATCHARR_035_ADMIN_WRITES_AND_PROFILE_RESTORE_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1284
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_dispatcharr_035_admin_writes_and_profile_restore_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_dispatcharr_035_admin_writes_and_profile_restore(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["dispatcharr_035_admin_writes_and_profile_restore"]
+        == manifest["dispatcharr_035_admin_writes_and_profile_restore"]
+    )
+
+
 SETTINGS_ADMIN_GATE_BACKUP_SIDECARS_AND_UPSTREAM_STATUS_ADDED_FILES = frozenset(
     {
         "backend/settings_field_labels.py",
@@ -569,6 +696,7 @@ SETTINGS_ADMIN_GATE_BACKUP_SIDECARS_AND_UPSTREAM_STATUS_CHANGED_FILES = frozense
 
 
 def _before_settings_admin_gate_backup_sidecars_and_upstream_status(manifest):
+    manifest = _before_dispatcharr_035_admin_writes_and_profile_restore(manifest)
     key = "settings_admin_gate_backup_sidecars_and_upstream_status"
     update = manifest[key]
     assert update["base_commit"] == "a60857ad5af0edb602173c49f2ca82f2a305f902"
