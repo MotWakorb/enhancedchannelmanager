@@ -10408,8 +10408,28 @@ async def delete_saved_backup(filename: str, _admin=RequireAdminIfEnabled):
     try:
         safe_root = BACKUPS_DIR.resolve()
         path = (BACKUPS_DIR / filename).resolve()
+    except (OSError, RuntimeError):
+        raise HTTPException(status_code=400, detail="Invalid filename")
+    # A symlink with a backup's name is refused (bead a0ifh), the rule the
+    # checksum-file delete below follows: unlinking the resolved path would
+    # delete whatever the link points to, such as another backup, so the
+    # resolved path must equal the literal one under the resolved root. The
+    # link and its target are both left alone. Checked before containment so
+    # a link pointing outside the folder gets the same message.
+    if path != safe_root / filename:
+        logger.warning(
+            "[BACKUP] Refused to delete saved backup '%s': it is a symbolic link", filename,
+        )
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"'{filename}' in the backups folder is a symbolic link, not a saved "
+                "backup file. Neither the link nor the file it points to was deleted."
+            ),
+        )
+    try:
         path.relative_to(safe_root)
-    except (ValueError, OSError):
+    except ValueError:
         raise HTTPException(status_code=400, detail="Invalid filename")
     if not path.exists():
         raise HTTPException(status_code=404, detail="Backup not found")

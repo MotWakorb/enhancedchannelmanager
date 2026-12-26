@@ -133,7 +133,12 @@ class YamlBackupTask(TaskScheduler):
         """Delete oldest backup files beyond retention_count. Returns count deleted."""
         if not BACKUPS_DIR.exists():
             return 0
-        files = sorted(BACKUPS_DIR.glob("ecm-backup-*.yaml"))
+        # A symlink with a backup's name is not a backup (bead a0ifh, the rule
+        # local DBAS retention follows): it is neither deleted nor counted, so
+        # it cannot take a kept slot from a real backup.
+        files = sorted(
+            f for f in BACKUPS_DIR.glob("ecm-backup-*.yaml") if not f.is_symlink()
+        )
         to_delete = len(files) - self.retention_count
         if to_delete <= 0:
             return 0
