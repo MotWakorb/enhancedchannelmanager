@@ -21,9 +21,20 @@ export class HttpError extends Error {
   }
 }
 
+/** The ``{error: {code, message, details}}`` envelope some routes return as
+ *  ``detail`` (regex lint, normalization condition-type refusal). */
+function nestedErrorMessage(detail: unknown): string | null {
+  if (detail === null || typeof detail !== 'object') return null;
+  const error = (detail as Record<string, unknown>).error;
+  if (error === null || typeof error !== 'object') return null;
+  const message = (error as Record<string, unknown>).message;
+  return typeof message === 'string' ? message : null;
+}
+
 /** Extract a human-readable message from a FastAPI error detail field. */
 function extractDetail(detail: unknown): string {
   let msg: string;
+  const nested = nestedErrorMessage(detail);
   if (typeof detail === 'string') {
     msg = detail;
   } else if (Array.isArray(detail)) {
@@ -35,6 +46,8 @@ function extractDetail(detail: unknown): string {
     typeof (detail as Record<string, unknown>).message === 'string'
   ) {
     msg = (detail as Record<string, string>).message;
+  } else if (nested !== null) {
+    msg = nested;
   } else {
     msg = 'Request failed';
   }
