@@ -26,6 +26,7 @@ the ledger, so they are part of the on-disk format. Keep them stable.
 
 | `EntityType` | Producer bead | Role |
 |---|---|---|
+| `m3u_account_profile` | `…-56kbr` | remap producer; ledgered with its account as `parent_id` |
 | `channel_group` | `…-0i2vt.12` | remap producer |
 | `channel_profile` | `…-0i2vt.12` | remap producer |
 | `stream_profile` | `…-0i2vt.12` | remap producer |
@@ -358,6 +359,12 @@ re-implemented per importer.
   dependency order, since importers run parents-before-children). Never delete a
   parent while a child still references it. `compensation_order()` returns
   uncompensated entries newest-first.
+- **Parent-scoped deletes:** an entry whose type is deleted under its parent's
+  URL carries `LedgerEntry.parent_id`. Today that is only `m3u_account_profile`
+  (`DELETE /api/m3u/accounts/<parent_id>/profiles/<destination_id>/`). Such an
+  entry without a `parent_id` is residue, never a guessed delete. Only profiles
+  the restore created are ledgered; a patched existing profile is not undone,
+  and the rollback note says so, as it does for settings.
 - **Idempotent:** a compensating DELETE that returns **404 is success** (the
   entity is already gone, desired end state). Only a non-404 upstream error is
   a failed compensation. A resumed rollback skips entries already marked

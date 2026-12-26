@@ -212,7 +212,17 @@ The shared create-payload filter also removes these fields **before** convergenc
 from `M3UAccountSerializer.Meta.fields`, so the live account gather cannot harvest it. The current
 sync registry also has no separate M3U-filter or M3U-account-profile replication step. Those child
 records are not made replicas merely by their read-only summaries appearing in the account GET.
-These are API/implementation limits, not additional permanent policy exclusions. Conversely,
+These are API/implementation limits, not additional permanent policy exclusions.
+
+**M3U account profiles: restored, not synced (bead `enhancedchannelmanager-56kbr`, 2026-12-25).**
+The one-shot archive restore now writes profiles through Dispatcharr's own
+`/api/m3u/accounts/<id>/profiles/` endpoints (`dbas/m3u_account_profiles.py`, opted in
+by `import_m3u_accounts(restore_profiles=True)` from the restore registries). The sync engine's own
+M3U step does not pass that flag, so sync still has no profile step. That keeps the design as it
+stood: nothing in this ADR planned profile replication, and adding it would put a second,
+unattended writer on records an operator tunes per instance (connection limits, alternate logins),
+every cycle, with profile URL patterns that can carry provider logins. Adding it later is a new
+decision, not a gap in this one. Conversely,
 `exp_date` is a writable default-profile expiration field on Dispatcharr 0.30.0 and does converge;
 it is not excluded with the two computed expiration summaries. The four top-level preference
 booleans (`enable_vod`, `auto_enable_new_groups_live`, `auto_enable_new_groups_vod`,
