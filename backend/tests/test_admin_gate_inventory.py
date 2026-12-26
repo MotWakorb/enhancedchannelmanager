@@ -711,10 +711,38 @@ _INSTALL_WIDE_WRITES = {
     ("DELETE", "/api/tasks/{task_id}/schedules/{schedule_id}"),
 }
 
+# bead 5k016: the install-wide writes vrjwg left open as follow-ups, and the
+# notification read-state writes (stored once for the install). Plain admin
+# tier with named refusals, so the principal is admitted at the dependency:
+# shipped tools drive the probe start, cancel and reset routes, dismiss,
+# delete-all notifications and mark-all-read. ``auth.mcp_capabilities`` does
+# not list probe pause and resume, popularity recalculation, cache
+# invalidation, notification create, the single and by-source deletes or the
+# single read-state route, so those stay unreachable for the principal.
+_INSTALL_WIDE_WRITES_5K016 = {
+    ("POST", "/api/stream-stats/probe/all"),
+    ("POST", "/api/stream-stats/probe/bulk"),
+    ("POST", "/api/stream-stats/probe/{stream_id}"),
+    ("POST", "/api/stream-stats/probe/cancel"),
+    ("POST", "/api/stream-stats/probe/pause"),
+    ("POST", "/api/stream-stats/probe/resume"),
+    ("POST", "/api/stream-stats/probe/reset"),
+    ("POST", "/api/stream-stats/dismiss"),
+    ("POST", "/api/stats/popularity/calculate"),
+    ("POST", "/api/cache/invalidate"),
+    ("POST", "/api/notifications"),
+    ("DELETE", "/api/notifications/{notification_id}"),
+    ("DELETE", "/api/notifications"),
+    ("DELETE", "/api/notifications/by-source"),
+    ("PATCH", "/api/notifications/{notification_id}"),
+    ("PATCH", "/api/notifications/mark-all-read"),
+}
+
 MCP_ADMITTED: frozenset = frozenset(
     _CHANNEL_AUTOMATION
     | _EVENT_SYNC_CONFIGURATION
     | _INSTALL_WIDE_WRITES
+    | _INSTALL_WIDE_WRITES_5K016
     | _PIPELINE_AUTOMATION
     | _REVIEW_QUEUES
     | _EMBY_LOGO_MAINTENANCE

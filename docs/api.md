@@ -55,7 +55,7 @@ ECM's Dispatcharr client has already retried by the time these are returned: a 4
 
 ## Who may write
 
-When authentication is on, a write that changes something every user shares is admin-only (policy of 2026-12-25; beads `enhancedchannelmanager-69z37`, `-suwcv`, `-vrjwg`). An anonymous caller gets `401`. A signed-in non-admin gets `403`, and for the routes below the `detail` names what was refused, for example `"Only an administrator can change channel groups. Nothing was changed. Ask an ECM administrator to do it."` Bead vrjwg added the gate to:
+When authentication is on, a write that changes something every user shares is admin-only (policy of 2026-12-25; beads `enhancedchannelmanager-69z37`, `-suwcv`, `-vrjwg`, `-5k016`). An anonymous caller gets `401`. A signed-in non-admin gets `403`, and for the routes below the `detail` names what was refused, for example `"Only an administrator can change channel groups. Nothing was changed. Ask an ECM administrator to do it."` Beads vrjwg and 5k016 added the gate to:
 
 | Routes | Refusal names |
 |-|-|
@@ -71,8 +71,16 @@ When authentication is on, a write that changes something every user shares is a
 | `POST /api/stats/channels/{id}/stop` / `stop-client` | stop a playing channel / disconnect a viewer |
 | `PATCH /api/tasks/{id}`, `POST /api/tasks/{id}/schedules`, `PATCH` and `DELETE /api/tasks/{id}/schedules/{schedule_id}` | change scheduled tasks |
 | `POST /api/tasks/{id}/run`, `POST /api/tasks/{id}/cancel` | run or cancel scheduled tasks |
+| `POST /api/stream-stats/probe/all`, `/probe/bulk`, `/probe/{stream_id}` | probe streams |
+| `POST /api/stream-stats/probe/cancel`, `/pause`, `/resume`, `/reset` | cancel, pause, resume or reset a stream probe |
+| `POST /api/stream-stats/dismiss` | dismiss stream probe failures |
+| `POST /api/stats/popularity/calculate` | recalculate channel popularity |
+| `POST /api/cache/invalidate` | clear ECM's cached data |
+| `POST /api/notifications` | add notifications |
+| `DELETE /api/notifications`, `DELETE /api/notifications/{id}`, `DELETE /api/notifications/by-source` | delete notifications |
+| `PATCH /api/notifications/{id}`, `PATCH /api/notifications/mark-all-read` | mark notifications read or unread |
 
-The MCP key passes these gates; which routes it reaches is still decided by its capability matrix, so no MCP tool lost access. Reads stay open to every signed-in user. With `require_auth` false nothing changes. Still open to every signed-in user: the user's own password, profile, identities and session; marking notifications read; and, as follow-ups, the stream-probe controls, `POST /api/stream-stats/dismiss`, `POST /api/stats/popularity/calculate`, `POST /api/cache/invalidate` and notification create and delete. `docs/auth_middleware.md` describes the inventory that pins every write route's role.
+The MCP key passes these gates; which routes it reaches is still decided by its capability matrix, so no MCP tool lost access. Reads stay open to every signed-in user. With `require_auth` false nothing changes. Still open to every signed-in user: their own password, profile, identities and session. Notification read state is stored once for the install, not per user, which is why marking a notification read is admin-only too. `docs/auth_middleware.md` describes the inventory that pins every write route's role.
 
 ## Channels
 
