@@ -66,7 +66,6 @@ async def test_mcp_cannot_run_dbas_backup_directly():
         await run_task(
             "dbas_backup",
             TaskRunRequest(parameters={"include_credentials": False}),
-            is_admin=True,
             caller_is_mcp=True,
         )
     assert exc.value.status_code == 403

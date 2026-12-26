@@ -11,36 +11,54 @@ A trade-off, with the refresh gate itself:
   ``run_task`` tool names ``m3u_refresh`` as its example, and the principal
   already reaches ``POST /api/m3u/refresh`` through the capability matrix, so
   refusing it here would remove a capability the routes still grant. That is
-  why the task sits in ``ADMIN_TASK_IDS`` rather than ``PRIVILEGED_TASK_IDS``
-  (which also refuses the principal and fails closed on a missing registry).
+  why the task is not in ``PRIVILEGED_TASK_IDS`` (which refuses the principal
+  and fails closed on a missing registry).
 * ``POST /api/stream-stats/probe/all`` refreshed every M3U account first when
   ``refresh_m3us_before_probe`` was on and the caller did not ask to skip it.
-  A non-admin may still probe; the refresh is skipped for them and the
-  response says so. Probing itself is not gated.
+  f88y3.10 skipped the refresh for a non-admin.
 
-Identity is resolved through ``ResolveIsAdminIfEnabled``, overridden here the
-way ``test_o8tbv_privileged_task_authz`` does it.
+Since beads vrjwg and 5k016 every task route and ``probe/all`` are admin-only
+at the route (``auth.require_admin_for``), so a non-admin is refused before
+the handler runs, and bead 5k016 removed the handlers' own role checks. A
+non-admin is simulated at the seam that gate reads (``auth.dependencies``).
 """
+from contextlib import ExitStack
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from auth import ResolveIsAdminIfEnabled, ResolveIsMcpServicePrincipalIfEnabled
+from auth import ResolveIsMcpServicePrincipalIfEnabled
 from routers import stream_stats
 
 
-def _override(app, *, is_admin: bool, is_mcp: bool = False):
-    async def _admin() -> bool:
-        return is_admin
+def _refusal(action):
+    return f"Only an administrator can {action}. Nothing was changed. Ask an ECM administrator to do it."
 
+
+TASK_RUN = _refusal("run or cancel scheduled tasks")
+TASK_CHANGE = _refusal("change scheduled tasks")
+
+
+def _override(app, *, is_admin: bool, is_mcp: bool = False):
+    """A non-admin is refused at the route gate; an admin (auth off) passes."""
     async def _mcp() -> bool:
         return is_mcp
 
-    app.dependency_overrides[ResolveIsAdminIfEnabled.dependency] = _admin
     app.dependency_overrides[ResolveIsMcpServicePrincipalIfEnabled.dependency] = _mcp
+    stack = ExitStack()
+    if not is_admin:
+        stack.enter_context(patch(
+            "auth.dependencies.get_auth_settings",
+            return_value=SimpleNamespace(require_auth=True, setup_complete=True),
+        ))
+        stack.enter_context(patch(
+            "auth.dependencies.get_current_user",
+            AsyncMock(return_value=SimpleNamespace(is_admin=False)),
+        ))
 
     def _cleanup():
-        app.dependency_overrides.pop(ResolveIsAdminIfEnabled.dependency, None)
+        stack.close()
         app.dependency_overrides.pop(ResolveIsMcpServicePrincipalIfEnabled.dependency, None)
 
     return _cleanup
@@ -55,14 +73,14 @@ def _engine():
 
 
 TASK_WRITES = [
-    ("post", "/api/tasks/m3u_refresh/run", None),
-    ("patch", "/api/tasks/m3u_refresh", {"config": {"account_ids": [1]}}),
-    ("patch", "/api/tasks/m3u_refresh", {"enabled": True}),
+    ("post", "/api/tasks/m3u_refresh/run", None, TASK_RUN),
+    ("patch", "/api/tasks/m3u_refresh", {"config": {"account_ids": [1]}}, TASK_CHANGE),
+    ("patch", "/api/tasks/m3u_refresh", {"enabled": True}, TASK_CHANGE),
     ("post", "/api/tasks/m3u_refresh/schedules",
-     {"schedule_type": "interval", "interval_seconds": 60}),
-    ("patch", "/api/tasks/m3u_refresh/schedules/999771", {"enabled": True}),
-    ("delete", "/api/tasks/m3u_refresh/schedules/999771", None),
-    ("post", "/api/tasks/m3u_refresh/cancel", None),
+     {"schedule_type": "interval", "interval_seconds": 60}, TASK_CHANGE),
+    ("patch", "/api/tasks/m3u_refresh/schedules/999771", {"enabled": True}, TASK_CHANGE),
+    ("delete", "/api/tasks/m3u_refresh/schedules/999771", None, TASK_CHANGE),
+    ("post", "/api/tasks/m3u_refresh/cancel", None, TASK_RUN),
 ]
 
 
@@ -84,7 +102,7 @@ async def _send(client, method, path, body):
 async def test_non_admin_cannot_drive_the_m3u_refresh_task(async_client, case):
     from main import app
 
-    method, path, body = case
+    method, path, body, refusal = case
     engine = _engine()
     registry = MagicMock()
     cleanup = _override(app, is_admin=False)
@@ -96,7 +114,7 @@ async def test_non_admin_cannot_drive_the_m3u_refresh_task(async_client, case):
         cleanup()
 
     assert response.status_code == 403, response.text
-    assert response.json()["detail"] == "Admin access required"
+    assert response.json()["detail"] == refusal
     engine.run_task.assert_not_called()
     engine.cancel_task.assert_not_called()
     registry.update_task_config.assert_not_called()
@@ -108,7 +126,7 @@ async def test_non_admin_cannot_drive_the_m3u_refresh_task(async_client, case):
 async def test_admin_and_mcp_still_drive_the_m3u_refresh_task(async_client, case, is_mcp):
     from main import app
 
-    method, path, body = case
+    method, path, body, _refusal_text = case
     cleanup = _override(app, is_admin=True, is_mcp=is_mcp)
     try:
         with patch("task_engine.get_engine", return_value=_engine()):
@@ -136,15 +154,12 @@ async def test_admin_run_reaches_the_engine(async_client):
 
 
 def test_m3u_refresh_is_admin_only_but_not_human_only():
-    from routers.tasks import ADMIN_TASK_IDS, is_privileged_task_id, requires_admin_task_id
+    """Admin-only at the route; not privileged, so the MCP principal may run it."""
+    from routers.tasks import is_privileged_task_id
 
-    assert "m3u_refresh" in ADMIN_TASK_IDS
-    assert requires_admin_task_id("m3u_refresh")
     assert not is_privileged_task_id("m3u_refresh")
-    # Privileged ids still need an admin through the same helper.
-    assert requires_admin_task_id("cleanup")
-    assert requires_admin_task_id("dbas_sync_7")
-    assert not requires_admin_task_id("stream_probe")
+    assert is_privileged_task_id("cleanup")
+    assert is_privileged_task_id("dbas_sync_7")
 
 
 # ---------------------------------------------------------------------------
@@ -168,18 +183,15 @@ async def _probe_all(client, app, *, is_admin, prober, body=None):
 
 
 @pytest.mark.asyncio
-async def test_non_admin_probe_all_skips_the_refresh_and_says_so(async_client):
+async def test_non_admin_cannot_probe_all(async_client):
     from main import app
 
     prober = _prober()
     response = await _probe_all(async_client, app, is_admin=False, prober=prober)
 
-    assert response.status_code == 200, response.text
-    assert prober.schedule_probe.call_args.kwargs["skip_m3u_refresh"] is True
-    payload = response.json()
-    assert payload["status"] == "started"
-    assert payload["m3u_refresh_skipped"] is True
-    assert "administrator access is required" in payload["message"]
+    assert response.status_code == 403, response.text
+    assert response.json()["detail"] == _refusal("probe streams")
+    prober.schedule_probe.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -191,7 +203,7 @@ async def test_admin_probe_all_still_refreshes(async_client):
 
     assert response.status_code == 200, response.text
     assert prober.schedule_probe.call_args.kwargs["skip_m3u_refresh"] is False
-    assert response.json().get("m3u_refresh_skipped", False) is False
+    assert response.json() == {"status": "started", "message": "Background probe started"}
 
 
 @pytest.mark.asyncio
@@ -199,16 +211,15 @@ async def test_admin_probe_all_still_refreshes(async_client):
     (False, {}),
     (True, {"skip_m3u_refresh": True}),
 ], ids=["setting-off", "caller-skips"])
-async def test_non_admin_probe_without_a_refresh_is_unchanged(
+async def test_probe_all_passes_the_callers_choice_through(
     async_client, refresh_setting, body,
 ):
     from main import app
 
     prober = _prober(refresh_before_probe=refresh_setting)
-    response = await _probe_all(async_client, app, is_admin=False, prober=prober, body=body)
+    response = await _probe_all(async_client, app, is_admin=True, prober=prober, body=body)
 
     assert response.status_code == 200, response.text
     assert response.json() == {"status": "started", "message": "Background probe started"}
-    # The caller's own choice is passed through untouched.
     expected_skip = body.get("skip_m3u_refresh", False)
     assert prober.schedule_probe.call_args.kwargs["skip_m3u_refresh"] is expected_skip

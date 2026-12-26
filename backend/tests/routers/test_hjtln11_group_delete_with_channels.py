@@ -350,25 +350,27 @@ class TestDeletingChannelsNeedsAdmin:
     """The per-channel delete route is admin-only; the group route must not be
     a way around it."""
 
-    def test_the_conditional_gate_is_the_plain_admin_gate_on_the_route(self):
+    def test_the_plain_admin_gate_is_on_the_route(self):
         """Pin the gate itself, so swapping or dropping it fails here and not
-        only in a behavioural test that a changed mock could satisfy."""
+        only in a behavioural test that a changed mock could satisfy.
+
+        The route's own gate (bead vrjwg) covers every request, so the gate
+        hjtln.11 applied only with ``delete_channels=true`` was removed (bead
+        5k016).
+        """
         from route_resolution import iter_api_routes
 
         from main import app
-        from routers.channel_groups import _admin_when_deleting_channels
-        from tests.test_admin_gate_inventory import _gate_kind
+        from tests.test_admin_gate_inventory import _walk
 
         route = next(
             r for r in iter_api_routes(app.routes)
             if r.path == "/api/channel-groups/{group_id}"
             and "DELETE" in r.methods
         )
-        calls = {dep.call for dep in route.dependant.dependencies}
-        assert _admin_when_deleting_channels in calls
         # The plain tier: admin required, MCP principal admitted (the
         # delete_channel_group tool sends delete_channels=true).
-        assert _gate_kind(_admin_when_deleting_channels.conditional_admin_gate) == "admitted"
+        assert _walk(route.dependant) == {"admitted"}
 
     @pytest.mark.asyncio
     async def test_non_admin_cannot_delete_channels_through_the_group_route(self, async_client):
