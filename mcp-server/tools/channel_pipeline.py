@@ -186,6 +186,18 @@ def _snapshot_restore_text(
             f"\n{len(dropped_refs)} reference(s) no longer in Dispatcharr "
             f"(the rest of each channel was restored): {detail}"
         )
+    # Bead ew4p6: a group the run created that Dispatcharr refuses to delete
+    # because an M3U account links it is left in place. No retry can change
+    # that, so it does not hold the run open and gets no retry hint.
+    left_in_place = [
+        e for e in result.get("entities_not_reverted") or [] if isinstance(e, dict)
+    ]
+    if left_in_place:
+        detail = "; ".join(_describe_entity_not_reverted(e) for e in left_in_place)
+        msg += (
+            f"\n{len(left_in_place)} run-created group(s) left in place "
+            f"(a retry cannot delete them): {detail}"
+        )
     if failed_channels:
         retry_phrase = (
             "re-running the restore" if retry_tool is None

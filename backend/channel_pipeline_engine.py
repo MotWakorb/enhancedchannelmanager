@@ -2312,6 +2312,13 @@ class ChannelPipelineEngine:
              reference no read could confirm is kept, and a 400 with nothing
              confirmed gone, or a second write that fails, is still a
              failure (:meth:`_write_snapshot_channel`).
+          8. A group the run created that Dispatcharr 0.33+ refuses to delete
+             because an M3U account links it is left in place: no retry can
+             change that, so it is listed in ``entities_not_reverted`` in the
+             no-snapshot rollback's shape (``reason`` ``rejected``,
+             ``statusCode``, ``refusal`` ``m3u_account_linked``) and does
+             not hold the run open (bead ew4p6). Any other failed delete of a
+             run-created entity is a ``failed_channels`` entry.
 
         Args:
             execution_id: ID of the execution whose pre-run state to restore.
@@ -2324,7 +2331,8 @@ class ChannelPipelineEngine:
             "skipped_channels": [{"id", "name", "reason", "statusCode"}],
             "dropped_references": [{"id", "name", "field", "referenceId",
             "reason", "result"}], "failed_channels": [{"id", "name",
-            "error"}]}``.
+            "error"}], "entities_not_reverted": [{"entityType", "entityId",
+            "entityName", "reason", "statusCode", "refusal"}]}``.
         """
         session = get_session()
         try:
@@ -2395,28 +2403,30 @@ class ChannelPipelineEngine:
             # counts a 404 on the entity's own URL (already deleted) as done
             # once the connection check passes, so a retry is safe. A
             # delete that fails is listed in failed_channels and holds the run
-            # open for that retry (bead hjtln.17).
+            # open for that retry (bead hjtln.17). The one exception is a
+            # group Dispatcharr 0.33+ refuses to delete because an M3U account
+            # links it: no retry can change that, so, as on the no-snapshot
+            # rollback, it is listed in entities_not_reverted and the group is
+            # left in place without holding the run open (bead ew4p6).
             created = execution.get_created_entities()
             removed_channels = 0
             failed_channels: list[dict] = []
+            entities_not_reverted: list[dict] = []
             for entity in reversed(created):
                 failure = await self._rollback_created_entity(entity)
                 if failure is not None:
                     if failure.get("refusal") == M3U_ACCOUNT_LINKED_REFUSAL:
-                        error = (
-                            f"Dispatcharr refused to delete the "
-                            f"{name_phrase(entity, 'group')} "
-                            f"this run created: it is linked to an M3U account"
+                        entities_not_reverted.append(
+                            self._entity_not_reverted(entity, failure)
                         )
-                    else:
-                        error = (
-                            f"Failed to delete the {entity.get('type')} "
-                            f"{entity.get('id')} this run created"
-                        )
+                        continue
                     failed_channels.append({
                         "id": entity.get("id"),
                         "name": entity.get("name"),
-                        "error": error,
+                        "error": (
+                            f"Failed to delete the {entity.get('type')} "
+                            f"{entity.get('id')} this run created"
+                        ),
                     })
                 elif entity.get("type") == "channel":
                     removed_channels += 1
@@ -2529,9 +2539,12 @@ class ChannelPipelineEngine:
             # Bead hjtln.19: every failed_channels entry holds this path open,
             # so any of them leaves the run flagged until a restore finishes.
             # A channel deleted since the run is in skipped_channels instead
-            # and never holds it open (bead hjtln.36).
+            # and never holds it open (bead hjtln.36), nor does a group left
+            # in place in entities_not_reverted (bead ew4p6); the record of
+            # an incomplete restore still lists that group.
             self._record_rollback_outcome(
                 execution, bool(failed_channels), failed_channels=failed_channels,
+                entities_not_reverted=entities_not_reverted,
             )
             session.commit()
 
@@ -2539,9 +2552,11 @@ class ChannelPipelineEngine:
                 "[AUTO-CREATE-ENGINE] Restore complete for execution %s: "
                 "%s created channel(s) removed, %s channel(s) restored, "
                 "%s skipped (not found in Dispatcharr), %s reference(s) "
-                "dropped (no longer in Dispatcharr), %s failed",
+                "dropped (no longer in Dispatcharr), %s group(s) left in "
+                "place (linked to an M3U account), %s failed",
                 execution_id, removed_channels, restored_channels,
-                len(skipped_channels), len(dropped_references), len(failed_channels),
+                len(skipped_channels), len(dropped_references),
+                len(entities_not_reverted), len(failed_channels),
             )
 
             return {
@@ -2555,6 +2570,7 @@ class ChannelPipelineEngine:
                 "skipped_channels": skipped_channels,
                 "dropped_references": dropped_references,
                 "failed_channels": failed_channels,
+                "entities_not_reverted": entities_not_reverted,
             }
 
         except Exception as e:

@@ -3345,6 +3345,26 @@ def _skipped_deleted_suffix(result: dict) -> str:
     return f", skipped {len(skipped)} not found since the run (channels {shown}{more})"
 
 
+def _groups_left_in_place_suffix(result: dict) -> str:
+    """The journal's note on run-created groups a snapshot restore left in
+    place because Dispatcharr refuses to delete a group an M3U account links
+    (bead ew4p6), naming the first :data:`_MAX_JOURNALED_SKIPPED_IDS` ids and
+    counting the rest; empty when there are none."""
+    left = [
+        item for item in result.get("entities_not_reverted") or []
+        if isinstance(item, dict) and item.get("refusal") == "m3u_account_linked"
+    ]
+    if not left:
+        return ""
+    shown = ", ".join(str(item.get("entityId")) for item in left[:_MAX_JOURNALED_SKIPPED_IDS])
+    hidden = len(left) - _MAX_JOURNALED_SKIPPED_IDS
+    more = f" and {hidden} more" if hidden > 0 else ""
+    return (
+        f", left {len(left)} group(s) in place, linked to an M3U account "
+        f"(groups {shown}{more})"
+    )
+
+
 #: How the journal names each kind of reference a restore dropped.
 _DROPPED_REFERENCE_LABELS = {
     "streams": "stream",
@@ -3489,6 +3509,7 @@ async def rollback_auto_creation_execution(
                     f"restored {restored} channel(s)"
                     + _skipped_deleted_suffix(result)
                     + _dropped_references_suffix(result)
+                    + _groups_left_in_place_suffix(result)
                     + (f", {failed} failed" if failed else "")
                 )
             else:
@@ -3658,7 +3679,11 @@ async def restore_auto_creation_snapshot(
     or EPG entry a read confirms Dispatcharr no longer has is listed in
     ``dropped_references`` with its ``result``: a stream is ``removed`` from
     the list, the group is ``kept_current`` (left out of the write), the EPG
-    entry is ``set_to_none`` (bead hjtln.38).
+    entry is ``set_to_none`` (bead hjtln.38). A group the run created that
+    Dispatcharr refuses to delete because an M3U account links it is left in
+    place and listed in ``entities_not_reverted`` with ``refusal``
+    ``m3u_account_linked``; it is not a failure and does not hold the run
+    open (bead ew4p6).
 
     Status codes:
       * 400 — ``confirm`` not set (warning unacknowledged), or the execution is
@@ -3735,6 +3760,7 @@ async def restore_auto_creation_snapshot(
                     f"restored {restored} channel(s)"
                     + _skipped_deleted_suffix(result)
                     + _dropped_references_suffix(result)
+                    + _groups_left_in_place_suffix(result)
                     + (f", {failed} failed" if failed else "")
                 ),
             )

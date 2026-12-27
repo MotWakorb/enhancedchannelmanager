@@ -1156,7 +1156,11 @@ export interface DroppedReference {
  * Dispatcharr reports as not found; it is absent from an older server and
  * from responses that are not a snapshot restore. ``dropped_references``
  * likewise lists references Dispatcharr no longer has, with what each
- * channel got instead.
+ * channel got instead. ``entities_not_reverted`` lists groups the run created
+ * that Dispatcharr refuses to delete because an M3U account links them
+ * (``refusal: 'm3u_account_linked'``): they are left in place and, since no
+ * retry can change that, do not hold the run open (bead ew4p6). It is absent
+ * from an older server.
  */
 export interface RestoreSnapshotResponse {
   success: boolean;
@@ -1165,6 +1169,7 @@ export interface RestoreSnapshotResponse {
   skipped_channels?: SkippedChannel[];
   dropped_references?: DroppedReference[];
   failed_channels: FailedChannel[];
+  entities_not_reverted?: EntityNotReverted[];
   error?: string;
 }
 
