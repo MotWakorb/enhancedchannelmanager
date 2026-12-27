@@ -93,6 +93,8 @@ BLOB_RULINGS: dict[str, str] = {
     "proxy_settings": "sync",
     "backup_settings": "sync",
     "network_access": "never",
+    # Dispatcharr 0.35 (bead …-saalv): an auth setting, never replicated.
+    "reverse_proxy_auth": "never",
 }
 
 

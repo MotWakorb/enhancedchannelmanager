@@ -335,7 +335,7 @@ SYNC_CORE_SETTINGS_BLOBS: frozenset[str] = frozenset(
     }
 )
 
-# NEVER REPLICATED — the one exclusion that survives the principle intact.
+# NEVER REPLICATED — access control tied to the instance, by name and reason.
 #
 # ``network_access`` is Dispatcharr's per-endpoint CIDR ALLOWLIST
 # (0.29.0 ``core/models.py:714``), and ``dispatcharr.utils.network_access_allowed``
@@ -345,11 +345,24 @@ SYNC_CORE_SETTINGS_BLOBS: frozenset[str] = frozenset(
 # that sits somewhere else on the network either LOCKS THE OPERATOR OUT OF B or
 # OPENS B UP, depending on which way the two differ. That is a specific,
 # named harm of the same class as ``dispatcharr_users``, not an unease, and it
-# is the ONLY core-settings blob that keeps its exclusion.
+# is the one 0.29 blob that keeps its exclusion.
+#
+# ``reverse_proxy_auth`` (added in Dispatcharr 0.35, measured on 0.35.1 under
+# bead ``…-pge24``; excluded by bead ``…-saalv``) is an AUTHENTICATION setting
+# for sign-in through an upstream reverse proxy. pge24 recorded the key, not its
+# value, so this harm is reasoned from what the setting governs rather than
+# measured: copying A's value onto B could have B trust a sign-in it should
+# not, or lock the operator out of B, depending on what sits in front of each.
+# Same harm class as ``network_access``. The archive restore
+# refuses it too, by its credential/auth denylist
+# (``dbas.importers.settings_agents.DANGEROUS_SETTING_KEY_MARKERS``, ``auth``).
 #
 # Code-enforced rather than merely omitted: :func:`select_core_settings_blobs`
-# subtracts this set unconditionally, so a per-target setting cannot opt INTO it.
-NEVER_SYNC_CORE_SETTINGS_BLOBS: frozenset[str] = frozenset({"network_access"})
+# subtracts this set unconditionally, so a per-target setting cannot opt INTO
+# it, and adding a member to ``SYNC_CORE_SETTINGS_BLOBS`` does not sync it.
+NEVER_SYNC_CORE_SETTINGS_BLOBS: frozenset[str] = frozenset(
+    {"network_access", "reverse_proxy_auth"}
+)
 
 
 # The failure categories that must NOT roll a REPLICA back (bead …-10wnq).
@@ -1341,9 +1354,9 @@ def select_core_settings_blobs(
     code-enforced rather than conventional:
 
     1. :data:`NEVER_SYNC_CORE_SETTINGS_BLOBS` is subtracted UNCONDITIONALLY, so
-       a per-target setting cannot opt back INTO ``network_access``. Its harm
-       (locking the operator out of B, or opening B up) does not become
-       acceptable because someone ticked a box.
+       a per-target setting cannot opt back INTO ``network_access`` or
+       ``reverse_proxy_auth``. Their harm (locking the operator out of B, or
+       opening B up) does not become acceptable because someone ticked a box.
     2. Only :data:`SYNC_CORE_SETTINGS_BLOBS` members survive. A blob Dispatcharr
        adds in a future release therefore does NOT cross until someone has read
        it and made a decision — the one place in this engine where the
