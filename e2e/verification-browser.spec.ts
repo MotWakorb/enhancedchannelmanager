@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test'
-import { test, exerciseTaskNotifications } from './fixtures/task-notifications'
+import { test, exerciseTaskNotifications, IMMEDIATE_CHECK_SIGNAL } from './fixtures/task-notifications'
 import { navigateToTab, isLoginPage, performLogin } from './fixtures/base'
 
 // Real Chromium locators/DOM/reloads with short *failure* deadlines. Production
@@ -150,20 +150,24 @@ test('run response is not UI-consumer readiness while the post-run task refresh 
 
 test('disabled observation rejects a forbidden notification rendered late', async ({ privateTask }) => {
   const { page, task } = privateTask
-  await page.evaluate(taskName => {
+  // Inject only once the helper reports its immediate count check has run, so the
+  // item is genuinely "late" however slow the runner is (no wall-clock delay).
+  await page.evaluate(({ taskName, signal }) => {
     const observer = new MutationObserver(() => {
       const panel = document.querySelector('.notification-list')
       if (!panel) return
       observer.disconnect()
-      setTimeout(() => {
+      const inject = () => {
         const item = document.createElement('div')
         item.className = 'notification-item'
         item.textContent = taskName
         panel.appendChild(item)
-      }, 250)
+      }
+      if ((window as unknown as Record<string, unknown>)[signal.flag]) inject()
+      else window.addEventListener(signal.event, inject, { once: true })
     })
     observer.observe(document.body, { childList: true, subtree: true })
-  }, task.task_name)
+  }, { taskName: task.task_name, signal: IMMEDIATE_CHECK_SIGNAL })
   await expect(exerciseTaskNotifications(privateTask, false)).rejects.toThrow(/forbidden late task notification/)
   expect(task.show_notifications).toBe(true)
 })

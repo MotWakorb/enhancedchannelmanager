@@ -5317,6 +5317,12 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
   const renderMaintenancePage = () => (
     <div className="settings-page">
 
+      {!isAdminUser && (
+        <p className="admin-only-notice" role="note" data-testid="probe-admin-only-notice">
+          Only an administrator can start, cancel or reset a probe. Controls you can&apos;t use are disabled.
+        </p>
+      )}
+
       {/* Stream Probing Section */}
       <fieldset className="settings-load-fields" disabled={sharedFieldsLocked}>
       <div className="settings-section">
@@ -5746,6 +5752,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
                   type="button"
                   className="btn-secondary"
                   onClick={handleCancelProbe}
+                  disabled={!isAdminUser}
                   style={{
                     display: 'flex',
                     alignItems: 'center',
@@ -5812,6 +5819,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
               type="button"
               className="btn-secondary"
               onClick={handleResetProbeState}
+              disabled={!isAdminUser}
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -6343,7 +6351,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
                 <button
                   className="btn-secondary"
                   onClick={handleProbeSelectedStale}
-                  disabled={selectedStaleStreams.size === 0 || probingStaleStreams}
+                  disabled={selectedStaleStreams.size === 0 || probingStaleStreams || !isAdminUser}
                 >
                   <span className="material-icons">refresh</span>
                   {probingStaleStreams ? 'Probing...' : `Probe ${selectedStaleStreams.size} Stream(s)`}
@@ -6828,7 +6836,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
                 <button
                   onClick={handleRerunFailed}
                   className="btn-primary"
-                  disabled={probingAll}
+                  disabled={probingAll || !isAdminUser}
                 >
                   {probingAll ? 'Re-probing...' : 'Re-probe Failed Streams'}
                 </button>
