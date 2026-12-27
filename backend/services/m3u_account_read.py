@@ -47,6 +47,7 @@ from credential_sentinel import (
     credential_is_present,
 )
 from log_utils import journal_url_origin, redact_stored_credentials
+from m3u_pattern_credentials import PLAYLIST_PAIR_QUERY_KEYS
 from obfuscate import redact_url_credentials
 
 # The most characters a mask (``***`` plus the last four) has; see
@@ -57,8 +58,10 @@ _PROFILE_PATTERN_KEYS = ("search_pattern", "replace_pattern")
 # The short credential pair a provider playlist URL can use (``?u=…&p=…``),
 # masked by name on top of the shared vocabulary, as the persistent log
 # does. Masking a ``p`` that is a page number costs only the display: the
-# shown URL sent back still keeps the stored one.
-_PLAYLIST_PAIR_QUERY_KEYS = frozenset({"u", "p"})
+# shown URL sent back still keeps the stored one. One definition, shared with
+# the backup's pattern redaction, which reads the login by the same rule
+# (bead xwmtp).
+_PLAYLIST_PAIR_QUERY_KEYS = PLAYLIST_PAIR_QUERY_KEYS
 
 
 def shown_server_url(server_url):
