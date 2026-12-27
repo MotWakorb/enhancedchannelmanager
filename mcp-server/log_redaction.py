@@ -763,6 +763,7 @@ def _redact_reencoded_urls(text: str, redact, depth: int = 0) -> str:
 # Copied from backend/log_utils.py
 # ----------------------------------------------------------------------
 
+HTTP_CLIENT_LOGGER_ROOTS = ("httpx", "httpcore")
 HTTP_CLIENT_LOGGER_NAMES = (
     "httpx",
     "httpcore",
@@ -786,6 +787,11 @@ def _redact_http_client_message(text: str) -> str:
     return _redact_persistent_string(
         _HTTP_CLIENT_URL_RE.sub(lambda match: journal_url_origin(match.group(0)), text)
     )
+
+
+def is_http_client_logger(name: str) -> bool:
+    """True for ``httpx``, ``httpcore`` and every logger beneath either."""
+    return any(name == root or name.startswith(root + ".") for root in HTTP_CLIENT_LOGGER_ROOTS)
 
 
 def _sensitive_forms(value: str) -> set[str]:
@@ -1274,31 +1280,72 @@ def redact_handler_output(handler: logging.Handler) -> logging.Handler:
     return handler
 
 
+def _redact_http_client_record(record: logging.LogRecord) -> None:
+    """Replace the record's message with its redacted text. Never raises."""
+    try:
+        message = record.getMessage()
+    except Exception:  # noqa: BLE001 - never print raw arguments
+        text = _WITHHELD % "format failed"
+    else:
+        try:
+            text = _redact_http_client_message(message)
+        except Exception:  # noqa: BLE001 - fail closed, keep the record
+            text = _WITHHELD % "redaction failed"
+    record.msg = text
+    record.args = ()
+
+
 class HttpClientLogRedactionFilter(logging.Filter):
     """Rewrite an httpx or httpcore record so no URL path or query reaches a
     handler (enhancedchannelmanager-evoj1). Never drops a record, never raises."""
 
     def filter(self, record: logging.LogRecord) -> bool:  # noqa: A003 - stdlib signature
-        try:
-            message = record.getMessage()
-        except Exception:  # noqa: BLE001 - never print raw arguments
-            text = _WITHHELD % "format failed"
-        else:
-            try:
-                text = _redact_http_client_message(message)
-            except Exception:  # noqa: BLE001 - fail closed, keep the record
-                text = _WITHHELD % "redaction failed"
-        record.msg = text
-        record.args = ()
+        _redact_http_client_record(record)
         return True
 
 
+# A logger's filters do not apply to its children's records, so the filter
+# alone covers only the loggers it is attached to. Coverage goes by hierarchy
+# instead, as in the backend (enhancedchannelmanager-obyyh, after 8wpwe): the
+# install filters every logger that already exists under
+# HTTP_CLIENT_LOGGER_ROOTS, and the record factory hook rewrites records from
+# a child created later. The named httpcore 1.x children stay listed so they
+# are filtered even before httpcore is imported.
 def install_http_client_log_redaction(logger_names: tuple = HTTP_CLIENT_LOGGER_NAMES) -> None:
-    """Add :class:`HttpClientLogRedactionFilter` to each HTTP client logger. Idempotent."""
-    for name in logger_names:
+    """Add :class:`HttpClientLogRedactionFilter` to each HTTP client logger. Idempotent.
+
+    Covers ``logger_names`` and every logger that already exists under
+    :data:`HTTP_CLIENT_LOGGER_ROOTS`. A child logger created after this call
+    is covered by :func:`install_http_client_record_factory`.
+    """
+    existing = [
+        name for name in list(logging.Logger.manager.loggerDict) if is_http_client_logger(name)
+    ]
+    for name in dict.fromkeys([*logger_names, *existing]):
         logger = logging.getLogger(name)
         if not any(isinstance(f, HttpClientLogRedactionFilter) for f in logger.filters):
             logger.addFilter(HttpClientLogRedactionFilter())
+
+
+class _HttpClientRecordFactory:
+    """Wrap a record factory so a record from any httpx or httpcore logger is
+    rewritten as it is made, before any filter or handler sees it."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    def __call__(self, *args, **kwargs):
+        record = self.inner(*args, **kwargs)
+        if is_http_client_logger(record.name):
+            _redact_http_client_record(record)
+        return record
+
+
+def install_http_client_record_factory() -> None:
+    """Hook the logging record factory, keeping the one already installed. Idempotent."""
+    current = logging.getLogRecordFactory()
+    if not isinstance(current, _HttpClientRecordFactory):
+        logging.setLogRecordFactory(_HttpClientRecordFactory(current))
 
 
 # --- crash hooks --------------------------------------------------------------
@@ -1436,7 +1483,9 @@ def install_logging(level: int = logging.INFO, fmt: str = LOG_FORMAT) -> None:
         root.addHandler(handler)
     for handler in root.handlers:
         redact_handler_output(handler)
-    # httpx logs every request at INFO with its whole URL (evoj1).
+    # httpx logs every request at INFO with its whole URL (evoj1), and any
+    # httpcore child logger may log one too (obyyh).
+    install_http_client_record_factory()
     install_http_client_log_redaction()
     root.setLevel(level)
     # warnings.warn() would print its text raw to stderr.
