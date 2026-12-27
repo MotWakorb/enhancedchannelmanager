@@ -628,6 +628,85 @@ NON_ADMIN_LOGIN_NOTICE_SYNC_EXCLUSION_ROLLBACK_REFUSAL_AND_LOCKED_STREAM_PROFILE
 )
 
 
+WEBDAV_MKCOL_FOLDERS_MCP_BULK_COMMIT_SCOPE_NOTIFICATION_ROUTE_M3U_CHANGES_AND_STATS_FOCUS_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/auth/__init__.py",
+        "backend/auth/dependencies.py",
+        "backend/auth/mcp_capabilities.py",
+        "backend/cloud_storage/webdav_adapter.py",
+        "backend/routers/channels.py",
+        "backend/routers/notifications.py",
+        "frontend/src/components/tabs/M3UChangesTab.css",
+        "frontend/src/components/tabs/M3UChangesTab.test.tsx",
+        "frontend/src/components/tabs/M3UChangesTab.tsx",
+        "frontend/src/components/tabs/ProvidersPanel.tsx",
+        "frontend/src/components/tabs/UserStatsPanel.tsx",
+        "frontend/src/components/tabs/statsCharts.realRecharts.test.tsx",
+        "mcp-server/tools/channels.py",
+    }
+)
+
+
+def _before_webdav_mkcol_folders_mcp_bulk_commit_scope_notification_route_m3u_changes_and_stats_focus(
+    manifest,
+):
+    key = "webdav_mkcol_folders_mcp_bulk_commit_scope_notification_route_m3u_changes_and_stats_focus"
+    update = manifest[key]
+    assert update["base_commit"] == "245caaa23c599a4575d56e58ea1fdd88fdbdd931"
+    assert update["beads"] == [
+        "enhancedchannelmanager-45996",
+        "enhancedchannelmanager-dfq2g",
+        "enhancedchannelmanager-f2a14",
+        "enhancedchannelmanager-met8h",
+        "enhancedchannelmanager-pwx2l",
+        "enhancedchannelmanager-2zyrk",
+        "enhancedchannelmanager-ejh3k",
+        "enhancedchannelmanager-rltz8",
+        "enhancedchannelmanager-vs444",
+        "enhancedchannelmanager-t1r7d",
+        "enhancedchannelmanager-x4mom",
+        "enhancedchannelmanager-dis93",
+    ]
+    assert update["version"] == "0.18.2-0291"
+    assert update["previous_manifest_sha256"] == (
+        "0788e3fdbc20e008b2f9cadb778e8adf11c7bef2138daffb1196a9aab1a6abb5"
+    )
+    assert update["added_files"] == []
+    assert (
+        set(update["changed_files"])
+        == WEBDAV_MKCOL_FOLDERS_MCP_BULK_COMMIT_SCOPE_NOTIFICATION_ROUTE_M3U_CHANGES_AND_STATS_FOCUS_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1307
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_webdav_mkcol_folders_mcp_bulk_commit_scope_notification_route_m3u_changes_and_stats_focus_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_webdav_mkcol_folders_mcp_bulk_commit_scope_notification_route_m3u_changes_and_stats_focus(
+        manifest
+    )
+    result = verifier.verify(ROOT, manifest)
+    key = "webdav_mkcol_folders_mcp_bulk_commit_scope_notification_route_m3u_changes_and_stats_focus"
+    assert result[key] == manifest[key]
+
+
 RESTART_GATE_BULK_COMMIT_REFUSAL_OPEN_FILE_CHECKSUM_REAL_WEBDAV_AND_IGNORED_BUILD_OUTPUT_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -642,6 +721,9 @@ RESTART_GATE_BULK_COMMIT_REFUSAL_OPEN_FILE_CHECKSUM_REAL_WEBDAV_AND_IGNORED_BUIL
 def _before_restart_gate_bulk_commit_refusal_open_file_checksum_real_webdav_and_ignored_build_output(
     manifest,
 ):
+    manifest = _before_webdav_mkcol_folders_mcp_bulk_commit_scope_notification_route_m3u_changes_and_stats_focus(
+        manifest
+    )
     key = "restart_gate_bulk_commit_refusal_open_file_checksum_real_webdav_and_ignored_build_output"
     update = manifest[key]
     assert update["base_commit"] == "95b5043a45b99a64239773542161da6ba09fcfcb"

@@ -591,7 +591,7 @@
     {
       "executable": false,
       "path": "backend/auth/__init__.py",
-      "sha256": "0bd641652b89292695072de6626ab8422ad79f79a08937dd47b2761e5e0a9530",
+      "sha256": "4f5a4271a8a202bf6636194976718aa308fccc4c94e38daa3b99b2b2ce1c7273",
       "type": "file"
     },
     {
@@ -615,13 +615,13 @@
     {
       "executable": false,
       "path": "backend/auth/dependencies.py",
-      "sha256": "e15ade6d43b80b22afea3894e6afe45a68e5e518883a72c667805092e405618d",
+      "sha256": "8c0b7aaaca190a190d88fef0a607fc11693ada18d0c1fb76d63f5ac14acbba45",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/auth/mcp_capabilities.py",
-      "sha256": "67920e6026d5556fe21b0f16291665c5979a860fa19de7e7ff8f0f66184b4d2a",
+      "sha256": "8c51af7bc069da9d37adc6dc7c40dc56bfcf69ca07b36e9f4ac506667b26dcb2",
       "type": "file"
     },
     {
@@ -837,7 +837,7 @@
     {
       "executable": false,
       "path": "backend/cloud_storage/webdav_adapter.py",
-      "sha256": "281687cc0436d2ce7c23b6648298a5f3b5e9551b4cf5434066b7b2f7aea541db",
+      "sha256": "0c21e5227bdb460657a7a9b5b342627d67205800786c493fb7d123773dab08ad",
       "type": "file"
     },
     {
@@ -1200,7 +1200,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "b5829852a9f3d762a3882e8fc23f68c7022b6f78c48881dea695fe0bc1403f89",
+      "sha256": "9014d6d1171ff3577bea43417b816fb4abca9763b506e59311ef3f423fa1e223",
       "type": "file"
     },
     {
@@ -1374,7 +1374,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "78f16ac504e67d060c31e5fc93d7f05dcd2cd9fb83cebe36e68b8288ae3e8708",
+      "sha256": "73c97744f11dd057a389fd25d5f09a3589467269baae620e955d43cb01d43a97",
       "type": "file"
     },
     {
@@ -1398,7 +1398,7 @@
     {
       "executable": false,
       "path": "backend/routers/channels.py",
-      "sha256": "d4d5473c9a07752b96fc20b247602cc58c4946359e838c1160b989d68bf1c205",
+      "sha256": "c1571c34e95c98928f6b16d4b7b1e999d4e646c2c570b7d11b3d29b15a150c6c",
       "type": "file"
     },
     {
@@ -1482,7 +1482,7 @@
     {
       "executable": false,
       "path": "backend/routers/notifications.py",
-      "sha256": "1d62e3d8c741632c53cac319c8a975e0764d67f90865b31699ab822979c94564",
+      "sha256": "7abdb903b1aa326500904e20366400daf04b9a488877894e21547748c54c1535",
       "type": "file"
     },
     {
@@ -2130,7 +2130,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "432e1e561a28577868452423dfc3f938631b36c68cf59cb788982d72b83463b3",
+      "sha256": "c6e3d0209aa8de93f94d2d376e61064c31156b57f0d803c89933dcfa1cb7b31a",
       "type": "file"
     },
     {
@@ -5328,19 +5328,19 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/M3UChangesTab.css",
-      "sha256": "a2416a13acbc2be6a4e6bcbb620cf897c2ffc66aed5f249b2f8cc3a04cdbff3b",
+      "sha256": "e6eac9725e09f39adc1b67496d327091534d4cc96879b0aab0bb1b10076824e5",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/tabs/M3UChangesTab.test.tsx",
-      "sha256": "161a5982329e856b90af1b4fc001e2680f90959b9a07951e8857bf82e4a34d29",
+      "sha256": "91c61ab1268b5f01c0fa0d95001db7776266fe63a3806c999e084fce276bf4bc",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/tabs/M3UChangesTab.tsx",
-      "sha256": "07ff6ab317080a366f71a8ca968127d3abdd52ba5ea2bc4c9757a653e3d8a94f",
+      "sha256": "00ffbc212e9eaa7cfd720148a00a1694d8d29225972ea3338527d34a4149598a",
       "type": "file"
     },
     {
@@ -5472,7 +5472,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/ProvidersPanel.tsx",
-      "sha256": "bb167d0f761f505385576210b6f3c3d05636f58f61587679bd5e2fa80ab4bc93",
+      "sha256": "55ebdd7b90e6a8fac40edb3746b7c754b3de8a0395fefd947e13ee5e67e331d1",
       "type": "file"
     },
     {
@@ -5640,7 +5640,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/UserStatsPanel.tsx",
-      "sha256": "5c2de641cf2c01577b3dccaab66893d767f331a086a95c5f4faf50727fa110af",
+      "sha256": "c68a1779c4ff58192ce97419527cb9ba5b012333528422d2dffc00a7337f81d6",
       "type": "file"
     },
     {
@@ -5670,7 +5670,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/statsCharts.realRecharts.test.tsx",
-      "sha256": "656398a59762a66eb51883cf9386b023101430afb4b841ad18d489f9da601bee",
+      "sha256": "26072c2acebc4306bf0b43ed933fd20b8be61ff687469fe22821267f037ba9ac",
       "type": "file"
     },
     {
@@ -7832,7 +7832,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/channels.py",
-      "sha256": "198b36e3646f26fc08e9734b7ff9a3982af6d5f9a83251a7597edcc18d9d0974",
+      "sha256": "02043509ee1830b44fea0ca8834dda8a1c1900ac3838e8ba5f0cb27b713c1dd4",
       "type": "file"
     },
     {
@@ -13619,5 +13619,44 @@
     "previous_manifest_sha256": "17af7f39dc4030e9b585e78e6304c7b3ddeaf078c5d1cde924918643dc8f00b0",
     "scope": "The notification bell's Restart Services disabled for a non-admin, tests pinning that bulk commit refuses a non-admin, the DBAS backup checksum taken from the open file it uploads, the WebDAV adapter tested against a real WebDAV server with the fake client retired, and the seal verifier skipping gitignored build output in a git work tree (beads xv81s, e0hxz, zj5gx, uuwxd, eh1s2, ojsw3, jf9m3, c0fmc, qo0uj; base 95b5043a4, the 0289 merge). frontend/src/components/NotificationCenter.tsx disables the bell's Restart Services action for a non-admin with the shared admin-only title and names it in the admin-only notice (updated test frontend/src/components/NotificationCenter.test.tsx); eh1s2 changes only backend/tests, which is not inventoried. backend/tasks/dbas_backup.py opens the ZIP and its sidecar once before the checksum check and hashes the open ZIP with positional reads; the hash must equal the sidecar's and the builder's, and a mismatch uploads to no target and prunes nothing. backend/scripts/verify_test_deps.py requires wsgidav, the test-only dependency locked in backend/tests/requirements-test.txt. scripts/verify_alpine_application_source.py skips untracked files ignored by a committed, unmodified .gitignore when the root is a git work tree, and reports their count as ignored_untracked_excluded; .gitignore re-admits nine reviewed docs screenshots by name and frontend/test-results/.last-run.json is no longer tracked; neither file is inventoried. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). No inventoried file is added or removed. Changed files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
     "version": "0.18.2-0290"
+  },
+  "webdav_mkcol_folders_mcp_bulk_commit_scope_notification_route_m3u_changes_and_stats_focus": {
+    "added_files": [],
+    "base_commit": "245caaa23c599a4575d56e58ea1fdd88fdbdd931",
+    "beads": [
+      "enhancedchannelmanager-45996",
+      "enhancedchannelmanager-dfq2g",
+      "enhancedchannelmanager-f2a14",
+      "enhancedchannelmanager-met8h",
+      "enhancedchannelmanager-pwx2l",
+      "enhancedchannelmanager-2zyrk",
+      "enhancedchannelmanager-ejh3k",
+      "enhancedchannelmanager-rltz8",
+      "enhancedchannelmanager-vs444",
+      "enhancedchannelmanager-t1r7d",
+      "enhancedchannelmanager-x4mom",
+      "enhancedchannelmanager-dis93"
+    ],
+    "changed_files": {
+      "backend/auth/__init__.py": "0bd641652b89292695072de6626ab8422ad79f79a08937dd47b2761e5e0a9530",
+      "backend/auth/dependencies.py": "e15ade6d43b80b22afea3894e6afe45a68e5e518883a72c667805092e405618d",
+      "backend/auth/mcp_capabilities.py": "67920e6026d5556fe21b0f16291665c5979a860fa19de7e7ff8f0f66184b4d2a",
+      "backend/cloud_storage/webdav_adapter.py": "281687cc0436d2ce7c23b6648298a5f3b5e9551b4cf5434066b7b2f7aea541db",
+      "backend/main.py": "b5829852a9f3d762a3882e8fc23f68c7022b6f78c48881dea695fe0bc1403f89",
+      "backend/routers/backup.py": "78f16ac504e67d060c31e5fc93d7f05dcd2cd9fb83cebe36e68b8288ae3e8708",
+      "backend/routers/channels.py": "d4d5473c9a07752b96fc20b247602cc58c4946359e838c1160b989d68bf1c205",
+      "backend/routers/notifications.py": "1d62e3d8c741632c53cac319c8a975e0764d67f90865b31699ab822979c94564",
+      "frontend/package.json": "432e1e561a28577868452423dfc3f938631b36c68cf59cb788982d72b83463b3",
+      "frontend/src/components/tabs/M3UChangesTab.css": "a2416a13acbc2be6a4e6bcbb620cf897c2ffc66aed5f249b2f8cc3a04cdbff3b",
+      "frontend/src/components/tabs/M3UChangesTab.test.tsx": "161a5982329e856b90af1b4fc001e2680f90959b9a07951e8857bf82e4a34d29",
+      "frontend/src/components/tabs/M3UChangesTab.tsx": "07ff6ab317080a366f71a8ca968127d3abdd52ba5ea2bc4c9757a653e3d8a94f",
+      "frontend/src/components/tabs/ProvidersPanel.tsx": "bb167d0f761f505385576210b6f3c3d05636f58f61587679bd5e2fa80ab4bc93",
+      "frontend/src/components/tabs/UserStatsPanel.tsx": "5c2de641cf2c01577b3dccaab66893d767f331a086a95c5f4faf50727fa110af",
+      "frontend/src/components/tabs/statsCharts.realRecharts.test.tsx": "656398a59762a66eb51883cf9386b023101430afb4b841ad18d489f9da601bee",
+      "mcp-server/tools/channels.py": "198b36e3646f26fc08e9734b7ff9a3982af6d5f9a83251a7597edcc18d9d0974"
+    },
+    "previous_manifest_sha256": "0788e3fdbc20e008b2f9cadb778e8adf11c7bef2138daffb1196a9aab1a6abb5",
+    "scope": "WebDAV uploads creating the missing folders of the Upload Path with MKCOL, an MCP bulk commit refused when it holds an operation type whose direct route the MCP allow-list refuses, DELETE /api/notifications/by-source reachable, the M3U Changes row, permission-denied and toolbar-width fixes, hidden Stats charts out of the tab order, and CI test hygiene (beads 45996, dfq2g, f2a14, met8h, pwx2l, 2zyrk, ejh3k, rltz8, vs444, t1r7d, x4mom, dis93; base 245caaa23, the 0290 merge). backend/cloud_storage/webdav_adapter.py checks the remote path with cloud_storage.remote_path.split_remote_path, creates each folder with MKCOL through the pinned client before the PUT, and returns fixed text for a refused path or a 401, 403 or 507 MKCOL. backend/auth/mcp_capabilities.py maps each bulk-commit operation type to its direct route and lists the refused types; backend/auth/dependencies.py, exported from backend/auth/__init__.py, tells whether a request comes from the MCP sidecar, in every auth posture; backend/routers/channels.py refuses such a batch whole with 403 before any work; mcp-server/tools/channels.py no longer advertises renameChannelGroup and names the four refused types. backend/routers/notifications.py declares the by-source delete route before the delete-by-id route. frontend/src/components/tabs/M3UChangesTab.tsx and frontend/src/components/tabs/M3UChangesTab.css give each change row a sibling expand button, withhold the exclusion controls from a denied user and size the filter selects to their labels (updated test frontend/src/components/tabs/M3UChangesTab.test.tsx). frontend/src/components/tabs/UserStatsPanel.tsx and frontend/src/components/tabs/ProvidersPanel.tsx turn off the accessibility layer of charts inside aria-hidden containers (updated test frontend/src/components/tabs/statsCharts.realRecharts.test.tsx). met8h, pwx2l, 2zyrk, ejh3k and dis93 change only backend/tests, e2e, scripts, .github/workflows/build.yml and playwright.verification.config.ts, none of which is inventoried. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). No inventoried file is added or removed. Changed files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
+    "version": "0.18.2-0291"
   }
 }
