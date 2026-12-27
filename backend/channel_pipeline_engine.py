@@ -2312,13 +2312,18 @@ class ChannelPipelineEngine:
              reference no read could confirm is kept, and a 400 with nothing
              confirmed gone, or a second write that fails, is still a
              failure (:meth:`_write_snapshot_channel`).
-          8. A group the run created that Dispatcharr 0.33+ refuses to delete
-             because an M3U account links it is left in place: no retry can
-             change that, so it is listed in ``entities_not_reverted`` in the
-             no-snapshot rollback's shape (``reason`` ``rejected``,
-             ``statusCode``, ``refusal`` ``m3u_account_linked``) and does
-             not hold the run open (bead ew4p6). Any other failed delete of a
-             run-created entity is a ``failed_channels`` entry.
+          8. A channel or group the run created whose delete Dispatcharr
+             refused for good (a permanent 4xx, classified as on the
+             no-snapshot rollback: ``rejected`` is not in
+             :attr:`_RETRYABLE_ENTITY_REASONS`) is left in place: no retry
+             can change that, so it is listed in ``entities_not_reverted`` in
+             the rollback's shape (``reason`` ``rejected``, ``statusCode``,
+             and ``refusal`` ``m3u_account_linked`` for a group an M3U
+             account links) and does not hold the run open (beads ew4p6 and
+             9bnrd). A 404 on its own URL, with the connection confirmed, is
+             already gone and counts as removed. Any other failed delete (a
+             5xx, 401, 403, 408, 409, 425, 429 or network error) is a
+             ``failed_channels`` entry.
 
         Args:
             execution_id: ID of the execution whose pre-run state to restore.
@@ -2403,11 +2408,12 @@ class ChannelPipelineEngine:
             # counts a 404 on the entity's own URL (already deleted) as done
             # once the connection check passes, so a retry is safe. A
             # delete that fails is listed in failed_channels and holds the run
-            # open for that retry (bead hjtln.17). The one exception is a
-            # group Dispatcharr 0.33+ refuses to delete because an M3U account
-            # links it: no retry can change that, so, as on the no-snapshot
-            # rollback, it is listed in entities_not_reverted and the group is
-            # left in place without holding the run open (bead ew4p6).
+            # open for that retry (bead hjtln.17). A delete Dispatcharr
+            # refused for good (``rejected``: a permanent 4xx, such as a group
+            # an M3U account links) is final, exactly as on the no-snapshot
+            # rollback, whose _RETRYABLE_ENTITY_REASONS decides it here too:
+            # the entity is left in place, listed in entities_not_reverted,
+            # and does not hold the run open (beads ew4p6 and 9bnrd).
             created = execution.get_created_entities()
             removed_channels = 0
             failed_channels: list[dict] = []
@@ -2415,7 +2421,7 @@ class ChannelPipelineEngine:
             for entity in reversed(created):
                 failure = await self._rollback_created_entity(entity)
                 if failure is not None:
-                    if failure.get("refusal") == M3U_ACCOUNT_LINKED_REFUSAL:
+                    if failure.get("reason") not in self._RETRYABLE_ENTITY_REASONS:
                         entities_not_reverted.append(
                             self._entity_not_reverted(entity, failure)
                         )
@@ -2552,8 +2558,8 @@ class ChannelPipelineEngine:
                 "[AUTO-CREATE-ENGINE] Restore complete for execution %s: "
                 "%s created channel(s) removed, %s channel(s) restored, "
                 "%s skipped (not found in Dispatcharr), %s reference(s) "
-                "dropped (no longer in Dispatcharr), %s group(s) left in "
-                "place (linked to an M3U account), %s failed",
+                "dropped (no longer in Dispatcharr), %s created item(s) left "
+                "in place (Dispatcharr refused the delete), %s failed",
                 execution_id, removed_channels, restored_channels,
                 len(skipped_channels), len(dropped_references),
                 len(entities_not_reverted), len(failed_channels),

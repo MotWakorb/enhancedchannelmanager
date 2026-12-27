@@ -186,17 +186,19 @@ def _snapshot_restore_text(
             f"\n{len(dropped_refs)} reference(s) no longer in Dispatcharr "
             f"(the rest of each channel was restored): {detail}"
         )
-    # Bead ew4p6: a group the run created that Dispatcharr refuses to delete
-    # because an M3U account links it is left in place. No retry can change
-    # that, so it does not hold the run open and gets no retry hint.
+    # Beads ew4p6 and 9bnrd: a channel or group the run created whose delete
+    # Dispatcharr refused for good (a permanent 4xx, such as a group an M3U
+    # account links) is left in place. No retry can change that, so it does
+    # not hold the run open and gets no retry hint.
     left_in_place = [
         e for e in result.get("entities_not_reverted") or [] if isinstance(e, dict)
     ]
     if left_in_place:
-        detail = "; ".join(_describe_entity_not_reverted(e) for e in left_in_place)
+        detail = "; ".join(_describe_left_in_place(e) for e in left_in_place)
         msg += (
-            f"\n{len(left_in_place)} run-created group(s) left in place "
-            f"(a retry cannot delete them): {detail}"
+            f"\n{len(left_in_place)} run-created channel(s) or group(s) left in "
+            f"place because Dispatcharr refused to delete them (a retry cannot "
+            f"change that): {detail}"
         )
     if failed_channels:
         retry_phrase = (
@@ -563,6 +565,19 @@ def _describe_entity_not_reverted(item: dict) -> str:
             )
         return f"{label}: Dispatcharr refused the change (HTTP {item.get('statusCode')})"
     return f"{label}: its earlier state could not be written back"
+
+
+def _describe_left_in_place(item: dict) -> str:
+    """One line for a run-created entity a snapshot restore left in place:
+    every such entry is a delete Dispatcharr refused for good (bead 9bnrd)."""
+    if item.get("refusal") == "m3u_account_linked":
+        return _describe_entity_not_reverted(item)
+    kind = item.get("entityType") or "entity"
+    name = item.get("entityName") or item.get("entityId")
+    return (
+        f"{kind} {name} (#{item.get('entityId')}): Dispatcharr refused to "
+        f"delete it (HTTP {item.get('statusCode')})"
+    )
 
 # ---------------------------------------------------------------------------
 # Polling constants for run_channel_pipeline (bd-1wq7z.8).

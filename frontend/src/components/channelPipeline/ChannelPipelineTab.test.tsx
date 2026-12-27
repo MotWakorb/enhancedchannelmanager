@@ -3400,6 +3400,31 @@ describe('ChannelPipelineTab', () => {
       expect(screen.queryByTestId('revert-failed-channels')).not.toBeInTheDocument();
     });
 
+    // Bead 9bnrd: any delete Dispatcharr refused for good leaves the entity
+    // in place, a channel as well as a group.
+    it('names a channel whose delete Dispatcharr refused for good', async () => {
+      await confirmRevertWith({
+        success: true,
+        removed_channels: 0,
+        restored_channels: 4,
+        skipped_channels: [],
+        failed_channels: [],
+        entities_not_reverted: [
+          {
+            entityType: 'channel', entityId: 900, entityName: 'New Sports',
+            reason: 'rejected', statusCode: 422,
+          },
+        ],
+      });
+
+      const left = screen.getByTestId('revert-left-in-place');
+      expect(left).toHaveTextContent(
+        'Dispatcharr refused to delete the channel New Sports (HTTP 422).',
+      );
+      expect(screen.getByTestId('revert-left-in-place-count').textContent).toBe('1');
+      expect(screen.queryByTestId('revert-partial-failure')).not.toBeInTheDocument();
+    });
+
     it('renders a response without skipped_channels from an older server', async () => {
       await confirmRevertWith({
         success: true,

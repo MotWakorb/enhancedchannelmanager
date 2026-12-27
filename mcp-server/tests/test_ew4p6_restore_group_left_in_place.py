@@ -54,10 +54,32 @@ async def test_the_group_is_named_with_the_reason_and_no_retry_hint(tool):
     assert text == (
         "Snapshot restore for execution 9: 5 channel(s) restored to their "
         "pre-run state, 0 run-created channel(s) deleted.\n"
-        "1 run-created group(s) left in place (a retry cannot delete them): "
+        "1 run-created channel(s) or group(s) left in place because "
+        "Dispatcharr refused to delete them (a retry cannot change that): "
         "group Sports (#77): Dispatcharr refused to delete it because it is "
         "linked to an M3U account (HTTP 400)"
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool", ["restore_channel_pipeline_snapshot", "rollback_channel_pipeline"])
+async def test_a_channel_refused_for_good_is_named_with_its_status(tool):
+    """Bead 9bnrd: any permanent refusal leaves the entity in place."""
+    channel = {
+        "entityType": "channel", "entityId": 900, "entityName": "New Sports",
+        "reason": "rejected", "statusCode": 422,
+    }
+
+    text = await _call(tool, _response(entities_not_reverted=[channel, LEFT_GROUP]))
+
+    assert text.splitlines()[1] == (
+        "2 run-created channel(s) or group(s) left in place because "
+        "Dispatcharr refused to delete them (a retry cannot change that): "
+        "channel New Sports (#900): Dispatcharr refused to delete it (HTTP 422); "
+        "group Sports (#77): Dispatcharr refused to delete it because it is "
+        "linked to an M3U account (HTTP 400)"
+    )
+    assert "re-running" not in text
 
 
 @pytest.mark.asyncio

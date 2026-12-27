@@ -199,6 +199,16 @@ const describeEntityNotReverted = (e: EntityNotReverted): string => {
 };
 
 /**
+ * The sentence for one run-created channel or group a snapshot restore left
+ * in place: every such entry is a delete Dispatcharr refused for good (beads
+ * ew4p6 and 9bnrd).
+ */
+const describeLeftInPlace = (e: EntityNotReverted): string => {
+  if (e.refusal === 'm3u_account_linked') return describeEntityNotReverted(e);
+  return `Dispatcharr refused to delete the ${e.entityType} ${e.entityName || `#${e.entityId}`} (HTTP ${e.statusCode}).`;
+};
+
+/**
  * The sentences for channels or groups the rollback did not revert (bead
  * hjtln.17).
  */
@@ -2571,16 +2581,17 @@ export function ChannelPipelineTab({ userTimezone = '' }: ChannelPipelineTabProp
                   </ul>
                 </div>
               )}
-              {/* Bead ew4p6: a group the run created that Dispatcharr will
-                  not delete because an M3U account links it. No retry can
-                  change that, so it is named, not counted as a failure. */}
+              {/* Beads ew4p6 and 9bnrd: a channel or group the run created
+                  whose delete Dispatcharr refused for good (such as a group
+                  an M3U account links). No retry can change that, so it is
+                  named, not counted as a failure. */}
               {(revertResult.entities_not_reverted ?? []).length > 0 && (
                 <div className="revert-failed-channels" data-testid="revert-left-in-place">
                   <h4 className="revert-failed-title">Left in place</h4>
                   <ul className="revert-failed-list">
                     {(revertResult.entities_not_reverted ?? []).map((e: EntityNotReverted) => (
                       <li key={`${e.entityType}-${e.entityId}`} className="revert-failed-item">
-                        <span className="revert-failed-name">{describeEntityNotReverted(e)}</span>
+                        <span className="revert-failed-name">{describeLeftInPlace(e)}</span>
                       </li>
                     ))}
                   </ul>

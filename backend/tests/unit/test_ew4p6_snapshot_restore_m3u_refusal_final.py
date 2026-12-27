@@ -160,18 +160,35 @@ class TestTheJournalNamesTheGroup:
         assert response.json()["entities_not_reverted"] == [LEFT_GROUP]
         assert journal.log_entry.call_args.kwargs["description"] == (
             f"{prefix}: removed 0 created channel(s), restored 1 channel(s), "
-            f"left 1 group(s) in place, linked to an M3U account (groups {GROUP_ID})"
+            f"left 1 created item(s) in place that Dispatcharr refused to delete "
+            f"(group {GROUP_ID}: linked to an M3U account)"
         )
 
 
-class TestOtherFailuresStayRetryable:
+class TestOtherFailures:
+    """Since bead 9bnrd any permanent refusal is final too (see
+    test_9bnrd_*); only the M3U-link one carries ``refusal``."""
+
+    @pytest.mark.asyncio
+    async def test_another_400_is_final_but_carries_no_reason(self, db):
+        execution_id = _record_run(db, created=[GROUP], snapshot_channels=SNAPSHOT)
+        client = FakeDispatcharr({CHANNEL: [10]}, existing_streams={10})
+        client.delete_channel_group.side_effect = _group_refusal(OTHER_BODY)
+
+        result = await ChannelPipelineEngine(client).restore_snapshot(execution_id)
+
+        assert result["failed_channels"] == []
+        assert result["entities_not_reverted"] == [{
+            key: value for key, value in LEFT_GROUP.items() if key != "refusal"
+        }]
+        assert _status(db, execution_id) == "rolled_back"
+        assert "hunter2" not in json.dumps(result)
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("error", [
-        _group_refusal(OTHER_BODY),
         _group_refusal(ASSOCIATION_BODY, status=500),
         BAD_GATEWAY,
-    ], ids=["other-400", "association-text-on-a-500", "network"])
+    ], ids=["association-text-on-a-500", "network"])
     async def test_the_group_holds_the_run_open(self, db, error):
         execution_id = _record_run(db, created=[GROUP], snapshot_channels=SNAPSHOT)
         client = FakeDispatcharr({CHANNEL: [10]}, existing_streams={10})
@@ -190,9 +207,9 @@ class TestOtherFailuresStayRetryable:
         assert "hunter2" not in json.dumps(result)
 
     @pytest.mark.asyncio
-    async def test_a_channel_refused_with_the_group_text_holds_the_run_open(self, db):
-        """The refusal is the group delete's; a channel delete refused with the
-        same body is an ordinary failed delete."""
+    async def test_a_channel_refused_with_the_group_text_gets_no_group_reason(self, db):
+        """The reason is the group delete's; a channel delete refused with the
+        same body is a plain permanent refusal."""
         channel = {"type": "channel", "id": 900, "name": "New Sports"}
         execution_id = _record_run(db, created=[channel], snapshot_channels=SNAPSHOT)
         client = FakeDispatcharr({CHANNEL: [10], 900: []}, existing_streams={10})
@@ -204,6 +221,9 @@ class TestOtherFailuresStayRetryable:
 
         result = await ChannelPipelineEngine(client).restore_snapshot(execution_id)
 
-        assert [f["id"] for f in result["failed_channels"]] == [900]
-        assert result["entities_not_reverted"] == []
-        assert _status(db, execution_id) == "completed"
+        assert result["failed_channels"] == []
+        assert result["entities_not_reverted"] == [{
+            "entityType": "channel", "entityId": 900, "entityName": "New Sports",
+            "reason": "rejected", "statusCode": 400,
+        }]
+        assert _status(db, execution_id) == "rolled_back"
