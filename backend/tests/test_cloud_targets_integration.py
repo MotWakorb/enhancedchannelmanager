@@ -319,8 +319,9 @@ class TestWebDAVTlsPolicy:
 class _FakeWebDAVClient:
     """Async-context fake for ``pinned_async_client`` — records requests.
 
-    Answers PROPFIND (test_connection) and PUT (upload) with a 2xx response so
-    the REAL WebDAVAdapter logic on either side of the transport runs.
+    Answers PROPFIND (test_connection), MKCOL (the upload's folders, bead
+    45996) and PUT (upload) with 201 so the REAL WebDAVAdapter logic on
+    either side of the transport runs.
     """
 
     def __init__(self):
@@ -334,6 +335,7 @@ class _FakeWebDAVClient:
 
     def _ok(self):
         resp = MagicMock()
+        resp.status_code = 201
         resp.raise_for_status = MagicMock()
         return resp
 
@@ -427,7 +429,13 @@ class TestWebDAVEndToEnd:
                         artifact, f"{row.upload_path}/{artifact.name}"
                     )
                 assert result.success is True, result.error
-                put = fake_upload.requests[0]
+                # The Upload Path folder is created first (bead 45996),
+                # through the same pinned client, then one PUT.
+                mkcol, put = fake_upload.requests
+                assert mkcol["method"] == "MKCOL"
+                assert mkcol["url"].endswith("/remote.php/dav/files/ecm/ecm-backups/")
+                assert "93.184.216.34" in mkcol["url"]
+                assert mkcol["headers"]["Authorization"] == expected_auth
                 assert put["method"] == "PUT"
                 # Streamed from disk, not buffered into RAM.
                 assert put["content_is_bytes"] is False
