@@ -14,6 +14,7 @@ All network/SDK is mocked — NO live cloud calls.
 from __future__ import annotations
 
 import ipaddress
+import os
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -167,7 +168,7 @@ class TestGDriveSsrfRefusedBeforeSocket:
 # ===========================================================================
 class TestExecutorWrapping:
     @pytest.mark.asyncio
-    async def test_s3_upload_file_runs_in_executor(self, tmp_path):
+    async def test_s3_upload_fileobj_runs_in_executor(self, tmp_path):
         adapter = get_adapter("s3", {
             "bucket_name": "b", "access_key_id": "AKIAEXAMPLE", "secret_access_key": "S",
         })
@@ -180,17 +181,18 @@ class TestExecutorWrapping:
             import threading
             seen["thread"] = threading.current_thread().name
 
-        mock_client.upload_file.side_effect = _record_upload
+        mock_client.upload_fileobj.side_effect = _record_upload
         with patch.object(adapter, "_get_client", return_value=mock_client):
             result = await adapter.upload(_artifact(tmp_path), "backups/a.zip")
         assert result.success is True
-        mock_client.upload_file.assert_called_once()
+        mock_client.upload_fileobj.assert_called_once()
         assert seen.get("thread") and "MainThread" not in seen["thread"]
 
     @pytest.mark.asyncio
-    async def test_s3_upload_passes_path_not_bytes(self, tmp_path):
-        """boto3.upload_file is called with the file PATH (it streams from disk),
-        never with whole-file bytes — proves no .read() into RAM."""
+    async def test_s3_upload_passes_a_file_object_not_bytes_or_a_path(self, tmp_path):
+        """boto3.upload_fileobj gets a readable file object over the open
+        artifact (bead dn77m), never whole-file bytes and never a path that
+        boto3 would re-open."""
         artifact = _artifact(tmp_path)
         adapter = get_adapter("s3", {
             "bucket_name": "b", "access_key_id": "A", "secret_access_key": "S",
@@ -198,10 +200,10 @@ class TestExecutorWrapping:
         mock_client = MagicMock()
         with patch.object(adapter, "_get_client", return_value=mock_client):
             await adapter.upload(artifact, "backups/a.zip")
-        call = mock_client.upload_file.call_args
-        assert call.args[0] == str(artifact)  # the on-disk path
-        # No bytes object anywhere in the call args.
-        assert not any(isinstance(a, (bytes, bytearray)) for a in call.args)
+        assert mock_client.upload_file.call_count == 0
+        call = mock_client.upload_fileobj.call_args
+        assert hasattr(call.args[0], "read")
+        assert not any(isinstance(a, (bytes, bytearray, str, os.PathLike)) for a in call.args[:1])
 
     @pytest.mark.asyncio
     async def test_gdrive_reads_bounded_chunks_in_a_worker_thread(self, tmp_path, fake_drive):
@@ -223,8 +225,9 @@ class TestExecutorWrapping:
              patch.object(gdrive_adapter, "_CHUNK_SIZE", 1024):
             result = await drive.adapter().upload(_artifact(tmp_path), "a.zip")
         assert result.success is True, result.error
-        assert len(reads) == 5  # 4100 bytes in 1024-byte reads
-        assert all(size == 1024 for _thread, size in reads)
+        # 4100 bytes in reads of at most 1024; the last asks only for the
+        # 4 bytes left (bead dn77m: never past the size the session declared).
+        assert [size for _thread, size in reads] == [1024, 1024, 1024, 1024, 4]
         assert all("MainThread" not in thread for thread, _size in reads)
 
 

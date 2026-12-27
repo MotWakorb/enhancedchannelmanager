@@ -14,13 +14,15 @@ Security posture (HARD ACs, grooming SRE + Security):
   metadata endpoint. The httpx client then CONNECTS by the validated IP
   (resolve-then-connect-by-IP), preserving the hostname for TLS SNI + ``Host:``.
 
-* **Stream from disk.** The upload sends the artifact via httpx's file-object
-  streaming (``content=<open file handle>``) — httpx reads the body in chunks,
-  so the whole artifact is NEVER buffered into RAM (HARD AC #2).
+* **Stream from the open file.** The upload sends the artifact from the file
+  the caller opened (bead dn77m), as an async body of bounded pieces
+  (:func:`cloud_storage.types.iter_file_chunks`) with a
+  ``Content-Length``, so the whole artifact is NEVER buffered into RAM
+  (HARD AC #2) and the file is never re-opened by path.
 
 * **Executor safety.** Reads/writes are async httpx calls on the event loop;
-  the only blocking primitive is opening the local file handle, which is
-  negligible. No blocking SDK call runs on the loop (HARD AC #1).
+  each file read runs in a worker thread. No blocking SDK call runs on the
+  loop (HARD AC #1).
 
 * **Credential masking.** Any logged/surfaced string is passed through
   :func:`cloud_storage.upload_security.redact_secrets` so Authorization headers
@@ -37,13 +39,15 @@ from __future__ import annotations
 import base64
 import logging
 import time
-from pathlib import Path
+from pathlib import PurePosixPath
+from typing import BinaryIO
 from urllib.parse import quote, urlsplit
 
 from cloud_storage.types import (
     CloudStorageAdapter,
     ConnectionTestResult,
     UploadResult,
+    iter_file_chunks,
 )
 from cloud_storage.upload_security import (
     SSRFError,
@@ -128,20 +132,26 @@ class WebDAVAdapter(CloudStorageAdapter):
         }
 
     # -- ABC surface -------------------------------------------------------
-    async def upload(self, local_path: Path, remote_path: str) -> UploadResult:
+    async def _upload_open(self, handle: BinaryIO, size: int, remote_path: str) -> UploadResult:
         start = time.time()
+        name = PurePosixPath(remote_path).name
         try:
             target, display_url, connect_url = self._validate(remote_path)
-            file_size = local_path.stat().st_size
+            file_size = size
             req = self._request_kwargs(target)
+            # A streamed body has no length of its own; without this httpx
+            # sends it chunked, which some WebDAV servers refuse for PUT.
+            req["headers"]["Content-Length"] = str(size)
 
             async with pinned_async_client(
                 target, verify=not self.insecure, timeout=UPLOAD_TIMEOUT_SECONDS
             ) as client:
-                # Stream the artifact from the on-disk file — httpx reads the
-                # body in chunks, never buffering the whole file into RAM.
-                with open(local_path, "rb") as fh:
-                    resp = await client.put(connect_url, content=fh, **req)
+                # Stream the artifact from the open file in bounded pieces,
+                # never buffering it whole (bead dn77m). An AsyncClient needs
+                # an async body: a sync file object raises before sending.
+                resp = await client.put(
+                    connect_url, content=iter_file_chunks(handle, size), **req,
+                )
                 resp.raise_for_status()
 
             duration_ms = int((time.time() - start) * 1000)
@@ -150,7 +160,7 @@ class WebDAVAdapter(CloudStorageAdapter):
             # material — is returned via UploadResult.remote_url, never logged.
             logger.info(
                 "[WEBDAV] Uploaded %s to host %s (%s bytes, %sms)",
-                local_path.name, target.hostname, file_size, duration_ms,
+                name, target.hostname, file_size, duration_ms,
             )
             return UploadResult(
                 success=True, remote_url=display_url, file_size=file_size,
@@ -160,7 +170,7 @@ class WebDAVAdapter(CloudStorageAdapter):
             duration_ms = int((time.time() - start) * 1000)
             # Fixed text in the result; the refusal's host and address only in
             # the log (bead 54kos).
-            logger.warning("[WEBDAV] Upload of %s refused by SSRF policy", local_path.name)
+            logger.warning("[WEBDAV] Upload of %s refused by SSRF policy", name)
             return UploadResult(
                 success=False, error=refused_destination_text(_REFUSAL_SUBJECT, e),
                 duration_ms=duration_ms,
@@ -171,7 +181,7 @@ class WebDAVAdapter(CloudStorageAdapter):
             # (bead 313r6).
             logger.warning(
                 "[WEBDAV] Upload of %s failed: %s: %s",
-                local_path.name, type(e).__name__, exception_log_text(e),
+                name, type(e).__name__, exception_log_text(e),
             )
             return UploadResult(
                 success=False, error=provider_failure_text("WebDAV", e, _MISSING),
