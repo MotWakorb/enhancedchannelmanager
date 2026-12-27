@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1307
+    assert len(manifest["files"]) == 1308
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -628,6 +628,87 @@ NON_ADMIN_LOGIN_NOTICE_SYNC_EXCLUSION_ROLLBACK_REFUSAL_AND_LOCKED_STREAM_PROFILE
 )
 
 
+TLS_PLAN_PAIR_FORWARDING_CLEANUP_ROLLBACK_RESUME_MCP_DIGEST_DELIVERY_SCOPE_AND_ACTION_PINS_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/auth/mcp_capabilities.py",
+        "backend/channel_pipeline_engine.py",
+        "backend/models.py",
+        "backend/routers/m3u_digest.py",
+        "backend/services/event_sync_cleanup.py",
+        "backend/tls/subprocess_proxy.py",
+        "mcp-server/log_redaction.py",
+        "mcp-server/tools/m3u.py",
+        "mcp-server/tools/tasks.py",
+    }
+)
+
+TLS_PLAN_PAIR_FORWARDING_CLEANUP_ROLLBACK_RESUME_MCP_DIGEST_DELIVERY_SCOPE_AND_ACTION_PINS_ADDED_FILES = frozenset(
+    {"mcp-server/tests/test_obyyh_http_client_logger_hierarchy.py"}
+)
+
+
+def _before_tls_plan_pair_forwarding_cleanup_rollback_resume_mcp_digest_delivery_scope_and_action_pins(
+    manifest,
+):
+    key = "tls_plan_pair_forwarding_cleanup_rollback_resume_mcp_digest_delivery_scope_and_action_pins"
+    update = manifest[key]
+    assert update["base_commit"] == "8b5a1a58277e3ab119fcdba7f8c5e1b16e3bcd1a"
+    assert update["beads"] == [
+        "enhancedchannelmanager-hjtln.28",
+        "enhancedchannelmanager-hjtln.34",
+        "enhancedchannelmanager-oqda9",
+        "enhancedchannelmanager-obyyh",
+        "enhancedchannelmanager-0wttx",
+        "enhancedchannelmanager-00u4b",
+        "enhancedchannelmanager-7dhkl",
+        "enhancedchannelmanager-5oe0y",
+    ]
+    assert update["version"] == "0.18.2-0293"
+    assert update["previous_manifest_sha256"] == (
+        "761cec92c0697a48a57675bd3c0f273bd2be32114879e59678c62fefb097c487"
+    )
+    assert (
+        set(update["added_files"])
+        == TLS_PLAN_PAIR_FORWARDING_CLEANUP_ROLLBACK_RESUME_MCP_DIGEST_DELIVERY_SCOPE_AND_ACTION_PINS_ADDED_FILES
+    )
+    assert "changed_adaptation_reasons" not in update
+    assert (
+        set(update["changed_files"])
+        == TLS_PLAN_PAIR_FORWARDING_CLEANUP_ROLLBACK_RESUME_MCP_DIGEST_DELIVERY_SCOPE_AND_ACTION_PINS_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1307
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_tls_plan_pair_forwarding_cleanup_rollback_resume_mcp_digest_delivery_scope_and_action_pins_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_tls_plan_pair_forwarding_cleanup_rollback_resume_mcp_digest_delivery_scope_and_action_pins(
+        manifest
+    )
+    result = verifier.verify(ROOT, manifest)
+    key = "tls_plan_pair_forwarding_cleanup_rollback_resume_mcp_digest_delivery_scope_and_action_pins"
+    assert result[key] == manifest[key]
+
+
 DATE_PLACEHOLDER_GLIBC_PARITY_HTTP_CLIENT_LOG_HIERARCHY_MCP_TASK_SCOPE_AND_MCP_DOCKERFILE_NOTE_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -652,6 +733,9 @@ MCP_DOCKERFILE_ADAPTATION_REASON = (
 def _before_date_placeholder_glibc_parity_http_client_log_hierarchy_mcp_task_scope_and_mcp_dockerfile_note(
     manifest,
 ):
+    manifest = _before_tls_plan_pair_forwarding_cleanup_rollback_resume_mcp_digest_delivery_scope_and_action_pins(
+        manifest
+    )
     key = "date_placeholder_glibc_parity_http_client_log_hierarchy_mcp_task_scope_and_mcp_dockerfile_note"
     update = manifest[key]
     assert update["base_commit"] == "50082ab2a626648e662d82aa825c9048b6b643bf"
