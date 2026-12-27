@@ -752,17 +752,30 @@ def register(mcp: FastMCP):
         include_group_patterns: list[str] | None = None,
         include_stream_patterns: list[str] | None = None,
     ) -> str:
-        """Update M3U digest email/Discord/webhook notification settings.
+        """Update what the M3U digest reports (its content settings).
 
         Only the fields you pass are changed — every parameter left at its
         default (None) is left untouched server-side (PATCH-like semantics
         over a PUT endpoint).
 
+        The server refuses MCP any change to the delivery settings, which
+        decide whether a digest is sent and to whom, with a 403 naming them;
+        a human operator changes those in the ECM UI. Passing one with its
+        current value is not a change. MCP can still change what a digest
+        reports: include_group_changes, include_stream_changes,
+        show_detailed_list, min_changes_threshold, the four include/exclude
+        pattern lists and account_ids. A request that changes a refused
+        setting is refused whole, so send content changes on their own.
+
+        Refused for MCP: enabled, frequency, email_recipients,
+        send_to_discord, send_to_webhook.
+
         Args:
-            enabled: Turn the digest on/off.
-            frequency: One of "immediate", "hourly", "daily", "weekly".
+            enabled: Turn the digest on/off (refused for MCP).
+            frequency: One of "immediate", "hourly", "daily", "weekly"
+                (refused for MCP).
             email_recipients: Full replacement list of recipient email
-                addresses (each validated server-side).
+                addresses, each validated server-side (refused for MCP).
             include_group_changes: Include group add/remove events.
             include_stream_changes: Include stream add/remove events.
             show_detailed_list: Show the detailed change list vs. just
@@ -771,7 +784,7 @@ def register(mcp: FastMCP):
                 changes occurred (>= 1).
             send_to_discord: Also send the digest to every enabled Discord
                 alert method that takes Info alerts in the M3U refreshes
-                category.
+                category (refused for MCP).
             exclude_group_patterns: Full replacement list of regex patterns
                 for groups to exclude from the digest.
             exclude_stream_patterns: Full replacement list of regex patterns
@@ -784,7 +797,7 @@ def register(mcp: FastMCP):
             send_to_webhook: Also send the digest to every enabled generic
                 webhook alert method that takes Info alerts in the M3U
                 refreshes category, as an ecm.alert.v1 document with
-                category m3u_digest. Off by default.
+                category m3u_digest. Off by default (refused for MCP).
             include_group_patterns: Full replacement list of regex patterns
                 (case-insensitive) that scope the digest to matching groups
                 (GH #1069). Empty list = no group include scoping.

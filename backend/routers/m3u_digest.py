@@ -8,10 +8,19 @@ import logging
 import re
 from typing import Optional, List
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 
-from auth import RequireAdminIfEnabled, RequireHumanAdminForOutboundTest
+from auth import (
+    RequireAdminIfEnabled,
+    RequireHumanAdminForOutboundTest,
+    ResolveIsMcpServicePrincipalIfEnabled,
+    request_presents_mcp_service_credential,
+)
+from auth.mcp_capabilities import (
+    MCP_REFUSED_M3U_DIGEST_SETTINGS_FIELDS,
+    mcp_m3u_digest_settings_refusal_detail,
+)
 from database import get_session
 from log_utils import redact_exception
 from m3u_change_exclusions import (
@@ -345,16 +354,54 @@ async def get_m3u_digest_settings():
         db.close()
 
 
+def _stored_delivery_value(settings, field: str):
+    if field == "email_recipients":
+        return settings.get_email_recipients()
+    return getattr(settings, field)
+
+
+def _reject_mcp_delivery_change(
+    update: M3UDigestSettingsUpdate, settings, caller_is_mcp: bool, http_request: Request,
+) -> None:
+    """Refuse the MCP sidecar any change to the digest's delivery settings.
+
+    ``auth.mcp_capabilities.MCP_REFUSED_M3U_DIGEST_SETTINGS_FIELDS`` says why
+    (bead 0wttx). A field sent with its stored value is not a change. The
+    sidecar is recognised by its credential as well as by the principal, so
+    the refusal holds in every auth posture, as the middleware's allow-list
+    does. Runs before any field is applied, so a refused request writes nothing.
+    """
+    if not (caller_is_mcp or request_presents_mcp_service_credential(http_request)):
+        return
+    refused = [
+        field
+        for field in MCP_REFUSED_M3U_DIGEST_SETTINGS_FIELDS
+        if getattr(update, field) is not None
+        and getattr(update, field) != _stored_delivery_value(settings, field)
+    ]
+    if refused:
+        logger.warning(
+            "[M3U-DIGEST] MCP service principal refused a digest delivery change: %s",
+            ", ".join(refused),
+        )
+        raise HTTPException(status_code=403, detail=mcp_m3u_digest_settings_refusal_detail(refused))
+
+
 @router.put("/digest/settings")
 async def update_m3u_digest_settings(
-    request: M3UDigestSettingsUpdate, _admin=RequireAdminIfEnabled,
+    request: M3UDigestSettingsUpdate,
+    http_request: Request,
+    _admin=RequireAdminIfEnabled,
+    caller_is_mcp: bool = ResolveIsMcpServicePrincipalIfEnabled,
 ):
     """Update M3U digest email settings.
 
     Admin-gated (bead enhancedchannelmanager-f88y3.10; a trade-off): the
     settings name the digest e-mail recipients,
     so a non-admin could redirect every digest. Plain admin tier: the 04c0u.4
-    matrix admits the MCP principal here for ``update_m3u_digest_settings``.
+    matrix admits the MCP principal here for ``update_m3u_digest_settings``,
+    but not to change the delivery settings (bead 0wttx,
+    :func:`_reject_mcp_delivery_change`).
     """
     logger.debug("[M3U-DIGEST] PUT /api/m3u/digest/settings")
     from tasks.m3u_digest import get_or_create_digest_settings
@@ -362,6 +409,7 @@ async def update_m3u_digest_settings(
     db = get_session()
     try:
         settings = get_or_create_digest_settings(db)
+        _reject_mcp_delivery_change(request, settings, caller_is_mcp, http_request)
 
         # Validate and apply updates
         if request.enabled is not None:
