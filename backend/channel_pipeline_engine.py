@@ -1570,6 +1570,10 @@ class ChannelPipelineEngine:
                     execution.rolled_back_by = rolled_back_by
                     execution.clear_rollback_incomplete()
                     session.commit()
+                elif result.get("streams_not_restored"):
+                    return self._record_cleanup_rollback_left(
+                        session, execution_id, result,
+                    )
                 return {**result, "execution_id": execution_id}
 
             # --- uc51o.5: unify on the snapshot when one exists ---------------
@@ -9028,6 +9032,53 @@ class ChannelPipelineEngine:
             )
         else:
             execution.clear_rollback_incomplete()
+
+    def _record_cleanup_rollback_left(
+        self, session, execution_id: int, result: dict,
+    ) -> dict:
+        """Flag a run whose Event Sync cleanup rollback left changes (bead
+        hjtln.34) and return the attempt's result.
+
+        That rollback stops at the first change it cannot invert and never
+        marks a run rolled back with changes left, so every change it lists
+        holds the run open, and the flag keeps what the retry reads (the
+        saved entities it counts the journal against, and the journal rows)
+        past retention (beads hjtln.19 and hjtln.35). A change the run
+        itself left uncertain is flagged too, so it is kept and shown in the
+        execution list, not aged out; the result does not call that one
+        retryable, because the rollback will not invert it, so the route
+        answers 400 with the error below. ``cleanup_error`` keeps the
+        rollback's own error code.
+        """
+        left = result["streams_not_restored"]
+        execution = session.get(ChannelPipelineExecution, execution_id)
+        self._record_rollback_outcome(execution, True, streams_not_restored=left)
+        session.commit()
+        logger.warning(
+            "[AUTO-CREATE-ENGINE] Event Sync cleanup rollback of execution %s "
+            "left %s change(s): %s", execution_id, len(left), result["error"],
+        )
+        if result["error"] == "uncertain_cleanup_outcome":
+            fields = {
+                "retryable": False,
+                "error": (
+                    f"Rollback of execution {execution_id} stopped at an Event "
+                    f"Sync change whose outcome the run could not confirm "
+                    f"(stream {left[0].get('streamId')} on "
+                    f"{left[0].get('channelName') or left[0].get('channelId')}). "
+                    f"Newer changes were reverted; that change and the "
+                    f"{len(left) - 1} older one(s) listed on the execution were "
+                    f"not. The run was not marked rolled back and is kept, so "
+                    f"the record is not lost to retention; retrying stops at "
+                    f"the same change."
+                ),
+            }
+        else:
+            fields = self._incomplete_rollback_fields(execution_id)
+        return {
+            **result, **fields, "cleanup_error": result["error"],
+            "rollback_incomplete": True, "execution_id": execution_id,
+        }
 
     @staticmethod
     def _incomplete_rollback_fields(execution_id: int) -> dict:

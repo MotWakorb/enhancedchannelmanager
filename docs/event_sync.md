@@ -72,8 +72,17 @@ the operation; real replay writes the intent. A failed intent prevents the write
 Uncertain HTTP outcomes block subsequent cleanup rather than being reported as
 success. Rollback uses surgical membership inverses, with or without a snapshot;
 missing/expired recovery evidence or partial failures do not mark a run rolled
-back. Mixed non-stream rollback and overlapping generic prepared compensation
-are refused rather than restoring full preimages over unrelated current streams.
+back. A rollback attempt that fails part-way lists every change it left in
+`streams_not_restored` and flags the run `rollback_incomplete`, which keeps the
+run's saved changes and journal rows (its own inverse rows included) past
+retention until a retry finishes. A retry resumes an inverse the earlier attempt
+started: the inverse removes or puts back one stream on a fresh read and is
+confirmed by reading the channel back, so it does not matter whether the earlier
+write landed. A change the run itself left uncertain is never inverted: the
+rollback stops there with HTTP 400, the execution lists it marked `uncertain`,
+and the run stays flagged rather than ageing out. Mixed non-stream rollback and overlapping
+generic prepared compensation are refused rather than restoring full preimages
+over unrelated current streams.
 
 History created before durable ownership evidence existed is not backfilled or
 adopted. Retention is unchanged: when proof expires, cleanup preserves the stream.

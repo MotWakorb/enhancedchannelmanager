@@ -479,13 +479,89 @@ async def apply_change(client, operation: dict, batch_id: str) -> dict:
     return {"skipped": False, "channel": actual, "journal_id": entry_id, "before": before}
 
 
+def _undo_batch(batch_id: str, rid: int) -> str:
+    """The batch of the inverse a rollback writes for journal row ``rid``."""
+    return f"undo:{batch_id}:{rid}"
+
+
+def _resume_intent(undo_id: int, rid: int, channel: dict, before: list, after: list) -> None:
+    """Point an inverse intent a failed rollback left at a fresh read.
+
+    Like :func:`write_intent`, refuses while any other Event Sync change on
+    the channel is pending; the change being inverted and its own inverse
+    are the two rows this retry resolves.
+    """
+    with _session() as session:
+        session.execute(text("BEGIN IMMEDIATE"))
+        pending = session.query(JournalEntry).filter(
+            JournalEntry.category == "event_sync", JournalEntry.entity_id == channel["id"],
+            JournalEntry.id.notin_([rid, undo_id]),
+        ).all()
+        if any(json.loads(row.after_value or "{}").get("state") in {"intent", "uncertain"} for row in pending):
+            raise RuntimeError("uncertain prior Event Sync mutation blocks further writes")
+        intent = session.get(JournalEntry, undo_id)
+        if intent is None:
+            raise RuntimeError("intent unavailable")
+        data = json.loads(intent.after_value)
+        data.update(state="intent", stream_ids=after)
+        intent.before_value = json.dumps({"stream_ids": before})
+        intent.after_value = json.dumps(data)
+        session.commit()
+
+
+def _not_restored(entries: list, names: dict, uncertain: int | None) -> list[dict]:
+    """The run's changes a failed rollback left, newest first.
+
+    One line per change not yet reverted, in the shape of the Channel
+    Pipeline rollback's ``streams_not_restored`` (bead hjtln.34): a stream
+    the run attached is ``remove_failed``, one it detached
+    ``restore_failed``. The change the run itself left uncertain, at which
+    the rollback stopped, also carries ``uncertain`` True.
+    """
+    lines = []
+    for rid, data in entries:
+        if data.get("state") == "reverted":
+            continue
+        op = data.get("operation") or {}
+        line = {
+            "channelId": op.get("channel_id"), "channelName": names.get(rid),
+            "streamId": op.get("stream_id"),
+            "reason": "remove_failed" if op.get("action") == "attach" else "restore_failed",
+        }
+        if rid == uncertain:
+            line["uncertain"] = True
+        lines.append(line)
+    return lines
+
+
 async def rollback_batch(client, batch_id: str, expected_count: int | None = None) -> dict:
+    """Invert a run's Event Sync changes, newest first, stopping at the first
+    that fails.
+
+    A failed attempt after the history was read returns
+    ``streams_not_restored``: every change not reverted. A retry resumes an
+    inverse an earlier attempt started (bead hjtln.34): the inverse removes,
+    or puts back, one stream id on a fresh read, and a read-back confirms
+    it, so the retry reaches the same state whether or not the earlier
+    write landed. A change the run itself left uncertain is not inverted:
+    the attempt stops there with ``uncertain_cleanup_outcome``.
+    """
     try:
         with _session() as session:
             rows = session.query(JournalEntry).filter(
                 JournalEntry.category == "event_sync", JournalEntry.batch_id == str(batch_id),
             ).order_by(JournalEntry.id.desc()).all()
             entries = [(r.id, json.loads(r.after_value or "{}")) for r in rows]
+            names = {r.id: r.entity_name for r in rows}
+            undo_rows = session.query(JournalEntry).filter(
+                JournalEntry.category == "event_sync",
+                JournalEntry.batch_id.like(f"undo:{batch_id}:%"),
+            ).all()
+            undos: dict[str, list] = {}
+            for row in undo_rows:
+                undos.setdefault(row.batch_id, []).append(
+                    (row.id, json.loads(row.after_value or "{}")),
+                )
         entries = [(rid, data) for rid, data in entries if data.get("version") == 1]
     except Exception:
         logger.exception("[EVENT-SYNC] Recovery history unavailable")
@@ -495,11 +571,26 @@ async def rollback_batch(client, batch_id: str, expected_count: int | None = Non
     if not entries:
         return {"success": False, "error": "cleanup_history_missing_or_expired"}
     touched = 0
+    reverted: set[int] = set()
+
+    def failed(error: str, uncertain: int | None = None) -> dict:
+        left = [(i, {**d, "state": "reverted"} if i in reverted else d) for i, d in entries]
+        return {
+            "success": False, "error": error, "entities_restored": touched,
+            "streams_not_restored": _not_restored(left, names, uncertain),
+        }
+
     for rid, data in entries:
         if data.get("state") == "reverted":
             continue
-        if data.get("state") != "confirmed":
-            return {"success": False, "error": "uncertain_cleanup_outcome", "entities_restored": touched}
+        own = undos.get(_undo_batch(batch_id, rid), [])
+        # An inverse this rollback started and did not finish: its intent is
+        # still open, or it was confirmed but the change was not marked
+        # reverted after it.
+        resume = (len(own) == 1 and own[0][1].get("state") in {"intent", "reverted"}
+                  and data.get("state") in {"confirmed", "uncertain"})
+        if not resume and (own or data.get("state") != "confirmed"):
+            return failed("uncertain_cleanup_outcome", uncertain=rid)
         try:
             op = data["operation"]
             if any(not valid_id(op.get(k)) for k in ("channel_id", "stream_id", "stream_account", "rule_id")):
@@ -525,9 +616,14 @@ async def rollback_batch(client, batch_id: str, expected_count: int | None = Non
             else:
                 raise ValueError("unknown recovery action")
             # Persist inverse intent in a separate batch so retry never inverts
-            # an inverse. Uncertain inverse blocks retry, rather than guessing.
-            undo = {**op, "action": "detach" if op["action"] == "attach" else "attach"}
-            undo_id = write_intent(undo, f"undo:{batch_id}:{rid}", channel, before, after)
+            # an inverse. A retry reuses the intent an earlier attempt left
+            # and recomputes it from this read; it never guesses an outcome.
+            if resume:
+                undo_id = own[0][0]
+                _resume_intent(undo_id, rid, channel, before, after)
+            else:
+                undo = {**op, "action": "detach" if op["action"] == "attach" else "attach"}
+                undo_id = write_intent(undo, _undo_batch(batch_id, rid), channel, before, after)
             _outcome(rid, "uncertain")
             if after != before:
                 await client.update_channel(channel["id"], {"streams": after})
@@ -537,7 +633,8 @@ async def rollback_batch(client, batch_id: str, expected_count: int | None = Non
                 touched += 1
             _outcome(undo_id, "reverted")
             _outcome(rid, "reverted")
+            reverted.add(rid)
         except Exception:
             logger.exception("[EVENT-SYNC] Surgical cleanup rollback failed")
-            return {"success": False, "error": "cleanup_rollback_failed", "entities_restored": touched}
+            return failed("cleanup_rollback_failed")
     return {"success": True, "surgical_unmerge": True, "entities_removed": 0, "entities_restored": touched}
