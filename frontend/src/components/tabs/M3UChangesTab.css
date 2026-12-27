@@ -171,6 +171,12 @@
    the toolbar out of `.m3u-changes-tab`; no page-root selector is required. */
 .m3u-changes-filter-select .custom-select-trigger {
   width: fit-content;
+  /* Size to the label, not CustomSelect's 200px modal-field floor: at 1280px
+     four floored selects (~218px each) left no room for the Excluded groups
+     selector, which wrapped the toolbar to a second row and pushed the
+     header past its 256px working-height budget
+     (bead enhancedchannelmanager-t1r7d). */
+  min-width: 0;
   font-size: 0.875rem;
   gap: 0.25rem;
   background: transparent;
