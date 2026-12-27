@@ -402,7 +402,7 @@ export const STUB_ROUTES: StubRoute[] = [
     profiles: [{ id: 1, name: 'Default (ffmpeg passthrough)', reason: 'not_built_in' }],
     basis: 'locked_not_built_in',
     guide: 'guide-ref',
-    message: "Dispatcharr has 1 locked stream profile that is not one of its built-in profiles: 'Default (ffmpeg passthrough)' (id 1). ECM restores before version 0.18.2-0284 could create profiles like these, and Dispatcharr refuses to edit or delete a locked profile, so they cannot be removed from Dispatcharr's UI or from ECM. ECM keeps no lasting record of which profiles a restore created, so these are listed because they are locked and not built in. Removing one needs a manual change in Dispatcharr: see \"A stream profile is locked and cannot be deleted\" on the Troubleshoot a Restore page of the user guide.",
+    message: "Dispatcharr has 1 locked stream profile that is not one of its built-in profiles: 'Default (ffmpeg passthrough)' (id 1). ECM restores from before 0.18.2 build 0284 could create profiles like these, and Dispatcharr refuses to edit or delete a locked profile, so they cannot be removed from Dispatcharr's UI or from ECM. ECM keeps no lasting record of which profiles a restore created, so these are listed because they are locked and not built in. Removing one needs a manual change in Dispatcharr: see \"A stream profile is locked and cannot be deleted\" on the Troubleshoot a Restore page of the user guide.",
   } },
   { match: /\/api\/stream-profiles/, body: envelope(stubStreamProfiles) },
   { match: /\/api\/streams\/stale-ids/, body: envelope([]) },

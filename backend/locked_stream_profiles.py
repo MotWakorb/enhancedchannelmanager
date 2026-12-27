@@ -117,7 +117,7 @@ def locked_stream_profile_report(profiles: Optional[Iterable[Any]]) -> dict:
         noun = "profile that is" if count == 1 else "profiles that are"
         message = (
             "Dispatcharr has %d locked stream %s not one of its built-in profiles: %s. "
-            "ECM restores before version 0.18.2-0284 could create profiles like these, "
+            "ECM restores from before 0.18.2 build 0284 could create profiles like these, "
             "and Dispatcharr refuses to edit or delete a locked profile, so they cannot be "
             "removed from Dispatcharr's UI or from ECM. ECM keeps no lasting record of "
             "which profiles a restore created, so these are listed because they are locked "
