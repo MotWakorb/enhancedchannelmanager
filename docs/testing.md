@@ -1213,7 +1213,7 @@ one red config does not hide the others:
 
 | Script | What it runs |
 | --- | --- |
-| `npm run test:e2e:verification` | `playwright.verification.config.ts`: the eight specs in its `testMatch`, against per-test synthetic routed backend state (see the next section) |
+| `npm run test:e2e:verification` | `playwright.verification.config.ts`: the nine specs in its `testMatch` (`operator-shell.spec.ts` joined with 70 tests, backend-free), against per-test synthetic routed backend state (see the next section) |
 | `npm run test:e2e:backend-free` | `desktop-visual-repairs.spec.ts`, `edit-mode-checkbox-bounds.spec.ts` and `sr-only-hidden.spec.ts` on an exact build (`E2E_START_SERVER=true E2E_EXACT_BUILD=true`), one worker, no retries |
 | `npm run test:visual:backend-free` | `e2e/visual/heatmap.spec.ts`, `modal-typography-inventory.spec.ts` and `modal-responsive-contract.spec.ts` under `playwright.visual.config.ts`; the two modal specs build and preview the dev-only modal harness (`frontend/vite.harness.config.ts`, port 4273) themselves |
 
@@ -1266,7 +1266,8 @@ measure a live app and let `/api` fail rather than answering it, so a pass
 without a backend is not yet known to mean what it means with one; they stay
 manual. The verification config passed 71 of 71. Everything else either
 timed out waiting for data, needs a running app (`export`, `dummy-epg`,
-`operator-shell`, `settings-nav-groups` among them), or is red on `dev` as
+`settings-nav-groups` among them; `operator-shell` joined the verification
+config later, once it ran backend-free), or is red on `dev` as
 recorded in the CI status list above.
 
 To run the job's set by hand:

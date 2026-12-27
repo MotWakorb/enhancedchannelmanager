@@ -629,7 +629,7 @@ export function ProvidersPanel() {
         ) : (
           <div className="chart-container" aria-hidden="true">
             <ResponsiveContainer width="100%" height={200}>
-              <LineChart data={bufferingChart} margin={{ top: 10, right: 16, bottom: 8, left: 8 }}>
+              <LineChart accessibilityLayer={false} data={bufferingChart} margin={{ top: 10, right: 16, bottom: 8, left: 8 }}>
                 <CartesianGrid stroke="var(--border-primary)" strokeDasharray="3 3" />
                 <XAxis
                   dataKey="time_bucket"
@@ -728,6 +728,7 @@ export function ProvidersPanel() {
           <div className="chart-container" aria-hidden="true">
             <ResponsiveContainer width="100%" height={220}>
               <BarChart
+                accessibilityLayer={false}
                 data={watchTimeChart}
                 margin={{ top: 10, right: 16, bottom: 32, left: 8 }}
               >
@@ -914,7 +915,7 @@ export function ProvidersPanel() {
         ) : (
           <div className="chart-container" aria-hidden="true">
             <ResponsiveContainer width="100%" height={220}>
-              <LineChart data={bitrateChart} margin={{ top: 10, right: 16, bottom: 8, left: 8 }}>
+              <LineChart accessibilityLayer={false} data={bitrateChart} margin={{ top: 10, right: 16, bottom: 8, left: 8 }}>
                 <CartesianGrid stroke="var(--border-primary)" strokeDasharray="3 3" />
                 <XAxis
                   dataKey="time_bucket"

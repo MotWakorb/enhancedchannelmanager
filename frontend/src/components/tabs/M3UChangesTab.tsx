@@ -105,6 +105,7 @@ export function M3UChangesTab({ initialHours = 168 }: { initialHours?: number })
   const [groupOptions, setGroupOptions] = useState<api.M3UChangeGroup[]>([]);
   const [exclusionsReady, setExclusionsReady] = useState(false);
   const [exclusionError, setExclusionError] = useState<string | null>(null);
+  const [exclusionsDenied, setExclusionsDenied] = useState(false);
   const [savingExclusions, setSavingExclusions] = useState(false);
   const savingExclusionsRef = useRef(false);
   const controlsGenerationRef = useRef(0);
@@ -113,6 +114,7 @@ export function M3UChangesTab({ initialHours = 168 }: { initialHours?: number })
   const fetchExclusionControls = useCallback(async () => {
     const generation = ++controlsGenerationRef.current;
     setExclusionsReady(false);
+    setExclusionsDenied(false);
     setExclusionError(null);
     try {
       const [saved, first] = await Promise.all([
@@ -130,6 +132,11 @@ export function M3UChangesTab({ initialHours = 168 }: { initialHours?: number })
       setExclusionsReady(true);
     } catch (error) {
       if (generation !== controlsGenerationRef.current) return;
+      if (error instanceof HttpError && (error.status === 401 || error.status === 403)) {
+        // Same router authorization as the Changes list: nothing to retry.
+        setExclusionsDenied(true);
+        return;
+      }
       setExclusionError(error instanceof Error ? error.message : 'Failed to load exclusions');
     }
   }, []);
@@ -169,6 +176,9 @@ export function M3UChangesTab({ initialHours = 168 }: { initialHours?: number })
     [...groupOptions, ...exclusions].forEach(group => unique.set(groupKey(group), group));
     return [...unique.values()];
   }, [groupOptions, exclusions]);
+  // The exclusions share the Changes list's authorization, so once either is
+  // denied the page says so once and offers no exclusion controls.
+  const exclusionsUnavailable = exclusionsDenied || requestState === 'permission';
   const excludedKeys = new Set(exclusions.map(groupKey));
   const selectedIds = choices.flatMap((group, index) => excludedKeys.has(groupKey(group)) ? [index] : []);
 
@@ -224,7 +234,8 @@ export function M3UChangesTab({ initialHours = 168 }: { initialHours?: number })
         setTotalPages(1);
       }
       setRequestState(permission ? 'permission' : 'error');
-      notifications.error(err instanceof Error ? err.message : 'Failed to fetch changes', 'Changes');
+      // A denial is explained once, inline; a bare "Forbidden" toast would repeat it.
+      if (!permission) notifications.error(err instanceof Error ? err.message : 'Failed to fetch changes', 'Changes');
     } finally {
       if (requestGeneration === changesRequestGenerationRef.current) setLoading(false);
     }
@@ -414,7 +425,7 @@ export function M3UChangesTab({ initialHours = 168 }: { initialHours?: number })
               placeholder="Filter by Status"
             />
           </div>
-          <GroupMultiSelectDropdown
+          {!exclusionsUnavailable && <GroupMultiSelectDropdown
             label={`Excluded groups (${exclusions.length})`}
             summary={`Excluded groups (${exclusions.length})`}
             options={choices.map((group, id) => ({
@@ -430,13 +441,13 @@ export function M3UChangesTab({ initialHours = 168 }: { initialHours?: number })
                 remove: choices.filter((group, id) => !wanted.has(id) && excludedKeys.has(groupKey(group))),
               });
             }}
-          />
-          {exclusions.length > 0 && <button
+          />}
+          {!exclusionsUnavailable && exclusions.length > 0 && <button
             className="btn-secondary" disabled={!canEditExclusions || !exclusionsReady || savingExclusions}
             onClick={() => void saveExclusions({ clear: true })}
           >Clear exclusions</button>}
         </>} />
-        {exclusionError && <div role="alert">
+        {exclusionError && !exclusionsUnavailable && <div role="alert">
           {exclusionError}
           {!exclusionsReady && <button className="btn-secondary" onClick={() => void fetchExclusionControls()}>Retry exclusions</button>}
         </div>}
@@ -529,17 +540,11 @@ export function M3UChangesTab({ initialHours = 168 }: { initialHours?: number })
               <div key={change.id} className="change-wrapper">
                 <div
                   className={`change-row ${expandedId === change.id ? 'expanded' : ''}`}
+                  // Mouse convenience only. The keyboard and assistive-tech
+                  // control is the toggle button below; the row itself carries
+                  // no role, so the Actions button is not nested in a control
+                  // (enhancedchannelmanager-rltz8).
                   onClick={() => toggleExpand(change.id)}
-                  role="button"
-                  tabIndex={0}
-                  aria-expanded={expandedId === change.id}
-                  onKeyDown={(e) => {
-                    if (e.target !== e.currentTarget) return;
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      toggleExpand(change.id);
-                    }
-                  }}
                 >
                   <span className="change-time" title={formatTimestamp(change.change_time)}>
                     {formatRelativeTime(change.change_time)}
@@ -567,7 +572,7 @@ export function M3UChangesTab({ initialHours = 168 }: { initialHours?: number })
                     </span>
                   </span>
                   <span className="change-expand">
-                    {change.group_name && canEditExclusions && <OverflowMenu
+                    {change.group_name && canEditExclusions && !exclusionsUnavailable && <OverflowMenu
                       label={`Actions for ${change.group_name} (${getAccountName(change.m3u_account_id)})`}
                       items={[{
                         label: 'Exclude this group', icon: 'visibility_off',
@@ -577,9 +582,17 @@ export function M3UChangesTab({ initialHours = 168 }: { initialHours?: number })
                         }),
                       }]}
                     />}
-                    <span className="material-icons">
-                      {expandedId === change.id ? 'expand_less' : 'expand_more'}
-                    </span>
+                    <button
+                      type="button"
+                      className="btn-icon"
+                      aria-expanded={expandedId === change.id}
+                      aria-label={`${expandedId === change.id ? 'Hide' : 'Show'} details for ${change.group_name || 'change'} (${getAccountName(change.m3u_account_id)})`}
+                      onClick={(e) => { e.stopPropagation(); toggleExpand(change.id); }}
+                    >
+                      <span className="material-icons" aria-hidden="true">
+                        {expandedId === change.id ? 'expand_less' : 'expand_more'}
+                      </span>
+                    </button>
                   </span>
                 </div>
                 {expandedId === change.id && (
