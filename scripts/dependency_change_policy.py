@@ -11,6 +11,10 @@ DEPENDENCY_FILES = frozenset(
         "frontend/package.json",
         "frontend/package-lock.json",
         "mcp-server/requirements.txt",
+        # Test-only lock: in no image, but CI installs it and the backend
+        # scan audits it (enhancedchannelmanager-2zyrk).
+        "backend/tests/requirements-test.in",
+        "backend/tests/requirements-test.txt",
         "Dockerfile",
         "mcp-server/Dockerfile",
     }
