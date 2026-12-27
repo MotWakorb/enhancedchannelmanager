@@ -19,6 +19,7 @@ from unittest.mock import AsyncMock, MagicMock
 import httpx
 import pytest
 
+from tests._fake_dropbox import FakeDropbox, serving
 from tests.security.test_channels_router_log_redaction import (
     REGISTERED,
     SECRETS,
@@ -27,13 +28,20 @@ from tests.security.test_channels_router_log_redaction import (
 )
 
 
-@pytest.fixture(autouse=True)
-def _dropbox_sdk(monkeypatch):
-    """The Dropbox SDK is optional; the adapter imports it inside ``upload``.
-    A stand-in module lets the SDK call itself raise the test error."""
-    import sys
+# The fake Dropbox HTTP API (bead nponj) for this module's tests; ``_dropbox``
+# makes its upload and account endpoints raise the test error at the socket.
+_DROPBOX_API: list[FakeDropbox] = []
 
-    monkeypatch.setitem(sys.modules, "dropbox", MagicMock(name="dropbox"))
+
+@pytest.fixture(autouse=True)
+def _dropbox_api():
+    fake = FakeDropbox(access_token="test-only-dropbox-token")
+    with serving(fake):
+        _DROPBOX_API.append(fake)
+        try:
+            yield fake
+        finally:
+            _DROPBOX_API.remove(fake)
 
 
 def _assert_clean(text: str) -> None:
@@ -45,10 +53,9 @@ def _dropbox():
     from cloud_storage.dropbox_adapter import DropboxAdapter
 
     adapter = DropboxAdapter({"access_token": "test-only-dropbox-token"})
-    client = MagicMock()
-    client.files_upload.side_effect = _error()
-    client.users_get_current_account.side_effect = _error()
-    adapter._get_client = lambda: client
+    api = _DROPBOX_API[-1]
+    api.fail["files/upload"] = _error()
+    api.fail["users/get_current_account"] = _error()
     return adapter
 
 

@@ -1,6 +1,6 @@
 # Configure Cloud Destinations
 
-> **Status:** Shipped in v0.18.0. **S3 (including S3-compatible), Google Drive, WebDAV and OneDrive are fully shipped. The Dropbox adapter exists in the codebase but is deferred. See the per-provider notes below.**
+> **Status:** Shipped in v0.18.0. **S3 (including S3-compatible), Google Drive, WebDAV, OneDrive and Dropbox are supported. See the per-provider notes below.**
 
 ---
 
@@ -34,6 +34,7 @@ Every target has an **Upload Path**: the folder its backups go to, inside the pr
 | WebDAV | The Base URL. |
 | Google Drive | The **Folder ID**. Missing subfolders are created on the first upload. |
 | OneDrive | The **Folder Path**, or the drive root when that is blank. |
+| Dropbox | The app's folder (`Apps/<app name>`) for an App folder app, or the top of the Dropbox for a Full Dropbox app. |
 
 So a Google Drive target with Upload Path `ECM/daily` uploads to a `daily` folder inside an `ECM` folder inside the shared Folder ID. Retention lists and prunes only that folder.
 
@@ -207,11 +208,57 @@ The OneDrive adapter uses the Microsoft Graph API with app-only authentication (
 
 ## Dropbox
 
-**Status: Code exists but DEFERRED in v0.18.0. Configuring a Dropbox target will produce a per-target failure on each backup run without uploading anything.**
+The Dropbox adapter uses a Dropbox app that you create, and a refresh token for your account.
 
-Dropbox support is planned but not wired for upload in v0.18.0. It will be connected in a follow-up release.
+### Required credentials
 
-Do not configure a Dropbox cloud destination in v0.18.0. If you have one configured, remove it or switch to a different provider until this is resolved.
+| Field | Description |
+|-|-|
+| **Refresh Token** | A long-lived refresh token for your account, from the OAuth flow below. ECM exchanges it for a short-lived access token on each backup. |
+| **App Key** | Your Dropbox app's key, from the app's **Settings** page. |
+
+### Optional
+
+| Field | Description |
+|-|-|
+| **App Secret** | Your Dropbox app's secret. Leave it blank only if you got the refresh token through the PKCE flow, which uses no secret. |
+
+### Setup notes
+
+1. In the [Dropbox App Console](https://www.dropbox.com/developers/apps), create an app with **Scoped access**. Choose **App folder** to keep ECM inside its own folder, or **Full Dropbox**.
+2. On the app's **Permissions** tab, enable `files.metadata.read`, `files.content.read` and `files.content.write`, then click **Submit**.
+3. Get an authorization code. Open this URL in a browser while signed in to Dropbox, with your app key in place of `APP_KEY`, and approve the app:
+
+   ```
+   https://www.dropbox.com/oauth2/authorize?client_id=APP_KEY&response_type=code&token_access_type=offline
+   ```
+
+4. Exchange the code for a refresh token, with your values in place of the capitals:
+
+   ```
+   curl https://api.dropboxapi.com/oauth2/token \
+     -d grant_type=authorization_code -d code=CODE \
+     -u APP_KEY:APP_SECRET
+   ```
+
+   The `refresh_token` in the answer is the **Refresh Token**. The code works once and expires after a few minutes.
+
+ECM no longer offers an **Access Token** box. Dropbox's access tokens expire after a few hours, so a scheduled backup needs the refresh token. The API still accepts an `access_token` credential for an old long-lived token.
+
+### Security notes
+
+- ECM connects only to `api.dropboxapi.com`, `content.dropboxapi.com` and `api.dropbox.com`, over https, and checks every connection through the SSRF chokepoint. It does not follow redirects. **Allow insecure TLS** does not apply to Dropbox.
+- A failed upload or Test Connection shows a fixed message, such as "Dropbox did not accept the credentials". The ECM log has the detail; it never contains the token, key or secret.
+- Large backups are sent in 8 MiB parts. An existing backup with the same name is overwritten.
+
+### Setup walkthrough
+
+1. Go to **Settings → Backup & Restore → Cloud Storage Targets**.
+2. Click **Add Cloud Target**.
+3. In **Provider**, select **Dropbox**.
+4. Enter the refresh token, the app key and, unless you used PKCE, the app secret.
+5. Click **Test Connection**. On success it names the Dropbox account.
+6. Click **Create Target**.
 
 ---
 

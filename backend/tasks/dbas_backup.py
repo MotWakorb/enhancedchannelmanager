@@ -165,10 +165,10 @@ logger = logging.getLogger(__name__)
 BACKUPS_DIR = CONFIG_DIR / "backups"
 
 # Provider types whose upload path is wired (bead 0i2vt.8; OneDrive since bead
-# td9iy). A provider outside the list (Dropbox today) is DEFERRED —
-# a configured target of a deferred provider is treated as a non-silent
-# per-target failure rather than silently skipped. Single source of truth lives
-# in cloud_storage (also gates the config-UI test surface — SEC-4).
+# td9iy, Dropbox since bead nponj). A configured target of a deferred provider
+# (one not listed here) is treated as a non-silent per-target failure rather
+# than silently skipped. Single source of truth lives in cloud_storage (also
+# gates the config-UI test surface — SEC-4).
 _SUPPORTED_UPLOAD_PROVIDERS = SUPPORTED_PROVIDERS
 
 

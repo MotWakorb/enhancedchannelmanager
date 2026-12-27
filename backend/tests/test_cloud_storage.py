@@ -284,22 +284,26 @@ class TestGDriveTokenUriSSRF:
 
 
 class TestDeferredProviderGate:
-    """OneDrive/Dropbox adapters are DEFERRED (not routed through the SSRF
-    chokepoint). The config-UI Test-Connection surface must not exercise them."""
+    """A provider left out of SUPPORTED_PROVIDERS is DEFERRED (not routed
+    through the SSRF chokepoint), and the config-UI Test-Connection surface
+    must not exercise it. No provider is deferred today: OneDrive joined with
+    bead td9iy and Dropbox with bead nponj, so the gate test defers one
+    itself."""
 
-    def test_supported_providers_excludes_deferred(self):
+    def test_every_provider_is_supported(self):
         from cloud_storage import SUPPORTED_PROVIDERS
 
-        assert "s3" in SUPPORTED_PROVIDERS
-        assert "gdrive" in SUPPORTED_PROVIDERS
-        assert "webdav" in SUPPORTED_PROVIDERS
-        assert "dropbox" not in SUPPORTED_PROVIDERS
-        assert "onedrive" in SUPPORTED_PROVIDERS  # bead td9iy
+        assert set(SUPPORTED_PROVIDERS) == {"s3", "gdrive", "webdav", "onedrive", "dropbox"}
 
     @pytest.mark.asyncio
-    async def test_inline_test_refuses_deferred_dropbox(self, async_client):
+    async def test_inline_test_refuses_a_deferred_provider(self, async_client, monkeypatch):
         """A 'Test Connection' for a deferred provider returns a non-silent
-        'not supported' result without building/exercising the adapter."""
+        'not supported' result without building/exercising the adapter.
+
+        Dropbox is supported since bead nponj; the gate is checked by
+        deferring it here, so the test does not depend on which providers a
+        release defers."""
+        monkeypatch.setattr("routers.cloud_targets.SUPPORTED_PROVIDERS", ("s3", "gdrive", "webdav"))
         with patch("routers.cloud_targets.get_adapter") as mock_get_adapter:
             response = await async_client.post("/api/cloud-targets/test", json={
                 "provider_type": "dropbox",

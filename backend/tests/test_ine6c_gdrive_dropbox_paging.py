@@ -15,14 +15,13 @@ Now both follow every page, as OneDrive does (bead 3nwcs):
   the whole folder;
 * a name repeated across pages is listed once.
 
-Dropbox stays unsupported (nponj); only its listing is fixed. No network:
-Google's endpoints (``tests/_fake_google_drive.py``, bead 9buo8) and the
-Dropbox client are in-memory fakes.
+No network: Google's endpoints (``tests/_fake_google_drive.py``, bead 9buo8)
+and the Dropbox HTTP API (``tests/_fake_dropbox.py``, bead nponj) are
+in-memory fakes.
 """
 from __future__ import annotations
 
 import logging
-import sys
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -33,6 +32,7 @@ import pytest
 
 from cloud_storage import dropbox_adapter, gdrive_adapter, get_adapter
 from dbas import retention
+from tests._fake_dropbox import FakeDropbox, serving
 from tests._fake_google_drive import FakeDrive, fake_drive  # noqa: F401 -- fake_drive is a fixture
 from tests._outbound_pin_harness import socket_guard  # noqa: F401 -- fixture
 
@@ -189,78 +189,42 @@ def test_gdrive_page_cap_matches_onedrive():
 # Dropbox
 # ---------------------------------------------------------------------------
 
-class PagedDropbox:
-    """``files_list_folder`` answers page 0; ``..._continue(cursor)`` the rest."""
+# Since bead nponj the adapter speaks Dropbox's HTTP API on httpx; the fake
+# API (tests/_fake_dropbox.py) answers ``files/list_folder`` with page 0 and
+# ``files/list_folder/continue`` with the page its cursor names.
 
-    def __init__(self, pages, cursors=None, has_more=None, fail_at=None, endless=False):
-        self.pages = pages
-        self.cursors = cursors or {}
-        self.has_more = has_more or {}
-        self.fail_at = fail_at
-        self.endless = endless
-        self.calls: list[tuple[str, str]] = []
-
-    def _page(self, index):
-        if index == self.fail_at:
-            raise Boom("page %d failed" % index)
-        if self.endless:
-            return SimpleNamespace(
-                entries=[SimpleNamespace(name="f%d" % index)],
-                has_more=True, cursor="c%d" % (index + 1),
-            )
-        more = self.has_more.get(index, index + 1 < len(self.pages))
-        return SimpleNamespace(
-            entries=[SimpleNamespace(name=n) for n in self.pages[index]],
-            has_more=more,
-            cursor=self.cursors.get(index, "c%d" % (index + 1)),
-        )
-
-    def files_list_folder(self, path):
-        self.calls.append(("list", path))
-        return self._page(0)
-
-    def files_list_folder_continue(self, cursor):
-        self.calls.append(("continue", cursor))
-        return self._page(int(cursor.removeprefix("c")))
-
-    def files_delete_v2(self, path):
-        self.calls.append(("delete", path))
+def _dropbox():
+    return get_adapter("dropbox", {"access_token": "synthetic-dropbox-token"})
 
 
-@pytest.fixture
-def dropbox(monkeypatch):
-    monkeypatch.setitem(sys.modules, "dropbox", MagicMock(name="dropbox"))
-
-    def make(client):
-        adapter = get_adapter("dropbox", {"access_token": "synthetic-dropbox-token"})
-        adapter._get_client = lambda: client
-        return adapter
-    return make
+async def _list(fake, remote):
+    with serving(fake):
+        return await _dropbox().list_files(remote)
 
 
 @pytest.mark.asyncio
-async def test_dropbox_follows_has_more_through_the_cursor(dropbox):
-    client = PagedDropbox([["a.zip", "b.zip"], ["c.zip"], ["d.zip"]])
+async def test_dropbox_follows_has_more_through_the_cursor():
+    fake = FakeDropbox(pages=[["a.zip", "b.zip"], ["c.zip"], ["d.zip"]])
 
-    names = await dropbox(client).list_files("ecm")
+    names = await _list(fake, "ecm")
 
     assert names == ["a.zip", "b.zip", "c.zip", "d.zip"]
-    assert client.calls == [("list", "/ecm"), ("continue", "c1"), ("continue", "c2")]
+    assert fake.calls == [("list", "/ecm"), ("continue", "c1"), ("continue", "c2")]
 
 
 @pytest.mark.asyncio
-async def test_dropbox_lists_a_name_repeated_across_pages_once(dropbox):
-    client = PagedDropbox([["a.zip", "b.zip"], ["b.zip", "c.zip"]])
+async def test_dropbox_lists_a_name_repeated_across_pages_once():
+    fake = FakeDropbox(pages=[["a.zip", "b.zip"], ["b.zip", "c.zip"]])
 
-    assert await dropbox(client).list_files("ecm") == ["a.zip", "b.zip", "c.zip"]
+    assert await _list(fake, "ecm") == ["a.zip", "b.zip", "c.zip"]
 
 
 @pytest.mark.asyncio
-async def test_dropbox_a_failed_continue_lists_nothing(dropbox, caplog):
-    client = PagedDropbox([["a.zip"], ["b.zip"], ["c.zip"]], fail_at=2)
+async def test_dropbox_a_failed_continue_lists_nothing(caplog):
+    fake = FakeDropbox(pages=[["a.zip"], ["b.zip"], ["c.zip"]], fail_at=2)
 
     with caplog.at_level(logging.WARNING):
-        names = await dropbox(client).list_files("ecm")
+        names = await _list(fake, "ecm")
 
     assert names == []
     # Dropbox logs the category and the scrubbed detail (bead uhk8o).
@@ -268,37 +232,37 @@ async def test_dropbox_a_failed_continue_lists_nothing(dropbox, caplog):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("cursor", [None, 7, ["c1"], b"c1", ""])
-async def test_dropbox_more_pages_without_a_text_cursor_lists_nothing(dropbox, cursor):
-    client = PagedDropbox([["a.zip"], ["b.zip"]], cursors={0: cursor})
+@pytest.mark.parametrize("cursor", [None, 7, ["c1"], ""])
+async def test_dropbox_more_pages_without_a_text_cursor_lists_nothing(cursor):
+    fake = FakeDropbox(pages=[["a.zip"], ["b.zip"]], cursors={0: cursor})
 
-    names = await dropbox(client).list_files("ecm")
+    names = await _list(fake, "ecm")
 
     assert names == []
-    assert client.calls == [("list", "/ecm")]
+    assert fake.calls == [("list", "/ecm")]
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("has_more", [None, MagicMock(), "yes", 1])
-async def test_dropbox_only_a_true_has_more_asks_for_another_page(dropbox, has_more):
-    client = PagedDropbox([["a.zip"], ["b.zip"]], has_more={0: has_more})
+@pytest.mark.parametrize("has_more", [None, {}, "yes", 1])
+async def test_dropbox_only_a_true_has_more_asks_for_another_page(has_more):
+    fake = FakeDropbox(pages=[["a.zip"], ["b.zip"]], has_more={0: has_more})
 
-    names = await dropbox(client).list_files("ecm")
+    names = await _list(fake, "ecm")
 
     assert names == ["a.zip"]
-    assert client.calls == [("list", "/ecm")]
+    assert fake.calls == [("list", "/ecm")]
 
 
 @pytest.mark.asyncio
-async def test_dropbox_stops_after_the_page_cap_with_a_warning(dropbox, monkeypatch, caplog):
+async def test_dropbox_stops_after_the_page_cap_with_a_warning(monkeypatch, caplog):
     monkeypatch.setattr(dropbox_adapter, "_MAX_LIST_PAGES", 4)
-    client = PagedDropbox([], endless=True)
+    fake = FakeDropbox(endless=True)
 
     with caplog.at_level(logging.WARNING):
-        names = await dropbox(client).list_files("")
+        names = await _list(fake, "")
 
     assert names == ["f0", "f1", "f2", "f3"]
-    assert len(client.calls) == 4
+    assert len(fake.calls) == 4
     assert "stopped after 4 pages" in caplog.text
 
 
@@ -351,21 +315,23 @@ async def test_retention_over_a_failed_gdrive_page_deletes_nothing(gdrive, _quie
 
 
 @pytest.mark.asyncio
-async def test_retention_over_dropbox_counts_every_page(dropbox, _quiet_journal):
-    client = PagedDropbox(_PAGES)
+async def test_retention_over_dropbox_counts_every_page(_quiet_journal):
+    fake = FakeDropbox([n for page in _PAGES for n in page], pages=_PAGES)
 
-    summary = await _prune(dropbox(client))
+    with serving(fake):
+        summary = await _prune(_dropbox())
 
     assert summary == {"deleted": 4, "failed": 0, "skipped_reason": None}
-    deleted = [p for op, p in client.calls if op == "delete"]
+    deleted = [p for op, p in fake.calls if op == "delete"]
     assert sorted(deleted) == sorted("/" + _name(d) for d in (2, 3, 4, 5))
 
 
 @pytest.mark.asyncio
-async def test_retention_over_a_failed_dropbox_page_deletes_nothing(dropbox, _quiet_journal):
-    client = PagedDropbox(_PAGES, fail_at=1)
+async def test_retention_over_a_failed_dropbox_page_deletes_nothing(_quiet_journal):
+    fake = FakeDropbox([n for page in _PAGES for n in page], pages=_PAGES, fail_at=1)
 
-    summary = await _prune(dropbox(client))
+    with serving(fake):
+        summary = await _prune(_dropbox())
 
     assert summary["deleted"] == 0
-    assert [op for op, _p in client.calls if op == "delete"] == []
+    assert [op for op, _p in fake.calls if op == "delete"] == []

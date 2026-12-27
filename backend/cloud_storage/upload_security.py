@@ -227,6 +227,22 @@ def _oauth_error_code(response) -> str | None:
     return code if isinstance(code, str) else None
 
 
+def _dropbox_path_not_found(response) -> bool:
+    """True when a Dropbox HTTP 409 body says a path was not found. Never raises.
+
+    Dropbox answers an endpoint error with HTTP 409 and an ``error_summary``
+    such as ``path/not_found/..`` or ``path_lookup/not_found/..`` (bead
+    nponj). Only the summary's ``/``-separated tags are read; the text is
+    never shown.
+    """
+    try:
+        body = response.json()
+    except Exception:  # noqa: BLE001 - any unreadable body is simply not a Dropbox error
+        return False
+    summary = body.get("error_summary") if isinstance(body, dict) else None
+    return isinstance(summary, str) and "not_found" in summary.split("/")
+
+
 def _failure_category(error: BaseException) -> str:
     """One of the :data:`_FAILURE_TEXT` keys for ``error`` (may raise)."""
     names = {cls.__name__ for cls in type(error).__mro__}
@@ -248,6 +264,8 @@ def _failure_category(error: BaseException) -> str:
         status = getattr(response, "status_code", None)
         if status == 400 and _oauth_error_code(response) in _OAUTH_REFUSED_CLIENT_ERRORS:
             return "auth"
+        if status == 409 and _dropbox_path_not_found(response):
+            return "not_found"
     elif "HttpError" in names:
         status = getattr(getattr(error, "resp", None), "status", None)
         if status is None:

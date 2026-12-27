@@ -156,8 +156,8 @@ reason. Tests: `backend/tests/security/test_8mpbh_dispatcharr_client_outbound_pi
 ## Cloud backup adapters
 
 `backend/tests/test_ssrf_chokepoint_guard.py` holds every module in
-`backend/cloud_storage/` to the chokepoint. WebDAV connects to the address
-`preresolve_endpoint` checked. OneDrive sends every request through
+`backend/cloud_storage/` to the chokepoint, with no exemptions. WebDAV
+connects to the address `preresolve_endpoint` checked. OneDrive sends every request through
 `SSRFPinnedTransport` to its two fixed Microsoft hosts (bead
 `enhancedchannelmanager-73dgw`), and for a backup over 250 MB to one
 upload-session host (see "The OneDrive upload-session exception" below),
@@ -167,10 +167,11 @@ is what made it a supported provider, reachable from Test Connection and the
 backup task (bead `enhancedchannelmanager-td9iy`); tests:
 `backend/tests/test_td9iy_onedrive_supported.py`. Google Drive sends every
 request through `SSRFPinnedTransport` to its two fixed Google hosts (bead
-`enhancedchannelmanager-9buo8`). The guard checks what both do with httpx, not
-only that the import is tagged: every client must be built on
-`SSRFPinnedTransport`. S3 checks the endpoint host before the SDK call, and
-the SDK then resolves it again.
+`enhancedchannelmanager-9buo8`), and Dropbox to its three fixed Dropbox hosts
+(bead `enhancedchannelmanager-nponj`; see "Dropbox" below). The guard checks
+what all three do with httpx, not only that the import is tagged: every client
+must be built on `SSRFPinnedTransport`. S3 checks the endpoint host before the
+SDK call, and the SDK then resolves it again.
 
 ### The Google Drive adapter
 
@@ -274,52 +275,35 @@ Tests: `backend/tests/test_0mr9t_onedrive_upload_session.py`, and the
 allowlist tests in `backend/tests/test_ssrf_chokepoint_guard.py`, which pin
 the pattern and refuse hosts outside it.
 
-### The Dropbox exemption
+### Dropbox
 
-`dropbox_adapter.py` is the one module the guard still exempts (bead
-`enhancedchannelmanager-jg3qf`). The Dropbox SDK opens its own connections
-through a `requests` session, so its requests do not pass through
-`security.ssrf`.
+`dropbox_adapter.py` calls Dropbox's HTTP API with `httpx` on
+`SSRFPinnedTransport` (bead `enhancedchannelmanager-nponj`). It replaced the
+Dropbox SDK, which opened its own `requests` connections and kept the adapter
+exempt from the guard (bead `enhancedchannelmanager-jg3qf`). Neither `dropbox`
+nor `requests` is a dependency; the guard's
+`test_the_dropbox_sdk_is_not_a_dependency` fails if either is added.
 
-**Why the adapter is not pinned yet.** The SDK's constructor does accept a
-`requests.Session` (`session=`; checked against dropbox 12.2.5). A session
-whose adapter resolves once, checks every answer and connects to the checked
-address, keeping the hostname for SNI and the certificate check, would
-therefore be possible. It was not built because:
+- **Hosts.** The adapter reaches only `api.dropboxapi.com` (the token and RPC
+  endpoints), `content.dropboxapi.com` (uploads) and `api.dropbox.com` (an
+  alternative token host Dropbox documents). `_checked_url` refuses any URL
+  that is not `https` on one of them on the default port, or that carries
+  user info, before any lookup. The operator supplies only tokens and app
+  credentials, never a URL.
+- **Every request is pinned.** One lookup, every record checked under the
+  live outbound mode, then a connection to the checked address with the host
+  name kept for TLS SNI and `Host:`. A poisoned resolver cannot send the
+  refresh token, the app secret or the bearer token to a metadata or LAN
+  address. TLS is always verified; a target's `insecure` flag does not apply.
+- **No redirects.** A 3xx is a failed request.
+- **Errors.** A failed upload or Test Connection shows fixed category text,
+  never Dropbox's error text. A refusal by the outbound policy shows
+  `refusal_operator_text` for "The Dropbox endpoint", with the reason in the
+  log. No token, key or secret is logged.
 
-- neither `dropbox` nor `requests` is in `backend/requirements.txt`, so the
-  image has no Dropbox SDK. Pinning would add two runtime dependencies for a
-  provider ECM does not offer;
-- CI could not run the pinned session against the real SDK without those
-  dependencies. An untested transport would hold credentials on a security
-  boundary.
-
-**Residual risk.** No path can reach the adapter today:
-
-- `dropbox` is not in `cloud_storage.SUPPORTED_PROVIDERS`. Both
-  Test Connection routes return the "not supported in this release" result
-  before `get_adapter` runs, and the DBAS backup task refuses the upload.
-  No other code calls `get_adapter`;
-- even when called, `import dropbox` raises `ImportError` in the shipped
-  image.
-
-If the SDK were installed and the provider enabled, the remaining risk would
-be narrow. The operator supplies only a token and an app key and secret, never
-a URL. The SDK reaches fixed hosts (`api.dropboxapi.com`,
-`content.dropboxapi.com`, `notify.dropboxapi.com`). It reads host overrides
-only from the process environment (`DROPBOX_API_HOST`, `DROPBOX_DOMAIN` and
-similar), never from a target's settings. It always verifies TLS
-(`CERT_REQUIRED`) against the real hostname. A poisoned resolver could make it
-open a TCP connection to a metadata or LAN address. The TLS handshake would
-then fail before the bearer token is sent, unless that address presents a
-certificate valid for a Dropbox host. The `HTTP_PROXY` and `HTTPS_PROXY`
-variables would apply to it.
-
-**Before Dropbox is enabled**, its outbound calls must be pinned and the
-exemption removed from `_PRE_8_BASELINE` in the guard. There are two ways:
-give the SDK the pinned `requests` session described above, or replace the
-SDK with `httpx` calls on `SSRFPinnedTransport`, as OneDrive does. The second
-adds no dependency.
+Because the transport is explicit, `HTTP_PROXY` and `HTTPS_PROXY` do not apply
+to Dropbox requests. Tests:
+`backend/tests/security/test_nponj_dropbox_outbound_pin.py`.
 
 ## M3U and EPG source fetches
 

@@ -4,9 +4,9 @@
  * - WebDAV is offered as a first-class provider and selecting it renders its
  *   credential form (WebDAV URL / Username / Password).
  * - OneDrive is offered and selecting it renders its credential form (bead
- *   td9iy).
- * - Dropbox is greyed out and labeled "not yet supported" in the
- *   create-target dropdown (policy decision of 2026-07-25) — selecting it is a no-op.
+ *   td9iy); its Drive ID is required (bead hqn9c).
+ * - Dropbox is offered with the refresh-token credentials (bead nponj).
+ * - No provider is greyed out as "not yet supported".
  * - An existing OneDrive target renders its editor, with the provider locked.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -117,6 +117,57 @@ describe('CloudTargetEditor — provider affordances (0i2vt.8)', () => {
     expect(screen.getByText('Folder Path')).toBeInTheDocument();
   });
 
+  it('offers Dropbox with the refresh-token credentials (bead nponj)', async () => {
+    const cloudApi = await import('../../services/cloudTargetsApi');
+    renderEditor();
+    openProviderDropdown();
+
+    const option = screen.getByRole('option', { name: 'Dropbox' });
+    expect(option).not.toHaveClass('disabled');
+    fireEvent.click(option);
+
+    // The refresh token and app key are required; the app secret is not
+    // (a PKCE app has none). No access-token box: those expire in hours.
+    for (const [label, required] of [['Refresh Token', true], ['App Key', true], ['App Secret', false]] as const) {
+      const group = screen.getByText(label).closest('.modal-form-group');
+      expect(group?.querySelector('.modal-required') !== null).toBe(required);
+      expect(group?.querySelector('input')).toHaveAttribute('type', 'password');
+    }
+    expect(screen.queryByText('Access Token')).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText('My S3 Bucket'), { target: { value: 'Dropbox' } });
+    for (const [label, value] of [['Refresh Token', 'synthetic-refresh'], ['App Key', 'synthetic-key']] as const) {
+      const input = screen.getByText(label).closest('.modal-form-group')?.querySelector('input');
+      if (!input) throw new Error(`missing field for ${label}`);
+      fireEvent.change(input, { target: { value } });
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Create Target' }));
+
+    await vi.waitFor(() => expect(cloudApi.createCloudTarget).toHaveBeenCalled());
+    const payload = vi.mocked(cloudApi.createCloudTarget).mock.calls[0][0];
+    expect(payload.provider_type).toBe('dropbox');
+    expect(payload.credentials).toEqual({ refresh_token: 'synthetic-refresh', app_key: 'synthetic-key' });
+  });
+
+  it('offers every provider, with none greyed out as "not yet supported"', () => {
+    renderEditor();
+    openProviderDropdown();
+
+    const options = screen.getAllByRole('option');
+    expect(options.map(option => option.textContent)).toEqual([
+      'Amazon S3 / S3-Compatible',
+      'Google Drive',
+      'WebDAV (Nextcloud, ownCloud, NAS)',
+      'OneDrive',
+      'Dropbox',
+    ]);
+    for (const option of options) {
+      expect(option).not.toHaveClass('disabled');
+      expect(option).not.toHaveAttribute('aria-disabled', 'true');
+    }
+    expect(screen.queryByText(/not yet supported/)).not.toBeInTheDocument();
+  });
+
   describe('OneDrive Drive ID is required (bead hqn9c)', () => {
     function selectOneDrive() {
       renderEditor();
@@ -151,20 +202,6 @@ describe('CloudTargetEditor — provider affordances (0i2vt.8)', () => {
       expect(cloudApi.createCloudTarget).not.toHaveBeenCalled();
       expect(notify.error).toHaveBeenCalledWith(expect.stringMatching(/Drive ID/));
     });
-  });
-
-  it('greys out Dropbox as "not yet supported" and refuses selection', () => {
-    renderEditor();
-    openProviderDropdown();
-
-    const option = screen.getByRole('option', { name: /Dropbox \(not yet supported\)/ });
-    expect(option).toHaveClass('disabled');
-    expect(option).toHaveAttribute('aria-disabled', 'true');
-
-    // Clicking a disabled option is a no-op — the S3 form stays rendered.
-    fireEvent.click(option);
-    expect(screen.getByText('Bucket Name')).toBeInTheDocument();
-    expect(screen.queryByText('Access Token')).not.toBeInTheDocument();
   });
 
   it('still renders the editor for an existing OneDrive target', () => {

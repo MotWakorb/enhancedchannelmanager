@@ -750,8 +750,8 @@ def _build_metrics(registry: CollectorRegistry) -> Dict[str, Any]:
         #
         # ``ecm_backup_upload_total`` labels by ``provider`` and ``result``:
         #   provider ∈ cloud_storage.SUPPORTED_PROVIDERS — the shipping
-        #            adapters (s3, gdrive, webdav, onedrive). Cardinality
-        #            is bounded by the get_adapter() provider_type allowlist.
+        #            adapters. Cardinality is bounded by the get_adapter()
+        #            provider_type allowlist.
         #   result   ∈ {success, failed} — one increment per outbound upload of
         #            the sealed artifact (and its .sha256 sidecar) to a
         #            configured+enabled target. A target that is skipped by the

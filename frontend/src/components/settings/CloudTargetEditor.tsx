@@ -13,17 +13,17 @@ interface CloudTargetEditorProps {
   onSaved: () => void;
 }
 
-// Dropbox is deferred this release (no SSRF hardening yet — policy decision of
-// 2026-07-25): it stays visible but disabled so operators are not invited to
-// configure targets that only fail at Test Connection. Existing dropbox rows
-// still render and edit — the provider select is disabled while editing, so
-// the disabled option never blocks an edit.
-const PROVIDER_OPTIONS = [
+// Every provider is offered: OneDrive since bead td9iy and Dropbox since bead
+// nponj. A provider the backend defers would be listed with `disabled: true`
+// so operators are not invited to configure targets that only fail at Test
+// Connection; the provider select is disabled while editing, so a disabled
+// option never blocks an edit of an existing row.
+const PROVIDER_OPTIONS: { value: string; label: string; disabled?: boolean }[] = [
   { value: 's3', label: 'Amazon S3 / S3-Compatible' },
   { value: 'gdrive', label: 'Google Drive' },
   { value: 'webdav', label: 'WebDAV (Nextcloud, ownCloud, NAS)' },
   { value: 'onedrive', label: 'OneDrive' },
-  { value: 'dropbox', label: 'Dropbox (not yet supported)', disabled: true },
+  { value: 'dropbox', label: 'Dropbox' },
 ];
 
 interface CredentialField {
@@ -70,10 +70,14 @@ const PROVIDER_FIELDS: Record<string, CredentialField[]> = {
     },
     { key: 'folder_path', label: 'Folder Path', type: 'text', placeholder: '/exports' },
   ],
+  // A refresh token and the app key (bead nponj): Dropbox's access tokens
+  // expire after a few hours, so a scheduled backup needs the refresh token.
+  // The app secret is left blank for an app that uses PKCE. The API still
+  // accepts a legacy long-lived `access_token`.
   dropbox: [
-    { key: 'access_token', label: 'Access Token', type: 'password', required: true },
-    { key: 'app_key', label: 'App Key', type: 'password' },
-    { key: 'app_secret', label: 'App Secret', type: 'password' },
+    { key: 'refresh_token', label: 'Refresh Token', type: 'password', required: true },
+    { key: 'app_key', label: 'App Key', type: 'password', required: true },
+    { key: 'app_secret', label: 'App Secret', type: 'password', placeholder: '(blank for a PKCE app)' },
   ],
 };
 

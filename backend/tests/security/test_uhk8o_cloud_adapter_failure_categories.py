@@ -16,13 +16,12 @@ Now all five show the category text, and the log line carries the category
 plus the scrubbed detail (Google Drive: the exception type only, as its upload
 path already logs).
 
-No real network: the SDK clients and httpx calls are stubbed. Dropbox is not
-installed in the test environment, so its exceptions are same-named stand-ins
-(the mapper recognises them by name). Google Drive uses httpx (bead 9buo8).
+No real network: the SDK clients and httpx calls are stubbed. Google Drive
+uses httpx (bead 9buo8). Dropbox speaks HTTP since bead nponj; its failures
+come from the fake Dropbox API in ``tests/_fake_dropbox.py``.
 """
 from __future__ import annotations
 
-import sys
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -32,6 +31,7 @@ from botocore.exceptions import ClientError
 from cloud_storage import get_adapter
 from cloud_storage import webdav_adapter as webdav_mod
 from cloud_storage.upload_security import failure_log_text, provider_failure_text
+from tests._fake_dropbox import FakeDropbox, serving
 from tests.conftest import patch_ssrf_dns
 
 SECRET = "hunter2-uhk8o-secret"
@@ -62,11 +62,15 @@ def _artifact(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Dropbox SDK and requests stand-ins (recognised by class name)
+# Dropbox: what the HTTP API answers (bead nponj)
 # ---------------------------------------------------------------------------
 
 class HttpError(Exception):
-    """dropbox.exceptions.HttpError: ``status_code``, no ``resp``."""
+    """An SDK-shaped error named ``HttpError`` with ``status_code`` and no ``resp``.
+
+    The mapper reads the status off such an error by name; the helper tests at
+    the end of this module use it.
+    """
 
     def __init__(self, status_code: int, body: str = ""):
         self.request_id = "req-1"
@@ -75,65 +79,83 @@ class HttpError(Exception):
         super().__init__(f"HttpError(req-1, {status_code}, {body!r})")
 
 
-class AuthError(HttpError):
-    """dropbox.exceptions.AuthError, an HttpError with status 401."""
-
-    def __init__(self):
-        super().__init__(401, f"invalid_access_token password={SECRET}")
+def _summary(status, summary):
+    return (status, {"error_summary": summary, "error": {".tag": summary.split("/")[0]}})
 
 
-class ApiError(Exception):
-    """dropbox.exceptions.ApiError: an endpoint-specific 409, no status attribute."""
+_DROPBOX_REQUEST = httpx.Request("POST", "https://api.dropboxapi.com/2/files/list_folder")
 
-
-class ConnectionError(Exception):  # noqa: A001 - requests.exceptions.ConnectionError's name
-    pass
-
-
-class ReadTimeout(Exception):
-    """requests.exceptions.ReadTimeout's name."""
-
-
+# What every endpoint the operation reaches answers, and the category the
+# operator sees. Each Dropbox body quotes SECRET or the host; none of it may
+# reach the operator text.
 DROPBOX_CASES = [
-    (AuthError(), "auth"),
-    (HttpError(401), "auth"),
-    (HttpError(403), "permission"),
-    (HttpError(404), "not_found"),
-    (HttpError(500, f"internal at {HOST}"), "provider"),
-    (ApiError(f"path/conflict at /{HOST}/ecm token={SECRET}"), "provider"),
-    (ConnectionError(f"Max retries exceeded with url {HOST}"), "network"),
-    (ReadTimeout(f"read from {HOST} timed out"), "timeout"),
-    (RuntimeError(f"odd answer from {HOST}"), "provider"),
+    (_summary(401, f"invalid_access_token/ password={SECRET}"), "auth"),
+    (_summary(401, "expired_access_token/"), "auth"),
+    (_summary(403, f"no_permission/ at {HOST}"), "permission"),
+    (_summary(409, f"path/not_found/ token={SECRET}"), "not_found"),
+    (_summary(409, "path_lookup/not_found/.."), "not_found"),
+    (_summary(409, f"path/conflict/file/ at /{HOST}/ecm token={SECRET}"), "provider"),
+    (_summary(429, "too_many_requests/"), "provider"),
+    ((500, f"internal at {HOST}"), "provider"),
+    ((409, f"not json, not_found token={SECRET}"), "provider"),
+    (httpx.ConnectError(f"connect to {HOST} failed", request=_DROPBOX_REQUEST), "network"),
+    (httpx.ReadTimeout(f"read from {HOST} timed out", request=_DROPBOX_REQUEST), "timeout"),
 ]
-DROPBOX_IDS = [f"{type(e).__name__}-{cat}" for e, cat in DROPBOX_CASES]
+DROPBOX_IDS = [
+    f"{type(a).__name__}-{cat}" if isinstance(a, BaseException) else f"{a[0]}-{cat}-{i}"
+    for i, (a, cat) in enumerate(DROPBOX_CASES)
+]
+_DROPBOX_ENDPOINTS = (
+    "files/upload", "users/get_current_account", "files/delete_v2", "files/list_folder",
+)
 
 
 @pytest.fixture
-def dropbox_sdk(monkeypatch):
-    monkeypatch.setitem(sys.modules, "dropbox", MagicMock(name="dropbox"))
+def dropbox_api():
+    """The fake Dropbox API, served behind the real pinned transport."""
+    fake = FakeDropbox()
+    with serving(fake):
+        yield fake
 
 
-def _dropbox(error):
-    adapter = get_adapter("dropbox", {"access_token": "synthetic-dropbox-token"})
-    client = MagicMock()
-    for name in ("files_upload", "users_get_current_account", "files_delete_v2", "files_list_folder"):
-        getattr(client, name).side_effect = error
-    adapter._get_client = lambda: client
-    return adapter
+def _fail_everywhere(fake, answer):
+    for endpoint in _DROPBOX_ENDPOINTS:
+        fake.fail[endpoint] = answer
+
+
+def _dropbox(_error=None):
+    return get_adapter("dropbox", {"access_token": "synthetic-dropbox-token"})
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("error,category", DROPBOX_CASES, ids=DROPBOX_IDS)
+@pytest.mark.parametrize("answer,category", DROPBOX_CASES, ids=DROPBOX_IDS)
 async def test_dropbox_upload_and_test_show_fixed_category_text(
-    tmp_path, dropbox_sdk, error, category,
+    tmp_path, caplog, dropbox_api, answer, category,
 ):
-    adapter = _dropbox(error)
-    uploaded = await adapter.upload(_artifact(tmp_path), "/backups/a.zip")
-    tested = await adapter.test_connection()
+    _fail_everywhere(dropbox_api, answer)
+    adapter = _dropbox()
+    with caplog.at_level("DEBUG"):
+        uploaded = await adapter.upload(_artifact(tmp_path), "/backups/a.zip")
+        tested = await adapter.test_connection()
 
     assert uploaded.success is False and tested.success is False
     assert uploaded.error == DROPBOX_TEXT[category]
     assert tested.message == DROPBOX_TEXT[category]
+    logged = "\n".join(record.getMessage() for record in caplog.records)
+    assert SECRET not in logged
+    assert "synthetic-dropbox-token" not in logged
+
+
+@pytest.mark.asyncio
+async def test_a_refused_refresh_grant_is_the_credentials_category(dropbox_api):
+    adapter = get_adapter("dropbox", {
+        "refresh_token": "revoked-refresh-token", "app_key": dropbox_api.app_key,
+        "app_secret": dropbox_api.app_secret,
+    })
+
+    tested = await adapter.test_connection()
+
+    assert tested.message == DROPBOX_TEXT["auth"]
 
 
 # ---------------------------------------------------------------------------
@@ -231,7 +253,8 @@ def _gdrive(error):
 
 
 def _dropbox_entry(error):
-    return _dropbox(error), "Dropbox", "folder or file"
+    # The fake API's failures are set by the test (``_fail_everywhere``).
+    return _dropbox(), "Dropbox", "folder or file"
 
 
 def _onedrive_entry(error):
@@ -256,7 +279,8 @@ def _error_for(name):
             "DeleteObject",
         )
     if name == "dropbox":
-        return HttpError(404, f"not_found password={SECRET}")
+        # What the fake API answers; the adapter raises HTTPStatusError on it.
+        return _summary(409, f"path_lookup/not_found/ password={SECRET}")
     return httpx.HTTPStatusError(
         f"Client error '404' password={SECRET}",
         request=_REQUEST, response=httpx.Response(404, request=_REQUEST),
@@ -267,11 +291,16 @@ def _error_for(name):
 @pytest.mark.parametrize("operation", ["delete", "list_files"])
 @pytest.mark.parametrize("name", sorted(ADAPTERS))
 async def test_delete_and_list_log_the_category_and_no_secret(
-    caplog, dropbox_sdk, name, operation,
+    caplog, dropbox_api, name, operation,
 ):
     error = _error_for(name)
     adapter, provider, missing = ADAPTERS[name](error)
     category_text = _texts(provider, missing)["not_found"]
+    if name == "dropbox":
+        _fail_everywhere(dropbox_api, error)
+        error_type = "HTTPStatusError"
+    else:
+        error_type = type(error).__name__
 
     with patch_ssrf_dns("93.184.216.34"), \
          patch.object(webdav_mod, "pinned_async_client", return_value=_RaisingClient(error)), \
@@ -285,7 +314,7 @@ async def test_delete_and_list_log_the_category_and_no_secret(
 
     logged = "\n".join(record.getMessage() for record in caplog.records)
     assert category_text in logged
-    assert type(error).__name__ in logged
+    assert error_type in logged
     assert SECRET not in logged
 
 

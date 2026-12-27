@@ -2384,7 +2384,9 @@ A row in `alert_methods` whose `config` does not parse as a JSON object loses it
 | `POST /api/cloud-targets/{id}/test` | Test connectivity to a saved cloud storage target, using its stored credentials. Admin-only when auth is enabled; the MCP service key is refused (bead 9kwzp.6). Also requires an authenticated human admin while `require_auth` is false, on any instance that already holds an operator identity (bead 2u4e0). |
 | `POST /api/cloud-targets/test` | Test connectivity with inline (not-yet-saved) credentials. Same gate as `/{id}/test`. A `onedrive` set missing a required key, `drive_id` included, is refused with the same `422` as a save. |
 
-**Supported provider types:** `s3` (AWS S3, MinIO, Backblaze B2), `gdrive` (Google Drive), `webdav`, `onedrive` (OneDrive and SharePoint, through Microsoft Graph). The `dropbox` adapter exists in the codebase but is deferred. A configured target of a deferred provider type produces a per-target failure on each backup run, and its test answers "not supported".
+**Supported provider types:** `s3` (AWS S3, MinIO, Backblaze B2), `gdrive` (Google Drive), `webdav`, `onedrive` (OneDrive and SharePoint, through Microsoft Graph), and `dropbox` (bead nponj). No provider type is deferred. A provider type that a release defers produces a per-target failure on each backup run, and its test answers "not supported".
+
+**Dropbox credentials.** `refresh_token` with `app_key`, plus `app_secret` unless the refresh token came from the PKCE flow; or a legacy long-lived `access_token`. A set with neither token is refused with `422` naming `refresh_token`, and a `refresh_token` without `app_key` is refused with `422` naming `app_key`. When both tokens are present the refresh token is used.
 
 See the [user guide](user_guide/backup-restore/configure-cloud-destinations.md) for per-provider credential fields.
 
