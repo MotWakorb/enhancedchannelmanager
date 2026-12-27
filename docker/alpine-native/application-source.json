@@ -783,25 +783,31 @@
     {
       "executable": false,
       "path": "backend/cloud_storage/dropbox_adapter.py",
-      "sha256": "d4681713110ce5ce92db062da3a7bdbc73b676773408a5b02ff04b60c4311d54",
+      "sha256": "7cd11bda4b5ded93a727e30411f1f638629e14515ac11c8d652212c616d2197a",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/cloud_storage/factory.py",
-      "sha256": "c2f6725101da9ed46ce725259a8cdf7c984c76bc8e64a21f8ba719a313eb7f72",
+      "sha256": "7add01592e1ed2e754a7dc48327ea7db08fca4d241c73a9a1b11a714b2930e7a",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/cloud_storage/gdrive_adapter.py",
-      "sha256": "60ef0c857c04a0e564daff7dce34b38bba41a61e3ac8c8997b7660e1bfcbecf9",
+      "sha256": "a7a2da74ad30259e1190a74fad4cd2f2b90baed394ced6c756d2ecd3438891e1",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "backend/cloud_storage/gdrive_ids.py",
+      "sha256": "a17bb27e41dbb40e6bab8b7fdf72148ba01637b57f524aa8a05b347fe4308e53",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/cloud_storage/onedrive_adapter.py",
-      "sha256": "f64d2e26d240316c8bd1ca649f537a57e6c4fce68bfba94599da2ad2e7ea3f70",
+      "sha256": "dfee09572d4a67b3bef821e0300071ae39c521015f6b0efbfe1d154dfd6ffb4b",
       "type": "file"
     },
     {
@@ -825,7 +831,7 @@
     {
       "executable": false,
       "path": "backend/cloud_storage/upload_security.py",
-      "sha256": "a055bff694b5808b5d38585558cb38194527badbbe64205630a5bf92f7f30d3e",
+      "sha256": "30f6ae1bebe8da75a4086b045b05f70f5cb8da75d63d9d9739bdfe17ba9d2dac",
       "type": "file"
     },
     {
@@ -1188,7 +1194,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "f17ccf60ad2f43dffaf91b28572c171ccfee7bb4a4c185297427d12170425b2c",
+      "sha256": "acdc7b5f429ec40460178303bd4c2c5fede1aa7f59a37513d5e47a044968f643",
       "type": "file"
     },
     {
@@ -1248,7 +1254,7 @@
     {
       "executable": false,
       "path": "backend/observability.py",
-      "sha256": "f29067d452211f5915737df1b3889448b7a46c6a07594670dd53767f82549502",
+      "sha256": "19b0db2da6f30ccb79bbc3ac60b8f7c6c74491ef3d864aa9d7dbf9bdf428c63b",
       "type": "file"
     },
     {
@@ -1362,7 +1368,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "eb2d739cf2365954739579a8fa810672a6007b4ace408405ff3ff967335541df",
+      "sha256": "a25b562268741f232596ec546cf3ba76b5bff79f384e266fd7797b56136b2ca6",
       "type": "file"
     },
     {
@@ -1398,7 +1404,7 @@
     {
       "executable": false,
       "path": "backend/routers/cloud_targets.py",
-      "sha256": "b888cf74f3dce9f7841952da3332381965f0cc7e4ab8689530b7f39a8afceaa6",
+      "sha256": "7814f34e2ec4b636b3014edc50a8c3fa40ee0dcab9d4f8d14ada162ef16c2e45",
       "type": "file"
     },
     {
@@ -1860,7 +1866,7 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_backup.py",
-      "sha256": "1f5d0a922bdbfb64398c4fb014c2198ba41cc97a6c8a124fc9ad80fa8def0107",
+      "sha256": "628258c6f293a9de7a7ef9ff64f93e2604e736d8cdcf18f832162e43aa686d94",
       "type": "file"
     },
     {
@@ -2118,7 +2124,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "5fee2c34ce26110fca9509b930d506226b6a89bd98e6fab7d37adde7eb7e5547",
+      "sha256": "d30874aa45e3fed03ddfe518511591fed6f50ccafb476801ea455e94da842f87",
       "type": "file"
     },
     {
@@ -4788,19 +4794,19 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/CloudTargetEditor.oneDriveFolder.test.tsx",
-      "sha256": "97df71cde644206d53ba7a20523a1f69792b83df3599924f9f6aa42feb2f3ac0",
+      "sha256": "3d49ff443142a4a8e413734ff01d360eaa812a0ffaba76bdf04b6c835e9d7be4",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/CloudTargetEditor.test.tsx",
-      "sha256": "fc9a62af0d3fadf87529768a10edac9bf83972d997e4e59b1f1e95279d386929",
+      "sha256": "5064e907ce49d1f13a2193f7be933e1b4123803098108f7846f412ecda334aff",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/CloudTargetEditor.tsx",
-      "sha256": "d94089402b19fc62b7c258e119a8580148bb6cedcd9bba881d0884a4b2b5c6f5",
+      "sha256": "fae6f63a261212f1057418f7ea3111c49fa324d74c46c835f57c3705a5612faa",
       "type": "file"
     },
     {
@@ -7790,7 +7796,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/cloud_targets.py",
-      "sha256": "165c269fad82e2c6321ac5807be709605d5a0f700ab7b2d69495daa86ecd2618",
+      "sha256": "8aed7e6190cb1c46c6d26e7597727b76338258e750b80b0ff5a3e83878a54994",
       "type": "file"
     },
     {
@@ -13361,5 +13367,38 @@
     "previous_manifest_sha256": "3ec3c790b834402aad9ca1c7c9e21e822e959f79d74a4ffef030f50098fbfbbf",
     "scope": "Compound normalization condition types, the nested 422 error message, saved-backup downloads that never follow a link, DBAS users restore remapping allowed M3U profiles and dropping unknown navigation entries, and the last install-wide writes made admin-only (beads zduak, jv882, z3dju, v24bg, 5k016; base fe4934b7d, the 0284 merge). backend/normalization_engine.py names the compound condition types it evaluates (COMPOUND_CONDITION_TYPES), backend/routers/normalization.py refuses any other compound type on rule create and update with a 422, mcp-server/tools/normalization.py documents the refusal, and frontend/src/components/settings/NormalizationEngineSection.tsx drops Tag Group from the compound picker (added tests frontend/src/components/settings/NormalizationEngineSection.compoundTagGroup.test.tsx and frontend/src/components/settings/NormalizationEngineSection.saveError.test.tsx). frontend/src/services/httpClient.ts reads detail.error.message (updated test frontend/src/services/httpClient.test.ts). backend/routers/backup.py refuses a saved-backup download of a link, opens the backup without following a link, gives a self-looping link the named delete refusal, and leaves links out of the saved-backup listing. backend/dbas/importers/users.py remaps allowed_m3u_profile_ids through the M3U account profile pairing in backend/dbas/m3u_account_profiles.py, which also records provisional ids on a dry run, wired through backend/dbas/restore_orchestrator.py, and drops unknown navOrder and hiddenNav entries with the list and version gate in backend/dbas/dispatcharr_validation.py. backend/routers/stream_stats.py, backend/routers/stats.py, backend/routers/health.py and backend/routers/notifications.py put the probe controls, probe-failure dismissal, popularity recalculation, cache invalidation and the notification writes, read state included, behind require_admin_for, the health and notification writes mounted as admin write routers from backend/routers/__init__.py; backend/routers/tasks.py, backend/routers/stream_stats.py and backend/routers/channel_groups.py drop the handler role checks those gates made dead. frontend/src/App.tsx, frontend/src/components/tabs/ChannelManagerTab.tsx, frontend/src/components/ChannelsPane.tsx, frontend/src/components/SelectionActionBar.tsx and frontend/src/components/ChannelProfilesListModal.tsx disable the channel group and profile controls for a non-admin (added tests frontend/src/components/ChannelsPane.nonAdmin.test.tsx and frontend/src/components/ChannelProfilesListModal.nonAdmin.test.tsx), and frontend/src/shared/common.css adds .admin-only-notice, used by frontend/src/components/tabs/EPGManagerTab.tsx (updated test frontend/src/components/tabs/EPGManagerTab.test.tsx). Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json, backend/routers/backup.py also carrying bead changes). Four inventoried files are added, all frontend tests. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
     "version": "0.18.2-0285"
+  },
+  "cloud_backup_providers_drive_id_and_upload_sessions": {
+    "added_files": [
+      "backend/cloud_storage/gdrive_ids.py"
+    ],
+    "base_commit": "885f79a178c12ad7e8ac05b54221d3f290fba7ab",
+    "beads": [
+      "enhancedchannelmanager-9buo8",
+      "enhancedchannelmanager-td9iy",
+      "enhancedchannelmanager-hqn9c",
+      "enhancedchannelmanager-0mr9t",
+      "enhancedchannelmanager-nponj"
+    ],
+    "changed_files": {
+      "backend/cloud_storage/dropbox_adapter.py": "d4681713110ce5ce92db062da3a7bdbc73b676773408a5b02ff04b60c4311d54",
+      "backend/cloud_storage/factory.py": "c2f6725101da9ed46ce725259a8cdf7c984c76bc8e64a21f8ba719a313eb7f72",
+      "backend/cloud_storage/gdrive_adapter.py": "60ef0c857c04a0e564daff7dce34b38bba41a61e3ac8c8997b7660e1bfcbecf9",
+      "backend/cloud_storage/onedrive_adapter.py": "f64d2e26d240316c8bd1ca649f537a57e6c4fce68bfba94599da2ad2e7ea3f70",
+      "backend/cloud_storage/upload_security.py": "a055bff694b5808b5d38585558cb38194527badbbe64205630a5bf92f7f30d3e",
+      "backend/main.py": "f17ccf60ad2f43dffaf91b28572c171ccfee7bb4a4c185297427d12170425b2c",
+      "backend/observability.py": "f29067d452211f5915737df1b3889448b7a46c6a07594670dd53767f82549502",
+      "backend/routers/backup.py": "eb2d739cf2365954739579a8fa810672a6007b4ace408405ff3ff967335541df",
+      "backend/routers/cloud_targets.py": "b888cf74f3dce9f7841952da3332381965f0cc7e4ab8689530b7f39a8afceaa6",
+      "backend/tasks/dbas_backup.py": "1f5d0a922bdbfb64398c4fb014c2198ba41cc97a6c8a124fc9ad80fa8def0107",
+      "frontend/package.json": "5fee2c34ce26110fca9509b930d506226b6a89bd98e6fab7d37adde7eb7e5547",
+      "frontend/src/components/settings/CloudTargetEditor.oneDriveFolder.test.tsx": "97df71cde644206d53ba7a20523a1f69792b83df3599924f9f6aa42feb2f3ac0",
+      "frontend/src/components/settings/CloudTargetEditor.test.tsx": "fc9a62af0d3fadf87529768a10edac9bf83972d997e4e59b1f1e95279d386929",
+      "frontend/src/components/settings/CloudTargetEditor.tsx": "d94089402b19fc62b7c258e119a8580148bb6cedcd9bba881d0884a4b2b5c6f5",
+      "mcp-server/tools/cloud_targets.py": "165c269fad82e2c6321ac5807be709605d5a0f700ab7b2d69495daa86ecd2618"
+    },
+    "previous_manifest_sha256": "bb28a70216fac2eaf6860587c08c50fd53da73e773c9988f306b8556ec8c665d",
+    "scope": "Google Drive, OneDrive and Dropbox as supported cloud backup providers, the OneDrive Drive ID requirement and OneDrive upload sessions over 250 MB (beads 9buo8, td9iy, hqn9c, 0mr9t, nponj; base 885f79a17, the 0285 merge). backend/cloud_storage/gdrive_adapter.py calls Google's Drive API on httpx through SSRFPinnedTransport with no Google SDK, asks for the drive scope, and checks every Drive ID with the new leaf module backend/cloud_storage/gdrive_ids.py (added), which backend/routers/cloud_targets.py also uses to refuse a Folder ID that is not a Drive ID on save and test. backend/cloud_storage/onedrive_adapter.py requires a Drive ID and uploads a backup over 250 MB through a Graph upload session whose uploadUrl must be https on one label under sharepoint.com; backend/routers/cloud_targets.py requires drive_id for OneDrive and names it Drive ID. backend/cloud_storage/dropbox_adapter.py calls Dropbox's HTTP API on httpx through SSRFPinnedTransport with no Dropbox SDK, refreshing from a refresh grant with the app key; backend/routers/cloud_targets.py refuses a Dropbox set with a refresh grant but no app key. backend/cloud_storage/factory.py lists all five providers in SUPPORTED_PROVIDERS, so none is deferred, and backend/tasks/dbas_backup.py and backend/observability.py update their comments to match. backend/cloud_storage/upload_security.py maps the Google signing failure and a Dropbox 409 not_found answer to fixed categories. frontend/src/components/settings/CloudTargetEditor.tsx offers every provider, marks Drive ID required with a hint, and takes the Dropbox refresh grant and app key fields (updated tests frontend/src/components/settings/CloudTargetEditor.test.tsx and frontend/src/components/settings/CloudTargetEditor.oneDriveFolder.test.tsx). mcp-server/tools/cloud_targets.py documents all five providers. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). One inventoried file is added, backend/cloud_storage/gdrive_ids.py. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
+    "version": "0.18.2-0286"
   }
 }

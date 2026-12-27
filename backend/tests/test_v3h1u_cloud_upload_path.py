@@ -21,17 +21,18 @@ prefix, a control character) are refused, and fail that target's upload.
 
 Layers: pure validation; API integration (router + Pydantic); DBAS task with
 the DB real and the adapter faked; the real OneDrive and Google Drive adapters
-with only ``httpx.AsyncClient`` / the Drive service faked.
+with only ``httpx.AsyncClient`` / Google's endpoints faked
+(``tests/_fake_google_drive.py``, bead 9buo8).
 """
-import re
-import sys
-import types
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 from urllib.parse import unquote, urlsplit
 
 import pytest
 
+from tests._fake_google_drive import FOLDER_MIME, fake_drive  # noqa: F401 -- fake_drive is a fixture
+from tests._fake_google_drive import FakeDrive as _FakeDrive
+from tests._outbound_pin_harness import socket_guard  # noqa: F401 -- fixture
 from cloud_storage.remote_path import (
     RemotePathError,
     normalize_upload_path,
@@ -261,7 +262,9 @@ REQUIRED = {
     "client_id": "<synthetic-client-id>",
     "client_secret": "<synthetic-client-secret>",
     "tenant_id": "contoso.onmicrosoft.com",
+    "drive_id": "b!synthetic-drive",  # required since bead hqn9c
 }
+DRIVE_PATH = "/v1.0/drives/b!synthetic-drive"
 
 
 class _FakeGraph:
@@ -336,7 +339,7 @@ class TestOneDriveUploadPath:
             result = await _onedrive().upload(_artifact(tmp_path), "Q1 #2 50%/ecm-backup-1.zip")
         assert result.success is True, result.error
         parts = urlsplit(fake.calls[0][1])
-        assert parts.path == "/v1.0/me/drive/root:/Q1%20%232%2050%25/ecm-backup-1.zip:/content"
+        assert parts.path == f"{DRIVE_PATH}/root:/Q1%20%232%2050%25/ecm-backup-1.zip:/content"
         # Nothing spilled into a query or a fragment.
         assert parts.fragment == "" and parts.query == ""
 
@@ -374,7 +377,7 @@ class TestOneDriveUploadPath:
         fake = _FakeGraph()
         with patch("cloud_storage.onedrive_adapter.httpx.AsyncClient", fake):
             await _onedrive().list_files("/")
-        assert fake.calls == [("GET", "https://graph.microsoft.com/v1.0/me/drive/root/children")]
+        assert fake.calls == [("GET", f"https://graph.microsoft.com{DRIVE_PATH}/root/children")]
 
     @pytest.mark.asyncio
     async def test_delete_removes_the_file_under_the_upload_path(self):
@@ -398,95 +401,11 @@ class TestOneDriveUploadPath:
 # ---------------------------------------------------------------------------
 # Google Drive
 # ---------------------------------------------------------------------------
-FOLDER_MIME = "application/vnd.google-apps.folder"
-
-
-class _Call:
-    def __init__(self, fn):
-        self._fn = fn
-
-    def execute(self):
-        return self._fn()
-
-
-class _FakeDrive:
-    """A Drive v3 ``service`` holding an in-memory tree under ``root_id``."""
-
-    def __init__(self, root_id="ROOT", folders=None):
-        # id -> (name, parent, mime)
-        self.items: dict[str, tuple[str, str, str]] = dict(folders or {})
-        self.root_id = root_id
-        self.queries: list[str] = []
-        self.created: list[dict] = []
-        self.deleted: list[str] = []
-        self._n = 0
-
-    def files(self):
-        return self
-
-    def _match(self, q):
-        # Parse the adapter's query: name='..' (optional), '<parent>' in parents,
-        # mimeType (optional), trashed=false.
-        name = re.search(r"name='((?:[^'\\]|\\.)*)'", q)
-        parent = re.search(r"'((?:[^'\\]|\\.)*)' in parents", q).group(1)
-        folder_only = f"mimeType='{FOLDER_MIME}'" in q
-
-        def unesc(text):
-            return text.replace("\\'", "'").replace("\\\\", "\\")
-
-        out = []
-        for fid, (n, p, mime) in self.items.items():
-            if p != unesc(parent):
-                continue
-            if name and n != unesc(name.group(1)):
-                continue
-            if folder_only and mime != FOLDER_MIME:
-                continue
-            out.append({"id": fid, "name": n})
-        return out
-
-    def list(self, q, fields, pageSize=None, pageToken=None):
-        # Every match on one page: no nextPageToken (paging: bead ine6c).
-        self.queries.append(q)
-        return _Call(lambda: {"files": self._match(q)})
-
-    def create(self, body, fields, media_body=None):
-        def run():
-            self._n += 1
-            fid = f"id{self._n}"
-            self.items[fid] = (body["name"], body["parents"][0], body.get("mimeType", "file"))
-            self.created.append(body)
-            return {"id": fid, "webViewLink": f"https://drive.example/{fid}"}
-        return _Call(run)
-
-    def update(self, fileId, media_body):
-        return _Call(lambda: {"id": fileId})
-
-    def delete(self, fileId):
-        def run():
-            self.deleted.append(fileId)
-            self.items.pop(fileId, None)
-            return {}
-        return _Call(run)
-
-
 @pytest.fixture
-def gdrive(monkeypatch):
-    """A real GDriveAdapter on a fake Drive service; no Google SDK or network."""
-    http = types.ModuleType("googleapiclient.http")
-    http.MediaFileUpload = MagicMock(name="MediaFileUpload")
-    pkg = types.ModuleType("googleapiclient")
-    pkg.http = http
-    monkeypatch.setitem(sys.modules, "googleapiclient", pkg)
-    monkeypatch.setitem(sys.modules, "googleapiclient.http", http)
-
-    from cloud_storage.gdrive_adapter import GDriveAdapter
-
+def gdrive(fake_drive):
+    """A real GDriveAdapter on the in-memory Google fake (bead 9buo8); no network."""
     def make(drive):
-        adapter = GDriveAdapter({"service_account_json": "{}", "folder_id": drive.root_id})
-        monkeypatch.setattr(adapter, "_validate_endpoint", lambda: None)
-        monkeypatch.setattr(adapter, "_get_service", lambda: drive)
-        return adapter
+        return fake_drive(drive).adapter()
     return make
 
 

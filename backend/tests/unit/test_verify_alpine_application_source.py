@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1298
+    assert len(manifest["files"]) == 1299
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -571,9 +571,89 @@ COMPOUND_CONDITIONS_DOWNLOAD_LINKS_USER_PROFILE_REMAP_AND_ADMIN_WRITES_CHANGED_F
 )
 
 
+CLOUD_BACKUP_PROVIDERS_DRIVE_ID_AND_UPLOAD_SESSIONS_ADDED_FILES = frozenset(
+    {
+        "backend/cloud_storage/gdrive_ids.py",
+    }
+)
+CLOUD_BACKUP_PROVIDERS_DRIVE_ID_AND_UPLOAD_SESSIONS_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/cloud_storage/dropbox_adapter.py",
+        "backend/cloud_storage/factory.py",
+        "backend/cloud_storage/gdrive_adapter.py",
+        "backend/cloud_storage/onedrive_adapter.py",
+        "backend/cloud_storage/upload_security.py",
+        "backend/observability.py",
+        "backend/routers/cloud_targets.py",
+        "backend/tasks/dbas_backup.py",
+        "frontend/src/components/settings/CloudTargetEditor.oneDriveFolder.test.tsx",
+        "frontend/src/components/settings/CloudTargetEditor.test.tsx",
+        "frontend/src/components/settings/CloudTargetEditor.tsx",
+        "mcp-server/tools/cloud_targets.py",
+    }
+)
+
+
+def _before_cloud_backup_providers_drive_id_and_upload_sessions(manifest):
+    key = "cloud_backup_providers_drive_id_and_upload_sessions"
+    update = manifest[key]
+    assert update["base_commit"] == "885f79a178c12ad7e8ac05b54221d3f290fba7ab"
+    assert update["beads"] == [
+        "enhancedchannelmanager-9buo8",
+        "enhancedchannelmanager-td9iy",
+        "enhancedchannelmanager-hqn9c",
+        "enhancedchannelmanager-0mr9t",
+        "enhancedchannelmanager-nponj",
+    ]
+    assert update["version"] == "0.18.2-0286"
+    assert update["previous_manifest_sha256"] == (
+        "bb28a70216fac2eaf6860587c08c50fd53da73e773c9988f306b8556ec8c665d"
+    )
+    assert (
+        set(update["added_files"])
+        == CLOUD_BACKUP_PROVIDERS_DRIVE_ID_AND_UPLOAD_SESSIONS_ADDED_FILES
+    )
+    assert (
+        set(update["changed_files"])
+        == CLOUD_BACKUP_PROVIDERS_DRIVE_ID_AND_UPLOAD_SESSIONS_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1298
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_cloud_backup_providers_drive_id_and_upload_sessions_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_cloud_backup_providers_drive_id_and_upload_sessions(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["cloud_backup_providers_drive_id_and_upload_sessions"]
+        == manifest["cloud_backup_providers_drive_id_and_upload_sessions"]
+    )
+
+
 def _before_compound_conditions_download_links_user_profile_remap_and_admin_writes(
     manifest,
 ):
+    manifest = _before_cloud_backup_providers_drive_id_and_upload_sessions(manifest)
     key = "compound_conditions_download_links_user_profile_remap_and_admin_writes"
     update = manifest[key]
     assert update["base_commit"] == "fe4934b7d9134dbdb37f8a763ce4ec1fda11143a"

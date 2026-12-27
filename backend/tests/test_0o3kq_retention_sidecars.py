@@ -16,14 +16,12 @@ Now a pruned ZIP's sidecar goes with it:
 * a ZIP that fails to delete keeps its sidecar.
 
 Each cloud adapter runs for real over an in-memory fake of its provider: S3's
-client, the WebDAV server behind ``pinned_async_client``, the Drive service,
-the Graph client and the Dropbox SDK client. No network.
+client, the WebDAV server behind ``pinned_async_client``, Google's endpoints,
+the Graph client and the Dropbox HTTP API. No network.
 """
 from __future__ import annotations
 
 import os
-import re
-import sys
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -35,6 +33,10 @@ from cloud_storage import get_adapter
 from cloud_storage import onedrive_adapter as onedrive_mod
 from cloud_storage import webdav_adapter as webdav_mod
 from dbas import retention
+from tests._fake_dropbox import FakeDropbox
+from tests._fake_dropbox import serving as serving_dropbox
+from tests._fake_google_drive import FakeDrive as _GoogleFake
+from tests._fake_google_drive import installed as google_fake_installed
 from tests.conftest import patch_ssrf_dns
 
 _NOW = datetime(2026, 12, 1, 12, 0, 0, tzinfo=timezone.utc)
@@ -169,14 +171,14 @@ def _webdav(files):
     return adapter, backend, patch.object(webdav_mod, "pinned_async_client", backend.client)
 
 
-class FakeDrive:
-    """A Drive v3 service: folders and files by ID under the Folder ID ``ROOT``."""
+class FakeDrive(_GoogleFake):
+    """Google's fake (bead 9buo8): folders and files by ID under the Folder ID ``ROOT``."""
 
     FOLDER_MIME = "application/vnd.google-apps.folder"
 
     def __init__(self, files):
-        self.items: dict[str, tuple[str, str, str]] = {}
-        self._n = 0
+        super().__init__()
+        self.overrides["delete"] = self._record_delete
         for path in files:
             parent = "ROOT"
             *folders, leaf = path.split("/")
@@ -209,34 +211,16 @@ class FakeDrive:
     def files(self):
         return {self._full(f) for f, (_n, _p, m) in self.items.items() if m != self.FOLDER_MIME}
 
-    def list(self, q, fields, pageToken=None, pageSize=None):
-        name = re.search(r"name='((?:[^'\\]|\\.)*)'", q)
-        parent = re.search(r"'((?:[^'\\]|\\.)*)' in parents", q).group(1)
-        folder_only = "mimeType='%s'" % self.FOLDER_MIME in q
-        out = [
-            {"id": fid, "name": n}
-            for fid, (n, p, mime) in self.items.items()
-            if p == parent and (not name or n == name.group(1))
-            and (not folder_only or mime == self.FOLDER_MIME)
-        ]
-        return SimpleNamespace(execute=lambda: {"files": out})
-
-    def delete(self, fileId):
-        def run():
-            self.deletes.append(self._full(fileId))
-            self.items.pop(fileId)
-            return {}
-        return SimpleNamespace(execute=run)
+    def _record_delete(self, request):
+        fid = request.url.path.rsplit("/", 1)[1]
+        if fid in self.items:
+            self.deletes.append(self._full(fid))
+        return None  # the fake's own delete answers
 
 
 def _gdrive(files):
     backend = FakeDrive(files)
-    # The SDK's service.files(); the fake's own ``files`` is the stored set.
-    service = SimpleNamespace(files=lambda: backend)
-    adapter = get_adapter("gdrive", {"service_account_json": "{}", "folder_id": "ROOT"})
-    adapter._validate_endpoint = lambda: None
-    adapter._get_service = lambda: service
-    return adapter, backend, None
+    return backend.adapter(), backend, google_fake_installed(backend)
 
 
 class FakeGraph:
@@ -281,33 +265,31 @@ def _onedrive(files):
     backend = FakeGraph(files)
     adapter = get_adapter("onedrive", {
         "client_id": "cid", "client_secret": "synthetic-client-secret",
-        "tenant_id": "contoso.onmicrosoft.com",
+        "tenant_id": "contoso.onmicrosoft.com", "drive_id": "b!synthetic-drive",
     })
     adapter._token = "synthetic-graph-token"
     return adapter, backend, patch.object(onedrive_mod, "_client", backend.client)
 
 
-class FakeDropbox:
+class _DropboxBackend:
+    """The fake Dropbox HTTP API (bead nponj) seen as ``files`` and ``deletes``."""
+
     def __init__(self, files):
-        self.files = set(files)
-        self.deletes: list[str] = []
+        self.api = FakeDropbox(files)
 
-    def files_list_folder(self, path):
-        names = _children(self.files, path.lstrip("/"))
-        return SimpleNamespace(
-            entries=[SimpleNamespace(name=n) for n in names], has_more=False, cursor="c",
-        )
+    @property
+    def files(self) -> set[str]:
+        return self.api.names()
 
-    def files_delete_v2(self, path):
-        self.deletes.append(path.lstrip("/"))
-        self.files.discard(path.lstrip("/"))
+    @property
+    def deletes(self) -> list[str]:
+        return self.api.deletes
 
 
 def _dropbox(files):
-    backend = FakeDropbox(files)
+    backend = _DropboxBackend(files)
     adapter = get_adapter("dropbox", {"access_token": "synthetic-dropbox-token"})
-    adapter._get_client = lambda: backend
-    return adapter, backend, None
+    return adapter, backend, serving_dropbox(backend.api, ["93.184.216.34"])
 
 
 ADAPTERS = {
@@ -318,7 +300,6 @@ ADAPTERS = {
 
 @pytest.fixture(autouse=True)
 def _quiet_journal(monkeypatch):
-    monkeypatch.setitem(sys.modules, "dropbox", MagicMock(name="dropbox"))
     audit = MagicMock()
     monkeypatch.setattr(retention.journal, "log_entry", audit)
     return audit

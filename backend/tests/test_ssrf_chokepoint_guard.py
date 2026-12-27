@@ -114,8 +114,14 @@ _PROVIDER_FETCH_MODULES = ("routers/m3u.py", "routers/epg.py")
 # would resolve the name and connect by itself.
 #
 # The OneDrive adapter (bead 73dgw) reaches two fixed Microsoft hosts with an
-# httpx client; it is held to the same rule.
-_PINNED_CLOUD_ADAPTERS = ("cloud_storage/onedrive_adapter.py",)
+# httpx client; it is held to the same rule. So are the Google Drive adapter
+# (bead 9buo8), which reaches two fixed Google hosts and imports no Google SDK,
+# and the Dropbox adapter (bead nponj), which reaches three fixed Dropbox hosts.
+_PINNED_CLOUD_ADAPTERS = (
+    "cloud_storage/onedrive_adapter.py",
+    "cloud_storage/gdrive_adapter.py",
+    "cloud_storage/dropbox_adapter.py",
+)
 _PINNED_CLIENT_MODULES = (
     _MEDIA_CLIENTS + _DISPATCHARR_CLIENTS + _PROVIDER_FETCH_MODULES + _PINNED_CLOUD_ADAPTERS
 )
@@ -130,19 +136,12 @@ _PINNED_CLIENT_MODULES = (
 # security.ssrf before the SDK call). onedrive/dropbox were DEFERRED to a
 # v0.18.x follow-up (policy decision of 2026-06-17 — drop them from v0.18.0), so they
 # keep their raw outbound calls and remain on the baseline. Bead 73dgw moved
-# onedrive onto SSRFPinnedTransport and off the baseline.
-#
-# Dropbox stays (bead jg3qf). Its SDK opens its own requests connections, and
-# neither the SDK nor requests is a dependency, so the adapter cannot run in
-# the image, and the provider is not in SUPPORTED_PROVIDERS, so no route
-# reaches it. The reasoning and the residual risk are in
-# docs/security/stream_outbound_ssrf.md, "The Dropbox exemption".
-# test_dropbox_is_not_a_supported_provider and
-# test_the_dropbox_sdk_is_not_a_dependency fail as soon as either condition
-# stops holding.
-_PRE_8_BASELINE = {
-    "dropbox_adapter.py",
-}
+# onedrive onto SSRFPinnedTransport and off the baseline. Bead 9buo8 replaced
+# the Google SDK in gdrive with httpx on SSRFPinnedTransport. Bead nponj
+# replaced the Dropbox SDK with httpx on SSRFPinnedTransport and took dropbox
+# off the baseline too, so the baseline is empty and the guard is a pure "no
+# raw outbound" gate for cloud_storage/.
+_PRE_8_BASELINE: set[str] = set()
 
 
 def _adapter_modules():
@@ -442,31 +441,124 @@ class TestCloudStorageChokepointGuard:
         assert _unpinned_outbound(unpinned)
         assert _forbidden_outbound_nodes(source.replace("# ssrf-ok:", "# (tag removed):"))
 
+    def test_gdrive_is_scanned_pinned_and_off_the_baseline(self):
+        """Bead 9buo8: no exemption, and its httpx use is checked too."""
+        scanned = set(_adapter_modules())
+        assert CLOUD_DIR / "gdrive_adapter.py" in scanned
+        assert "gdrive_adapter.py" not in _PRE_8_BASELINE
+        assert "cloud_storage/gdrive_adapter.py" in _PINNED_CLIENT_MODULES
+
+    def test_gdrive_fails_once_its_transport_is_dropped(self):
+        source = (CLOUD_DIR / "gdrive_adapter.py").read_text()
+        assert "transport=SSRFPinnedTransport(" in source
+        unpinned = source.replace("transport=SSRFPinnedTransport(", "_unpinned=SSRFPinnedTransport(")
+        assert _unpinned_outbound(unpinned)
+        assert _forbidden_outbound_nodes(source.replace("# ssrf-ok:", "# (tag removed):"))
+
+    def test_gdrive_has_one_tagged_import_and_no_google_sdk(self):
+        """The only allow-tag is the pinned httpx import; no SDK import can hide behind one."""
+        source = (CLOUD_DIR / "gdrive_adapter.py").read_text()
+        tagged = [line for line in source.splitlines() if _ALLOW_TAG in line]
+        assert len(tagged) == 1 and tagged[0].startswith("import httpx")
+        tree = ast.parse(source)
+        roots = {
+            alias.name.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.Import)
+            for alias in node.names
+        } | {
+            node.module.split(".")[0] for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom) and node.module
+        }
+        assert not roots & {"google", "googleapiclient"}
+
     @pytest.mark.docs_content
-    def test_the_dropbox_exemption_is_documented(self):
-        """Bead jg3qf: the exemption names its reason and its residual risk."""
+    def test_the_gdrive_hosts_are_documented(self):
+        """Bead 9buo8: the doc lists the adapter's two hosts and why."""
         doc = (BACKEND_DIR.parent / "docs" / "security" / "stream_outbound_ssrf.md").read_text()
-        assert "### The Dropbox exemption" in doc
-        assert "**Residual risk.**" in doc
+        assert "### The Google Drive adapter" in doc
+        assert "`oauth2.googleapis.com`" in doc
+        assert "`www.googleapis.com`" in doc
 
-    def test_dropbox_is_not_a_supported_provider(self):
-        """The exemption holds only while no route can reach the adapter (bead jg3qf).
+    # Bead 0mr9t: the one host OneDrive reaches outside its two fixed hosts is
+    # an upload session's uploadUrl. The exception is pinned to one pattern,
+    # Microsoft 365 endpoint set 31 (*.sharepoint.com) narrowed to one label,
+    # and documented in docs/security/stream_outbound_ssrf.md.
+    def test_onedrive_upload_hosts_are_one_label_under_sharepoint_com(self):
+        from cloud_storage import onedrive_adapter
 
-        Enabling Dropbox means pinning its outbound calls and removing it from
-        _PRE_8_BASELINE first.
-        """
+        assert onedrive_adapter._UPLOAD_HOST_RE.pattern == (
+            r"\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.sharepoint\.com\Z"
+        )
+        accepted = onedrive_adapter._checked_upload_url(
+            "https://contoso-my.sharepoint.com/personal/x/_api/v2.0/uploadSession?tempauth=t"
+        )
+        assert accepted.startswith("https://contoso-my.sharepoint.com/")
+
+    @pytest.mark.parametrize("url", [
+        "https://evil.example/up",
+        "https://contoso.sharepoint.com.evil.example/up",
+        "https://a.b.sharepoint.com/up",
+        "https://sharepoint.com/up",
+        "https://sn3302.up.1drv.com/up",
+        "https://graph.microsoft.com/v1.0/up",
+        "https://169.254.169.254/up",
+        "http://contoso.sharepoint.com/up",
+        "https://contoso.sharepoint.com:8443/up",
+        "https://u:p@contoso.sharepoint.com/up",
+    ])
+    def test_an_upload_host_outside_the_allowlist_is_refused(self, url):
+        from cloud_storage import onedrive_adapter
+        from security.ssrf import SSRFError
+
+        with pytest.raises(SSRFError):
+            onedrive_adapter._checked_upload_url(url)
+
+    @pytest.mark.docs_content
+    def test_the_onedrive_upload_host_exception_is_documented(self):
+        doc = (BACKEND_DIR.parent / "docs" / "security" / "stream_outbound_ssrf.md").read_text()
+        assert "### The OneDrive upload-session exception" in doc
+        assert "*.sharepoint.com" in doc
+
+    def test_dropbox_is_scanned_pinned_and_off_the_baseline(self):
+        """Bead nponj: a supported Dropbox goes through the guard, no exemption."""
         from cloud_storage import SUPPORTED_PROVIDERS
 
-        assert "s3" in SUPPORTED_PROVIDERS
-        assert "dropbox" not in SUPPORTED_PROVIDERS
-        assert "dropbox_adapter.py" in _PRE_8_BASELINE
+        scanned = set(_adapter_modules())
+        assert CLOUD_DIR / "dropbox_adapter.py" in scanned
+        assert "dropbox_adapter.py" not in _PRE_8_BASELINE
+        assert "cloud_storage/dropbox_adapter.py" in _PINNED_CLOUD_ADAPTERS
+        assert "dropbox" in SUPPORTED_PROVIDERS
+
+    def test_the_three_httpx_adapters_are_pinned_with_no_exemption(self):
+        """OneDrive, Google Drive and Dropbox all fall under the pinned-client
+        rule, and no cloud adapter is exempt (beads 73dgw, 9buo8, nponj)."""
+        assert _PRE_8_BASELINE == set()
+        assert {
+            "cloud_storage/onedrive_adapter.py",
+            "cloud_storage/gdrive_adapter.py",
+            "cloud_storage/dropbox_adapter.py",
+        } <= set(_PINNED_CLIENT_MODULES)
+
+    @pytest.mark.docs_content
+    def test_the_doc_no_longer_describes_a_dropbox_exemption(self):
+        doc = (BACKEND_DIR.parent / "docs" / "security" / "stream_outbound_ssrf.md").read_text()
+        assert "### The Dropbox exemption" not in doc
+        assert "`dropbox_adapter.py`" in doc
+
+    def test_dropbox_fails_once_its_transport_is_dropped(self):
+        source = (CLOUD_DIR / "dropbox_adapter.py").read_text()
+        assert "transport=SSRFPinnedTransport(" in source
+        assert not _unpinned_outbound(source)
+        assert not _forbidden_outbound_nodes(source)
+        unpinned = source.replace("transport=SSRFPinnedTransport(", "_unpinned=SSRFPinnedTransport(")
+        assert _unpinned_outbound(unpinned)
+        assert _forbidden_outbound_nodes(source.replace("# ssrf-ok:", "# (tag removed):"))
 
     @pytest.mark.parametrize("package", ["dropbox", "requests"])
     def test_the_dropbox_sdk_is_not_a_dependency(self, package):
-        """The exemption holds only while the image cannot import the SDK (bead jg3qf).
+        """The adapter speaks Dropbox's HTTP API on httpx (bead nponj).
 
-        Adding either package to the image means pinning the SDK's session (or
-        replacing the SDK with httpx on SSRFPinnedTransport) first.
+        Neither the SDK nor ``requests`` is needed, and either would bring
+        connections the pinned transport does not see.
         """
         requirements = (BACKEND_DIR / "requirements.txt").read_text().splitlines()
         pinned = {

@@ -156,58 +156,154 @@ reason. Tests: `backend/tests/security/test_8mpbh_dispatcharr_client_outbound_pi
 ## Cloud backup adapters
 
 `backend/tests/test_ssrf_chokepoint_guard.py` holds every module in
-`backend/cloud_storage/` to the chokepoint. WebDAV connects to the address
-`preresolve_endpoint` checked. OneDrive sends every request through
+`backend/cloud_storage/` to the chokepoint, with no exemptions. WebDAV
+connects to the address `preresolve_endpoint` checked. OneDrive sends every request through
 `SSRFPinnedTransport` to its two fixed Microsoft hosts (bead
-`enhancedchannelmanager-73dgw`). S3 and Google Drive check the endpoint host
-before the SDK call, and the SDK then resolves it again.
+`enhancedchannelmanager-73dgw`), and for a backup over 250 MB to one
+upload-session host (see "The OneDrive upload-session exception" below),
+including each `@odata.nextLink` page of a
+listing (bead `enhancedchannelmanager-3nwcs`), and follows no redirect. That
+is what made it a supported provider, reachable from Test Connection and the
+backup task (bead `enhancedchannelmanager-td9iy`); tests:
+`backend/tests/test_td9iy_onedrive_supported.py`. Google Drive sends every
+request through `SSRFPinnedTransport` to its two fixed Google hosts (bead
+`enhancedchannelmanager-9buo8`), and Dropbox to its three fixed Dropbox hosts
+(bead `enhancedchannelmanager-nponj`; see "Dropbox" below). The guard checks
+what all three do with httpx, not only that the import is tagged: every client
+must be built on `SSRFPinnedTransport`. S3 checks the endpoint host before the
+SDK call, and the SDK then resolves it again.
 
-### The Dropbox exemption
+### The Google Drive adapter
 
-`dropbox_adapter.py` is the one module the guard still exempts (bead
-`enhancedchannelmanager-jg3qf`). The Dropbox SDK opens its own connections
-through a `requests` session, so its requests do not pass through
-`security.ssrf`.
+`gdrive_adapter.py` uses no Google SDK. The image never shipped
+`google-api-python-client` or `google-auth`, so the SDK-based adapter failed
+at import for every operation. The adapter now signs the service account's
+JWT with `cryptography`, which the image already ships, and calls Google with
+httpx. It reaches exactly two hosts, over `https` on port 443:
 
-**Why the adapter is not pinned yet.** The SDK's constructor does accept a
-`requests.Session` (`session=`; checked against dropbox 12.2.5). A session
-whose adapter resolves once, checks every answer and connects to the checked
-address, keeping the hostname for SNI and the certificate check, would
-therefore be possible. It was not built because:
+| Host | What for |
+|-|-|
+| `oauth2.googleapis.com` | `POST /token`: the JWT-bearer grant (RFC 7523) that trades the signed assertion for an access token. |
+| `www.googleapis.com` | Drive v3 (`/drive/v3/files`): find, create and delete folders and files, and list a folder. Resumable uploads (`/upload/drive/v3/files`) and the upload-session URL Google returns. |
 
-- neither `dropbox` nor `requests` is in `backend/requirements.txt`, so the
-  image has no Dropbox SDK. Pinning would add two runtime dependencies for a
-  provider ECM does not offer;
-- CI could not run the pinned session against the real SDK without those
-  dependencies. An untested transport would hold credentials on a security
-  boundary.
+No other host is needed. The upload-session URL comes from Google, so it goes
+through the same host check as every other URL before it is used. The
+`webViewLink` stored with an upload is for display and is never fetched.
 
-**Residual risk.** No path can reach the adapter today:
+The controls:
 
-- `dropbox` is not in `cloud_storage.SUPPORTED_PROVIDERS`. Both
-  Test Connection routes return the "not supported in this release" result
-  before `get_adapter` runs, and the DBAS backup task refuses the upload.
-  No other code calls `get_adapter`;
-- even when called, `import dropbox` raises `ImportError` in the shipped
-  image.
+- `_checked_url` refuses any URL that is not `https` on one of the two hosts
+  on the default port with no userinfo, before any lookup.
+- Every request goes through `SSRFPinnedTransport`: one lookup, every answer
+  checked under the live outbound mode, then a connection to the checked
+  address with the hostname kept for TLS and `Host:`.
+- Redirects are not followed; a 3xx is a failed request.
+- The service-account key's `token_uri` is never read. The SDK sent the token
+  exchange there, which is why bead `uomwu` had to pre-check it. The token
+  endpoint is now a constant.
+- The Folder ID, and every file or folder ID Drive returns, must match
+  `[A-Za-z0-9_-]{1,256}` before it reaches a URL path.
 
-If the SDK were installed and the provider enabled, the remaining risk would
-be narrow. The operator supplies only a token and an app key and secret, never
-a URL. The SDK reaches fixed hosts (`api.dropboxapi.com`,
-`content.dropboxapi.com`, `notify.dropboxapi.com`). It reads host overrides
-only from the process environment (`DROPBOX_API_HOST`, `DROPBOX_DOMAIN` and
-similar), never from a target's settings. It always verifies TLS
-(`CERT_REQUIRED`) against the real hostname. A poisoned resolver could make it
-open a TCP connection to a metadata or LAN address. The TLS handshake would
-then fail before the bearer token is sent, unless that address presents a
-certificate valid for a Dropbox host. The `HTTP_PROXY` and `HTTPS_PROXY`
-variables would apply to it.
+**Scope.** The token asks for the full Drive scope,
+`https://www.googleapis.com/auth/drive`. The narrower `drive.file` scope
+covers only files the app created or opened, so it cannot see a folder or
+shared drive that the operator creates and shares with the service account,
+which is how a target is set up. A service account reaches only what is shared
+with it, so its reach is exactly what the operator shares. Share only the
+backup folder or the backup shared drive with it, nothing else.
 
-**Before Dropbox is enabled**, its outbound calls must be pinned and the
-exemption removed from `_PRE_8_BASELINE` in the guard. There are two ways:
-give the SDK the pinned `requests` session described above, or replace the
-SDK with `httpx` calls on `SSRFPinnedTransport`, as OneDrive does. The second
-adds no dependency.
+Failures show fixed category text. The log gets the folder ID, the file name,
+the byte count and the exception type. It never gets Google's error text, the
+access token, the signed assertion, the private key or the upload-session URL.
+
+Tests: `backend/tests/security/test_9buo8_gdrive_httpx_pinned.py`, against an
+in-memory fake of both hosts at the socket layer
+(`backend/tests/_fake_google_drive.py`). They prove the request paths against
+Google's documented request shapes, not behaviour against the real service.
+
+### The OneDrive upload-session exception
+
+A backup larger than 250 MB, the most Graph's one-request upload takes,
+goes through a Graph upload session (bead `enhancedchannelmanager-0mr9t`).
+`createUploadSession` on `graph.microsoft.com` answers with an `uploadUrl`,
+and the file is sent to it in ordered byte ranges. That URL's host is the
+one host OneDrive reaches outside its two fixed hosts. The exception is held
+narrowly, in `backend/cloud_storage/onedrive_adapter.py`:
+
+- **Where the URL comes from.** Only the `uploadUrl` field of a
+  `createUploadSession` response, which was itself a request to
+  `graph.microsoft.com` through `_checked_url`. Nothing else is accepted as
+  an upload destination.
+- **What it must be.** `https`, on the default port 443, with no user info,
+  on a host matching
+  `\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.sharepoint\.com\Z` (the lowercased
+  host): exactly one DNS label under `sharepoint.com`, such as
+  `contoso.sharepoint.com` or `contoso-my.sharepoint.com`. Anything else is
+  refused before a request is made, and is not contacted to cancel either.
+- **Source of the pattern.** Microsoft 365 URLs and IP address ranges,
+  endpoint set 31, "SharePoint Online and OneDrive for Business":
+  `*.sharepoint.com`, TCP 443. The Graph upload-session pages do not name the
+  host of a business `uploadUrl`; their only example is a personal OneDrive
+  host (`*.up.1drv.com`). The pattern rests on Microsoft's published endpoint
+  list, not on a statement in the Graph documentation. It is narrower than
+  that list's wildcard: tenant hosts are one label. Personal OneDrive hosts
+  are left out because ECM signs in as an app, and app-only sign-in cannot
+  reach a personal drive. Only the global cloud's hosts are listed, as ECM
+  reaches only the global `graph.microsoft.com`.
+- **Pinned like everything else.** Each request to the URL goes through
+  `SSRFPinnedTransport`: one lookup, every answer checked under the live
+  outbound mode, a connection to the checked address. So a `sharepoint.com`
+  name that resolves to a metadata or private address is still refused.
+  Redirects are not followed; a 3xx fails the range.
+- **No bearer.** Graph documents the URL as pre-authenticated and says not to
+  send `Authorization` to it, so ECM's Graph token never goes there.
+- **A secret.** The URL's path and query authenticate the upload. Refusals
+  and failures carry fixed text that names neither the URL nor its host, and
+  the adapter never logs it. Two infrastructure lines written for every
+  outbound request may name its host, and only by origin: the chokepoint's
+  DEBUG `[SSRF] Validated outbound` record, and httpx's request line, which
+  `log_utils.install_http_client_log_redaction` cuts to the origin (bead
+  `enhancedchannelmanager-evoj1`).
+- **Bounded.** Ranges are 10 MiB, a multiple of the 320 KiB Graph requires
+  and under its 60 MiB per-request cap, read from the open file one at a
+  time. A range that fails with a 5xx or a dropped connection is retried
+  three times, after 1, 2 and 4 seconds; any other failure is not retried.
+- **Cancelled on failure.** Once ranges are being sent, any failure sends
+  `DELETE` to the URL (no bearer, pinned) and the upload fails.
+
+Tests: `backend/tests/test_0mr9t_onedrive_upload_session.py`, and the
+allowlist tests in `backend/tests/test_ssrf_chokepoint_guard.py`, which pin
+the pattern and refuse hosts outside it.
+
+### Dropbox
+
+`dropbox_adapter.py` calls Dropbox's HTTP API with `httpx` on
+`SSRFPinnedTransport` (bead `enhancedchannelmanager-nponj`). It replaced the
+Dropbox SDK, which opened its own `requests` connections and kept the adapter
+exempt from the guard (bead `enhancedchannelmanager-jg3qf`). Neither `dropbox`
+nor `requests` is a dependency; the guard's
+`test_the_dropbox_sdk_is_not_a_dependency` fails if either is added.
+
+- **Hosts.** The adapter reaches only `api.dropboxapi.com` (the token and RPC
+  endpoints), `content.dropboxapi.com` (uploads) and `api.dropbox.com` (an
+  alternative token host Dropbox documents). `_checked_url` refuses any URL
+  that is not `https` on one of them on the default port, or that carries
+  user info, before any lookup. The operator supplies only tokens and app
+  credentials, never a URL.
+- **Every request is pinned.** One lookup, every record checked under the
+  live outbound mode, then a connection to the checked address with the host
+  name kept for TLS SNI and `Host:`. A poisoned resolver cannot send the
+  refresh token, the app secret or the bearer token to a metadata or LAN
+  address. TLS is always verified; a target's `insecure` flag does not apply.
+- **No redirects.** A 3xx is a failed request.
+- **Errors.** A failed upload or Test Connection shows fixed category text,
+  never Dropbox's error text. A refusal by the outbound policy shows
+  `refusal_operator_text` for "The Dropbox endpoint", with the reason in the
+  log. No token, key or secret is logged.
+
+Because the transport is explicit, `HTTP_PROXY` and `HTTPS_PROXY` do not apply
+to Dropbox requests. Tests:
+`backend/tests/security/test_nponj_dropbox_outbound_pin.py`.
 
 ## M3U and EPG source fetches
 
