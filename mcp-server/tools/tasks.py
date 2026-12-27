@@ -59,6 +59,16 @@ def register(mcp: FastMCP):
     async def run_task(task_id: str) -> str:
         """Run a scheduled task immediately.
 
+        The server refuses some tasks to MCP with a 403: each one makes a change
+        MCP may not make through its own route, or is privileged. A human
+        operator runs those from the ECM UI. Cancelling or scheduling them is
+        refused the same way.
+
+        Refused for MCP: auto_creation, cleanup, dbas_backup, dbas_restore,
+        journal_noise_purge, m3u_digest, popularity_calculation,
+        stats_v2_rollup, yaml_backup.
+        Every per-target sync task (dbas_sync_<sync target id>) is refused too.
+
         Args:
             task_id: The task ID to run (e.g., 'm3u_refresh', 'stream_probe')
         """
@@ -180,6 +190,15 @@ def register(mcp: FastMCP):
         parameters: dict | None = None,
     ) -> str:
         """Create a new schedule for a task.
+
+        The server refuses to schedule some tasks for MCP with a 403, the same
+        tasks ``run_task`` refuses. A human operator schedules those from the
+        ECM UI.
+
+        Refused for MCP: auto_creation, cleanup, dbas_backup, dbas_restore,
+        journal_noise_purge, m3u_digest, popularity_calculation,
+        stats_v2_rollup, yaml_backup.
+        Every per-target sync task (dbas_sync_<sync target id>) is refused too.
 
         The backend supports these schedule types (a cron-expression form does
         NOT exist — passing one was silently rejected: drift fixed in bd-vtghg

@@ -324,7 +324,9 @@ def mcp_bulk_commit_refusal_detail(refused: list[str]) -> str:
 # DBAS backup, restore and sync) are refused before this check.
 #
 # Refused today: auto_creation, yaml_backup, journal_noise_purge, m3u_digest,
-# popularity_calculation and stats_v2_rollup.
+# popularity_calculation and stats_v2_rollup. The MCP ``run_task`` and
+# ``create_task_schedule`` tools list them with the privileged tasks, and
+# ``tests/routers/test_oqda9_*`` fails when that list drifts from this table.
 _PROBE_BULK = ("POST", "/api/stream-stats/probe/bulk")
 _M3U_REFRESH = ("POST", "/api/m3u/refresh")
 _REORDER_STREAMS = ("POST", "/api/channels/{channel_id}/reorder-streams")
@@ -369,4 +371,34 @@ def mcp_task_refusal_detail(task_id: str) -> str | None:
     return (
         f"The MCP service principal cannot run, cancel or schedule the {task_id} task: "
         f"{reason}, so a human operator admin is required. Nothing was changed."
+    )
+
+
+# ``PUT /api/m3u/digest/settings`` is allow-listed, but the sidecar may not send
+# a digest: the ``m3u_digest`` task and ``POST /api/m3u/digest/test`` refuse it.
+# An M3U refresh, which it may start, sends the digest at once when the
+# frequency is ``immediate``. So a sidecar that could set the recipients and
+# switch immediate delivery on could send the digest where it chose by
+# refreshing an account (bead 0wttx).
+#
+# The sidecar therefore may not change these delivery settings, which decide
+# whether a digest goes out and to whom. Sending a field with its stored value
+# is not a change. The content settings (which changes a digest reports, and
+# its threshold and account scope) stay open to it.
+MCP_REFUSED_M3U_DIGEST_SETTINGS_FIELDS: tuple[str, ...] = (
+    "enabled",
+    "frequency",
+    "email_recipients",
+    "send_to_discord",
+    "send_to_webhook",
+)
+
+
+def mcp_m3u_digest_settings_refusal_detail(refused: list[str]) -> str:
+    """The 403 body naming the digest delivery settings the sidecar tried to change."""
+    named = ", ".join(refused)
+    return (
+        f"The MCP service principal cannot change the M3U digest delivery settings "
+        f"{named}: they decide whether a digest is sent and to whom, and MCP may not "
+        "send a digest, so a human operator admin is required. Nothing was changed."
     )

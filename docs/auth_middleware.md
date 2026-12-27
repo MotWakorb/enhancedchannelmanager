@@ -89,7 +89,25 @@ through prepare and commit), `yaml_backup`, `journal_noise_purge`,
 `m3u_digest`, `popularity_calculation` and `stats_v2_rollup`, besides the
 privileged cleanup and DBAS tasks (bead `enhancedchannelmanager-8mijk`).
 `backend/tests/routers/test_8mijk_mcp_task_scope.py` fails until a newly
-registered task is classified.
+registered task is classified. The MCP `run_task` and `create_task_schedule`
+tool descriptions list the refused tasks, and
+`backend/tests/routers/test_oqda9_mcp_task_tool_refusals.py` fails when that
+list differs from the set the server refuses, computed from these tables (bead
+`enhancedchannelmanager-oqda9`). Allowing a task back therefore means updating
+both tool descriptions too.
+
+`PUT /api/m3u/digest/settings` is allow-listed, but the sidecar may not send a
+digest (the `m3u_digest` task and `POST /api/m3u/digest/test` refuse it), and an
+M3U refresh it may start sends the digest at once when the frequency is
+`immediate`. So the sidecar may not change the delivery settings listed in
+`MCP_REFUSED_M3U_DIGEST_SETTINGS_FIELDS` (`enabled`, `frequency`,
+`email_recipients`, `send_to_discord`, `send_to_webhook`): otherwise it could
+pick the recipients, switch immediate delivery on, and refresh an account. A
+request that changes any of them is refused whole with a `403` naming them,
+before any write and in every mode. A field sent with its stored value is not
+a change. The content settings (which changes a digest reports, its threshold
+and its account scope) stay open to it, and human callers are unaffected (bead
+`enhancedchannelmanager-0wttx`).
 
 With authentication off this refuses the sidecar on routes an anonymous caller
 may still use. That is deliberate: the key is an automation credential for the
