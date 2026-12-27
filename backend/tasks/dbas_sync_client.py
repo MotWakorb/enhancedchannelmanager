@@ -55,7 +55,8 @@ import journal_residue
 from cloud_storage.crypto import decrypt_credentials
 from config import DispatcharrSettings
 from dispatcharr_client import DispatcharrClient
-from security.ssrf import get_ssrf_mode, validate_outbound_url
+from security.ssrf import get_ssrf_mode
+from security.stream_outbound import validate_outbound_target
 
 logger = logging.getLogger(__name__)
 
@@ -98,7 +99,7 @@ def _settings_from_credentials(base_url: str, creds: dict, *, verify: bool) -> D
     )
 
 
-def make_remote_client(sync_target) -> DispatcharrClient:
+async def make_remote_client(sync_target) -> DispatcharrClient:
     """Build an SSRF-guarded :class:`DispatcharrClient` for a ``SyncTarget`` row.
 
     Decrypts ``sync_target.credentials`` via Fernet AT CALL TIME (never logged),
@@ -111,7 +112,10 @@ def make_remote_client(sync_target) -> DispatcharrClient:
 
     The ``base_url`` is validated once at construct time (fail-fast on an
     obviously denied host like IMDS) AND again on every request by the transport
-    (the load-bearing DNS-rebinding control — D1).
+    (the load-bearing DNS-rebinding control — D1). The construct-time check is
+    the transport's own (``security.stream_outbound.validate_outbound_target``,
+    bead wepg0): the lookup runs off the event loop, and a transient failure
+    gets the same bounded retries before the cycle fails closed.
 
     Args:
         sync_target: a ``SyncTarget`` ORM row (or any object exposing
@@ -122,7 +126,8 @@ def make_remote_client(sync_target) -> DispatcharrClient:
 
     Raises:
         SyncCredentialError: credentials cannot be decrypted (fail-closed).
-        security.ssrf.SSRFError: ``base_url`` is denied by the SSRF policy.
+        security.ssrf.SSRFError: ``base_url`` is denied by the SSRF policy, or
+            (``DNSResolutionError``) its name did not resolve after the retries.
     """
     base_url = (sync_target.base_url or "").rstrip("/")
     insecure = bool(getattr(sync_target, "insecure", False))
@@ -146,7 +151,8 @@ def make_remote_client(sync_target) -> DispatcharrClient:
 
     # Fail-fast SSRF check on the base_url at construct time. This is a
     # convenience guard; the per-request transport is the authoritative control.
-    validate_outbound_url(base_url, get_ssrf_mode())
+    # Off the event loop, with the transport's transient-DNS retries (bead wepg0).
+    await validate_outbound_target(base_url, get_ssrf_mode())
 
     settings = _settings_from_credentials(base_url, creds, verify=verify)
 
