@@ -56,8 +56,10 @@ from dispatcharr_client import (
     DispatcharrClient,
     clamp_dispatcharr_version,
     classify_live_status_failure,
+    dispatcharr_login_level_warning,
     dispatcharr_version_advisory,
     get_client,
+    non_admin_user_level,
     reset_client,
     _settings_hash,
 )
@@ -2598,8 +2600,12 @@ async def test_connection(
         if refusal is not None:
             return {"success": False, "message": refusal}
 
-    async def _version_advisory(access_token: Optional[str] = None) -> Optional[str]:
-        """Best-effort untested-Dispatcharr-version notice (ADR-014, bead ax0kf).
+    async def _probe_version(access_token: Optional[str] = None) -> Any:
+        """Best-effort read of Dispatcharr's version (ADR-014, bead ax0kf).
+
+        Returns the reported ``version`` value, or ``None`` when it cannot be
+        read. It feeds the untested-version notice and, since bead lkckr, the
+        non-admin notice, which names what is missing for that version.
 
         Runs ONLY after the connection itself has been verified, against the
         same already-SSRF-sanitized ``base_url`` and with the credential the
@@ -2664,17 +2670,46 @@ async def test_connection(
                 except Exception:  # noqa: BLE001 — teardown must not fail the test
                     pass
 
-        version = payload.get("version") if isinstance(payload, dict) else None
-        advisory = dispatcharr_version_advisory(version)
-        if advisory:
-            # Clamped: the value is upstream-controlled and must not be able to
-            # forge a second log record or emit a multi-kilobyte line.
-            logger.warning(
-                "[SETTINGS-TEST] Untested Dispatcharr version - %s - reported: %s",
-                parsed.hostname,
-                clamp_dispatcharr_version(version),
+        return payload.get("version") if isinstance(payload, dict) else None
+
+    async def _current_user(access_token: Optional[str] = None) -> Any:
+        """Best-effort read of ``/api/accounts/users/me/`` in password mode.
+
+        Bead lkckr. API key mode already holds this body from the request that
+        verified the key, so only password mode calls this. Same guarantees as
+        ``_probe_version``: the issued token is reused, ``retry_on_401=False``
+        means no second login, and any failure returns ``None``, which is
+        silence. The body carries the user's ``api_key``: it is never logged.
+        """
+        if not access_token:
+            return None
+
+        probe_client = None
+        try:
+            probe_client = DispatcharrClient(
+                DispatcharrSettings(
+                    url=base_url,
+                    auth_method=request.auth_method,
+                    username=request.username or "",
+                    password=request.password or "",
+                    dispatcharr_api_key=api_key or "",
+                )
             )
-        return advisory
+            probe_client.access_token = access_token
+            return await probe_client.get_current_user(timeout=5.0, retry_on_401=False)
+        except Exception as e:  # noqa: BLE001 - a check that cannot conclude stays silent
+            logger.debug(
+                "[SETTINGS-TEST] User level check skipped - %s - %s",
+                parsed.hostname,
+                type(e).__name__,
+            )
+            return None
+        finally:
+            if probe_client is not None:
+                try:
+                    await probe_client.close()
+                except Exception:  # noqa: BLE001 - teardown must not fail the test
+                    pass
 
     async def _live_status_warning(access_token: Optional[str] = None) -> Optional[str]:
         """Operator text when Dispatcharr's live status page is blocked, else None.
@@ -2729,16 +2764,40 @@ async def test_connection(
                     pass
         return None
 
-    async def _verified(access_token: Optional[str] = None) -> dict:
-        """The success verdict plus its non-blocking notices."""
+    async def _verified(access_token: Optional[str] = None, me: Any = None) -> dict:
+        """The success verdict plus its non-blocking notices.
+
+        ``me`` is the ``/api/accounts/users/me/`` body when API key mode
+        already has it; password mode reads it with the issued token.
+        """
         # Live status first: the version probe's request stays the last one.
         live_status = await _live_status_warning(access_token)
+        if request.auth_method != "api_key":
+            me = await _current_user(access_token)
+        version = await _probe_version(access_token)
         result = {"success": True, "message": "Connection successful"}
-        advisory = await _version_advisory(access_token)
+        advisory = dispatcharr_version_advisory(version)
         if advisory:
+            # Clamped: the value is upstream-controlled and must not be able to
+            # forge a second log record or emit a multi-kilobyte line.
+            logger.warning(
+                "[SETTINGS-TEST] Untested Dispatcharr version - %s - reported: %s",
+                parsed.hostname,
+                clamp_dispatcharr_version(version),
+            )
             result["warning"] = advisory
         if live_status:
             result["live_status_warning"] = live_status
+        level_warning = dispatcharr_login_level_warning(me, version)
+        if level_warning:
+            # Host and level only: the username is part of the login and the
+            # body also carries the user's API key.
+            logger.warning(
+                "[SETTINGS-TEST] Dispatcharr login is not an admin - %s - user_level %s",
+                parsed.hostname,
+                non_admin_user_level(me),
+            )
+            result["user_level_warning"] = level_warning
         return result
 
     try:
@@ -2759,7 +2818,12 @@ async def test_connection(
                 )
                 if 200 <= response.status_code < 300:
                     logger.info("[SETTINGS-TEST] API key connection test successful - %s", parsed.hostname)
-                    return await _verified()
+                    # The same body names the user and its level (bead lkckr).
+                    try:
+                        me = response.json()
+                    except Exception:  # noqa: BLE001 - the level check is advisory only
+                        me = None
+                    return await _verified(me=me)
                 if response.status_code == 401:
                     logger.warning("[SETTINGS-TEST] API key rejected - %s", parsed.hostname)
                     return {"success": False, "message": "Invalid API key"}

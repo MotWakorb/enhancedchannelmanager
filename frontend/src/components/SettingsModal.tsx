@@ -157,6 +157,11 @@ export const SettingsModal = memo(function SettingsModal({ isOpen, onClose, onSa
       if (result.success && result.live_status_warning) {
         notifications.warning(result.live_status_warning, 'Dispatcharr Live Status');
       }
+      // A non-admin Dispatcharr user (bead lkckr) connects, but Dispatcharr
+      // leaves stream URLs and M3U/EPG addresses out of its answers.
+      if (result.success && result.user_level_warning) {
+        notifications.warning(result.user_level_warning, 'Dispatcharr User Not Admin');
+      }
     } catch (err) {
       logger.error('SettingsModal: connection test failed', err);
       setConnectionVerified(false);

@@ -1425,6 +1425,11 @@ export interface TestConnectionResult {
   // login page. Live stats and stream probing cannot work until it is fixed;
   // ``success`` stays true because the API itself answered (bead nz3y8).
   live_status_warning?: string;
+  // Non-blocking notice that the Dispatcharr user ECM connects as is below
+  // admin, so Dispatcharr leaves stream URLs and M3U/EPG addresses and
+  // credentials out of its answers. Names the user and what is missing for the
+  // reported version; ``success`` stays true (bead lkckr).
+  user_level_warning?: string;
 }
 
 export async function getSettings(): Promise<SettingsResponse> {
