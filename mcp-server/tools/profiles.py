@@ -50,6 +50,20 @@ def register(mcp: FastMCP):
                 locked = " (locked)" if p.get("locked") else ""
                 lines.append(f"  {name} (id={pid}) — {active}{locked}")
 
+            # Earlier ECM restores could leave locked profiles Dispatcharr never
+            # lets anyone delete (bead owwh7). The backend decides which ones;
+            # a failed check must not hide the list itself.
+            try:
+                report = await client.call_endpoint(ENDPOINTS["stream_profiles_locked_report"])
+                message = report.get("message") if isinstance(report, dict) else None
+                if message:
+                    lines.append("")
+                    lines.append(f"Warning: {message}")
+            except Exception as report_error:
+                logger.warning("[MCP] locked stream profile report failed: %s", report_error)
+                lines.append("")
+                lines.append("(ECM could not check for locked profiles left by earlier restores.)")
+
             return "\n".join(lines)
         except Exception as e:
             logger.error("[MCP] list_stream_profiles failed: %s", e)

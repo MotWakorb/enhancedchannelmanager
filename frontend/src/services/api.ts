@@ -2340,6 +2340,22 @@ export async function getStreamProfiles(): Promise<StreamProfile[]> {
   return fetchJson(`${API_BASE}/stream-profiles`);
 }
 
+/**
+ * Locked stream profiles that are not Dispatcharr built-ins
+ * (enhancedchannelmanager-owwh7). Earlier ECM restores could create them and
+ * Dispatcharr refuses to delete them. `message` is null when there are none.
+ */
+export interface LockedStreamProfileReport {
+  profiles: { id: number; name: string; reason: 'not_built_in' | 'duplicate_built_in_name' }[];
+  basis: string;
+  guide: string;
+  message: string | null;
+}
+
+export async function getLockedStreamProfileReport(): Promise<LockedStreamProfileReport> {
+  return fetchJson(`${API_BASE}/stream-profiles/locked-report`);
+}
+
 export interface StreamProfileCreateRequest {
   name: string;
   command: string;

@@ -382,6 +382,41 @@ If you are on a fresh install and the instance has no channels you care about, a
 
 ---
 
+## A stream profile is locked and cannot be deleted
+
+**Symptom:** The **Stream Profiles** dialog in M3U Manager shows a warning that names one or more locked stream profiles that are not Dispatcharr built-ins. Or Dispatcharr answers "This profile is locked and cannot be deleted." when you try to remove a stream profile that came from a restore.
+
+**What happened:** Dispatcharr protects a stream profile marked locked: its UI and API refuse to edit or delete it. Its five built-in profiles (FFmpeg, Streamlink, VLC, Proxy and Redirect) are locked on purpose. ECM releases before 0.18.2-0284 copied the locked mark when they recreated a stream profile, in a DBAS restore, a cross-instance sync or a legacy YAML restore. A profile created that way can never be removed through Dispatcharr. Current releases never send the mark.
+
+ECM keeps no lasting record of which profiles a restore created. The warning therefore lists every locked profile that is not a built-in, plus any second locked profile carrying a built-in's name. Check each name before you remove it: a profile you locked deliberately by other means is listed too.
+
+A locked profile still works. Removing one is optional, and ECM cannot do it for you: Dispatcharr refuses the request, and ECM never changes Dispatcharr's database.
+
+**Fix (manual, on the Dispatcharr host):**
+
+1. Back up Dispatcharr first, with its own backup feature or a database dump.
+2. Note the id of each profile to remove. The warning shows it next to the name, as `(id 9)`.
+3. Open a Django shell in the Dispatcharr container. With the standard Docker image the container is `dispatcharr` (all-in-one compose) or `dispatcharr_web` (multi-container compose):
+
+   ```bash
+   docker exec -it dispatcharr bash -lc 'cd /app && python manage.py shell'
+   ```
+
+4. Clear the locked mark on that one profile. Replace `9` with the id from step 2, and never run this for a built-in profile:
+
+   ```python
+   from core.models import StreamProfile
+   StreamProfile.objects.filter(pk=9, locked=True).update(locked=False)
+   ```
+
+   It prints `1` when it unlocked the profile and `0` when no locked profile has that id. Type `exit()` to leave the shell.
+5. Delete the profile in Dispatcharr's own UI as usual. Channels and M3U accounts that used it fall back to the default stream profile.
+6. Reopen **Stream Profiles** in ECM. The warning drops the profile once it is gone.
+
+These steps were written from Dispatcharr's source (version 0.35.1), not run against your instance. If your container or install differs, ask in Dispatcharr's support channels before changing its database.
+
+---
+
 ## Logo misses: red banner after restore
 
 **Symptom:** After a successful restore, a red banner shows "N logos could not be matched."

@@ -1270,6 +1270,7 @@ result.
 | Endpoint | Description |
 |-|-|
 | `GET /api/stream-profiles` | List available stream profiles |
+| `GET /api/stream-profiles/locked-report` | Name the locked stream profiles that are not Dispatcharr built-ins (earlier ECM restores could create them, and Dispatcharr refuses to delete them). Read-only. Returns `profiles` (`id`, `name`, `reason`: `not_built_in` or `duplicate_built_in_name`), `basis`, `guide` and `message` (`null` when there are none) |
 
 ## Providers
 

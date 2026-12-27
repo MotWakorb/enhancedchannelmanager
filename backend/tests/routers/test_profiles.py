@@ -86,6 +86,87 @@ class TestStreamProfiles:
         assert sent == {k: v for k, v in body.items() if k != "locked"}
 
 
+class TestLockedStreamProfileReport:
+    """GET /api/stream-profiles/locked-report (bead owwh7).
+
+    Read-only: names the locked stream profiles that are not Dispatcharr
+    built-ins, which earlier ECM restores could create and Dispatcharr never
+    lets anyone delete.
+    """
+
+    PROFILES = [
+        {"id": 1, "name": "FFmpeg", "locked": True},
+        {"id": 2, "name": "Streamlink", "locked": True},
+        {"id": 3, "name": "Proxy", "locked": True},
+        {"id": 4, "name": "Redirect", "locked": True},
+        {"id": 5, "name": "VLC", "locked": True},
+        {"id": 6, "name": "My Transcode", "locked": False},
+        {"id": 9, "name": "Restored HEVC", "locked": True},
+    ]
+
+    @pytest.mark.asyncio
+    async def test_names_the_suspect_profile(self, async_client):
+        mock_client = AsyncMock()
+        mock_client.get_stream_profiles.return_value = self.PROFILES
+
+        with patch("routers.profiles.get_client", return_value=mock_client):
+            response = await async_client.get("/api/stream-profiles/locked-report")
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["profiles"] == [{"id": 9, "name": "Restored HEVC", "reason": "not_built_in"}]
+        assert data["basis"] == "locked_not_built_in"
+        assert "'Restored HEVC' (id 9)" in data["message"]
+
+    @pytest.mark.asyncio
+    async def test_never_writes_to_dispatcharr(self, async_client):
+        mock_client = AsyncMock()
+        mock_client.get_stream_profiles.return_value = self.PROFILES
+
+        with patch("routers.profiles.get_client", return_value=mock_client):
+            await async_client.get("/api/stream-profiles/locked-report")
+
+        called = {name for name, _args, _kwargs in mock_client.mock_calls}
+        assert called == {"get_stream_profiles"}
+
+    @pytest.mark.asyncio
+    async def test_clean_install_reports_nothing(self, async_client):
+        mock_client = AsyncMock()
+        mock_client.get_stream_profiles.return_value = self.PROFILES[:6]
+
+        with patch("routers.profiles.get_client", return_value=mock_client):
+            response = await async_client.get("/api/stream-profiles/locked-report")
+
+        assert response.status_code == 200
+        assert response.json()["profiles"] == []
+        assert response.json()["message"] is None
+
+    @pytest.mark.asyncio
+    async def test_upstream_credential_rejection_is_502(self, async_client):
+        request = httpx.Request("GET", "http://disp/api/core/streamprofiles/")
+        upstream = httpx.Response(401, request=request, text='{"detail": "no"}')
+        mock_client = AsyncMock()
+        mock_client.get_stream_profiles.side_effect = httpx.HTTPStatusError(
+            "401 Client Error", request=request, response=upstream
+        )
+
+        with patch("routers.profiles.get_client", return_value=mock_client):
+            response = await async_client.get("/api/stream-profiles/locked-report")
+
+        assert response.status_code == 502
+
+    @pytest.mark.asyncio
+    async def test_connection_failure_is_opaque_500(self, async_client):
+        mock_client = AsyncMock()
+        mock_client.get_stream_profiles.side_effect = Exception("Connection refused to 10.0.0.5")
+
+        with patch("routers.profiles.get_client", return_value=mock_client):
+            response = await async_client.get("/api/stream-profiles/locked-report")
+
+        assert response.status_code == 500
+        assert "10.0.0.5" not in response.text
+
+
 class TestGetChannelProfiles:
     """Tests for GET /api/channel-profiles."""
 

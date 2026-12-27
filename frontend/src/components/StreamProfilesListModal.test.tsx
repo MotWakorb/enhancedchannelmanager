@@ -8,6 +8,7 @@ import type { StreamProfile } from '../types';
 
 vi.mock('../services/api', () => ({
   createStreamProfile: vi.fn(),
+  getLockedStreamProfileReport: vi.fn(),
 }));
 
 const mockSuccess = vi.fn();
@@ -22,9 +23,49 @@ const existingProfile: StreamProfile = {
   id: 1, name: 'Default', command: 'ffmpeg', parameters: '-i {streamUrl}', is_active: true, locked: false,
 };
 
+const cleanReport = { profiles: [], basis: 'locked_not_built_in', guide: 'guide-ref', message: null };
+
 describe('StreamProfilesListModal', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(api.getLockedStreamProfileReport).mockResolvedValue(cleanReport);
+  });
+
+  describe('locked profiles left by earlier restores (enhancedchannelmanager-owwh7)', () => {
+    const message =
+      "Dispatcharr has 1 locked stream profile that is not one of its built-in profiles: 'Restored HEVC' (id 9).";
+
+    it('shows the report message, naming the profile, in a warning banner', async () => {
+      vi.mocked(api.getLockedStreamProfileReport).mockResolvedValue({
+        ...cleanReport,
+        profiles: [{ id: 9, name: 'Restored HEVC', reason: 'not_built_in' }],
+        message,
+      });
+
+      render(<StreamProfilesListModal streamProfiles={[existingProfile]} onClose={vi.fn()} onChanged={vi.fn()} />);
+
+      const banner = await screen.findByRole('status');
+      expect(banner).toHaveClass('modal-warning-banner');
+      expect(banner).toHaveTextContent(message);
+    });
+
+    it('shows no banner when every locked profile is built in', async () => {
+      render(<StreamProfilesListModal streamProfiles={[existingProfile]} onClose={vi.fn()} onChanged={vi.fn()} />);
+
+      await waitFor(() => expect(api.getLockedStreamProfileReport).toHaveBeenCalledTimes(1));
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    });
+
+    it('still lists profiles when the report cannot be read', async () => {
+      vi.mocked(api.getLockedStreamProfileReport).mockRejectedValue(new Error('offline'));
+
+      render(<StreamProfilesListModal streamProfiles={[existingProfile]} onClose={vi.fn()} onChanged={vi.fn()} />);
+
+      await waitFor(() => expect(api.getLockedStreamProfileReport).toHaveBeenCalledTimes(1));
+      expect(screen.getByText('Default')).toBeInTheDocument();
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+      expect(mockError).not.toHaveBeenCalled();
+    });
   });
 
   it('shows an empty state when there are no stream profiles', () => {

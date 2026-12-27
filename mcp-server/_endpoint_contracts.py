@@ -1015,6 +1015,11 @@ ENDPOINTS: dict[str, Endpoint] = {
         method="GET",
         path="/api/stream-profiles",
     ),
+    "stream_profiles_locked_report": Endpoint(
+        name="stream_profiles_locked_report",
+        method="GET",
+        path="/api/stream-profiles/locked-report",
+    ),
     "channel_profiles_bulk_update": Endpoint(
         name="channel_profiles_bulk_update",
         method="PATCH",
