@@ -158,6 +158,18 @@ def _refuse_mcp_service_principal_off_allow_list(request: Request) -> None:
         raise MCPHumanOnlyRouteRefusal()
 
 
+def request_presents_mcp_service_credential(request: Request) -> bool:
+    """Return True iff ``request`` carries the sidecar's backend credential.
+
+    Decided from the credential, not from the principal a gate returned, so it
+    holds in every auth posture: with authentication off, an admin gate returns
+    no principal at all, yet ``main.auth_middleware`` still holds the sidecar to
+    its allow-list. A route that applies its own per-request MCP limit uses this
+    to stay consistent with that.
+    """
+    return _is_mcp_service_token(get_token_from_request(request) or "")
+
+
 def is_mcp_service_principal(user: User) -> bool:
     """Return True iff ``user`` is the transient, non-persisted MCP principal.
 
