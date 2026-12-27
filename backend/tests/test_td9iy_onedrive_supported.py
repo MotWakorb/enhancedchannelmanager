@@ -24,6 +24,7 @@ the real service.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 from pathlib import Path
@@ -305,11 +306,12 @@ async def test_a_scheduled_backup_uploads_lists_every_page_and_prunes(
         dest_dir.mkdir(parents=True, exist_ok=True)
         zip_path = dest_dir / _backup(0)
         zip_path.write_bytes(b"PK\x03\x04td9iy")
+        sha = hashlib.sha256(b"PK\x03\x04td9iy").hexdigest()
         sidecar = Path(str(zip_path) + ".sha256")
-        sidecar.write_text("deadbeef  %s\n" % zip_path.name)
+        sidecar.write_text("%s  %s\n" % (sha, zip_path.name))
         return BackupArtifact(
             zip_path=zip_path, sidecar_path=sidecar,
-            schema_version=1, sha256="deadbeef", file_count=1,
+            schema_version=1, sha256=sha, file_count=1,
         )
 
     with patch.object(dbas_backup, "BACKUPS_DIR", tmp_path / "backups"), \
@@ -330,7 +332,9 @@ async def test_a_scheduled_backup_uploads_lists_every_page_and_prunes(
     # Uploaded, then the two oldest backups pruned with their checksum files.
     assert graph.files == {
         f"{folder}/{_backup(0)}": b"PK\x03\x04td9iy",
-        f"{folder}/{_backup(0)}.sha256": ("deadbeef  %s\n" % _backup(0)).encode(),
+        f"{folder}/{_backup(0)}.sha256": ("%s  %s\n" % (
+            hashlib.sha256(b"PK\x03\x04td9iy").hexdigest(), _backup(0),
+        )).encode(),
         f"{folder}/{_backup(1)}": b"old",
         f"{folder}/notes.txt": b"keep",
     }

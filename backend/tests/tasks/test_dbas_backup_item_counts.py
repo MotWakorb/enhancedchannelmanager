@@ -227,7 +227,7 @@ async def test_an_upload_failure_still_reports_error_severity(
     async def _fake_build(dest_dir=None, **_kwargs):
         return _artifact(dest_dir, degraded_categories=[])
 
-    async def _failed_upload(_artifact_arg):
+    async def _failed_upload(_artifact_arg, _files, _open_error):
         return {
             "attempted": True, "run_result": "failed",
             "succeeded": 0, "failed": 1, "results": [],
