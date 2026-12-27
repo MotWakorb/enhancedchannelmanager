@@ -81,13 +81,15 @@ class _BoundedInput:
         return data
 
 
-def _bounded_body(app):
+def _bounded_body(app, hosts: list):
     """Bound each body by ``Content-Length``; refuse a chunked one with 411.
 
     Some WebDAV servers refuse a chunked PUT, which is why the adapter sends
     a ``Content-Length`` with its streamed body; this server does the same.
+    Each request's ``Host`` header is appended to ``hosts``.
     """
     def wrapped(environ, start_response):
+        hosts.append(environ.get("HTTP_HOST", ""))
         if "chunked" in environ.get("HTTP_TRANSFER_ENCODING", "").lower():
             start_response("411 Length Required", [("Content-Length", "0")])
             return [b""]
@@ -165,8 +167,9 @@ class _DavServer:
             "verbose": 0,
             "logging": {"enable": False},
         })
+        self.hosts: list[str] = []
         self._server = make_server(
-            "127.0.0.1", 0, _bounded_body(app),
+            "127.0.0.1", 0, _bounded_body(app, self.hosts),
             server_class=_ThreadingWSGIServer, handler_class=_QuietHandler,
         )
         scheme = "http"
@@ -257,6 +260,31 @@ async def test_upload_list_download_and_delete_over_http(dav, tmp_path):
     assert not (dav.root / "ecm" / local.name).exists()
     listed_after = await adapter.list_files("ecm")
     assert local.name not in listed_after
+
+
+@pytest.mark.asyncio
+async def test_the_adapter_connects_to_the_validated_address_and_keeps_the_host_name(
+    dav, tmp_path,
+):
+    """Resolve once in the SSRF check, then connect by that address (bead qo0uj).
+
+    The server is named by a host name only the SSRF check's resolver knows.
+    Connecting by the name would need a second lookup, which the suite's DNS
+    guard fails, so the upload can only succeed over the validated address.
+    The server still sees the name in ``Host``, for virtual hosting.
+    """
+    from tests.conftest import patch_ssrf_dns
+
+    port = dav.base_url.rsplit(":", 1)[1]
+    adapter = dav.adapter(base_url="http://dav.c0fmc.test:%s" % port)
+    local = _artifact(tmp_path)
+
+    with patch_ssrf_dns("127.0.0.1"):
+        uploaded = await adapter.upload(local, local.name)
+
+    assert uploaded.success is True, uploaded.error
+    assert (dav.root / local.name).read_bytes() == PAYLOAD
+    assert dav.hosts == ["dav.c0fmc.test:%s" % port]
 
 
 @pytest.mark.asyncio
