@@ -273,6 +273,14 @@ interface ChannelsPaneProps {
    * left out, and Channel Profiles opens read-only.
    */
   canChangeGroupsAndProfiles?: boolean;
+  /**
+   * False for a signed-in non-admin (bead n9vo6). The probe routes and the
+   * stream-stats clear routes are admin-only on the server, so the bulk,
+   * group and per-channel probe controls and the reset-probe-status button
+   * are disabled, with a notice, rather than failing on click. Defaults to
+   * `true`, matching an auth-disabled install.
+   */
+  isAdmin?: boolean;
   // Channel defaults from settings (naming options, default profile, etc.)
   channelDefaults?: ChannelDefaults;
   // Channel list filter props
@@ -819,6 +827,8 @@ interface DroppableGroupHeaderProps {
   // doesn't compose cleanly with DraggableAttributes, so we widen to the spread shape.
   dragHandleProps?: DraggableAttributes | (DraggableAttributes & NonNullable<DraggableSyntheticListeners>);
   onProbeGroup?: () => void;
+  /** Disables the group probe entries for a non-admin (bead n9vo6). */
+  probeDisabled?: boolean;
   isProbing?: boolean;
   onSortStreamsByQuality?: () => void;
   onSortStreamsByMode?: (mode: SortMode) => void;
@@ -847,6 +857,7 @@ const DroppableGroupHeader = memo(function DroppableGroupHeader({
   onStreamDropOnGroup,
   dragHandleProps,
   onProbeGroup,
+  probeDisabled = false,
   isProbing = false,
   onSortStreamsByQuality,
   onSortStreamsByMode,
@@ -1112,8 +1123,10 @@ const DroppableGroupHeader = memo(function DroppableGroupHeader({
             e.stopPropagation();
             onProbeGroup();
           }}
-          disabled={isProbing}
-          title={isProbing ? 'Probing streams...' : 'Probe all streams in this group'}
+          disabled={isProbing || probeDisabled}
+          title={probeDisabled
+            ? 'Only an administrator can probe streams.'
+            : isProbing ? 'Probing streams...' : 'Probe all streams in this group'}
           aria-label={isProbing ? 'Probing streams...' : 'Probe all streams in this group'}
         >
           <span className={`material-icons ${isProbing ? 'spinning' : ''}`} aria-hidden="true">
@@ -1155,7 +1168,8 @@ const DroppableGroupHeader = memo(function DroppableGroupHeader({
                 <button
                   className={`group-menu-item ${isProbing ? 'loading' : ''}`}
                   onClick={() => { setGroupMenuOpen(false); onProbeGroup(); }}
-                  disabled={isProbing}
+                  disabled={isProbing || probeDisabled}
+                  title={probeDisabled ? 'Only an administrator can probe streams.' : undefined}
                 >
                   <span className={`material-icons ${isProbing ? 'spinning' : ''}`}>
                     {isProbing ? 'sync' : 'speed'}
@@ -1388,6 +1402,7 @@ export function ChannelsPane({
   channelProfiles = [],
   onChannelProfilesChange,
   canChangeGroupsAndProfiles = true,
+  isAdmin = true,
   // Channel defaults from settings
   channelDefaults,
   // Channel list filter props
@@ -1906,6 +1921,7 @@ export function ChannelsPane({
 
   // Handle probe channel request - probes all streams in a channel
   const handleProbeChannel = useCallback(async (channel: Channel) => {
+    if (!isAdmin) return;
     // channel.streams is an array of stream IDs (numbers)
     const streamIds = channel.streams;
     logger.debug(`[ChannelsPane] handleProbeChannel called for channel ${channel.id} (${channel.name}) with ${streamIds.length} streams`);
@@ -1940,10 +1956,11 @@ export function ChannelsPane({
         return next;
       });
     }
-  }, []);
+  }, [isAdmin]);
 
   // Handle bulk probe - probes all streams for all selected channels
   const handleBulkProbe = useCallback(async () => {
+    if (!isAdmin) return;
     const streamIds: number[] = [];
     for (const channelId of selectedChannelIds) {
       const channel = channels.find(c => c.id === channelId);
@@ -1985,7 +2002,7 @@ export function ChannelsPane({
         return next;
       });
     }
-  }, [selectedChannelIds, channels, notifications]);
+  }, [isAdmin, selectedChannelIds, channels, notifications]);
 
   /**
    * Assign a logo to a channel, staging the assignment in Edit Mode.
@@ -2132,6 +2149,7 @@ export function ChannelsPane({
   // Handle probe group request - probes all streams in all channels of a group
   // Uses the same backend probe logic as "Probe All Streams Now" but filtered to a single group
   const handleProbeGroup = useCallback(async (groupId: number | 'ungrouped', groupName: string) => {
+    if (!isAdmin) return;
     logger.debug(`[ChannelsPane] handleProbeGroup called for group ${groupId} (${groupName})`);
 
     if (groupId === 'ungrouped') {
@@ -2197,7 +2215,7 @@ export function ChannelsPane({
         return next;
       });
     }
-  }, [notifications]);
+  }, [isAdmin, notifications]);
 
   // Handle channel row click - in edit mode handles multi-select, outside edit mode expands
   const handleChannelClick = (channel: Channel, e: React.MouseEvent, groupChannelIds: number[]) => {
@@ -2468,6 +2486,7 @@ export function ChannelsPane({
 
   // Handle clearing probe stats for a stream
   const handleClearStreamStats = async (streamId: number) => {
+    if (!isAdmin) return;
     logger.debug('handleClearStreamStats called with streamId:', streamId);
     // Stage in Edit Mode (bead enhancedchannelmanager-kz089). Clearing probe
     // stats destroys probe history that only a re-probe can rebuild, and it
@@ -5731,6 +5750,7 @@ export function ChannelsPane({
           onSelectAll={handleSelectAllInGroup}
           onStreamDropOnGroup={handleStreamDropOnGroup}
           onProbeGroup={() => handleProbeGroup(groupId, groupName)}
+          probeDisabled={!isAdmin}
           isProbing={probingGroups.has(groupId)}
           onSortStreamsByQuality={() => handleSortGroupStreamsByQuality(groupId)}
           onSortStreamsByMode={(mode) => handleSortGroupStreamsByMode(groupId, mode)}
@@ -5892,6 +5912,7 @@ export function ChannelsPane({
                       epgSourceName={appliedEpg ? epgSourceById.get(appliedEpg.epg_source)?.name || null : null}
                       capabilities={channelCapabilityTiers(channel.streams, streamStatsMap)}
                       onProbeChannel={() => handleProbeChannel(channel)}
+                      probeDisabled={!isAdmin}
                       isProbing={probingChannels.has(channel.id)}
                       hasFailedStreams={channel.streams.some(streamId => {
                         const stats = streamStatsMap.get(streamId);
@@ -5971,6 +5992,7 @@ export function ChannelsPane({
                                           onRemove={handleRemoveStream}
                                           onCopyUrl={stream.url ? () => handleCopyStreamUrl(stream.url!, stream.name) : undefined}
                                           onClearStats={handleClearStreamStats}
+                                          clearStatsDisabled={!isAdmin}
                                           onPreview={stream.url ? (s) => handlePreviewStream(s, channel.name) : undefined}
                                           showStreamUrls={showStreamUrls}
                                           streamStats={streamStatsMap.get(stream.id) ?? null}
@@ -5994,6 +6016,7 @@ export function ChannelsPane({
                                       onRemove={handleRemoveStream}
                                       onCopyUrl={stream.url ? () => handleCopyStreamUrl(stream.url!, stream.name) : undefined}
                                       onClearStats={handleClearStreamStats}
+                                      clearStatsDisabled={!isAdmin}
                                       onPreview={stream.url ? (s) => handlePreviewStream(s, channel.name) : undefined}
                                       showStreamUrls={showStreamUrls}
                                       streamStats={streamStatsMap.get(stream.id) ?? null}
@@ -6223,6 +6246,12 @@ export function ChannelsPane({
         </div>
       </div>
 
+      {!isAdmin && (
+        <p className="admin-only-notice" role="note" data-testid="channels-probe-admin-only-notice">
+          Only an administrator can probe streams or reset probe status. Controls you can&apos;t use are disabled.
+        </p>
+      )}
+
       {/* Floating selection action bar — fixed to the viewport bottom under
           both panes while channels are selected (bead 09x38.17). */}
       {isEditMode && selectedChannelIds.size > 0 && (
@@ -6230,6 +6259,7 @@ export function ChannelsPane({
           selectedCount={selectedChannelIds.size}
           onDelete={handleBulkDeleteClick}
           onProbe={handleBulkProbe}
+          probeDisabled={!isAdmin}
           probing={probingChannels.size > 0}
           onFindDuplicates={() => findDuplicatesModal.open()}
           onRenumber={handleMassRenumberClick}

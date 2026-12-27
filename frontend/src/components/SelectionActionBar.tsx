@@ -71,6 +71,8 @@ interface SelectionActionBarProps {
   onDelete: () => void;
   onProbe: () => void;
   probing?: boolean;
+  /** Disables Probe for a non-admin: the probe routes are admin-only (bead n9vo6). */
+  probeDisabled?: boolean;
   onFindDuplicates: () => void;
   onRenumber: () => void;
   onAssignEPG: () => void;
@@ -103,6 +105,7 @@ export function SelectionActionBar({
   onDelete,
   onProbe,
   probing = false,
+  probeDisabled = false,
   onFindDuplicates,
   onRenumber,
   onAssignEPG,
@@ -446,8 +449,8 @@ export function SelectionActionBar({
         type="button"
         className="selection-bar-btn"
         onClick={onProbe}
-        disabled={probing}
-        title="Probe streams of selected channels"
+        disabled={probing || probeDisabled}
+        title={probeDisabled ? 'Only an administrator can probe streams.' : 'Probe streams of selected channels'}
       >
         <span className={`material-icons ${probing ? 'spinning' : ''}`} aria-hidden="true">
           {probing ? 'sync' : 'speed'}

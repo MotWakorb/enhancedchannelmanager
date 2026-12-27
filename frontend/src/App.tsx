@@ -3211,6 +3211,7 @@ function App() {
               channelProfiles={channelProfiles}
               onChannelProfilesChange={() => loadChannelProfiles()}
               canChangeGroupsAndProfiles={adminNavVisible}
+              isAdmin={adminNavVisible}
 
               // Provider & Filter Settings
               providerGroupSettings={providerGroupSettings}
