@@ -100,6 +100,15 @@ compensation, which runs while the failed write may still land, does not
 resolve it. One risk remains: a write that Dispatcharr applies late, after the
 rollback confirmed the pre-run state, is not undone.
 
+The rollback undoes the run's journal rows, which hold everything an inverse
+needs. The run's saved changes only cross-check that the journal is complete
+and that the run changed nothing else. After `auto_creation_blob_days` clears
+them (and before `journal_days` removes the journal), the run record stands in:
+the rollback goes ahead when the run was a pure Event Sync run that created and
+updated nothing else, and its summary's attaches and detaches (attaches checked
+against the run's stream merges) match the journal. Otherwise it refuses with
+HTTP 400 and names what is missing; nothing is changed.
+
 Mixed non-stream rollback and overlapping
 generic prepared compensation are refused rather than restoring full preimages
 over unrelated current streams.
