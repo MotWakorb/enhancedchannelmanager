@@ -49,8 +49,9 @@ account's own login, because Dispatcharr applies them to
 ``{server}/live/{username}/{password}/1234.ts``:
 
 1. A standard backup's placeholders are filled from the BACKUP's own login,
-   the account's username and password as the restore carries them, and from
-   nothing else. When that login is not there, the profile is reported by
+   the account's username and password as the restore carries them, or the
+   login in the server URL it carries (``account_login``, bead xwmtp), and
+   from nothing else. When that login is not there, the profile is reported by
    account and profile name for re-entry and nothing is sent: never a
    placeholder, never ``__ECM_M3U_PATTERN_WITHHELD__``.
 2. A crafted backup must not pair the DESTINATION's stored login with its own
@@ -102,6 +103,7 @@ from dbas.restore_contracts import (
 )
 from m3u_pattern_credentials import (
     PATTERN_KEYS,
+    account_login,
     pattern_has_placeholder,
     restore_pattern_credentials,
 )
@@ -267,7 +269,12 @@ def _resolved_patterns(profile: dict, backup_login: dict) -> tuple[str | None, s
     placeholder (or the withheld marker) needs a value the backup does not
     carry; the patterns are then ``None`` and must not be sent.
     """
-    username, password = backup_login.get("username"), backup_login.get("password")
+    # The account's own fields, or the login in the server URL it carries
+    # (bead xwmtp).
+    username, password = account_login(
+        backup_login.get("username"), backup_login.get("password"),
+        backup_login.get("server_url"),
+    )
     resolved: list[str | None] = []
     for key in PATTERN_KEYS:
         value = profile.get(key)
