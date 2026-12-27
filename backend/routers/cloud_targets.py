@@ -19,6 +19,7 @@ from pydantic import BaseModel, field_validator
 from auth import RequireAdminIfEnabled, RequireHumanAdminForOutboundTest
 from cloud_storage import SUPPORTED_PROVIDERS, get_adapter
 from cloud_storage.crypto import encrypt_credentials, decrypt_credentials
+from cloud_storage.gdrive_ids import FOLDER_ID_REFUSED, FolderIdError, validate_folder_id
 from cloud_storage.onedrive_adapter import (
     _onedrive_segments,
     _validate_drive_id,
@@ -225,9 +226,28 @@ def _reject_reserved_credential_keys(creds: Optional[dict]) -> Optional[dict]:
     return creds
 
 
+def _validate_gdrive_credentials(provider_type: Optional[str], creds: Optional[dict]) -> Optional[dict]:
+    """If provider_type is gdrive, refuse a Folder ID that is not a Drive ID (bead 9buo8).
+
+    The text names the Folder ID and never quotes it. A blank or missing one
+    is left to :func:`_require_complete_credentials`.
+    """
+    if provider_type != "gdrive" or not creds:
+        return creds
+    folder_id = creds.get("folder_id")
+    if folder_id is None or (isinstance(folder_id, str) and folder_id.strip() == ""):
+        return creds
+    try:
+        validate_folder_id(folder_id)
+    except FolderIdError:
+        raise ValueError(f"credentials.folder_id: {FOLDER_ID_REFUSED}") from None
+    return creds
+
+
 def _validate_request_credentials(provider_type: Optional[str], creds: Optional[dict]) -> Optional[dict]:
     """Shared credential validation for every cloud-target request model."""
     _reject_reserved_credential_keys(creds)
+    _validate_gdrive_credentials(provider_type, creds)
     return _validate_onedrive_credentials(provider_type, creds)
 
 
@@ -515,6 +535,14 @@ async def update_cloud_target(
         if req.credentials is not None:
             _refuse_credential_echo(req.credentials)
             _require_complete_credentials(effective_provider, req.credentials)
+            # The request model checks only a provider_type sent in the body;
+            # a credentials-only update has the stored one (bead 9buo8).
+            try:
+                _validate_gdrive_credentials(effective_provider, req.credentials)
+            except ValueError:
+                raise HTTPException(
+                    status_code=422, detail=f"credentials.folder_id: {FOLDER_ID_REFUSED}",
+                ) from None
         elif effective_provider != target.provider_type:
             raise HTTPException(
                 status_code=422,
@@ -770,6 +798,11 @@ async def test_cloud_target(
         adapter = get_adapter(provider_type, creds)
         result = await adapter.test_connection()
         return _test_result_body(result, creds)
+    except FolderIdError:
+        # A Google Drive target saved before the Folder ID check (bead 9buo8):
+        # fixed text naming the field, never the value.
+        logger.warning("[CLOUD-TARGETS] Cloud target %s has an invalid Google Drive Folder ID", target_id)
+        return {"success": False, "message": FOLDER_ID_REFUSED}
     except ImportError as e:
         # CodeQL py/stack-trace-exposure (#1350): the missing-module name
         # alone (e.g. "msal", "boto3") is operational hint, not a stack trace.

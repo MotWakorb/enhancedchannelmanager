@@ -133,7 +133,7 @@ Before this release, a Google Drive target could not upload or test anything. Th
 | Field | Description |
 |-|-|
 | **Service account key** | The JSON service account key file contents from the Google Cloud Console. |
-| **Folder ID** | The Google Drive folder ID where artifacts will be uploaded (from the folder's URL). It can also be a shared drive's ID. |
+| **Folder ID** | The Google Drive folder ID where artifacts will be uploaded (from the folder's URL). It can also be a shared drive's ID. ECM refuses to save or test a Folder ID that is not a Drive ID (letters, digits, `-` and `_` only). A target saved before this check with such an ID still loads; its Test Connection and its backups fail with a message naming the Folder ID until you correct it. |
 
 ### Setup notes
 

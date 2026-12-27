@@ -38,6 +38,7 @@ import httpx  # ssrf-ok: every client is built on SSRFPinnedTransport, every URL
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
+from cloud_storage.gdrive_ids import DRIVE_ID_RE, validate_folder_id
 from cloud_storage.remote_path import RemotePathError, split_remote_path
 from cloud_storage.types import CloudStorageAdapter, UploadResult, ConnectionTestResult
 from cloud_storage.upload_security import (
@@ -98,8 +99,8 @@ _ALL_DRIVES = {"supportsAllDrives": "true"}
 
 _TIMEOUT = httpx.Timeout(60.0, connect=10.0)
 
-# Drive file and folder IDs, and shared-drive IDs: letters, digits, - and _.
-_DRIVE_ID_RE = re.compile(r"\A[A-Za-z0-9_-]{1,256}\Z")
+# Drive file and folder IDs, and shared-drive IDs (cloud_storage/gdrive_ids.py).
+_DRIVE_ID_RE = DRIVE_ID_RE
 
 
 class ServiceAccountKeyError(Exception):
@@ -202,10 +203,7 @@ class GDriveAdapter(CloudStorageAdapter):
         if not isinstance(sa_json, dict):
             raise ValueError("The Google Drive service account key is not a JSON object")
         self.sa_info = sa_json
-        try:
-            self.folder_id = _drive_id(credentials["folder_id"])
-        except ValueError:
-            raise ValueError("The Google Drive Folder ID is not a Drive folder ID") from None
+        self.folder_id = validate_folder_id(credentials["folder_id"])
         self._token: str | None = None
         self._token_expires = 0.0
 
