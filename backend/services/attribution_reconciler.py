@@ -506,6 +506,10 @@ def _parse_networks(cidrs: list[str]) -> list[ipaddress._BaseNetwork]:
         try:
             networks.append(ipaddress.ip_network(token, strict=False))
         except ValueError:
+            # Log the index only. ipaddress quotes the raw entry in its
+            # ValueError, so exc_info=True, the exception text or the entry
+            # as an extra field would put an operator-entered value (possibly
+            # a credential pasted by mistake) into the JSON log payload.
             logger.debug("[ATTR-RECONCILE] Skipping unparsable trusted-network entry at index %d", idx)
     return networks
 
