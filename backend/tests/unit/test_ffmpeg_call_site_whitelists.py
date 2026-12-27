@@ -97,6 +97,10 @@ NON_SPAWN_REFERENCES = {
     # The readiness check's label for the ``shutil.which("ffprobe")`` lookup in
     # _check_ffprobe: a metrics label and a response key, never argv.
     ("routers/health.py", "readiness_check", "ffprobe"),
+    # The casefolded name of Dispatcharr's built-in FFmpeg stream profile in
+    # BUILTIN_STREAM_PROFILE_NAMES (bead owwh7): a profile name compared with
+    # the names Dispatcharr returns, never argv.
+    ("locked_stream_profiles.py", "<module>", "ffmpeg"),
 }
 
 

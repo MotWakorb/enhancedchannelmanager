@@ -194,7 +194,11 @@ const describeEntitiesNotReverted = (items: EntityNotReverted[]): string => {
     if (e.reason === 'delete_failed') return `${label} could not be deleted.`;
     if (e.reason === 'channel_deleted') return `${label} no longer exists in Dispatcharr.`;
     if (e.reason === 'rejected') {
-      return `Dispatcharr refused the change to ${label.charAt(0).toLowerCase()}${label.slice(1)} (HTTP ${e.statusCode}).`;
+      const target = `${label.charAt(0).toLowerCase()}${label.slice(1)}`;
+      if (e.refusal === 'm3u_account_linked') {
+        return `Dispatcharr refused to delete ${target} because it is linked to an M3U account (HTTP ${e.statusCode}).`;
+      }
+      return `Dispatcharr refused the change to ${target} (HTTP ${e.statusCode}).`;
     }
     return `${label} could not be put back to its earlier state.`;
   });

@@ -9,6 +9,7 @@ Mocks: get_settings(), save_settings(), get_client(), get_prober(), get_tracker(
        httpx, smtplib, aiohttp.
 """
 import asyncio
+import logging
 import stat
 from types import SimpleNamespace
 
@@ -1811,6 +1812,186 @@ class TestTestConnectionLiveStatus:
         status_calls = [c for c in calls if c[1] == "/proxy/ts/status"]
         assert len(status_calls) == 1
         assert status_calls[0][2]["authorization"] == "Bearer jwt-abc"
+
+
+class TestTestConnectionLoginLevel:
+    """POST /api/settings/test warns when the Dispatcharr user is not an admin.
+
+    Bead ``enhancedchannelmanager-lkckr``. Dispatcharr leaves stream URLs and
+    M3U/EPG addresses and credentials out of its answers to a user below admin
+    (``user_level`` < 10) and still answers ``200``, so the connection test is
+    the one place the operator can be told. The level comes from Dispatcharr's
+    own ``GET /api/accounts/users/me/``. The notice is ``user_level_warning``,
+    alongside ``success: true``: it never fails the test or blocks a save.
+
+    A fake Dispatcharr over ``httpx.MockTransport`` answers the router's own
+    requests and the probe clients'.
+    """
+
+    # The shape GET /api/accounts/users/me/ has on 0.35.1 (UserSerializer),
+    # api_key included: the body carries a credential and must never be logged.
+    ME_KEY = "me-body-api-key-do-not-log"
+
+    @classmethod
+    def _me(cls, level, username="kitchen-tv"):
+        return {
+            "id": 4242,
+            "username": username,
+            "api_key": cls.ME_KEY,
+            "email": "",
+            "user_level": level,
+            "channel_profiles": [],
+            "custom_properties": {},
+            "avatar_config": {},
+            "stream_limit": 0,
+            "is_staff": False,
+            "is_superuser": False,
+            "last_login": None,
+            "date_joined": "2026-12-25T00:00:00Z",
+            "first_name": "",
+            "last_name": "",
+        }
+
+    @staticmethod
+    def _fake(calls, *, me, version="0.35.1"):
+        real_client = httpx.AsyncClient
+
+        def serve(request):
+            calls.append((request.method, request.url.path, dict(request.headers)))
+            path = request.url.path
+            if path == "/api/accounts/users/me/":
+                return me() if callable(me) else httpx.Response(200, json=me)
+            if path == "/api/accounts/token/":
+                return httpx.Response(200, json={"access": "jwt-abc", "refresh": "jwt-ref"})
+            if path == "/api/core/version/":
+                if version is None:
+                    return httpx.Response(404, json={"detail": "Not found."})
+                return httpx.Response(200, json={"version": version})
+            if path == "/proxy/ts/status":
+                return httpx.Response(200, json={"channels": [], "count": 0})
+            raise AssertionError(path)
+
+        def factory(*args, **kwargs):
+            kwargs.pop("transport", None)
+            return real_client(*args, transport=httpx.MockTransport(serve), **kwargs)
+
+        return patch("httpx.AsyncClient", side_effect=factory)
+
+    API_KEY_BODY = {
+        "url": "http://dispatcharr:8000",
+        "auth_method": "api_key",
+        "api_key": "abc123",
+    }
+    PASSWORD_BODY = {
+        "url": "http://dispatcharr:8000",
+        "auth_method": "password",
+        "username": "kitchen-tv",
+        "password": "secret-pw",
+    }
+
+    @pytest.mark.asyncio
+    async def test_non_admin_api_key_user_gets_a_warning_and_still_succeeds(self, async_client):
+        calls = []
+        with self._fake(calls, me=self._me(1)):
+            response = await async_client.post("/api/settings/test", json=self.API_KEY_BODY)
+
+        body = response.json()
+        assert body["success"] is True
+        assert body["message"] == "Connection successful"
+        warning = body["user_level_warning"]
+        assert '"kitchen-tv" is not an admin' in warning
+        assert "stream URLs" in warning
+        assert "EPG source addresses and credentials" in warning
+        assert "4242" not in warning
+        # The level comes from the body of the request that verified the key:
+        # no second users/me request in API key mode.
+        assert [c[1] for c in calls].count("/api/accounts/users/me/") == 1
+
+    @pytest.mark.asyncio
+    async def test_admin_api_key_user_gets_no_warning(self, async_client):
+        calls = []
+        with self._fake(calls, me=self._me(10)):
+            response = await async_client.post("/api/settings/test", json=self.API_KEY_BODY)
+
+        assert response.json() == {"success": True, "message": "Connection successful"}
+
+    @pytest.mark.asyncio
+    async def test_the_warning_follows_the_reported_version(self, async_client):
+        """On 0.33 the M3U and EPG addresses are still sent to a non-admin."""
+        calls = []
+        with self._fake(calls, me=self._me(1), version="0.33.0"):
+            response = await async_client.post("/api/settings/test", json=self.API_KEY_BODY)
+
+        warning = response.json()["user_level_warning"]
+        assert "stream URLs" in warning
+        assert "M3U account passwords" in warning
+        assert "EPG" not in warning
+
+    @pytest.mark.asyncio
+    async def test_an_unknown_version_still_warns_and_says_it_depends(self, async_client):
+        calls = []
+        with self._fake(calls, me=self._me(1), version=None):
+            response = await async_client.post("/api/settings/test", json=self.API_KEY_BODY)
+
+        body = response.json()
+        assert body["success"] is True
+        assert "depends on the Dispatcharr version" in body["user_level_warning"]
+
+    @pytest.mark.asyncio
+    async def test_password_mode_reads_the_level_with_the_issued_token(self, async_client):
+        calls = []
+        with self._fake(calls, me=self._me(1)):
+            response = await async_client.post("/api/settings/test", json=self.PASSWORD_BODY)
+
+        body = response.json()
+        assert body["success"] is True
+        assert '"kitchen-tv" is not an admin' in body["user_level_warning"]
+        assert [c[1] for c in calls].count("/api/accounts/token/") == 1
+        me_calls = [c for c in calls if c[1] == "/api/accounts/users/me/"]
+        assert len(me_calls) == 1
+        assert me_calls[0][2]["authorization"] == "Bearer jwt-abc"
+
+    @pytest.mark.asyncio
+    async def test_password_mode_admin_gets_no_warning(self, async_client):
+        calls = []
+        with self._fake(calls, me=self._me(10)):
+            response = await async_client.post("/api/settings/test", json=self.PASSWORD_BODY)
+
+        assert response.json() == {"success": True, "message": "Connection successful"}
+
+    @pytest.mark.asyncio
+    async def test_a_refused_level_check_never_logs_in_again_and_stays_silent(
+        self, async_client
+    ):
+        calls = []
+        with self._fake(calls, me=lambda: httpx.Response(401, json={"detail": "no"})):
+            response = await async_client.post("/api/settings/test", json=self.PASSWORD_BODY)
+
+        assert response.json() == {"success": True, "message": "Connection successful"}
+        assert [c[1] for c in calls].count("/api/accounts/token/") == 1
+        assert [c[1] for c in calls].count("/api/accounts/users/me/") == 1
+
+    @pytest.mark.asyncio
+    async def test_an_unreadable_me_body_stays_silent(self, async_client):
+        calls = []
+        with self._fake(calls, me=lambda: httpx.Response(200, text="<html>login</html>")):
+            response = await async_client.post("/api/settings/test", json=self.API_KEY_BODY)
+
+        assert response.json() == {"success": True, "message": "Connection successful"}
+
+    @pytest.mark.asyncio
+    async def test_no_credential_reaches_the_log(self, async_client, caplog):
+        for body in (self.API_KEY_BODY, self.PASSWORD_BODY):
+            calls = []
+            caplog.clear()
+            with caplog.at_level(logging.DEBUG), self._fake(calls, me=self._me(1)):
+                response = await async_client.post("/api/settings/test", json=body)
+
+            assert "user_level_warning" in response.json()
+            logged = "\n".join(r.getMessage() for r in caplog.records)
+            assert "Dispatcharr login is not an admin" in logged
+            for secret in ("abc123", "secret-pw", "jwt-abc", self.ME_KEY, "kitchen-tv"):
+                assert secret not in logged
 
 
 class TestTestConnectionOutboundPolicy:

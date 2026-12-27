@@ -68,7 +68,7 @@ What changed between 0.28.2 and 0.35.1, and what ECM did about it:
 - **Paths manifest.** 224 → 253 paths. 29 paths were added (plugin, log, app-data and HLS-session routes, `claim-custom`/`unclaim-custom` on channel groups, image routes); none were removed, and no method or path-parameter type changed on a path ECM calls. The contract sweep passes unchanged.
 - **`dispatcharr_openapi_recorded.json`** re-recorded. In the retained subtrees, only `User.email` moved: it is now a `oneOf` that also admits an empty string. ECM reads only property names and `readOnly` from that schema, so the users importer is unaffected.
 - **Checked and unchanged**, not re-recorded:
-  - `dispatcharr_core_settings_recorded.json`: still a bare list of `{id, key, name, value}` rows with non-contiguous ids. 0.35.1 adds one key, `reverse_proxy_auth`. `tasks/dbas_sync_engine.py` syncs core settings by key allowlist, so the new key is not synced.
+  - `dispatcharr_core_settings_recorded.json`: still a bare list of `{id, key, name, value}` rows with non-contiguous ids. 0.35.1 adds one key, `reverse_proxy_auth`. It is an authentication setting, so it is never synced across instances: `tasks/dbas_sync_engine.py` names it in `NEVER_SYNC_CORE_SETTINGS_BLOBS`, which is subtracted before the sync allowlist and any per-target opt-out are read (bead `enhancedchannelmanager-saalv`). An archive restore does not apply it either: the settings importer's credential and auth denylist (`DANGEROUS_SETTING_KEY_MARKERS`, marker `auth`) skips it and reports it by name. `backend/tests/tasks/test_saalv_reverse_proxy_auth_never_synced.py` guards both.
   - `dispatcharr_dvr_recurring_rules_recorded.json`: the openapi slice, the bare `[]` list and the comskip body are identical; `/api/dvr/rules/` still falls through to the SPA shell (`200 text/html`).
   - `dispatcharr_recordings_recorded.json`: the openapi methods and the `Recording` component are identical. A live create, list and delete returned the same keys, and a past-dated create still returns `400 {"non_field_errors": ["End time must be in the future."]}`.
   - `dispatcharr_epg_grid_recorded.json`: a real programme row has the same keys and types (integer `id`, `Z`-suffixed timestamps). Rows Dispatcharr generates for channels without EPG carry a string `id` (`dummy-standard-<channel>-<time>`), `+00:00` timestamps and a `custom_properties` key; 0.29.0 already generated those.
@@ -106,12 +106,16 @@ Dispatcharr drops fields from its answers to a user below admin (`user_level` 10
 
 | Resource | Field left out for a non-admin | Since |
 |-|-|-|
-| `GET /api/m3u/accounts/` | `password` | 0.32 |
+| `GET /api/m3u/accounts/` | `password` | 0.28 (every supported release) |
 | `GET /api/channels/streams/` | `url` | 0.33 |
 | `GET /api/m3u/accounts/` | `server_url`, `username` | 0.35 |
 | `GET /api/epg/sources/` | `url`, `username`, `custom_properties`; `last_message` is replaced by a fixed string | 0.35 |
 
 The requests still return `200`; the fields are absent, not empty. Probing, backups and restores would then run on incomplete data without an error, so ECM's connection must use an admin user's API key or login. The operator-facing version is in `docs/user_guide/getting-started/connect-dispatcharr.md`.
+
+The M3U `password` row was earlier listed as 0.32. The upstream source says otherwise: `M3UAccountSerializer.to_representation` has re-added the write-only `password` for admins only since v0.28.0 (upstream commit `66089f14`), and no serializer changed for non-admins between v0.31.0 and v0.32.0.
+
+The connection test reads the user's `user_level` from `GET /api/accounts/users/me/` (any authenticated user may call it) and returns a non-blocking `user_level_warning` when it is below 10 (bead `enhancedchannelmanager-lkckr`). The text is built by `dispatcharr_login_level_warning` in `backend/dispatcharr_client.py` from the version `/api/core/version/` reports, following this table. A version newer than 0.35 gets the 0.35 list. When the version cannot be read, it lists everything and says the list depends on the version. A body without an integer `user_level` produces no notice. In API key mode the level comes from the request that verified the key; in password mode it is one extra request with the token the login issued, never a second login. The body also carries the user's `api_key`, so nothing from it is logged except the level.
 
 ## Concurrency: 0.28.x offers no conditional update
 

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { StreamProfile } from '../types';
 import * as api from '../services/api';
 import { useNotifications } from '../contexts/NotificationContext';
@@ -31,6 +31,24 @@ export function StreamProfilesListModal({ streamProfiles, onClose, onChanged }: 
   const [isActive, setIsActive] = useState(true);
   const [creating, setCreating] = useState(false);
   const [showCreateForm, setShowCreateForm] = useState(false);
+  const [lockedReportMessage, setLockedReportMessage] = useState<string | null>(null);
+
+  // Earlier ECM restores could leave locked profiles Dispatcharr never lets
+  // anyone delete (enhancedchannelmanager-owwh7). The backend decides which
+  // ones. The check is advisory, so a failed read leaves the list as it was.
+  useEffect(() => {
+    let cancelled = false;
+    api.getLockedStreamProfileReport()
+      .then((report) => {
+        if (!cancelled) setLockedReportMessage(report.message);
+      })
+      .catch(() => {
+        if (!cancelled) setLockedReportMessage(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [streamProfiles]);
 
   const canCreate = name.trim() && command.trim();
 
@@ -69,6 +87,13 @@ export function StreamProfilesListModal({ streamProfiles, onClose, onChanged }: 
         </div>
 
         <div className="modal-body">
+          {lockedReportMessage && (
+            <div className="modal-warning-banner" role="status">
+              <span className="material-icons" aria-hidden="true">lock</span>
+              <p>{lockedReportMessage}</p>
+            </div>
+          )}
+
           {streamProfiles.length === 0 ? (
             <div className="modal-empty-state">
               <p>No stream profiles yet. Create one below.</p>

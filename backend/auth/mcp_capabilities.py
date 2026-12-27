@@ -158,6 +158,7 @@ MCP_ALLOWED_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("GET", "/api/stats/watch-history"),
     ("GET", "/api/stats/watch-time"),
     ("GET", "/api/stream-profiles"),
+    ("GET", "/api/stream-profiles/locked-report"),
     ("POST", "/api/stream-stats/compute-sort"),
     ("POST", "/api/stream-stats/dismiss"),
     ("GET", "/api/stream-stats/dismissed"),

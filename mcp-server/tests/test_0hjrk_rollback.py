@@ -371,3 +371,33 @@ class TestIncompleteRollback:
         assert "BBC (#4): stream 40 is still on the channel; Dispatcharr refused the write (HTTP 422)" in text
         assert "channel Old (#7): no longer exists in Dispatcharr" in text
         assert "group G (#77): Dispatcharr refused the change (HTTP 403)" in text
+
+    @pytest.mark.asyncio
+    async def test_a_group_an_m3u_account_links_is_named_with_the_reason(self):
+        """Bead 3smia: Dispatcharr 0.33+ will not delete a group an M3U
+        account links; the rollback says so instead of only the status."""
+        from tools.channel_pipeline import register
+        from mcp.server.fastmcp import FastMCP
+
+        mcp = FastMCP("test")
+        register(mcp)
+
+        mock_client = _make_ecm_client_mock(call_endpoint={
+            "success": True, "execution_id": 9,
+            "entities_removed": 0, "entities_restored": 0,
+            "skipped_number_restores": [], "streams_not_restored": [],
+            "entities_not_reverted": [
+                {"entityType": "group", "entityId": 77, "entityName": "Sports",
+                 "reason": "rejected", "statusCode": 400,
+                 "refusal": "m3u_account_linked"},
+            ],
+        })
+
+        with patch("tools.channel_pipeline.get_ecm_client", return_value=mock_client):
+            result = await mcp.call_tool("rollback_channel_pipeline", {"execution_id": 9})
+
+        text = result[0][0].text
+        assert (
+            "group Sports (#77): Dispatcharr refused to delete it because it is "
+            "linked to an M3U account (HTTP 400)"
+        ) in text

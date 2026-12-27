@@ -942,6 +942,12 @@ export interface EntityNotReverted {
   reason: 'delete_failed' | 'restore_failed' | 'channel_deleted' | 'rejected';
   /** The HTTP status Dispatcharr answered, for the permanent reasons. */
   statusCode?: number;
+  /**
+   * Why Dispatcharr refused, when ECM recognises the reason (bead 3smia).
+   * `m3u_account_linked`: Dispatcharr 0.33+ will not delete a group an M3U
+   * account links.
+   */
+  refusal?: 'm3u_account_linked';
 }
 
 /** One stream a rollback did not revert (beads hjtln.9, hjtln.17). */

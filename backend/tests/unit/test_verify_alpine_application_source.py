@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1299
+    assert len(manifest["files"]) == 1301
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -595,7 +595,99 @@ CLOUD_BACKUP_PROVIDERS_DRIVE_ID_AND_UPLOAD_SESSIONS_CHANGED_FILES = frozenset(
 )
 
 
+NON_ADMIN_LOGIN_NOTICE_SYNC_EXCLUSION_ROLLBACK_REFUSAL_AND_LOCKED_STREAM_PROFILES_ADDED_FILES = frozenset(
+    {
+        "backend/locked_stream_profiles.py",
+        "mcp-server/tests/test_owwh7_locked_stream_profiles.py",
+    }
+)
+NON_ADMIN_LOGIN_NOTICE_SYNC_EXCLUSION_ROLLBACK_REFUSAL_AND_LOCKED_STREAM_PROFILES_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/auth/mcp_capabilities.py",
+        "backend/channel_pipeline_engine.py",
+        "backend/dispatcharr_client.py",
+        "backend/routers/profiles.py",
+        "backend/routers/settings.py",
+        "backend/tasks/dbas_sync_engine.py",
+        "frontend/src/components/SettingsModal.liveStatus.test.tsx",
+        "frontend/src/components/SettingsModal.tsx",
+        "frontend/src/components/StreamProfilesListModal.test.tsx",
+        "frontend/src/components/StreamProfilesListModal.tsx",
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx",
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx",
+        "frontend/src/devHarness/apiStub.ts",
+        "frontend/src/services/api.ts",
+        "frontend/src/types/channelPipeline.ts",
+        "mcp-server/_endpoint_contracts.py",
+        "mcp-server/tests/test_0hjrk_rollback.py",
+        "mcp-server/tests/test_hjtln19_rollback_incomplete_marker.py",
+        "mcp-server/tools/channel_pipeline.py",
+        "mcp-server/tools/profiles.py",
+    }
+)
+
+
+def _before_non_admin_login_notice_sync_exclusion_rollback_refusal_and_locked_stream_profiles(
+    manifest,
+):
+    key = "non_admin_login_notice_sync_exclusion_rollback_refusal_and_locked_stream_profiles"
+    update = manifest[key]
+    assert update["base_commit"] == "7b522ee17195231e4d71acf25b7bc051edf3eac2"
+    assert update["beads"] == [
+        "enhancedchannelmanager-lkckr",
+        "enhancedchannelmanager-saalv",
+        "enhancedchannelmanager-3smia",
+        "enhancedchannelmanager-owwh7",
+    ]
+    assert update["version"] == "0.18.2-0287"
+    assert update["previous_manifest_sha256"] == (
+        "295014b50d7d1eb650a2e82ceb097eebfba29f8cb77931ce643e986506dc78c7"
+    )
+    assert (
+        set(update["added_files"])
+        == NON_ADMIN_LOGIN_NOTICE_SYNC_EXCLUSION_ROLLBACK_REFUSAL_AND_LOCKED_STREAM_PROFILES_ADDED_FILES
+    )
+    assert (
+        set(update["changed_files"])
+        == NON_ADMIN_LOGIN_NOTICE_SYNC_EXCLUSION_ROLLBACK_REFUSAL_AND_LOCKED_STREAM_PROFILES_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1299
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_non_admin_login_notice_sync_exclusion_rollback_refusal_and_locked_stream_profiles_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_non_admin_login_notice_sync_exclusion_rollback_refusal_and_locked_stream_profiles(
+        manifest
+    )
+    result = verifier.verify(ROOT, manifest)
+    key = "non_admin_login_notice_sync_exclusion_rollback_refusal_and_locked_stream_profiles"
+    assert result[key] == manifest[key]
+
+
 def _before_cloud_backup_providers_drive_id_and_upload_sessions(manifest):
+    manifest = _before_non_admin_login_notice_sync_exclusion_rollback_refusal_and_locked_stream_profiles(
+        manifest
+    )
     key = "cloud_backup_providers_drive_id_and_upload_sessions"
     update = manifest[key]
     assert update["base_commit"] == "885f79a178c12ad7e8ac05b54221d3f290fba7ab"

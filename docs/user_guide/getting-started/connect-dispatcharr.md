@@ -68,15 +68,17 @@ fields out of the answer:
 
 | What ECM reads | Left out for a non-admin user | Since Dispatcharr |
 |-|-|-|
-| M3U accounts | `password` | 0.32 |
+| M3U accounts | `password` | 0.28 (every supported release) |
 | Streams | the stream `url` | 0.33 |
 | M3U accounts | `server_url` and `username` | 0.35 |
 | EPG sources | the source `url` and `username` | 0.35 |
 
-Nothing reports an error. The connection test passes, and then stream probes,
-backups and anything else that needs those fields work from incomplete data.
-If probes fail on every stream, or a backup holds M3U accounts with no server
-address, check that the Dispatcharr user is an admin.
+Dispatcharr reports no error, and stream probes, backups and anything else
+that needs those fields work from incomplete data. **Test Connection** checks
+for this: when the user is not an admin, it still connects and the settings
+still save, but a warning names the user and what your Dispatcharr version
+leaves out. If probes fail on every stream, or a backup holds M3U accounts
+with no server address, check that the Dispatcharr user is an admin.
 
 To check or change it in Dispatcharr, open **Users**, edit the user ECM
 connects as, and set its user level to **Admin**. If you use an API key,
