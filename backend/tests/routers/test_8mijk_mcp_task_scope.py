@@ -119,11 +119,30 @@ DAMAGING_PARAMETERS = {
 }
 
 
+def _is_per_target_sync_task_id(task_id: str) -> bool:
+    from tasks.dbas_sync import SYNC_TASK_ID_PREFIX
+
+    suffix = task_id[len(SYNC_TASK_ID_PREFIX):]
+    return task_id.startswith(SYNC_TASK_ID_PREFIX) and suffix.isdigit()
+
+
 def _registered_task_ids() -> set[str]:
+    """The task classes' ids, without the per-target sync tasks.
+
+    A ``dbas_sync_<target_id>`` task is registered at runtime for each sync
+    target, so the shared registry holds one whenever an earlier test in the
+    same process created a target. Those ids are privileged by prefix
+    (``routers.tasks.PRIVILEGED_TASK_ID_PREFIXES``), which
+    ``test_per_target_sync_tasks_are_privileged`` pins.
+    """
     import tasks  # noqa: F401 - registers every task class
     from task_registry import get_registry
 
-    return set(get_registry().list_task_ids())
+    return {
+        task_id
+        for task_id in get_registry().list_task_ids()
+        if not _is_per_target_sync_task_id(task_id)
+    }
 
 
 @pytest.fixture
@@ -184,6 +203,14 @@ class TestEveryTaskHasAnMCPDecision:
     def test_every_registered_task_is_pinned_here(self):
         """A new task fails here until someone decides whether MCP may run it."""
         assert set(EXPECTED) == _registered_task_ids()
+
+    @pytest.mark.parametrize("task_id", ["dbas_sync_1", "dbas_sync_42"])
+    def test_per_target_sync_tasks_are_privileged(self, task_id):
+        from routers.tasks import is_privileged_task_id
+
+        assert _is_per_target_sync_task_id(task_id)
+        privileged = is_privileged_task_id(task_id)
+        assert privileged
 
     def test_every_non_privileged_task_with_a_direct_route_is_mapped(self):
         mapped = {t for t, (routes, _v) in EXPECTED.items() if routes is not None}
