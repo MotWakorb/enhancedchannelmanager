@@ -832,6 +832,122 @@ def dispatcharr_version_advisory(version) -> Optional[str]:
     )
 
 
+# ---------------------------------------------------------------------------
+# Non-admin login notice (bead enhancedchannelmanager-lkckr)
+#
+# Dispatcharr answers a user below admin (``user_level`` < 10) with ``200`` and
+# leaves fields out, so stream probing, backup, restore and sync quietly run on
+# incomplete data. The connection test reads the level from
+# ``GET /api/accounts/users/me/`` and tells the operator what is missing.
+#
+# What a non-admin loses, read from the upstream serializers tag by tag (the
+# table in docs/dispatcharr_api.md, "ECM's Dispatcharr login must be an admin"):
+#
+# * 0.28 on, every release ECM supports: the M3U account ``password``
+#   (``M3UAccountSerializer.to_representation`` re-adds it for admins only);
+# * 0.33 on: the stream ``url`` (``StreamSerializer.to_representation``);
+# * 0.35 on: the M3U account ``server_url`` and ``username``, and the EPG
+#   source ``url``, ``username`` and ``custom_properties``.
+#
+# Nothing changed for non-admins in 0.32. A release newer than the last one
+# checked gets the 0.35 list, because the restrictions have only grown. An
+# undeterminable version still warns, since the level itself was read, but
+# names everything and says the list depends on the version.
+
+# Dispatcharr's ``User.UserLevel.ADMIN``; ``apps.channels.access.is_admin_user``
+# compares ``user_level >= 10``.
+DISPATCHARR_ADMIN_USER_LEVEL = 10
+
+# The username is upstream-controlled text that reaches an operator notice, so
+# it is clamped like the version string: one line, bounded length.
+_MAX_USERNAME_LENGTH = 64
+
+_LEVEL_STREAM_URLS = "stream URLs, which stream probing needs"
+_LEVEL_M3U_PASSWORDS = "M3U account passwords"
+_LEVEL_M3U_AND_EPG_ADDRESSES = (
+    "M3U account server addresses, usernames and passwords, and EPG source "
+    "addresses and credentials"
+)
+_LEVEL_BACKUP_USE = "which backups, restores and sync need"
+
+
+def _clamped_dispatcharr_username(value) -> Optional[str]:
+    if not isinstance(value, str):
+        return None
+    cleaned = _VERSION_CONTROL_CHARS_RE.sub(" ", value).strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > _MAX_USERNAME_LENGTH:
+        cleaned = cleaned[:_MAX_USERNAME_LENGTH] + _VERSION_TRUNCATION_MARKER
+    return cleaned
+
+
+def non_admin_user_level(user) -> Optional[int]:
+    """Return the reported ``user_level`` when it is below admin, else None.
+
+    Args:
+        user: The decoded ``/api/accounts/users/me/`` body, or anything else.
+
+    Returns:
+        The level as reported, or ``None`` for an admin and for any body whose
+        level is missing or not an integer. Only a level Dispatcharr actually
+        reported may produce a notice.
+    """
+    if not isinstance(user, dict):
+        return None
+    level = user.get("user_level")
+    if isinstance(level, bool) or not isinstance(level, int):
+        return None
+    if level >= DISPATCHARR_ADMIN_USER_LEVEL:
+        return None
+    return level
+
+
+def dispatcharr_login_level_warning(user, version) -> Optional[str]:
+    """Return operator text when ECM's Dispatcharr user is not an admin.
+
+    Args:
+        user: The decoded ``/api/accounts/users/me/`` body.
+        version: The ``version`` value from ``/api/core/version/``, or None
+            when it could not be read.
+
+    Returns:
+        The notice, or ``None`` when the user is an admin or the level cannot
+        be read. The user is named by username, never by id.
+    """
+    if non_admin_user_level(user) is None:
+        return None
+
+    name = _clamped_dispatcharr_username(user.get("username"))
+    who = f'The Dispatcharr user "{name}"' if name else "The Dispatcharr user ECM connects as"
+
+    series = dispatcharr_version_series(version)
+    if series is None:
+        source = (
+            "Dispatcharr leaves these out of its answers to a non-admin user "
+            "and reports no error (which of them depends on the Dispatcharr version): "
+        )
+        missing = f"{_LEVEL_STREAM_URLS}; {_LEVEL_M3U_AND_EPG_ADDRESSES}, {_LEVEL_BACKUP_USE}."
+    else:
+        major, minor = (int(part) for part in series.split("."))
+        source = (
+            f"Dispatcharr {clamp_dispatcharr_version(version)} leaves these out of "
+            "its answers to a non-admin user and reports no error: "
+        )
+        if (major, minor) >= (0, 35):
+            missing = f"{_LEVEL_STREAM_URLS}; {_LEVEL_M3U_AND_EPG_ADDRESSES}, {_LEVEL_BACKUP_USE}."
+        elif (major, minor) >= (0, 33):
+            missing = f"{_LEVEL_STREAM_URLS}; {_LEVEL_M3U_PASSWORDS}, {_LEVEL_BACKUP_USE}."
+        else:
+            missing = f"{_LEVEL_M3U_PASSWORDS}, {_LEVEL_BACKUP_USE}."
+
+    return (
+        f"{who} is not an admin. {source}{missing} Set this user's level to Admin "
+        "in Dispatcharr, or connect with an admin user's API key or login. The "
+        "connection works and can be saved."
+    )
+
+
 # 429 handling (GH #1009). Dispatcharr rate-limits its JWT endpoints (login is
 # 3/min per IP) and, under bulk writes, ordinary API calls too. Before this no
 # code path handled 429: every write called ``raise_for_status`` and one
@@ -3163,7 +3279,11 @@ class DispatcharrClient:
         register_secret_values_from_object(users)
         return users
 
-    async def get_current_user(self) -> dict:
+    async def get_current_user(
+        self,
+        timeout: float | httpx.Timeout | None | _TimeoutDefault = _CLIENT_TIMEOUT_DEFAULT,
+        retry_on_401: bool = True,
+    ) -> dict:
         """Return the AUTH SUBJECT of the credentials in use.
 
         Reads ``/api/accounts/users/me/`` — the user that the configured
@@ -3179,8 +3299,16 @@ class DispatcharrClient:
         same; ``_request`` attaches the right credential). Raises on a non-2xx
         response: the importer MUST NOT proceed without a confirmed operator
         identity (fail closed rather than guess).
+
+        The connection test also reads it, for ``user_level`` (bead lkckr). It
+        passes a short ``timeout`` and ``retry_on_401=False``, as for
+        :meth:`get_version`, so the check cannot spend one of Dispatcharr's
+        3/min logins. The body carries the user's ``api_key``: never log it.
         """
-        response = await self._request("GET", "/api/accounts/users/me/")
+        kwargs = {} if timeout is _CLIENT_TIMEOUT_DEFAULT else {"timeout": timeout}
+        response = await self._request(
+            "GET", "/api/accounts/users/me/", retry_on_401=retry_on_401, **kwargs
+        )
         response.raise_for_status()
         return response.json()
 

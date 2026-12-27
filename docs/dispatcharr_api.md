@@ -106,12 +106,16 @@ Dispatcharr drops fields from its answers to a user below admin (`user_level` 10
 
 | Resource | Field left out for a non-admin | Since |
 |-|-|-|
-| `GET /api/m3u/accounts/` | `password` | 0.32 |
+| `GET /api/m3u/accounts/` | `password` | 0.28 (every supported release) |
 | `GET /api/channels/streams/` | `url` | 0.33 |
 | `GET /api/m3u/accounts/` | `server_url`, `username` | 0.35 |
 | `GET /api/epg/sources/` | `url`, `username`, `custom_properties`; `last_message` is replaced by a fixed string | 0.35 |
 
 The requests still return `200`; the fields are absent, not empty. Probing, backups and restores would then run on incomplete data without an error, so ECM's connection must use an admin user's API key or login. The operator-facing version is in `docs/user_guide/getting-started/connect-dispatcharr.md`.
+
+The M3U `password` row was earlier listed as 0.32. The upstream source says otherwise: `M3UAccountSerializer.to_representation` has re-added the write-only `password` for admins only since v0.28.0 (upstream commit `66089f14`), and no serializer changed for non-admins between v0.31.0 and v0.32.0.
+
+The connection test reads the user's `user_level` from `GET /api/accounts/users/me/` (any authenticated user may call it) and returns a non-blocking `user_level_warning` when it is below 10 (bead `enhancedchannelmanager-lkckr`). The text is built by `dispatcharr_login_level_warning` in `backend/dispatcharr_client.py` from the version `/api/core/version/` reports, following this table. A version newer than 0.35 gets the 0.35 list. When the version cannot be read, it lists everything and says the list depends on the version. A body without an integer `user_level` produces no notice. In API key mode the level comes from the request that verified the key; in password mode it is one extra request with the token the login issued, never a second login. The body also carries the user's `api_key`, so nothing from it is logged except the level.
 
 ## Concurrency: 0.28.x offers no conditional update
 

@@ -65,6 +65,28 @@ describe('SettingsModal live status notice', () => {
     expect(screen.getByRole('button', { name: 'Connected' })).toBeInTheDocument();
   });
 
+  // Bead enhancedchannelmanager-lkckr: a Dispatcharr user below admin gets
+  // answers without stream URLs and M3U/EPG addresses. The backend names what
+  // is missing in `user_level_warning`; it is a notice, not a failure.
+  it('shows a non-admin Dispatcharr user as a warning and stays connected', async () => {
+    const NOT_ADMIN =
+      'The Dispatcharr user "kitchen-tv" is not an admin. Dispatcharr 0.35.1 leaves these out ' +
+      'of its answers to a non-admin user and reports no error: stream URLs, which stream probing needs.';
+    vi.mocked(api.testConnection).mockResolvedValue({
+      success: true,
+      message: 'Connection successful',
+      user_level_warning: NOT_ADMIN,
+    });
+
+    await runTest();
+
+    await waitFor(() =>
+      expect(notifications.warning).toHaveBeenCalledWith(NOT_ADMIN, 'Dispatcharr User Not Admin'),
+    );
+    expect(notifications.error).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Connected' })).toBeInTheDocument();
+  });
+
   it('says nothing about live status when the page is readable', async () => {
     vi.mocked(api.testConnection).mockResolvedValue({
       success: true,
