@@ -3665,7 +3665,25 @@ test.describe('operator shell navigation behavior', () => {
 
   test('skip link focuses main without changing a non-default route or history', async ({ appPage }) => {
     await appPage.goto('/#guide', { waitUntil: 'domcontentloaded' })
-    await dismissFirstRunPromptIfPresent(appPage)
+    // With no backend the app opens its first-run "Dispatcharr Connection
+    // Settings" modal at a moment of its own choosing. Tab pressed before it
+    // opened went into the modal, and Tab pressed after it was closed went on
+    // from where focus returned (to the Guide's Date select), so the skip link
+    // was first only when the test won the race (enhancedchannelmanager-dis93).
+    // Wait for the modal, close it, and wait for it to be gone.
+    const connectionDialog = appPage.getByRole('dialog', { name: /Dispatcharr Connection Settings/i })
+    await expect(connectionDialog).toBeVisible()
+    await appPage.getByRole('button', { name: 'Close' }).click()
+    await expect(connectionDialog).toBeHidden()
+    // Closing moved the browser's sequential-focus starting point into the
+    // page. Reset it to the top of the document, the state a keyboard user
+    // opening the page fresh is in, which is what this test is about.
+    await appPage.evaluate(() => {
+      document.body.tabIndex = -1
+      document.body.focus()
+      document.body.blur()
+      document.body.removeAttribute('tabindex')
+    })
     const before = await appPage.evaluate(() => ({ href: location.href, length: history.length }))
     await appPage.keyboard.press('Tab')
     await expect(appPage.getByRole('link', { name: 'Skip to main content' })).toBeFocused()
