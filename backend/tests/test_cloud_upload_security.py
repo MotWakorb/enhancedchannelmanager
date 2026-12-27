@@ -24,25 +24,8 @@ from cloud_storage import upload_security
 from cloud_storage import webdav_adapter as webdav_mod
 from cloud_storage.upload_security import redact_secrets
 from security import ssrf
-
-
-@pytest.fixture
-def _fake_googleapiclient():
-    """Inject a fake googleapiclient.http module (the SDK is not installed in
-    the test env) so the gdrive adapter's inline import of MediaFileUpload
-    resolves to a no-op stand-in."""
-    import sys
-    import types
-
-    pkg = types.ModuleType("googleapiclient")
-    http_mod = types.ModuleType("googleapiclient.http")
-    http_mod.MediaFileUpload = MagicMock(name="MediaFileUpload")
-    pkg.http = http_mod
-    with patch.dict(sys.modules, {
-        "googleapiclient": pkg,
-        "googleapiclient.http": http_mod,
-    }):
-        yield http_mod
+from tests._fake_google_drive import fake_drive, service_account  # noqa: F401 -- fake_drive is a fixture
+from tests._outbound_pin_harness import socket_guard  # noqa: F401 -- fixture
 
 
 # ---------------------------------------------------------------------------
@@ -160,21 +143,23 @@ class TestWebDAVSsrfRefusedBeforeSocket:
 
 
 class TestGDriveSsrfRefusedBeforeSocket:
+    """Since bead 9buo8 the check is inside SSRFPinnedTransport: no socket-layer request."""
+
     def _adapter(self):
         return get_adapter("gdrive", {
-            "service_account_json": {"client_email": "x@y.iam", "token_uri": "https://oauth2"},
-            "folder_id": "FID",
+            "service_account_json": service_account(), "folder_id": "FID",
         })
 
     @pytest.mark.asyncio
-    async def test_gdrive_endpoint_resolving_to_imds_refused_before_service(self, tmp_path):
+    async def test_gdrive_endpoint_resolving_to_imds_refused_before_socket(self, tmp_path):
         adapter = self._adapter()
-        get_service = MagicMock()
-        with patch.object(adapter, "_get_service", get_service):
+        socket_layer = MagicMock()
+        handled = socket_layer.return_value.handle_async_request
+        with patch("httpx.AsyncHTTPTransport", socket_layer):
             with _patch_dns("169.254.169.254"):
                 result = await adapter.upload(_artifact(tmp_path), "a.zip")
         assert result.success is False
-        assert get_service.call_count == 0, "Drive service built despite SSRF denial"
+        assert handled.call_count == 0, "a request reached the socket layer despite SSRF denial"
 
 
 # ===========================================================================
@@ -219,31 +204,28 @@ class TestExecutorWrapping:
         assert not any(isinstance(a, (bytes, bytearray)) for a in call.args)
 
     @pytest.mark.asyncio
-    async def test_gdrive_execute_runs_in_executor(self, tmp_path, _fake_googleapiclient):
-        adapter = get_adapter("gdrive", {
-            "service_account_json": {"client_email": "x@y"}, "folder_id": "FID",
-        })
-        threads = []
+    async def test_gdrive_reads_bounded_chunks_in_a_worker_thread(self, tmp_path, fake_drive):
+        """Bead 9buo8: httpx is async; the only blocking work is reading the
+        artifact, one chunk at a time, off the event loop."""
+        import threading
 
-        def _list_execute():
-            import threading
-            threads.append(threading.current_thread().name)
-            return {"files": []}
+        from cloud_storage import gdrive_adapter
 
-        def _create_execute():
-            import threading
-            threads.append(threading.current_thread().name)
-            return {"id": "newid", "webViewLink": "https://drive/x"}
+        drive = fake_drive()
+        reads = []
+        real_read_at = gdrive_adapter._read_at
 
-        mock_service = MagicMock()
-        mock_service.files.return_value.list.return_value.execute.side_effect = _list_execute
-        mock_service.files.return_value.create.return_value.execute.side_effect = _create_execute
+        def _read_at(handle, offset, size):
+            reads.append((threading.current_thread().name, size))
+            return real_read_at(handle, offset, size)
 
-        with patch.object(adapter, "_validate_endpoint"), \
-             patch.object(adapter, "_get_service", return_value=mock_service):
-            result = await adapter.upload(_artifact(tmp_path), "a.zip")
-        assert result.success is True
-        assert threads and all("MainThread" not in t for t in threads)
+        with patch.object(gdrive_adapter, "_read_at", _read_at), \
+             patch.object(gdrive_adapter, "_CHUNK_SIZE", 1024):
+            result = await drive.adapter().upload(_artifact(tmp_path), "a.zip")
+        assert result.success is True, result.error
+        assert len(reads) == 5  # 4100 bytes in 1024-byte reads
+        assert all(size == 1024 for _thread, size in reads)
+        assert all("MainThread" not in thread for thread, _size in reads)
 
 
 # ===========================================================================

@@ -159,8 +159,59 @@ reason. Tests: `backend/tests/security/test_8mpbh_dispatcharr_client_outbound_pi
 `backend/cloud_storage/` to the chokepoint. WebDAV connects to the address
 `preresolve_endpoint` checked. OneDrive sends every request through
 `SSRFPinnedTransport` to its two fixed Microsoft hosts (bead
-`enhancedchannelmanager-73dgw`). S3 and Google Drive check the endpoint host
-before the SDK call, and the SDK then resolves it again.
+`enhancedchannelmanager-73dgw`), and Google Drive to its two fixed Google
+hosts (bead `enhancedchannelmanager-9buo8`). The guard checks what both do
+with httpx, not only that the import is tagged: every client must be built on
+`SSRFPinnedTransport`. S3 checks the endpoint host before the SDK call, and
+the SDK then resolves it again.
+
+### The Google Drive adapter
+
+`gdrive_adapter.py` uses no Google SDK. The image never shipped
+`google-api-python-client` or `google-auth`, so the SDK-based adapter failed
+at import for every operation. The adapter now signs the service account's
+JWT with `cryptography`, which the image already ships, and calls Google with
+httpx. It reaches exactly two hosts, over `https` on port 443:
+
+| Host | What for |
+|-|-|
+| `oauth2.googleapis.com` | `POST /token`: the JWT-bearer grant (RFC 7523) that trades the signed assertion for an access token. |
+| `www.googleapis.com` | Drive v3 (`/drive/v3/files`): find, create and delete folders and files, and list a folder. Resumable uploads (`/upload/drive/v3/files`) and the upload-session URL Google returns. |
+
+No other host is needed. The upload-session URL comes from Google, so it goes
+through the same host check as every other URL before it is used. The
+`webViewLink` stored with an upload is for display and is never fetched.
+
+The controls:
+
+- `_checked_url` refuses any URL that is not `https` on one of the two hosts
+  on the default port with no userinfo, before any lookup.
+- Every request goes through `SSRFPinnedTransport`: one lookup, every answer
+  checked under the live outbound mode, then a connection to the checked
+  address with the hostname kept for TLS and `Host:`.
+- Redirects are not followed; a 3xx is a failed request.
+- The service-account key's `token_uri` is never read. The SDK sent the token
+  exchange there, which is why bead `uomwu` had to pre-check it. The token
+  endpoint is now a constant.
+- The Folder ID, and every file or folder ID Drive returns, must match
+  `[A-Za-z0-9_-]{1,256}` before it reaches a URL path.
+
+**Scope.** The token asks for the full Drive scope,
+`https://www.googleapis.com/auth/drive`. The narrower `drive.file` scope
+covers only files the app created or opened, so it cannot see a folder or
+shared drive that the operator creates and shares with the service account,
+which is how a target is set up. A service account reaches only what is shared
+with it, so its reach is exactly what the operator shares. Share only the
+backup folder or the backup shared drive with it, nothing else.
+
+Failures show fixed category text. The log gets the folder ID, the file name,
+the byte count and the exception type. It never gets Google's error text, the
+access token, the signed assertion, the private key or the upload-session URL.
+
+Tests: `backend/tests/security/test_9buo8_gdrive_httpx_pinned.py`, against an
+in-memory fake of both hosts at the socket layer
+(`backend/tests/_fake_google_drive.py`). They prove the request paths against
+Google's documented request shapes, not behaviour against the real service.
 
 ### The Dropbox exemption
 
