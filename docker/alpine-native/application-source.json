@@ -621,7 +621,7 @@
     {
       "executable": false,
       "path": "backend/auth/mcp_capabilities.py",
-      "sha256": "5f8300006d710261d98d3cc5ee1bf75a283b78bdf8cb5017574fe7cb51a1b35a",
+      "sha256": "67920e6026d5556fe21b0f16291665c5979a860fa19de7e7ff8f0f66184b4d2a",
       "type": "file"
     },
     {
@@ -723,7 +723,7 @@
     {
       "executable": false,
       "path": "backend/channel_pipeline_engine.py",
-      "sha256": "cc1412a2b31438a2eca65441b43ab58bf415504d3305bceb03ca165fb6624320",
+      "sha256": "9ae44a31334c127934a3d463b1129cd6fea08cfb15eee33be5717ceef950f943",
       "type": "file"
     },
     {
@@ -1068,7 +1068,7 @@
     {
       "executable": false,
       "path": "backend/dispatcharr_client.py",
-      "sha256": "a1243d35e609efafe435fa78616693a982ccf224b12a9014ea40ec158b0c068e",
+      "sha256": "5993ba905e763eda6e7a53e9c2d123a7dd1d16cfabdf39368d8e3ef2a63a6ebc",
       "type": "file"
     },
     {
@@ -1145,6 +1145,12 @@
     },
     {
       "executable": false,
+      "path": "backend/locked_stream_profiles.py",
+      "sha256": "4b96360989c87cce8df1a2170b1ad71e6c7cf2061d7b32b51abfb0ce30088ec0",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "backend/log_throttle.py",
       "sha256": "2aaaa906fcce5a7abdf8c30ba5cc913603cae9d6ceb578e7d05d0c705ca90976",
       "type": "file"
@@ -1194,7 +1200,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "acdc7b5f429ec40460178303bd4c2c5fede1aa7f59a37513d5e47a044968f643",
+      "sha256": "51c6f8ff6e280e8dae96101997bef5abbe53f826c30c069e2ba45d9dfd0b1cb1",
       "type": "file"
     },
     {
@@ -1368,7 +1374,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "a25b562268741f232596ec546cf3ba76b5bff79f384e266fd7797b56136b2ca6",
+      "sha256": "e829c0eca51d70e94472603f30f64bf0618a2265ce614c455d5c57cf639ab1f7",
       "type": "file"
     },
     {
@@ -1488,7 +1494,7 @@
     {
       "executable": false,
       "path": "backend/routers/profiles.py",
-      "sha256": "0bc599e31344aa0ec7bef62e894ac2ab5c0a5d3ffccaab29ce64ff2cfed835b5",
+      "sha256": "85414fa6c6adcbccbba8fd090ed2e7d20f3fbc114470e2d2cd5d4a68549cc525",
       "type": "file"
     },
     {
@@ -1500,7 +1506,7 @@
     {
       "executable": false,
       "path": "backend/routers/settings.py",
-      "sha256": "a8fcd8c346a01091f4b18e3ff8311c43b1a06cdd622bc19724e67a0acdbc1870",
+      "sha256": "069fe56d597a9609850b781d7b066fd0752f65df051afea7f33dca5b1edec192",
       "type": "file"
     },
     {
@@ -1890,7 +1896,7 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_sync_engine.py",
-      "sha256": "9e6334fd6e0528281ff03db5fa91efac04720824006fd4e27c1cb97ed1091f21",
+      "sha256": "00a2882a560101cc06cafcb2e4959b34742ca641b6771369194719b4a39d72ac",
       "type": "file"
     },
     {
@@ -2124,7 +2130,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "d30874aa45e3fed03ddfe518511591fed6f50ccafb476801ea455e94da842f87",
+      "sha256": "79429872845f7c03cabc0d9b8b985709dd3f92df1a34a4493f1e5b4ee7f179b0",
       "type": "file"
     },
     {
@@ -3648,7 +3654,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/SettingsModal.liveStatus.test.tsx",
-      "sha256": "ace0bfcdc69a53e24a5d2305c5ee542ca0860acdc30385e8feb4b9c2b2826e5c",
+      "sha256": "34cf761e7671487424ad9fac9b42e2bf76b5cab6923d39a9e1444e8b32b299ed",
       "type": "file"
     },
     {
@@ -3660,7 +3666,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/SettingsModal.tsx",
-      "sha256": "48ca0d444b96e5e31802d2387c70dd05b4f67288d6f97b1e63a4206259834435",
+      "sha256": "1aab1f324079870219a508d19d62deba30aa47597996a6826ce44a3d1f78bb4b",
       "type": "file"
     },
     {
@@ -3810,13 +3816,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/StreamProfilesListModal.test.tsx",
-      "sha256": "051178d4fca17b88ae27ef2e0bed69cc94b603508105c71968a6f33187cd7d57",
+      "sha256": "e15304174fdc84c75d60bf13ed6f7fe86677f48d4d4266858ab202dfab2ee833",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/StreamProfilesListModal.tsx",
-      "sha256": "b234698769b6725707b2e7a4c21d546a0eeed7da60e58de33ddc36fe6f50cac9",
+      "sha256": "369f9c26358eb95b8eb8b6775942bf5647ddd08620b80b699d802a8b44d6d4d8",
       "type": "file"
     },
     {
@@ -4218,13 +4224,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx",
-      "sha256": "e8c42f3650b2c151203e7da8e13600aeacbb4380089c8cdfa49879f0bf2de9ff",
+      "sha256": "86a88f158426f8f60dba96e14d8fda1889c4b63af8733c507775b2e0a8401fcd",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx",
-      "sha256": "a6e280ead4f0816997ac843326ba14a8fad4bdbe3ecd50c33b6116631faf86b9",
+      "sha256": "65b44eb902b8ac9463dfc3a3af0f44f39c0a3a4994602ed750dab66cdf15a025",
       "type": "file"
     },
     {
@@ -5796,7 +5802,7 @@
     {
       "executable": false,
       "path": "frontend/src/devHarness/apiStub.ts",
-      "sha256": "7d65ce68f14c23d64411be85974af7c91117655004f57333801c221060539d19",
+      "sha256": "56812020e17ec0f7b27983c6846af27accbd054535a1b1c9feed7a04ffa0ab44",
       "type": "file"
     },
     {
@@ -6234,7 +6240,7 @@
     {
       "executable": false,
       "path": "frontend/src/services/api.ts",
-      "sha256": "b748961d294466fdd6979848d5f01d69eefdf3b4dcf11e441aac230026c8a36b",
+      "sha256": "212748fc4107bb1e9004f402035e64ab7c7e2b296f19668dacb255ff8a243b8e",
       "type": "file"
     },
     {
@@ -6450,7 +6456,7 @@
     {
       "executable": false,
       "path": "frontend/src/types/channelPipeline.ts",
-      "sha256": "e9dc93a4a3e0c7d717637ce45470e3305fffb8a43d181d966488147e856130ce",
+      "sha256": "564580491e16c2313c4ed79c4041786ce8db87911cdc024c6e46d4ee6afdcc46",
       "type": "file"
     },
     {
@@ -7058,7 +7064,7 @@
     {
       "executable": false,
       "path": "mcp-server/_endpoint_contracts.py",
-      "sha256": "72c8c01b26ddc7e4aedc82c5361491aa978e9d9db3cabcba940e983fa4f137f7",
+      "sha256": "41af4109f99eed9b578e57e5e5745f8cef2ed2a5f8ae6b6daa324bbfdfcd36b9",
       "type": "file"
     },
     {
@@ -7208,7 +7214,7 @@
     {
       "executable": false,
       "path": "mcp-server/tests/test_0hjrk_rollback.py",
-      "sha256": "e3316454562a04f7b86d1b7afdd0eb59c885df05886a0e8cecf14a123f65c279",
+      "sha256": "d9fcdd7ccd792a4f39b0d0e09ed07c9adf51e63f0290b22449be3ca9fb673d7c",
       "type": "file"
     },
     {
@@ -7400,7 +7406,7 @@
     {
       "executable": false,
       "path": "mcp-server/tests/test_hjtln19_rollback_incomplete_marker.py",
-      "sha256": "b48c2e1e36eb096ce0c6ab968db47d642194249419998ede4e2012d4f0333246",
+      "sha256": "66bf2a7adb556343a808142a72946fc68a2842756ff473fc6ccd17abaa50ecb7",
       "type": "file"
     },
     {
@@ -7563,6 +7569,12 @@
       "executable": false,
       "path": "mcp-server/tests/test_onazy_destructive_guardrails.py",
       "sha256": "07a8b71eec1848beb6fbd15b280f9b217dc34296c914754c42c817dfad40dd06",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "mcp-server/tests/test_owwh7_locked_stream_profiles.py",
+      "sha256": "8bfb6886f643e80ef0b0bb4300e0a40efb98b1b3731c70aa9c4bf118674eb81d",
       "type": "file"
     },
     {
@@ -7778,7 +7790,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/channel_pipeline.py",
-      "sha256": "7bec488b03d357cc3516b43cb5b9b868ea70186b352e40e0df0824ecd0503d0d",
+      "sha256": "2e1b418c30feb923d87a704864dddf1604de35d089a24dba8a125b329b5230b5",
       "type": "file"
     },
     {
@@ -7856,7 +7868,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/profiles.py",
-      "sha256": "c70192435aa4182c0d4cbdecf9edf7d597f1eb22e7088ea685c8ec223ddc2377",
+      "sha256": "61ec18dfea6d491aebfab083db2247bb1b3cdc0134d38b6b0945194a205faacb",
       "type": "file"
     },
     {
@@ -13400,5 +13412,46 @@
     "previous_manifest_sha256": "bb28a70216fac2eaf6860587c08c50fd53da73e773c9988f306b8556ec8c665d",
     "scope": "Google Drive, OneDrive and Dropbox as supported cloud backup providers, the OneDrive Drive ID requirement and OneDrive upload sessions over 250 MB (beads 9buo8, td9iy, hqn9c, 0mr9t, nponj; base 885f79a17, the 0285 merge). backend/cloud_storage/gdrive_adapter.py calls Google's Drive API on httpx through SSRFPinnedTransport with no Google SDK, asks for the drive scope, and checks every Drive ID with the new leaf module backend/cloud_storage/gdrive_ids.py (added), which backend/routers/cloud_targets.py also uses to refuse a Folder ID that is not a Drive ID on save and test. backend/cloud_storage/onedrive_adapter.py requires a Drive ID and uploads a backup over 250 MB through a Graph upload session whose uploadUrl must be https on one label under sharepoint.com; backend/routers/cloud_targets.py requires drive_id for OneDrive and names it Drive ID. backend/cloud_storage/dropbox_adapter.py calls Dropbox's HTTP API on httpx through SSRFPinnedTransport with no Dropbox SDK, refreshing from a refresh grant with the app key; backend/routers/cloud_targets.py refuses a Dropbox set with a refresh grant but no app key. backend/cloud_storage/factory.py lists all five providers in SUPPORTED_PROVIDERS, so none is deferred, and backend/tasks/dbas_backup.py and backend/observability.py update their comments to match. backend/cloud_storage/upload_security.py maps the Google signing failure and a Dropbox 409 not_found answer to fixed categories. frontend/src/components/settings/CloudTargetEditor.tsx offers every provider, marks Drive ID required with a hint, and takes the Dropbox refresh grant and app key fields (updated tests frontend/src/components/settings/CloudTargetEditor.test.tsx and frontend/src/components/settings/CloudTargetEditor.oneDriveFolder.test.tsx). mcp-server/tools/cloud_targets.py documents all five providers. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). One inventoried file is added, backend/cloud_storage/gdrive_ids.py. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
     "version": "0.18.2-0286"
+  },
+  "non_admin_login_notice_sync_exclusion_rollback_refusal_and_locked_stream_profiles": {
+    "added_files": [
+      "backend/locked_stream_profiles.py",
+      "mcp-server/tests/test_owwh7_locked_stream_profiles.py"
+    ],
+    "base_commit": "7b522ee17195231e4d71acf25b7bc051edf3eac2",
+    "beads": [
+      "enhancedchannelmanager-lkckr",
+      "enhancedchannelmanager-saalv",
+      "enhancedchannelmanager-3smia",
+      "enhancedchannelmanager-owwh7"
+    ],
+    "changed_files": {
+      "backend/auth/mcp_capabilities.py": "5f8300006d710261d98d3cc5ee1bf75a283b78bdf8cb5017574fe7cb51a1b35a",
+      "backend/channel_pipeline_engine.py": "cc1412a2b31438a2eca65441b43ab58bf415504d3305bceb03ca165fb6624320",
+      "backend/dispatcharr_client.py": "a1243d35e609efafe435fa78616693a982ccf224b12a9014ea40ec158b0c068e",
+      "backend/main.py": "acdc7b5f429ec40460178303bd4c2c5fede1aa7f59a37513d5e47a044968f643",
+      "backend/routers/backup.py": "a25b562268741f232596ec546cf3ba76b5bff79f384e266fd7797b56136b2ca6",
+      "backend/routers/profiles.py": "0bc599e31344aa0ec7bef62e894ac2ab5c0a5d3ffccaab29ce64ff2cfed835b5",
+      "backend/routers/settings.py": "a8fcd8c346a01091f4b18e3ff8311c43b1a06cdd622bc19724e67a0acdbc1870",
+      "backend/tasks/dbas_sync_engine.py": "9e6334fd6e0528281ff03db5fa91efac04720824006fd4e27c1cb97ed1091f21",
+      "frontend/package.json": "d30874aa45e3fed03ddfe518511591fed6f50ccafb476801ea455e94da842f87",
+      "frontend/src/components/SettingsModal.liveStatus.test.tsx": "ace0bfcdc69a53e24a5d2305c5ee542ca0860acdc30385e8feb4b9c2b2826e5c",
+      "frontend/src/components/SettingsModal.tsx": "48ca0d444b96e5e31802d2387c70dd05b4f67288d6f97b1e63a4206259834435",
+      "frontend/src/components/StreamProfilesListModal.test.tsx": "051178d4fca17b88ae27ef2e0bed69cc94b603508105c71968a6f33187cd7d57",
+      "frontend/src/components/StreamProfilesListModal.tsx": "b234698769b6725707b2e7a4c21d546a0eeed7da60e58de33ddc36fe6f50cac9",
+      "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx": "e8c42f3650b2c151203e7da8e13600aeacbb4380089c8cdfa49879f0bf2de9ff",
+      "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx": "a6e280ead4f0816997ac843326ba14a8fad4bdbe3ecd50c33b6116631faf86b9",
+      "frontend/src/devHarness/apiStub.ts": "7d65ce68f14c23d64411be85974af7c91117655004f57333801c221060539d19",
+      "frontend/src/services/api.ts": "b748961d294466fdd6979848d5f01d69eefdf3b4dcf11e441aac230026c8a36b",
+      "frontend/src/types/channelPipeline.ts": "e9dc93a4a3e0c7d717637ce45470e3305fffb8a43d181d966488147e856130ce",
+      "mcp-server/_endpoint_contracts.py": "72c8c01b26ddc7e4aedc82c5361491aa978e9d9db3cabcba940e983fa4f137f7",
+      "mcp-server/tests/test_0hjrk_rollback.py": "e3316454562a04f7b86d1b7afdd0eb59c885df05886a0e8cecf14a123f65c279",
+      "mcp-server/tests/test_hjtln19_rollback_incomplete_marker.py": "b48c2e1e36eb096ce0c6ab968db47d642194249419998ede4e2012d4f0333246",
+      "mcp-server/tools/channel_pipeline.py": "7bec488b03d357cc3516b43cb5b9b868ea70186b352e40e0df0824ecd0503d0d",
+      "mcp-server/tools/profiles.py": "c70192435aa4182c0d4cbdecf9edf7d597f1eb22e7088ea685c8ec223ddc2377"
+    },
+    "previous_manifest_sha256": "295014b50d7d1eb650a2e82ceb097eebfba29f8cb77931ce643e986506dc78c7",
+    "scope": "The non-admin Dispatcharr login notice, Dispatcharr 0.35's reverse proxy sign-in setting kept out of cross-instance sync, the named M3U-link refusal when a pipeline rollback cannot delete a group, and the locked stream profile report (beads lkckr, saalv, 3smia, owwh7; base 7b522ee17, the 0286 merge). backend/dispatcharr_client.py builds the non-admin notice from the user level Dispatcharr reports and the version it reports and adds the /api/accounts/users/me/ read, and backend/routers/settings.py makes that read in the connection test and returns user_level_warning; frontend/src/services/api.ts types it and frontend/src/components/SettingsModal.tsx shows it (updated test frontend/src/components/SettingsModal.liveStatus.test.tsx). backend/tasks/dbas_sync_engine.py adds reverse_proxy_auth to NEVER_SYNC_CORE_SETTINGS_BLOBS. backend/channel_pipeline_engine.py marks a rollback group delete Dispatcharr refuses for an M3U account link with refusal m3u_account_linked, frontend/src/types/channelPipeline.ts and frontend/src/components/channelPipeline/ChannelPipelineTab.tsx name the group and the reason (updated test frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx), and mcp-server/tools/channel_pipeline.py does the same in the rollback text (updated tests mcp-server/tests/test_0hjrk_rollback.py and mcp-server/tests/test_hjtln19_rollback_incomplete_marker.py). The new leaf module backend/locked_stream_profiles.py (added) names locked stream profiles that are not Dispatcharr built-ins, served read-only by GET /api/stream-profiles/locked-report in backend/routers/profiles.py, allowed for the MCP sidecar in backend/auth/mcp_capabilities.py and declared in mcp-server/_endpoint_contracts.py, shown by frontend/src/components/StreamProfilesListModal.tsx through frontend/src/services/api.ts and frontend/src/devHarness/apiStub.ts (updated test frontend/src/components/StreamProfilesListModal.test.tsx), and appended by mcp-server/tools/profiles.py to list_stream_profiles (added test mcp-server/tests/test_owwh7_locked_stream_profiles.py). Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). Two inventoried files are added, backend/locked_stream_profiles.py and mcp-server/tests/test_owwh7_locked_stream_profiles.py. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
+    "version": "0.18.2-0287"
   }
 }
