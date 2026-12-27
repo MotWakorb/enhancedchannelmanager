@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1303
+    assert len(manifest["files"]) == 1307
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -628,6 +628,117 @@ NON_ADMIN_LOGIN_NOTICE_SYNC_EXCLUSION_ROLLBACK_REFUSAL_AND_LOCKED_STREAM_PROFILE
 )
 
 
+PROBE_GATE_NOTICE_NAMES_ABORT_LOG_DOWNLOAD_REFUSALS_RESTORE_IDENTITY_SYNC_LOOKUP_OPEN_FILE_UPLOADS_AND_HARD_LINKS_ADDED_FILES = frozenset(
+    {
+        "frontend/src/components/ChannelsPane.probeNonAdmin.test.tsx",
+        "frontend/src/components/RestoreCompleteSummary.38uza.test.tsx",
+        "frontend/src/services/api.savedBackupDownload.test.ts",
+        "frontend/src/services/httpClient.abort.test.ts",
+    }
+)
+PROBE_GATE_NOTICE_NAMES_ABORT_LOG_DOWNLOAD_REFUSALS_RESTORE_IDENTITY_SYNC_LOOKUP_OPEN_FILE_UPLOADS_AND_HARD_LINKS_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/cloud_storage/dropbox_adapter.py",
+        "backend/cloud_storage/gdrive_adapter.py",
+        "backend/cloud_storage/onedrive_adapter.py",
+        "backend/cloud_storage/s3_adapter.py",
+        "backend/cloud_storage/types.py",
+        "backend/cloud_storage/webdav_adapter.py",
+        "backend/dbas/importers/ecm_settings.py",
+        "backend/dbas/restore_contracts.py",
+        "backend/routers/settings.py",
+        "backend/tasks/dbas_backup.py",
+        "backend/tasks/dbas_sync_client.py",
+        "backend/tasks/dbas_sync_engine.py",
+        "frontend/src/App.bulkCreateStaging.test.tsx",
+        "frontend/src/App.tsx",
+        "frontend/src/components/ChannelListItem.test.tsx",
+        "frontend/src/components/ChannelListItem.tsx",
+        "frontend/src/components/ChannelsPane.tsx",
+        "frontend/src/components/CreatedChannelProfilesNotice.test.tsx",
+        "frontend/src/components/CreatedChannelProfilesNotice.tsx",
+        "frontend/src/components/RestoreCompleteSummary.tsx",
+        "frontend/src/components/SelectionActionBar.test.tsx",
+        "frontend/src/components/SelectionActionBar.tsx",
+        "frontend/src/components/StreamListItem.test.tsx",
+        "frontend/src/components/StreamListItem.tsx",
+        "frontend/src/components/settings/BackupRestoreSection.test.tsx",
+        "frontend/src/components/settings/BackupRestoreSection.tsx",
+        "frontend/src/components/tabs/ChannelManagerTab.tsx",
+        "frontend/src/hooks/useCreatedChannelProfiles.test.ts",
+        "frontend/src/hooks/useCreatedChannelProfiles.ts",
+        "frontend/src/hooks/useEditMode.ts",
+        "frontend/src/services/api.ts",
+        "frontend/src/services/createdChannelProfiles.ts",
+        "frontend/src/services/httpClient.ts",
+        "frontend/src/types/editMode.ts",
+    }
+)
+
+
+def _before_probe_gate_notice_names_abort_log_download_refusals_restore_identity_sync_lookup_open_file_uploads_and_hard_links(
+    manifest,
+):
+    key = "probe_gate_notice_names_abort_log_download_refusals_restore_identity_sync_lookup_open_file_uploads_and_hard_links"
+    update = manifest[key]
+    assert update["base_commit"] == "685e53b79a581e7dca702e50c63027af28693f01"
+    assert update["beads"] == [
+        "enhancedchannelmanager-n9vo6",
+        "enhancedchannelmanager-6wmh5",
+        "enhancedchannelmanager-4x5c9",
+        "enhancedchannelmanager-iyl5r",
+        "enhancedchannelmanager-38uza",
+        "enhancedchannelmanager-b3rb4",
+        "enhancedchannelmanager-wepg0",
+        "enhancedchannelmanager-dn77m",
+        "enhancedchannelmanager-qbk4t",
+        "enhancedchannelmanager-yii02",
+    ]
+    assert update["version"] == "0.18.2-0289"
+    assert update["previous_manifest_sha256"] == (
+        "2971bcbd51f08e2cae7895155e3d61c6fad02b3f0bc6f6de1790f66a7dca2dc1"
+    )
+    assert (
+        set(update["added_files"])
+        == PROBE_GATE_NOTICE_NAMES_ABORT_LOG_DOWNLOAD_REFUSALS_RESTORE_IDENTITY_SYNC_LOOKUP_OPEN_FILE_UPLOADS_AND_HARD_LINKS_ADDED_FILES
+    )
+    assert (
+        set(update["changed_files"])
+        == PROBE_GATE_NOTICE_NAMES_ABORT_LOG_DOWNLOAD_REFUSALS_RESTORE_IDENTITY_SYNC_LOOKUP_OPEN_FILE_UPLOADS_AND_HARD_LINKS_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1303
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_probe_gate_notice_names_abort_log_download_refusals_restore_identity_sync_lookup_open_file_uploads_and_hard_links_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_probe_gate_notice_names_abort_log_download_refusals_restore_identity_sync_lookup_open_file_uploads_and_hard_links(
+        manifest
+    )
+    result = verifier.verify(ROOT, manifest)
+    key = "probe_gate_notice_names_abort_log_download_refusals_restore_identity_sync_lookup_open_file_uploads_and_hard_links"
+    assert result[key] == manifest[key]
+
+
 NON_ADMIN_CONTROLS_RESTORE_REFUSALS_UPSTREAM_STATUS_ONEDRIVE_PATCH_AND_M3U_URL_LOGIN_ADDED_FILES = frozenset(
     {
         "frontend/src/components/tabs/SettingsTab.probeControlsGate.test.tsx",
@@ -660,6 +771,9 @@ NON_ADMIN_CONTROLS_RESTORE_REFUSALS_UPSTREAM_STATUS_ONEDRIVE_PATCH_AND_M3U_URL_L
 def _before_non_admin_controls_restore_refusals_upstream_status_onedrive_patch_and_m3u_url_login(
     manifest,
 ):
+    manifest = _before_probe_gate_notice_names_abort_log_download_refusals_restore_identity_sync_lookup_open_file_uploads_and_hard_links(
+        manifest
+    )
     key = "non_admin_controls_restore_refusals_upstream_status_onedrive_patch_and_m3u_url_login"
     update = manifest[key]
     assert update["base_commit"] == "627b9d5fdb17829f30a9be13a8b97b798712b531"
