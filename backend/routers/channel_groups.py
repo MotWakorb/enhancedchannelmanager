@@ -8,11 +8,10 @@ import logging
 import time
 import uuid
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from fastapi import APIRouter, Body, HTTPException
 from pydantic import BaseModel
-from sqlalchemy.orm import Session
 
-from auth.dependencies import require_admin_for, require_admin_if_enabled
+from auth.dependencies import require_admin_for
 from channel_group_delete import (
     group_delete_failure_detail,
     hide_associated_group,
@@ -969,32 +968,6 @@ def _delete_failure_status(error: Exception) -> int:
     return mapped.status_code if mapped is not None else 500
 
 
-_check_admin = require_admin_if_enabled()
-
-
-async def _admin_when_deleting_channels(
-    request: Request,
-    delete_channels: bool = False,
-    session: Session = Depends(get_session),
-):
-    """Admin gate for ``delete_channels=true`` only.
-
-    ``DELETE /api/channels/{id}`` is admin-only (bd-v7n9f). Letting the group
-    route delete the same channels without that gate would make it a way around
-    it (bead ``enhancedchannelmanager-hjtln.11``). A plain group delete keeps
-    whatever gate the route itself carries; this adds nothing to it.
-    """
-    if delete_channels:
-        return await _check_admin(request, session)
-    return None
-
-
-# Declared for ``tests/test_admin_gate_inventory.py``, whose walker classifies
-# gates by the dependency tree and cannot see a gate called conditionally. It
-# records this route under ``CONDITIONALLY_ADMITTED`` from this attribute.
-_admin_when_deleting_channels.conditional_admin_gate = _check_admin
-
-
 def _delete_failure_detail(
     error: Exception, channels_moved: int, channels_deleted: int = 0,
 ) -> str:
@@ -1040,7 +1013,6 @@ def _delete_failure_detail(
 async def delete_channel_group(
     group_id: int,
     delete_channels: bool = False,
-    _admin=Depends(_admin_when_deleting_channels),
 ):
     """Delete a channel group (hides M3U-synced groups instead).
 
@@ -1050,9 +1022,10 @@ async def delete_channel_group(
     association guard runs first; when it hides the group, no channel is
     touched and the answer says so. A caller that deleted the channels itself
     and then asked for the group delete lost them whenever the group was only
-    hidden, which is why the route owns the whole operation. Admin-only, like
-    ``DELETE /api/channels/{id}``. The answer carries ``channels_deleted``
-    alongside ``channels_moved``.
+    hidden, which is why the route owns the whole operation. The whole route is
+    admin-only (bead vrjwg), so the channel delete is never a way around the
+    gate on ``DELETE /api/channels/{id}``. The answer carries
+    ``channels_deleted`` alongside ``channels_moved``.
 
     Answers with ``{status, channels_moved, journalRowsUnwritten}``: the last is
     the number of this request's journal rows that could NOT be written, always

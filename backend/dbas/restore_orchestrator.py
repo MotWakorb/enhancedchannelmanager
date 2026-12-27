@@ -1669,6 +1669,10 @@ def _importer_step_builders() -> dict[str, ImporterCallable]:
             remap=ctx.remap,
             is_dry_run=ctx.is_dry_run,
             persist_ledger=ctx.flush_ledger,
+            # …-v24bg: a user's allowed_m3u_profile_ids are remapped through the
+            # M3U_ACCOUNT_PROFILE namespace the M3U step fills; the archived
+            # accounts only name a profile that does not match.
+            archive_m3u_accounts=_entities(ctx, EntityType.M3U_ACCOUNT),
         )
         return None
 

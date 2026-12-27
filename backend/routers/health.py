@@ -41,6 +41,13 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Health"])
 
+# bead 5k016: ECM's response cache is shared by every user, so clearing it is
+# admin-only. This module does not import ``auth``; ``main`` mounts this router
+# behind ``auth.require_admin_for(CACHE_ADMIN_ACTION)`` through
+# ``routers.ADMIN_WRITE_ROUTERS``. No MCP tool calls it.
+cache_admin_router = APIRouter(tags=["Cache"])
+CACHE_ADMIN_ACTION = "clear ECM's cached data"
+
 
 # ============================================================================
 # Readiness-check helpers
@@ -403,7 +410,7 @@ async def schema_version() -> dict:
 # ============================================================================
 # Cache management endpoints (unchanged)
 # ============================================================================
-@router.post("/api/cache/invalidate", tags=["Cache"])
+@cache_admin_router.post("/api/cache/invalidate")
 async def invalidate_cache(prefix: Optional[str] = None):
     """Invalidate cached data. If prefix is provided, only invalidate matching keys."""
     cache = get_cache()

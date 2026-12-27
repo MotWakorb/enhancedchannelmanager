@@ -131,6 +131,17 @@ _STRIPPED_CF_CODEPOINTS = frozenset({
 })
 
 
+# Condition types a compound ``conditions[]`` entry can use: exactly the types
+# ``_match_single_condition`` evaluates. ``tag_group`` is a simple-rule type
+# only, because a compound entry ({type, value, negate, case_sensitive}) has no
+# tag group id or match position. The rules router refuses any other type on
+# save (zduak); test_compound_condition_types_are_exactly_the_evaluated_ones
+# pins this set against the evaluator.
+COMPOUND_CONDITION_TYPES = frozenset({
+    "always", "contains", "starts_with", "ends_with", "regex",
+})
+
+
 # Cache for tag groups to avoid repeated database queries
 _tag_group_cache: dict[int, list[tuple[str, bool]]] = {}  # group_id -> [(value, case_sensitive), ...]
 

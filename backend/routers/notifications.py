@@ -16,6 +16,23 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/notifications", tags=["Notifications"])
 
+# bead 5k016: notifications are stored once for the install, read state
+# included, so every user sees the same list and the same unread count. Adding,
+# deleting and marking them read are admin-only; the list read stays on
+# ``router``. This module does not import ``auth``: ``main`` mounts the three
+# routers below behind ``auth.require_admin_for`` with their actions, through
+# ``routers.ADMIN_WRITE_ROUTERS``. The MCP principal is admitted by that gate;
+# ``auth.mcp_capabilities`` lets it reach only the bulk delete and mark-all-read.
+#
+# Each router keeps its routes in their original order, which decides matching:
+# ``/mark-all-read`` is declared before ``/{notification_id}``.
+notification_create_admin_router = APIRouter(prefix="/api/notifications", tags=["Notifications"])
+NOTIFICATION_CREATE_ADMIN_ACTION = "add notifications"
+notification_read_state_admin_router = APIRouter(prefix="/api/notifications", tags=["Notifications"])
+NOTIFICATION_READ_STATE_ADMIN_ACTION = "mark notifications read or unread"
+notification_delete_admin_router = APIRouter(prefix="/api/notifications", tags=["Notifications"])
+NOTIFICATION_DELETE_ADMIN_ACTION = "delete notifications"
+
 
 class CreateNotificationRequest(BaseModel):
     notification_type: str = "info"
@@ -85,7 +102,7 @@ async def get_notifications(
         session.close()
 
 
-@router.post("")
+@notification_create_admin_router.post("")
 async def create_notification(request: CreateNotificationRequest):
     """Create a new notification (API endpoint).
 
@@ -119,7 +136,7 @@ async def create_notification(request: CreateNotificationRequest):
     return result
 
 
-@router.patch("/mark-all-read")
+@notification_read_state_admin_router.patch("/mark-all-read")
 async def mark_all_notifications_read(body: NotificationIdsRequest | None = None):
     """Mark all notifications as read."""
     logger.debug("[NOTIFY] PATCH /notifications/mark-all-read")
@@ -142,7 +159,7 @@ async def mark_all_notifications_read(body: NotificationIdsRequest | None = None
         session.close()
 
 
-@router.patch("/{notification_id}")
+@notification_read_state_admin_router.patch("/{notification_id}")
 async def update_notification(notification_id: int, read: Optional[bool] = None):
     """Update a notification (mark as read/unread)."""
     logger.debug("[NOTIFY] PATCH /notifications/%s - read=%s", notification_id, read)
@@ -167,7 +184,7 @@ async def update_notification(notification_id: int, read: Optional[bool] = None)
         session.close()
 
 
-@router.delete("/{notification_id}")
+@notification_delete_admin_router.delete("/{notification_id}")
 async def delete_notification(notification_id: int):
     """Delete a specific notification."""
     logger.debug("[NOTIFY] DELETE /notifications/%s", notification_id)
@@ -187,7 +204,7 @@ async def delete_notification(notification_id: int):
         session.close()
 
 
-@router.delete("")
+@notification_delete_admin_router.delete("")
 async def clear_all_notifications(
     read_only: bool = True, body: NotificationIdsRequest | None = None
 ):
@@ -211,7 +228,7 @@ async def clear_all_notifications(
         session.close()
 
 
-@router.delete("/by-source")
+@notification_delete_admin_router.delete("/by-source")
 async def delete_notifications_by_source(source: str, source_id: Optional[str] = None):
     """Delete notifications matching source and optionally source_id."""
     logger.debug("[NOTIFY] DELETE /notifications/by-source - source=%s source_id=%s", source, source_id)

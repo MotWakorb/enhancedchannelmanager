@@ -88,6 +88,26 @@ MANDATORY security policy (spike ``tsfv0``, live-confirmed vs Dispatcharr
     become a password printed in ECM's source. An artifact written before this
     rule carries the real value, which is forwarded unchanged.
 
+11. **``custom_properties.allowed_m3u_profile_ids`` is REMAPPED, never
+    forwarded raw** (bead ``enhancedchannelmanager-v24bg``, the if05f class).
+    It lists M3U account profile ids from the source instance. Each id is
+    rewritten through the ``M3U_ACCOUNT_PROFILE`` namespace, which the M3U
+    account step fills by pairing each archived profile with the destination's
+    profile of the same name (bead 56kbr, ``dbas.m3u_account_profiles``). An id
+    with no match is dropped and named by account and profile. This list's
+    empty value is the SAFE one, the opposite of ``channel_profiles``:
+    Dispatcharr 0.31+ reads a missing key as "every profile" and ``[]`` as "no
+    profile" (``apps/m3u/utils.py`` ``get_allowed_m3u_profiles``). So a dropped
+    id can only narrow access, the key is never removed, and a value that is
+    not a list becomes ``[]``, which is also how Dispatcharr reads one when a
+    stream plays.
+
+12. **Navigation entries Dispatcharr does not know are dropped** (bead v24bg).
+    From 0.21, ``custom_properties.navOrder`` and ``hiddenNav`` are checked
+    against a fixed list, and one unknown entry refuses the whole user. They
+    are display preferences, not access, so the unknown entries are dropped and
+    named (:func:`dbas.dispatcharr_validation.filter_nav_array`).
+
 Integration with the restore contracts (bead ``kxuj2``): results go into the
 shared :class:`~dbas.restore_contracts.RestoreReport`
 (``EntityType.USER`` category), and every created user is recorded in the
@@ -112,7 +132,13 @@ from dbas.restore_contracts import (
     SkipDetail,
     SkipReason,
 )
-from dbas.dispatcharr_validation import credential_charset_ok
+from dbas.dispatcharr_validation import (
+    NAV_FIELDS,
+    NAV_VALIDATED_SINCE,
+    credential_charset_ok,
+    filter_nav_array,
+)
+from dbas.m3u_account_profiles import profile_phrase
 from dispatcharr_client import DispatcharrClient, dispatcharr_version_series
 from log_utils import redact_exception_text, stored_exception_text
 
@@ -122,6 +148,11 @@ logger = logging.getLogger(__name__)
 # [A-Za-z0-9._@-] (apps/accounts/serializers.py SAFE_CREDENTIAL_RE).
 _CREDENTIAL_CHARSET_SINCE = (0, 29)
 _XC_PASSWORD_KEY = "xc_password"
+_CUSTOM_PROPERTIES = "custom_properties"
+_ALLOWED_M3U_PROFILES_KEY = "allowed_m3u_profile_ids"
+# A crafted backup can hold any number of unknown nav entries; one note names
+# at most this many and counts the rest.
+_NAV_NAMES_IN_NOTE = 10
 _USERNAME_CHARSET_MESSAGE = (
     "Not restored: this Dispatcharr allows only letters, digits, periods, "
     "underscores, at signs and hyphens in a username. Create the user again "
@@ -429,26 +460,169 @@ async def _assert_capability(client: DispatcharrClient) -> set[str]:
     return write_fields
 
 
-async def _destination_enforces_credential_charset(client: DispatcharrClient) -> bool:
-    """True unless the destination reports a version older than 0.29.
+async def _destination_series(client: DispatcharrClient) -> tuple[int, int] | None:
+    """The destination's ``(major, minor)`` version, or ``None`` when unknown.
 
-    An undeterminable version counts as enforcing (bead …-wh220): predicting a
-    refusal that does not happen costs one reported user, while missing one
-    costs a failed create the dry run said would succeed.
+    A caller treats ``None`` as the newest rules (bead …-wh220): predicting a
+    refusal that does not happen costs one reported user or entry, while
+    missing one costs a failed create the dry run said would succeed.
     """
     try:
         info = await client.get_version(retry_on_401=False)
     except Exception as exc:  # noqa: BLE001 - version is advisory here
         logger.info(
             "[DBAS-USERS] Destination version unavailable (%s); applying the "
-            "0.29+ username rules.", type(exc).__name__,
+            "newest user rules.", type(exc).__name__,
         )
-        return True
+        return None
     series = dispatcharr_version_series(info.get("version") if isinstance(info, dict) else None)
     if series is None:
-        return True
+        return None
     major, minor = (int(part) for part in series.split("."))
-    return (major, minor) >= _CREDENTIAL_CHARSET_SINCE
+    return (major, minor)
+
+
+def _enforced(series: tuple[int, int] | None, since: tuple[int, int]) -> bool:
+    return series is None or series >= since
+
+
+def _m3u_profile_phrases(archive_m3u_accounts: list[dict] | None) -> dict[int, str]:
+    """Source profile id -> "M3U account 'A', profile 'P'", from the backup's accounts."""
+    phrases: dict[int, str] = {}
+    for account in archive_m3u_accounts or []:
+        if not isinstance(account, dict) or not isinstance(account.get("profiles"), list):
+            continue
+        for profile in account["profiles"]:
+            if not isinstance(profile, dict):
+                continue
+            profile_id = profile.get("id")
+            if isinstance(profile_id, int) and not isinstance(profile_id, bool):
+                phrases.setdefault(profile_id, profile_phrase(account.get("name"), profile.get("name")))
+    return phrases
+
+
+def _resolve_allowed_m3u_profiles(
+    source_ids: list, remap: IdRemapTable
+) -> tuple[list[int], list[int], int]:
+    """``(destination ids, unmatched source ids, entries that are not ids)``.
+
+    Destination ids keep backup order without repeats. An entry that is not a
+    positive int is never sent: Dispatcharr refuses the whole list for it.
+    """
+    resolved: list[int] = []
+    unmatched: list[int] = []
+    not_ids = 0
+    for entry in source_ids:
+        if isinstance(entry, bool) or not isinstance(entry, int) or entry <= 0:
+            not_ids += 1
+            continue
+        destination_id = remap.resolve(EntityType.M3U_ACCOUNT_PROFILE, entry)
+        if destination_id is None:
+            unmatched.append(entry)
+        elif int(destination_id) not in resolved:
+            resolved.append(int(destination_id))
+    return resolved, unmatched, not_ids
+
+
+def _allowed_profiles_note(
+    label: str,
+    *,
+    kept: int,
+    unmatched: list[int],
+    not_ids: int,
+    phrases: dict[int, str],
+    m3u_deselected: bool,
+) -> str:
+    """The report sentence for an allowlist that lost entries. Names, never ids."""
+    named = [phrases[i] for i in unmatched if i in phrases]
+    undescribed = sum(1 for i in unmatched if i not in phrases)
+    parts = list(dict.fromkeys(named))
+    if undescribed:
+        parts.append("%d M3U profile(s) not described in this backup" % undescribed)
+    if not_ids:
+        parts.append("%d entr(ies) that are not M3U profile ids" % not_ids)
+    note = (
+        "%s: '%s' was allowed M3U profiles that are not on this destination, so "
+        "they were left out of its M3U profile list: %s." % (CATEGORY_LABEL, label, "; ".join(parts))
+    )
+    if m3u_deselected:
+        note += " M3U accounts were not part of this restore, so none of their profiles could be matched."
+    if kept:
+        note += " It keeps the %d that are." % kept
+    else:
+        note += (
+            " It was restored with access to no M3U profiles. Choose the profiles "
+            "it should use in Dispatcharr."
+        )
+    return note
+
+
+def _adjust_custom_properties(
+    archive_user: dict,
+    *,
+    label: str,
+    remap: IdRemapTable,
+    phrases: dict[int, str],
+    enforce_nav: bool,
+) -> tuple[dict, list[str]]:
+    """The user record with its profile allowlist remapped and its nav entries checked.
+
+    Pure: issues no request and returns a copy, so the dry run and the apply
+    reach the same record and the same notes. Policy items 11 and 12.
+    """
+    props = archive_user.get(_CUSTOM_PROPERTIES)
+    if not isinstance(props, dict):
+        return archive_user, []
+    adjusted = dict(props)
+    notes: list[str] = []
+
+    if _ALLOWED_M3U_PROFILES_KEY in props and props[_ALLOWED_M3U_PROFILES_KEY] is not None:
+        source_ids = props[_ALLOWED_M3U_PROFILES_KEY]
+        if not isinstance(source_ids, list):
+            adjusted[_ALLOWED_M3U_PROFILES_KEY] = []
+            notes.append(
+                "%s: '%s' had an M3U profile list that was not a list, so it was "
+                "restored with access to no M3U profiles. Choose the profiles it "
+                "should use in Dispatcharr." % (CATEGORY_LABEL, label)
+            )
+        else:
+            resolved, unmatched, not_ids = _resolve_allowed_m3u_profiles(source_ids, remap)
+            adjusted[_ALLOWED_M3U_PROFILES_KEY] = resolved
+            if unmatched or not_ids:
+                notes.append(_allowed_profiles_note(
+                    label, kept=len(resolved), unmatched=unmatched, not_ids=not_ids,
+                    phrases=phrases,
+                    m3u_deselected=remap.category_deselected(EntityType.M3U_ACCOUNT),
+                ))
+                logger.warning(
+                    "[DBAS-USERS] User '%s': %d M3U profile id(s) have no match on this "
+                    "destination and were left out; %d kept.",
+                    label, len(unmatched) + not_ids, len(resolved),
+                )
+
+    if enforce_nav:
+        for nav_field in NAV_FIELDS:
+            if nav_field not in props:
+                continue
+            kept, dropped = filter_nav_array(props[nav_field])
+            if kept is None:
+                adjusted.pop(nav_field)
+                notes.append(
+                    "%s: '%s': %s was not a list, so it was left out and Dispatcharr "
+                    "uses its default navigation." % (CATEGORY_LABEL, label, nav_field)
+                )
+                continue
+            adjusted[nav_field] = kept
+            if dropped:
+                names = ", ".join(dropped[:_NAV_NAMES_IN_NOTE])
+                if len(dropped) > _NAV_NAMES_IN_NOTE:
+                    names += " and %d more" % (len(dropped) - _NAV_NAMES_IN_NOTE)
+                notes.append(
+                    "%s: '%s': this Dispatcharr does not know the navigation "
+                    "entr(ies) %s in %s, so they were left out."
+                    % (CATEGORY_LABEL, label, names, nav_field)
+                )
+    return {**archive_user, _CUSTOM_PROPERTIES: adjusted}, notes
 
 
 def _xc_password_refused(archive_user: dict) -> bool:
@@ -500,6 +674,7 @@ async def import_users(
     remap: IdRemapTable,
     is_dry_run: bool = False,
     persist_ledger: Callable[[], None] | None = None,
+    archive_m3u_accounts: list[dict] | None = None,
 ) -> None:
     """Restore the ``dispatcharr_users`` category into the destination instance.
 
@@ -526,6 +701,10 @@ async def import_users(
             a mid-category crash leaves a recoverable record of every user
             created so far (RollbackLedger durability contract — bead l1p4p). On
             a dry-run or when ``None`` it is not invoked.
+        archive_m3u_accounts: The backup's M3U account records, read only to
+            name a profile a user's ``allowed_m3u_profile_ids`` loses (policy
+            item 11). The remap itself comes from ``remap``. Without them a
+            lost profile is counted rather than named.
 
     Raises:
         UsersCapabilityError: when the destination User schema is unsafe
@@ -567,7 +746,13 @@ async def import_users(
         for u in existing
         if isinstance(u, dict) and u.get("username")
     }
-    enforce_charset = await _destination_enforces_credential_charset(client)
+    series = await _destination_series(client)
+    enforce_charset = _enforced(series, _CREDENTIAL_CHARSET_SINCE)
+    enforce_nav = _enforced(series, NAV_VALIDATED_SINCE)
+    # Policy 11/12 only touch custom_properties, so they apply when the
+    # destination accepts it; otherwise the allowlist never admits it.
+    adjust_custom_properties = _CUSTOM_PROPERTIES in write_fields
+    profile_phrases = _m3u_profile_phrases(archive_m3u_accounts) if adjust_custom_properties else {}
 
     for archive_user in archive_users:
         username = archive_user.get("username")
@@ -687,8 +872,17 @@ async def import_users(
         # DESTINATION ids, never the archive's. Policy 10 — no redaction
         # sentinel is sent; the fields it held are the operator's action item.
         # Built before the dry-run branch so the preview reports the same item.
+        # Policy 11/12: M3U profile ids carry DESTINATION ids and the nav
+        # entries are ones this Dispatcharr accepts.
+        record = archive_user
+        if adjust_custom_properties:
+            record, property_notes = _adjust_custom_properties(
+                archive_user, label=label, remap=remap, phrases=profile_phrases,
+                enforce_nav=enforce_nav,
+            )
+            report.notes.extend(property_notes)
         payload, redacted_fields = strip_redaction_sentinels(
-            _build_create_payload(archive_user, write_fields, resolved_profiles)
+            _build_create_payload(record, write_fields, resolved_profiles)
         )
 
         if is_dry_run:

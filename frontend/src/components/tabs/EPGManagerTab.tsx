@@ -1283,7 +1283,7 @@ export function EPGManagerTab({ onSourcesChange, hideEpgUrls = false, readOnly =
           the route h1 to the empty state's h3. */}
       <PageHeader className="page-header-heading-only" title="EPG Sources" />
       {readOnly && (
-        <p className="settings-load-status" role="note" data-testid="epg-admin-only-notice">
+        <p className="admin-only-notice" role="note" data-testid="epg-admin-only-notice">
           Only an administrator can change EPG sources. They apply to every ECM user, so they are read-only for your account.
         </p>
       )}

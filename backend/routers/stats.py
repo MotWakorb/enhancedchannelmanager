@@ -38,6 +38,10 @@ router = APIRouter(prefix="/api/stats", tags=["Stats"])
 _ADMIN_STOP_CHANNEL = require_admin_for("stop a playing channel")
 _ADMIN_STOP_CLIENT = require_admin_for("disconnect a viewer")
 
+# bead 5k016: popularity scores are stored once and read by every user's
+# rankings, so recalculating them is admin-only. No MCP tool calls it.
+_ADMIN_POPULARITY_RECALCULATE = require_admin_for("recalculate channel popularity")
+
 
 # =============================================================================
 # GH-62 watch-time read API (bd-skqln.5) — module-level helpers
@@ -1415,7 +1419,7 @@ async def get_trending_channels(direction: str = "up", limit: int = 10):
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.post("/popularity/calculate")
+@router.post("/popularity/calculate", dependencies=[_ADMIN_POPULARITY_RECALCULATE])
 async def calculate_popularity_scores(
     period_days: int = 7,
 ):

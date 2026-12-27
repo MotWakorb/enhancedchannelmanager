@@ -210,6 +210,11 @@ REVIEWED_NON_READING_REFERENCES = {
         "part of an expected backend error string; no file is opened",
     ("mcp-server/tests/test_vphun_cloud_target_write_refusal.py", "docs/api.md"):
         "named in the module docstring only; no file is opened",
+    ("frontend/src/services/httpClient.test.ts", "docs/style_guide.md"):
+        "part of a recorded backend regex-lint 422 message; no file is opened",
+    ("frontend/src/components/settings/NormalizationEngineSection.saveError.test.tsx",
+     "docs/style_guide.md"):
+        "part of a recorded backend regex-lint 422 message; no file is opened",
 }
 _DOCS_REFERENCE = re.compile(
     r"""(?<![\w./-])(?:\.\./)*(docs/[\w./-]*|CHANGELOG\.md)|['"`](docs)['"`]"""

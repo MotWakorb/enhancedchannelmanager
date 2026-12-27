@@ -711,10 +711,38 @@ _INSTALL_WIDE_WRITES = {
     ("DELETE", "/api/tasks/{task_id}/schedules/{schedule_id}"),
 }
 
+# bead 5k016: the install-wide writes vrjwg left open as follow-ups, and the
+# notification read-state writes (stored once for the install). Plain admin
+# tier with named refusals, so the principal is admitted at the dependency:
+# shipped tools drive the probe start, cancel and reset routes, dismiss,
+# delete-all notifications and mark-all-read. ``auth.mcp_capabilities`` does
+# not list probe pause and resume, popularity recalculation, cache
+# invalidation, notification create, the single and by-source deletes or the
+# single read-state route, so those stay unreachable for the principal.
+_INSTALL_WIDE_WRITES_5K016 = {
+    ("POST", "/api/stream-stats/probe/all"),
+    ("POST", "/api/stream-stats/probe/bulk"),
+    ("POST", "/api/stream-stats/probe/{stream_id}"),
+    ("POST", "/api/stream-stats/probe/cancel"),
+    ("POST", "/api/stream-stats/probe/pause"),
+    ("POST", "/api/stream-stats/probe/resume"),
+    ("POST", "/api/stream-stats/probe/reset"),
+    ("POST", "/api/stream-stats/dismiss"),
+    ("POST", "/api/stats/popularity/calculate"),
+    ("POST", "/api/cache/invalidate"),
+    ("POST", "/api/notifications"),
+    ("DELETE", "/api/notifications/{notification_id}"),
+    ("DELETE", "/api/notifications"),
+    ("DELETE", "/api/notifications/by-source"),
+    ("PATCH", "/api/notifications/{notification_id}"),
+    ("PATCH", "/api/notifications/mark-all-read"),
+}
+
 MCP_ADMITTED: frozenset = frozenset(
     _CHANNEL_AUTOMATION
     | _EVENT_SYNC_CONFIGURATION
     | _INSTALL_WIDE_WRITES
+    | _INSTALL_WIDE_WRITES_5K016
     | _PIPELINE_AUTOMATION
     | _REVIEW_QUEUES
     | _EMBY_LOGO_MAINTENANCE
@@ -1082,15 +1110,11 @@ def test_mcp_admitted_routes_match_the_recorded_verdicts():
     }
 
 
-# bead enhancedchannelmanager-hjtln.11: ``DELETE /api/channel-groups/{group_id}``
-# takes the plain admin gate ONLY when ``delete_channels=true``, because that
-# form deletes channels and ``DELETE /api/channels/{channel_id}`` is admin-only.
-# The MCP principal is admitted: the ``delete_channel_group`` tool sends it.
-# Without the parameter the route keeps whatever gate it otherwise carries,
-# which is classified in the two sets above like any other route.
-CONDITIONALLY_ADMITTED: frozenset = frozenset({
-    ("DELETE", "/api/channel-groups/{group_id}"),
-})
+# Routes whose admin gate applies only to some requests, declared through a
+# dependency's ``conditional_admin_gate``. None today: bead hjtln.11 gated
+# ``DELETE /api/channel-groups/{group_id}`` only for ``delete_channels=true``,
+# and bead 5k016 removed that gate once bead vrjwg gated the whole route.
+CONDITIONALLY_ADMITTED: frozenset = frozenset()
 
 
 def test_conditionally_gated_routes_match_the_recorded_verdicts():

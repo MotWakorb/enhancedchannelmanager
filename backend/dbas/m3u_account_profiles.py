@@ -151,6 +151,11 @@ class ProfilePlanEntry:
 
     ``body`` can hold the account's login inside a pattern. It is sent to
     Dispatcharr and never logged or reported.
+
+    ``has_destination_row`` is True when the profile was paired with a profile
+    already on the destination (or, on the dry run of an account the restore
+    would create, with the default profile Dispatcharr will make). That row
+    becomes the profile's destination id even when nothing is sent to it.
     """
 
     profile_name: str
@@ -163,6 +168,7 @@ class ProfilePlanEntry:
     withheld: WithheldReason | None = None
     invalid: str | None = None
     conflict: bool = False
+    has_destination_row: bool = False
 
 
 @dataclass
@@ -372,6 +378,7 @@ def _plan_default(entry, profile, dest_default, search, replace, unresolved,
         # is not a shape this restore writes into.
         entry.invalid = "the account has no default profile on the destination"
         return
+    entry.has_destination_row = True
     entry.destination_profile_id = as_int(dest_default.get("id"))
     body: dict = {}
     name = entry.profile_name
@@ -426,6 +433,7 @@ def _plan_non_default(entry, profile, existing, search, replace, unresolved, can
         entry.changed_fields = list(entry.body)
         return
 
+    entry.has_destination_row = True
     entry.destination_profile_id = as_int(existing.get("id"))
     changed = [
         key for key, value in wanted.items()
@@ -717,13 +725,31 @@ def _record(report, cat, remap, account_label, outcomes, *, is_dry_run) -> None:
                     message=outcome.error or GENERIC_PROFILE_FAILURE,
                     source_export_id=entry.source_profile_id,
                 ))
-        if (
-            not is_dry_run
-            and entry.source_profile_id is not None
-            and outcome.destination_profile_id is not None
-        ):
-            remap.add(EntityType.M3U_ACCOUNT_PROFILE, entry.source_profile_id,
-                      outcome.destination_profile_id)
+        _remap_profile(remap, entry, outcome, is_dry_run=is_dry_run)
+
+
+def _remap_profile(remap: IdRemapTable, entry: ProfilePlanEntry, outcome: ProfileOutcome,
+                   *, is_dry_run: bool) -> None:
+    """Record where the archived profile lives on the destination.
+
+    The users step reads this namespace to rewrite a user's
+    ``allowed_m3u_profile_ids`` (bead v24bg). On a dry run, a profile the apply
+    would create, or the default profile of an account it would create, has no
+    destination id yet; its source id stands in, the provisional id the M3U
+    account dry run also uses, so the users preview resolves the same ids as
+    the apply. It is never sent upstream.
+    """
+    if entry.source_profile_id is None:
+        return
+    destination_id = outcome.destination_profile_id
+    if (
+        is_dry_run
+        and destination_id is None
+        and (entry.action == "create" or entry.has_destination_row)
+    ):
+        destination_id = entry.source_profile_id
+    if destination_id is not None:
+        remap.add(EntityType.M3U_ACCOUNT_PROFILE, entry.source_profile_id, destination_id)
 
 
 def _sentence(reason: str) -> str:

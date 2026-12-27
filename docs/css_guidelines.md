@@ -650,6 +650,8 @@ number.
 - `.error-message`: inline red notice (no dismiss button)
 - `.success-message`: green banner with slide-in animation
 - `.warning-message`: yellow/amber banner
+- `.admin-only-notice`: neutral read-only notice for a non-admin on a page or
+  dialog whose writes are admin-only ("Only an administrator can change ...")
 
 ### Badges
 - `.badge`: neutral default (bg-tertiary, text-secondary)

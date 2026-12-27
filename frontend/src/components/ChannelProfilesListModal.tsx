@@ -32,6 +32,12 @@ interface ChannelProfilesListModalProps {
   ) => void;
   onStartBatch?: (description: string) => void;
   onEndBatch?: () => void;
+  /**
+   * The signed-in user is not an administrator (bead 5k016). Channel profiles
+   * are shared by every user, so their writes are admin-only: the modal opens
+   * read-only, still listing each profile's channels.
+   */
+  readOnly?: boolean;
 }
 
 interface ProfileWithState extends ChannelProfile {
@@ -53,6 +59,7 @@ export const ChannelProfilesListModal = memo(function ChannelProfilesListModal({
   onStageSetProfileMembership,
   onStartBatch,
   onEndBatch,
+  readOnly = false,
 }: ChannelProfilesListModalProps) {
   /** True when membership edits stage rather than write. */
   const stagesMembership = isEditMode && !!onStageSetProfileMembership;
@@ -82,6 +89,8 @@ export const ChannelProfilesListModal = memo(function ChannelProfilesListModal({
   const [bulkSelectedIds, setBulkSelectedIds] = useState<Set<number>>(new Set());
   const [bulkApplying, setBulkApplying] = useState(false);
   const busy = savingChannels || bulkApplying;
+  /** Membership controls: disabled while a write runs, or for a non-admin. */
+  const membershipLocked = busy || readOnly;
   const handleClose = () => { if (!membershipBusy.current) onClose(); };
 
   const loadProfiles = useCallback(async () => {
@@ -493,6 +502,12 @@ export const ChannelProfilesListModal = memo(function ChannelProfilesListModal({
 
   if (!isOpen) return null;
 
+  const adminOnlyNotice = (
+    <p className="admin-only-notice" role="note" data-testid="channel-profiles-admin-only-notice">
+      Only an administrator can change channel profiles. They apply to every ECM user, so they are read-only for your account.
+    </p>
+  );
+
   return (
     <ModalOverlay onClose={handleClose} role="dialog" aria-modal="true" aria-labelledby={titleId}>
       <div className="modal-container modal-lg channel-profiles-modal" ref={containerRef}>
@@ -506,7 +521,8 @@ export const ChannelProfilesListModal = memo(function ChannelProfilesListModal({
             </div>
 
             <div className="modal-toolbar">
-              {isEditMode && (
+              {readOnly && adminOnlyNotice}
+              {isEditMode && !readOnly && (
                 <ImmediateActionNote
                   what="Creating, renaming and deleting a profile"
                   detail="Enabling or disabling channels in a profile does stage — open a profile to do that."
@@ -537,12 +553,13 @@ export const ChannelProfilesListModal = memo(function ChannelProfilesListModal({
                   placeholder="New profile name..."
                   value={newProfileName}
                   onChange={(e) => setNewProfileName(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && handleCreateProfile()}
+                  onKeyDown={(e) => e.key === 'Enter' && !readOnly && handleCreateProfile()}
+                  disabled={readOnly}
                 />
                 <button
                   className="modal-btn-small create-btn"
                   onClick={handleCreateProfile}
-                  disabled={!newProfileName.trim() || isCreating}
+                  disabled={readOnly || !newProfileName.trim() || isCreating}
                 >
                   {isCreating ? 'Creating...' : 'Create'}
                 </button>
@@ -636,6 +653,7 @@ export const ChannelProfilesListModal = memo(function ChannelProfilesListModal({
                                   onClick={() => handleStartEdit(profile)}
                                   title="Rename"
                                   aria-label="Rename"
+                                  disabled={readOnly}
                                 >
                                   <span className="material-icons" aria-hidden="true">edit</span>
                                 </button>
@@ -644,6 +662,7 @@ export const ChannelProfilesListModal = memo(function ChannelProfilesListModal({
                                   onClick={() => handleDeleteProfile(profile)}
                                   title="Delete"
                                   aria-label="Delete profile"
+                                  disabled={readOnly}
                                 >
                                   <span className="material-icons" aria-hidden="true">delete</span>
                                 </button>
@@ -681,6 +700,7 @@ export const ChannelProfilesListModal = memo(function ChannelProfilesListModal({
             </div>
 
             <div className="modal-toolbar">
+              {readOnly && adminOnlyNotice}
               <div className="modal-toolbar-row">
                 <div className="modal-search-box">
                   <span className="material-icons">search</span>
@@ -704,10 +724,10 @@ export const ChannelProfilesListModal = memo(function ChannelProfilesListModal({
               </div>
               <div className="modal-toolbar-row">
                 <div className="modal-toolbar-actions">
-                  <button className="modal-btn-small enable" onClick={handleEnableAllVisible} disabled={busy}>
+                  <button className="modal-btn-small enable" onClick={handleEnableAllVisible} disabled={membershipLocked}>
                     Enable Visible
                   </button>
-                  <button className="modal-btn-small disable" onClick={handleDisableAllVisible} disabled={busy}>
+                  <button className="modal-btn-small disable" onClick={handleDisableAllVisible} disabled={membershipLocked}>
                     Disable Visible
                   </button>
                 </div>
@@ -776,7 +796,8 @@ export const ChannelProfilesListModal = memo(function ChannelProfilesListModal({
                         <input
                           type="checkbox"
                           checked={groupEnabled}
-                          disabled={busy}
+                          disabled={membershipLocked}
+                          aria-label={`Enable every channel in ${getGroupName(groupId)}`}
                           onChange={() => handleToggleGroup(groupChannels, !groupEnabled)}
                         />
                         <span className="modal-toggle-slider"></span>
@@ -800,12 +821,12 @@ export const ChannelProfilesListModal = memo(function ChannelProfilesListModal({
                           <div
                             key={channel.id}
                             className={`channel-item ${isEnabled ? 'enabled' : ''} ${hasChange ? 'changed' : ''} ${bulkSelectedIds.has(channel.id) ? 'bulk-selected' : ''}`}
-                            onClick={() => handleToggleChannel(channel.id)}
+                            onClick={() => { if (!readOnly) handleToggleChannel(channel.id); }}
                           >
                             <input
                               type="checkbox"
                               className="bulk-select-checkbox"
-                              disabled={busy}
+                              disabled={membershipLocked}
                               checked={bulkSelectedIds.has(channel.id)}
                               onChange={() => toggleBulkSelected(channel.id)}
                               onClick={(e) => e.stopPropagation()}
@@ -816,7 +837,7 @@ export const ChannelProfilesListModal = memo(function ChannelProfilesListModal({
                               <input
                                 type="checkbox"
                                 checked={isEnabled}
-                                disabled={busy}
+                                disabled={membershipLocked}
                                 aria-label={`Enable ${channel.name}${!stagesMembership && hasChange ? ` (pending; ${membershipUnknown ? 'current state unknown' : `confirmed ${channel.enabled ? 'enabled' : 'not enabled'}`})` : ''}`}
                                 onChange={() => handleToggleChannel(channel.id)}
                               />
@@ -844,7 +865,7 @@ export const ChannelProfilesListModal = memo(function ChannelProfilesListModal({
               <button
                 className="modal-btn modal-btn-primary"
                 onClick={handleSaveChannelChanges}
-                disabled={busy || channelChanges.size === 0}
+                disabled={membershipLocked || channelChanges.size === 0}
               >
                 {savingChannels
                   ? 'Saving...'

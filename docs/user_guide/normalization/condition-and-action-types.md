@@ -51,6 +51,14 @@ its own type, pattern, **NOT** checkbox and **Aa** (case sensitive)
 checkbox, and combine them with **AND (all must match)** or **OR (any must
 match)**.
 
+**Tag Group** is not available in compound mode, because a compound
+condition has no place to choose a vocabulary or a match position. Use a
+simple **Tag Group** rule instead. A rule saved before this change that
+still has a Tag Group entry in its compound list shows it as **Tag Group
+(not evaluated in compound mode)**: that entry has never matched (and, with
+**NOT** ticked, has always matched). Change it to another type before
+saving the rule again, because saving refuses it.
+
 One thing to know about how the action then applies: the text the action
 operates on is the span matched by the **first condition in the list that
 actually matched and is not negated**. If you are combining conditions with

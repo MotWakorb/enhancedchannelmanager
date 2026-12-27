@@ -11,7 +11,9 @@ from routers.normalization import router as normalization_router
 from routers.streams import router as streams_router
 from routers.alert_methods import router as alert_methods_router
 from routers.health import router as health_router
+from routers import health as _health
 from routers.notifications import router as notifications_router
+from routers import notifications as _notifications
 from routers.stats import router as stats_router
 from routers.stream_stats import router as stream_stats_router
 from routers.stream_preview import router as stream_preview_router
@@ -81,4 +83,12 @@ ADMIN_WRITE_ROUTERS = [
     # bead vrjwg
     (_profiles.stream_profile_admin_router, _profiles.STREAM_PROFILE_ADMIN_ACTION),
     (_profiles.channel_profile_admin_router, _profiles.CHANNEL_PROFILE_ADMIN_ACTION),
+    # bead 5k016
+    (_health.cache_admin_router, _health.CACHE_ADMIN_ACTION),
+    (_notifications.notification_create_admin_router,
+     _notifications.NOTIFICATION_CREATE_ADMIN_ACTION),
+    (_notifications.notification_read_state_admin_router,
+     _notifications.NOTIFICATION_READ_STATE_ADMIN_ACTION),
+    (_notifications.notification_delete_admin_router,
+     _notifications.NOTIFICATION_DELETE_ADMIN_ACTION),
 ]

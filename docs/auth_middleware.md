@@ -123,8 +123,13 @@ listed in `OPEN_WRITES` with a category and reason:
 | `public_flow` | Runs before there is a session, with its own guard | login, setup, forgot and reset password, first-run restore |
 | `no_stored_write` | A POST that computes or reads and stores nothing | rule analyze and validate, previews, `POST /api/epg/match`, `by-ids` reads |
 | `handler_gated` | Refuses a non-admin change in the handler | `POST /api/settings` (field-level, bead 69z37) |
-| `acknowledgement` | Marks a notification read | `PATCH /api/notifications/{id}`, `mark-all-read` |
-| `deferred` | Install-wide, still open, pinned as a follow-up | probe controls, dismiss probe failures, popularity recalculation, cache invalidation, notification create and delete |
+
+No category leaves an install-wide write open. The sixteen that bead vrjwg
+parked as follow-ups (the stream probe controls, dismissing probe failures,
+popularity recalculation, cache invalidation, and notification create, delete
+and read state) are admin-only since bead 5k016. Notification read state is
+stored once for the install, not per user. The cache and notification writes
+are on their own routers in `routers.ADMIN_WRITE_ROUTERS`.
 
 `tests/test_admin_gate_inventory.py` still records the MCP verdict of every
 admin-gated route. A newly gated route goes in both files.

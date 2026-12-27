@@ -43,7 +43,7 @@ import { ModalOverlay } from '../ModalOverlay';
 import { useOwnedDialog } from '../../hooks/useOwnedDialog';
 import './NormalizationEngineSection.css';
 import '../ModalBase.css';
-import { CustomSelect } from '../CustomSelect';
+import { CustomSelect, type SelectOption } from '../CustomSelect';
 
 // Condition type options for dropdowns
 const CONDITION_TYPES: { value: NormalizationConditionType; label: string; description: string }[] = [
@@ -54,6 +54,29 @@ const CONDITION_TYPES: { value: NormalizationConditionType; label: string; descr
   { value: 'tag_group', label: 'Tag Group', description: 'Match against a tag vocabulary' },
   { value: 'always', label: 'Always', description: 'Always match (use with caution)' },
 ];
+
+// Compound conditions carry only {type, value, negate, case_sensitive}: there
+// is no tag group id or position, so the engine never evaluates Tag Group in a
+// compound entry, and the server refuses it on save (zduak).
+const COMPOUND_CONDITION_TYPES = CONDITION_TYPES.filter((ct) => ct.value !== 'tag_group');
+
+/** Options for one compound row. A stored type the picker no longer offers
+ *  stays visible (disabled) so the operator sees it and can change it. */
+function compoundConditionOptions(currentType: string): SelectOption[] {
+  const options: SelectOption[] = COMPOUND_CONDITION_TYPES.map((ct) => ({
+    value: ct.value,
+    label: ct.label,
+  }));
+  if (!COMPOUND_CONDITION_TYPES.some((ct) => ct.value === currentType)) {
+    const known = CONDITION_TYPES.find((ct) => ct.value === currentType);
+    options.push({
+      value: currentType,
+      label: `${known ? known.label : currentType} (not evaluated in compound mode)`,
+      disabled: true,
+    });
+  }
+  return options;
+}
 
 // Tag match position options
 const TAG_MATCH_POSITIONS: { value: TagMatchPosition; label: string; description: string }[] = [
@@ -1630,9 +1653,13 @@ export function NormalizationEngineSection() {
                     onClick={() => setRuleEditor((prev) => ({
                       ...prev,
                       useCompoundConditions: true,
-                      // Initialize with one condition if empty
+                      // Initialize with one condition if empty. A simple Tag
+                      // Group condition has no compound equivalent, so it
+                      // starts as an empty Contains instead.
                       conditions: prev.conditions.length === 0
-                        ? [{ type: prev.conditionType, value: prev.conditionValue, negate: false, case_sensitive: prev.caseSensitive }]
+                        ? [prev.conditionType === 'tag_group'
+                          ? { type: 'contains', value: '', negate: false, case_sensitive: false }
+                          : { type: prev.conditionType, value: prev.conditionValue, negate: false, case_sensitive: prev.caseSensitive }]
                         : prev.conditions,
                     }))}
                   >
@@ -1646,8 +1673,9 @@ export function NormalizationEngineSection() {
                 <>
                   <div className="modal-form-row">
                     <div className="modal-form-group">
-                      <label>Condition Type</label>
+                      <label htmlFor="norm-rule-condition-type">Condition Type</label>
                       <select
+                        id="norm-rule-condition-type"
                         value={ruleEditor.conditionType}
                         onChange={(e) => setRuleEditor((prev) => ({
                           ...prev,
@@ -1767,10 +1795,8 @@ export function NormalizationEngineSection() {
                               newConditions[index] = { ...condition, type: value as NormalizationConditionType };
                               setRuleEditor((prev) => ({ ...prev, conditions: newConditions }));
                             }}
-                            options={CONDITION_TYPES.map((ct) => ({
-                              value: ct.value,
-                              label: ct.label,
-                            }))}
+                            options={compoundConditionOptions(condition.type)}
+                            ariaLabel={`Condition ${index + 1} type`}
                             className="norm-engine-condition-type-select"
                           />
                           <input

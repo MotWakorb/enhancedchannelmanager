@@ -266,6 +266,13 @@ interface ChannelsPaneProps {
   // Channel Profiles props
   channelProfiles?: ChannelProfile[];
   onChannelProfilesChange?: () => Promise<void>;
+  /**
+   * False for a signed-in non-admin (bead 5k016). Channel groups and channel
+   * profiles are shared by every user, so their writes are admin-only: group
+   * create, rename, delete and restore, and profile changes, are disabled or
+   * left out, and Channel Profiles opens read-only.
+   */
+  canChangeGroupsAndProfiles?: boolean;
   // Channel defaults from settings (naming options, default profile, etc.)
   channelDefaults?: ChannelDefaults;
   // Channel list filter props
@@ -1380,6 +1387,7 @@ export function ChannelsPane({
   // Channel Profiles props
   channelProfiles = [],
   onChannelProfilesChange,
+  canChangeGroupsAndProfiles = true,
   // Channel defaults from settings
   channelDefaults,
   // Channel list filter props
@@ -5718,8 +5726,8 @@ export function ChannelsPane({
           selectedCount={selectedCountInGroup}
           onToggle={() => toggleGroup(numericGroupId)}
           onSortAndRenumber={() => handleOpenSortRenumber(groupId, groupName, groupChannels)}
-          onDeleteGroup={group ? () => handleDeleteGroupClick(group) : undefined}
-          onRenameGroup={group ? () => handleRenameGroupClick(group) : undefined}
+          onDeleteGroup={group && canChangeGroupsAndProfiles ? () => handleDeleteGroupClick(group) : undefined}
+          onRenameGroup={group && canChangeGroupsAndProfiles ? () => handleRenameGroupClick(group) : undefined}
           onSelectAll={handleSelectAllInGroup}
           onStreamDropOnGroup={handleStreamDropOnGroup}
           onProbeGroup={() => handleProbeGroup(groupId, groupName)}
@@ -6185,7 +6193,10 @@ export function ChannelsPane({
               <button
                 className="create-group-btn"
                 onClick={() => createGroupModal.open()}
-                title="Create new channel group"
+                disabled={!canChangeGroupsAndProfiles}
+                title={canChangeGroupsAndProfiles
+                  ? 'Create new channel group'
+                  : 'Only an administrator can create channel groups'}
                 aria-label="Create new channel group"
               >
                 <span className="material-icons create-channel-icon" aria-hidden="true">create_new_folder</span>
@@ -6234,7 +6245,7 @@ export function ChannelsPane({
           onClear={() => onClearChannelSelection?.()}
           groups={sortedMoveTargetGroups}
           onMoveToGroup={handleMoveToGroup}
-          onNewGroup={handleCreateGroupAndMove}
+          onNewGroup={canChangeGroupsAndProfiles ? handleCreateGroupAndMove : undefined}
           onNormalize={() => normalizeModal.open()}
           onSetLogoFromM3U={handleBulkSetLogoFromM3U}
           onSetLogoFromEPG={handleBulkSetLogoFromEPG}
@@ -6247,7 +6258,7 @@ export function ChannelsPane({
             setTimeout(() => bulkLCNModal.open(), 50);
           }}
           fetchingGracenote={bulkLCNLoading}
-          profiles={channelProfiles}
+          profiles={canChangeGroupsAndProfiles ? channelProfiles : []}
           onSetProfileVisibility={(profileId, enable) =>
             handleBulkAssignProfile(profileId, Array.from(selectedChannelIds), enable)
           }
@@ -6328,6 +6339,10 @@ export function ChannelsPane({
                       <button
                         className="modal-btn modal-btn-primary"
                         onClick={() => handleRestoreGroup(group.id)}
+                        disabled={!canChangeGroupsAndProfiles}
+                        title={canChangeGroupsAndProfiles
+                          ? undefined
+                          : 'Only an administrator can restore channel groups'}
                         style={{ marginLeft: '12px' }}
                       >
                         Restore
@@ -7626,6 +7641,7 @@ export function ChannelsPane({
         onStageSetProfileMembership={onStageSetProfileMembership}
         onStartBatch={onStartBatch}
         onEndBatch={onEndBatch}
+        readOnly={!canChangeGroupsAndProfiles}
       />
 
       <div className="pane-filters">
