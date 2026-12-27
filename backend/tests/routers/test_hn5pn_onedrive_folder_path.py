@@ -12,8 +12,8 @@ payload in ``tests/fixtures/hn5pn/onedrive_editor_patch_body.json``, which
 ``CloudTargetEditor.oneDriveFolder.test.tsx`` asserts the editor sends.
 Router, Fernet encryption, the persisted row, decryption, factory, the DBAS
 remote-path builder and the adapter are real; only ``httpx.AsyncClient`` is
-faked. The DBAS task's deferred-provider gate is not crossed: OneDrive stays
-deferred this release, and this pins what the adapter does once it is not.
+faked. The DBAS task itself is not run here; a scheduled OneDrive backup end
+to end is pinned in ``tests/test_td9iy_onedrive_supported.py``.
 """
 import json
 from pathlib import Path

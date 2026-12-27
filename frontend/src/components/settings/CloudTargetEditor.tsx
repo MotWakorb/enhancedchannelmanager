@@ -13,16 +13,16 @@ interface CloudTargetEditorProps {
   onSaved: () => void;
 }
 
-// OneDrive and Dropbox are deferred this release (no SSRF hardening yet —
-// Policy decision of 2026-07-25): they stay visible but disabled so operators are
-// not invited to configure targets that only fail at Test Connection.
-// Existing onedrive/dropbox rows still render and edit — the provider select
-// is disabled while editing, so the disabled options never block an edit.
+// Dropbox is deferred this release (no SSRF hardening yet — policy decision of
+// 2026-07-25): it stays visible but disabled so operators are not invited to
+// configure targets that only fail at Test Connection. Existing dropbox rows
+// still render and edit — the provider select is disabled while editing, so
+// the disabled option never blocks an edit.
 const PROVIDER_OPTIONS = [
   { value: 's3', label: 'Amazon S3 / S3-Compatible' },
   { value: 'gdrive', label: 'Google Drive' },
   { value: 'webdav', label: 'WebDAV (Nextcloud, ownCloud, NAS)' },
-  { value: 'onedrive', label: 'OneDrive (not yet supported)', disabled: true },
+  { value: 'onedrive', label: 'OneDrive' },
   { value: 'dropbox', label: 'Dropbox (not yet supported)', disabled: true },
 ];
 

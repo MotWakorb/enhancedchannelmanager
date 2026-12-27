@@ -306,7 +306,7 @@ class TestDeferredProviderGate:
         assert "gdrive" in SUPPORTED_PROVIDERS
         assert "webdav" in SUPPORTED_PROVIDERS
         assert "dropbox" not in SUPPORTED_PROVIDERS
-        assert "onedrive" not in SUPPORTED_PROVIDERS
+        assert "onedrive" in SUPPORTED_PROVIDERS  # bead td9iy
 
     @pytest.mark.asyncio
     async def test_inline_test_refuses_deferred_dropbox(self, async_client):

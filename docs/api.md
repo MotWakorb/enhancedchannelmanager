@@ -2376,7 +2376,7 @@ A row in `alert_methods` whose `config` does not parse as a JSON object loses it
 | `POST /api/cloud-targets/{id}/test` | Test connectivity to a saved cloud storage target, using its stored credentials. Admin-only when auth is enabled; the MCP service key is refused (bead 9kwzp.6). Also requires an authenticated human admin while `require_auth` is false, on any instance that already holds an operator identity (bead 2u4e0). |
 | `POST /api/cloud-targets/test` | Test connectivity with inline (not-yet-saved) credentials. Same gate as `/{id}/test`. |
 
-**Supported provider types in v0.18.0:** `s3` (AWS S3, MinIO, Backblaze B2), `gdrive` (Google Drive), `webdav`. Adapters for `onedrive` and `dropbox` exist in the codebase but are deferred. A configured target of a deferred provider type produces a per-target failure on each backup run.
+**Supported provider types:** `s3` (AWS S3, MinIO, Backblaze B2), `gdrive` (Google Drive), `webdav`, `onedrive` (OneDrive and SharePoint, through Microsoft Graph). The `dropbox` adapter exists in the codebase but is deferred. A configured target of a deferred provider type produces a per-target failure on each backup run, and its test answers "not supported".
 
 See the [user guide](user_guide/backup-restore/configure-cloud-destinations.md) for per-provider credential fields.
 

@@ -3,10 +3,11 @@
  *
  * - WebDAV is offered as a first-class provider and selecting it renders its
  *   credential form (WebDAV URL / Username / Password).
- * - OneDrive and Dropbox are greyed out and labeled "not yet supported" in the
- *   create-target dropdown (policy decision of 2026-07-25) — selecting them is a no-op.
- * - An existing OneDrive target still renders its editor (edit/delete keep
- *   working; only new-target creation gets the disabled affordance).
+ * - OneDrive is offered and selecting it renders its credential form (bead
+ *   td9iy).
+ * - Dropbox is greyed out and labeled "not yet supported" in the
+ *   create-target dropdown (policy decision of 2026-07-25) — selecting it is a no-op.
+ * - An existing OneDrive target renders its editor, with the provider locked.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
@@ -98,20 +99,36 @@ describe('CloudTargetEditor — provider affordances (0i2vt.8)', () => {
     expect(urlGroup?.querySelector('.modal-required')).not.toBeNull();
   });
 
-  it('greys out OneDrive and Dropbox as "not yet supported" and refuses selection', () => {
+  it('offers OneDrive and renders its credential form (bead td9iy)', () => {
     renderEditor();
     openProviderDropdown();
 
-    for (const label of [/OneDrive \(not yet supported\)/, /Dropbox \(not yet supported\)/]) {
-      const option = screen.getByRole('option', { name: label });
-      expect(option).toHaveClass('disabled');
-      expect(option).toHaveAttribute('aria-disabled', 'true');
+    const option = screen.getByRole('option', { name: 'OneDrive' });
+    expect(option).not.toHaveClass('disabled');
+    expect(option).not.toHaveAttribute('aria-disabled', 'true');
+
+    fireEvent.click(option);
+    expect(screen.queryByText('Bucket Name')).not.toBeInTheDocument();
+    for (const label of ['Client ID', 'Client Secret', 'Tenant ID']) {
+      const group = screen.getByText(label).closest('.modal-form-group');
+      expect(group?.querySelector('.modal-required')).not.toBeNull();
     }
+    expect(screen.getByText('Drive ID')).toBeInTheDocument();
+    expect(screen.getByText('Folder Path')).toBeInTheDocument();
+  });
+
+  it('greys out Dropbox as "not yet supported" and refuses selection', () => {
+    renderEditor();
+    openProviderDropdown();
+
+    const option = screen.getByRole('option', { name: /Dropbox \(not yet supported\)/ });
+    expect(option).toHaveClass('disabled');
+    expect(option).toHaveAttribute('aria-disabled', 'true');
 
     // Clicking a disabled option is a no-op — the S3 form stays rendered.
-    fireEvent.click(screen.getByRole('option', { name: /OneDrive/ }));
+    fireEvent.click(option);
     expect(screen.getByText('Bucket Name')).toBeInTheDocument();
-    expect(screen.queryByText('Tenant ID')).not.toBeInTheDocument();
+    expect(screen.queryByText('Access Token')).not.toBeInTheDocument();
   });
 
   it('still renders the editor for an existing OneDrive target', () => {

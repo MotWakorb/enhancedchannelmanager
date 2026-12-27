@@ -159,7 +159,11 @@ reason. Tests: `backend/tests/security/test_8mpbh_dispatcharr_client_outbound_pi
 `backend/cloud_storage/` to the chokepoint. WebDAV connects to the address
 `preresolve_endpoint` checked. OneDrive sends every request through
 `SSRFPinnedTransport` to its two fixed Microsoft hosts (bead
-`enhancedchannelmanager-73dgw`). S3 and Google Drive check the endpoint host
+`enhancedchannelmanager-73dgw`), including each `@odata.nextLink` page of a
+listing (bead `enhancedchannelmanager-3nwcs`), and follows no redirect. That
+is what made it a supported provider, reachable from Test Connection and the
+backup task (bead `enhancedchannelmanager-td9iy`); tests:
+`backend/tests/test_td9iy_onedrive_supported.py`. S3 and Google Drive check the endpoint host
 before the SDK call, and the SDK then resolves it again.
 
 ### The Dropbox exemption

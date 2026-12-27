@@ -1,6 +1,6 @@
 # Configure Cloud Destinations
 
-> **Status:** Shipped in v0.18.0. **S3 (including S3-compatible), Google Drive, and WebDAV are fully shipped. Dropbox and OneDrive adapters exist in the codebase but are deferred. See the per-provider notes below.**
+> **Status:** Shipped in v0.18.0. **S3 (including S3-compatible), Google Drive, and WebDAV are fully shipped. OneDrive is shipped, for backups up to 250 MB. The Dropbox adapter exists in the codebase but is deferred. See the per-provider notes below.**
 
 ---
 
@@ -152,11 +152,50 @@ The Google Drive adapter uses service account (app-only) authentication.
 
 ## OneDrive / SharePoint
 
-**Status: Code exists but DEFERRED in v0.18.0. Configuring an OneDrive target will produce a per-target failure on each backup run without uploading anything.**
+The OneDrive adapter uses the Microsoft Graph API with app-only authentication (the OAuth2 client credentials flow). It works with a OneDrive for Business drive or a SharePoint document library. It signs in as an app registered in your Microsoft Entra ID (Azure AD) tenant, not as a user.
 
-OneDrive support using the Microsoft Graph API (client credentials OAuth2 flow) is planned but not wired for upload in v0.18.0. It will be connected in a follow-up release.
+### Required credentials
 
-Do not configure an OneDrive cloud destination in v0.18.0. If you have one configured, remove it or switch to a different provider until this is resolved.
+| Field | Description |
+|-|-|
+| **Client ID** | The app registration's Application (client) ID. |
+| **Client Secret** | A client secret created for that app registration. |
+| **Tenant ID** | Your tenant's ID (a GUID) or a verified domain such as `contoso.onmicrosoft.com`. |
+| **Drive ID** | The ID of the drive to upload to. The form does not insist on it, but app-only sign-in cannot use a default drive: leave it blank and Test Connection fails. |
+
+### Optional
+
+| Field | Description |
+|-|-|
+| **Folder Path** | A folder inside the drive, such as `/ECM`. The Upload Path sits inside it. Blank means the drive root. |
+
+### Setup notes
+
+- In the Microsoft Entra admin center, register an app and create a client secret for it. Copy the secret when it is shown; it is not shown again.
+- Give the app the Microsoft Graph **application** permission `Files.ReadWrite.All` (or `Sites.ReadWrite.All` for a SharePoint library), and grant admin consent. A delegated permission does not work: ECM signs in as the app.
+- Find the Drive ID with Microsoft Graph, for example in Graph Explorer: `GET /users/{user}/drive` for a user's OneDrive, or `GET /sites/{site-id}/drive` for a SharePoint library. The Drive ID is the `id` in the response and often starts with `b!`.
+- A wrong client ID or client secret shows "OneDrive did not accept the credentials; check them on the cloud target". A wrong tenant, or a blank Drive ID, shows "OneDrive request failed; see the server log for details"; the server log has the detail, with secrets removed.
+
+### Limits
+
+- **Backups up to 250 MB.** ECM uploads each file in one request, and Microsoft Graph accepts at most 250 MB that way. A larger backup fails its upload to OneDrive; use another provider for it.
+- The whole backup file is read into memory for the upload.
+- Retention reads at most 100 pages of the folder listing (about 20,000 items). In a folder with more than that, retention works from the part it read: it can leave old backups, but never deletes one it would keep over the whole folder.
+
+### Security notes
+
+- ECM connects only to `login.microsoftonline.com` and `graph.microsoft.com`, over HTTPS. Every connection passes the same address check as every other provider, and goes to the address that check approved.
+- Redirects are not followed.
+- Failure messages are fixed text. The error text Microsoft returns goes to neither the notification nor the journal, and the client secret and access token are not logged.
+
+### Setup walkthrough
+
+1. Go to **Settings → Backup & Restore → Cloud Storage Targets**.
+2. Click **Add Cloud Target**.
+3. In **Provider**, select **OneDrive**.
+4. Fill in the client ID, client secret, tenant ID and Drive ID, and optionally a Folder Path.
+5. Click **Test Connection**. On success it names the drive.
+6. Click **Create Target**.
 
 ---
 

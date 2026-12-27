@@ -30,8 +30,7 @@ vi.mock('../../services/cloudTargetsApi', () => ({
 import type { CloudTarget } from '../../types/cloudTargets';
 import { CloudTargetEditor } from './CloudTargetEditor';
 
-// OneDrive is not selectable on create this release, so an existing target is
-// the only way the editor sends a OneDrive payload.
+// An existing target: the recorded payload is the editor's PATCH body.
 function oneDriveTarget(credentials: Record<string, string>): CloudTarget {
   return {
     id: recorded.target.id,
