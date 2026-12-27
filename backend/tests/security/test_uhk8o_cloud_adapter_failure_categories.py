@@ -16,14 +16,13 @@ Now all five show the category text, and the log line carries the category
 plus the scrubbed detail (Google Drive: the exception type only, as its upload
 path already logs).
 
-No real network: the SDK clients and httpx calls are stubbed. Dropbox and the
-Google libraries are not installed in the test environment, so their
-exceptions are same-named stand-ins (the mapper recognises them by name).
+No real network: the SDK clients and httpx calls are stubbed. Dropbox is not
+installed in the test environment, so its exceptions are same-named stand-ins
+(the mapper recognises them by name). Google Drive uses httpx (bead 9buo8).
 """
 from __future__ import annotations
 
 import sys
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -221,13 +220,12 @@ def _webdav(error):
 
 
 def _gdrive(error):
+    # httpx on the pinned transport since bead 9buo8; the token step raises,
+    # as OneDrive's does above.
     adapter = get_adapter("gdrive", {
         "service_account_json": {"type": "service_account"}, "folder_id": "F1",
     })
-    service = MagicMock()
-    service.files.return_value.list.return_value.execute.side_effect = error
-    adapter._validate_endpoint = lambda: None
-    adapter._get_service = lambda: service
+    adapter._access_token = AsyncMock(side_effect=error)
     return adapter, "Google Drive", "folder or file"
 
 
@@ -245,23 +243,17 @@ ADAPTERS = {
 }
 
 
-# googleapiclient.errors.HttpError's name and shape (``resp.status``); the
-# Dropbox stand-in above has the same name and ``status_code`` instead.
-GoogleHttpError = type("HttpError", (Exception,), {})
-
-
 def _error_for(name):
-    """One error per adapter, each in the ``not_found`` category, each quoting SECRET."""
+    """One error per adapter, each in the ``not_found`` category, each quoting SECRET.
+
+    OneDrive and Google Drive (bead 9buo8) both raise httpx's error.
+    """
     if name == "s3":
         return ClientError(
             {"Error": {"Code": "NoSuchKey", "Message": f"password={SECRET}"},
              "ResponseMetadata": {"HTTPStatusCode": 404}},
             "DeleteObject",
         )
-    if name == "gdrive":
-        error = GoogleHttpError(f"<HttpError 404 password={SECRET}>")
-        error.resp = SimpleNamespace(status=404)
-        return error
     if name == "dropbox":
         return HttpError(404, f"not_found password={SECRET}")
     return httpx.HTTPStatusError(

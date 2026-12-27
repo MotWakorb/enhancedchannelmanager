@@ -15,7 +15,7 @@ import ipaddress
 import logging
 import re
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -32,6 +32,7 @@ from security.ssrf import (
     SSRFMode,
     refusal_operator_text,
 )
+from tests._fake_google_drive import service_account
 from tests.conftest import patch_ssrf_dns
 
 LAN_IP = "192.168.1.20"
@@ -136,16 +137,31 @@ def _webdav():
 
 def _gdrive():
     return get_adapter("gdrive", {
-        "service_account_json": {"client_email": "x@y.iam", "token_uri": f"https://{HOST}/token"},
+        "service_account_json": service_account(token_uri=f"https://{HOST}/token"),
         "folder_id": "FID",
     })
 
 
+# ``_SOCKET``: the adapter checks the address inside the pinned transport
+# (Google Drive, bead 9buo8), so what must never run is the socket layer.
+_SOCKET = "socket layer"
+
 CLOUD = [
     (_s3, "_get_client", "The S3 endpoint"),
     (_webdav, None, "The WebDAV server URL"),
-    (_gdrive, "_get_service", "The Google Drive endpoint"),
+    (_gdrive, _SOCKET, "The Google Drive endpoint"),
 ]
+
+
+def _never_target(adapter, builder, never):
+    if builder == _SOCKET:
+        socket_layer = MagicMock()
+        socket_layer.return_value.handle_async_request = never
+        socket_layer.return_value.aclose = AsyncMock()
+        return patch("httpx.AsyncHTTPTransport", socket_layer)
+    if builder:
+        return patch.object(adapter, builder, never)
+    return patch.object(webdav_mod, "pinned_async_client", never)
 
 
 @pytest.mark.asyncio
@@ -153,9 +169,7 @@ CLOUD = [
 async def test_a_cloud_test_connection_does_not_echo_the_address(make, builder, subject, caplog):
     adapter = make()
     never = MagicMock()
-    target = patch.object(adapter, builder, never) if builder else patch.object(
-        webdav_mod, "pinned_async_client", never,
-    )
+    target = _never_target(adapter, builder, never)
     with caplog.at_level(logging.INFO), target, _resolve_to(IMDS):
         result = await adapter.test_connection()
 
@@ -170,12 +184,11 @@ async def test_a_cloud_test_connection_does_not_echo_the_address(make, builder, 
 async def test_a_cloud_upload_does_not_echo_the_address(make, builder, subject, tmp_path, caplog):
     adapter = make()
     never = MagicMock()
-    target = patch.object(adapter, builder, never) if builder else patch.object(
-        webdav_mod, "pinned_async_client", never,
-    )
+    target = _never_target(adapter, builder, never)
     with caplog.at_level(logging.INFO), target, _resolve_to(IMDS):
         result = await adapter.upload(_artifact(tmp_path), "backups/a.zip")
 
     assert result.success is False
     assert result.error == f"{subject} {REFUSED}"
+    assert never.call_count == 0
     assert IMDS in caplog.text

@@ -9,16 +9,12 @@ notification. Each adapter now maps a failure to one of six fixed categories
 as Dropbox and OneDrive already show fixed provider text, and the detail goes
 to the log only.
 
-No real network: the SDK client, the Drive service and the httpx client are
-stubbed; their exceptions are the real classes where the library is installed
-(botocore, httpx) and same-named stand-ins for the Google libraries, which the
-test environment does not install.
+No real network: the S3 client, Google Drive's token step and the httpx client
+are stubbed; their exceptions are the real classes (botocore, httpx). Google
+Drive calls Google with httpx since bead 9buo8.
 """
 from __future__ import annotations
 
-import sys
-import types
-from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import httpx
@@ -31,7 +27,7 @@ from botocore.exceptions import (
     ReadTimeoutError,
 )
 
-from cloud_storage import get_adapter
+from cloud_storage import gdrive_adapter, get_adapter
 from cloud_storage import webdav_adapter as webdav_mod
 from cloud_storage.upload_security import provider_failure_text
 from tests.conftest import patch_ssrf_dns
@@ -207,67 +203,41 @@ async def test_webdav_upload_and_test_show_fixed_category_text(tmp_path, error, 
 # Google Drive
 # ---------------------------------------------------------------------------
 
-class HttpError(Exception):
-    """googleapiclient.errors.HttpError's shape: ``resp.status``."""
-
-    def __init__(self, status: int):
-        self.resp = SimpleNamespace(status=status, reason="x")
-        super().__init__(
-            f"<HttpError {status} when requesting https://www.googleapis.com/drive/v3/files/"
-            f"{FOLDER} returned 'File not found: {FOLDER}'>"
-        )
+# Since bead 9buo8 the adapter calls Google with httpx; these are the errors
+# that raises, each quoting the Folder ID or a host.
+_DRIVE_REQUEST = httpx.Request("GET", f"https://www.googleapis.com/drive/v3/files/{FOLDER}")
 
 
-class RefreshError(Exception):
-    """google.auth.exceptions.RefreshError's name."""
-
-
-class TransportError(Exception):
-    """google.auth.exceptions.TransportError's name."""
-
-
-class ServerNotFoundError(Exception):
-    """httplib2.ServerNotFoundError, which googleapiclient raises on a failed lookup."""
+def _drive_status(status: int, body=None) -> httpx.HTTPStatusError:
+    return httpx.HTTPStatusError(
+        f"Client error '{status}' for url '{_DRIVE_REQUEST.url}': File not found: {FOLDER}",
+        request=_DRIVE_REQUEST,
+        response=httpx.Response(status, json=body or {}, request=_DRIVE_REQUEST),
+    )
 
 
 GDRIVE_CASES = [
-    (HttpError(401), "auth"),
-    (RefreshError(f"invalid_grant for {FOLDER}"), "auth"),
-    (HttpError(403), "permission"),
-    (HttpError(404), "not_found"),
-    (TransportError(f"oauth2.{HOST} unreachable"), "network"),
-    (ServerNotFoundError(f"Unable to find the server at {HOST}"), "network"),
-    (TimeoutError(f"timed out talking to {HOST}"), "timeout"),
-    (HttpError(500), "provider"),
+    (_drive_status(401), "auth"),
+    (_drive_status(400, {"error": "invalid_grant", "error_description": FOLDER}), "auth"),
+    (gdrive_adapter.ServiceAccountKeyError(f"key for {FOLDER}"), "auth"),
+    (_drive_status(403), "permission"),
+    (_drive_status(404), "not_found"),
+    (httpx.ConnectError(f"oauth2.{HOST} unreachable", request=_DRIVE_REQUEST), "network"),
+    (httpx.ReadTimeout(f"timed out talking to {HOST}", request=_DRIVE_REQUEST), "timeout"),
+    (_drive_status(500), "provider"),
     (ValueError(f"bad folder {FOLDER}"), "provider"),
 ]
 GDRIVE_IDS = [f"{type(e).__name__}-{cat}" for e, cat in GDRIVE_CASES]
 
 
-@pytest.fixture
-def fake_googleapiclient():
-    pkg = types.ModuleType("googleapiclient")
-    http_mod = types.ModuleType("googleapiclient.http")
-    http_mod.MediaFileUpload = MagicMock(name="MediaFileUpload")
-    pkg.http = http_mod
-    with patch.dict(sys.modules, {"googleapiclient": pkg, "googleapiclient.http": http_mod}):
-        yield
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("error,category", GDRIVE_CASES, ids=GDRIVE_IDS)
-async def test_gdrive_upload_and_test_show_fixed_category_text(
-    tmp_path, fake_googleapiclient, error, category,
-):
+async def test_gdrive_upload_and_test_show_fixed_category_text(tmp_path, error, category):
     adapter = get_adapter("gdrive", {
         "service_account_json": {"type": "service_account"}, "folder_id": FOLDER,
     })
-    service = MagicMock()
-    service.files.return_value.list.return_value.execute.side_effect = error
-    service.files.return_value.get.return_value.execute.side_effect = error
 
-    with patch.object(adapter, "_validate_endpoint"), \
-         patch.object(adapter, "_get_service", return_value=service):
+    with patch.object(adapter, "_access_token", side_effect=error):
         uploaded = await adapter.upload(_artifact(tmp_path), "a.zip")
         tested = await adapter.test_connection()
 

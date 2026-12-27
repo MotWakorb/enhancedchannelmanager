@@ -1,61 +1,78 @@
 """
-Google Drive cloud storage adapter via service account.
+Google Drive cloud storage adapter: a service account over the Drive v3 REST API.
 
-Security (bead 0i2vt.8):
-* **SSRF chokepoint (.5).** The Google Drive API endpoint host
-  (``www.googleapis.com``) is pre-resolved + denylist-validated via
-  :func:`cloud_storage.upload_security.preresolve_endpoint` before any SDK call
-  — the §9.2 row B4 option (b) "pre-resolve + validate the endpoint host before
-  the SDK call" approach. The endpoint is a fixed Google host (not
-  operator-supplied), so in practice this defends against a poisoned resolver
-  pointing googleapis.com at an internal/metadata address: such a record is
-  denied BEFORE any socket opens.
-* **Event-loop safety.** The googleapiclient is synchronous; every blocking
-  ``.execute()`` call is wrapped in :func:`asyncio.to_thread` so it runs on a
-  worker thread and never blocks the event loop (HARD AC #1).
-* **Stream from disk.** ``MediaFileUpload(..., resumable=True)`` streams the
-  artifact from the on-disk path in chunks — it never reads the whole file
-  into RAM (HARD AC #2).
-* **Credential masking.** A failure surfaced via the non-logging
-  :class:`UploadResult.error` / :class:`ConnectionTestResult.message` sinks is
-  fixed category text (:func:`cloud_storage.upload_security.provider_failure_text`,
-  bead 313r6), never the SDK exception's own text; the logger itself only ever
-  receives known-safe fields (provider, filename, folder id, byte count,
-  duration, exception type) so no credential-derived or SDK-exception string
-  reaches the logs (HARD AC #5).
+No Google SDK (bead 9buo8). The adapter signs the service account's JWT with
+``cryptography``, trades it at Google's token endpoint for an access token
+(the OAuth 2.0 JWT-bearer grant, RFC 7523), and calls Drive v3 with httpx.
+
+SSRF chokepoint. The adapter reaches two fixed Google hosts:
+``oauth2.googleapis.com`` for the token and ``www.googleapis.com`` for Drive v3
+and its resumable uploads. The operator supplies only the service-account key
+and the Folder ID; the key's own ``token_uri`` is never used, and the Folder ID
+and every ID Drive returns are shape-checked before they reach a URL path.
+Every request goes through :class:`security.stream_outbound.SSRFPinnedTransport`:
+one lookup, every record checked under the live outbound mode, then a
+connection to the checked address with the host name kept for TLS and
+``Host:``. Before that, :func:`_checked_url` refuses any URL that is not
+``https`` on one of the two hosts, including the upload-session URL Google
+returns, and redirects are not followed (a 3xx is a failed request). An
+upload's ``webViewLink`` is stored for display, never fetched.
+
+Uploads use Drive's resumable protocol: one session per file, sent in
+:data:`_CHUNK_SIZE` pieces read from disk, so the artifact is never read whole
+into memory. Failures show fixed category text
+(:func:`cloud_storage.upload_security.provider_failure_text`); the log gets
+known-safe fields and the exception type, never Google's error text, the
+token, the signed assertion or the session URL.
 """
 import asyncio
+import base64
 import json
 import logging
+import re
 import time
 from pathlib import Path
+from urllib.parse import quote, urlsplit
+
+import httpx  # ssrf-ok: every client is built on SSRFPinnedTransport, every URL on a fixed host (_checked_url)
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from cloud_storage.remote_path import RemotePathError, split_remote_path
 from cloud_storage.types import CloudStorageAdapter, UploadResult, ConnectionTestResult
 from cloud_storage.upload_security import (
     SSRFError,
     failure_log_text,
-    preresolve_endpoint,
     provider_failure_text,
     refused_destination_text,
 )
-
-# What a refusal names (bead 54kos): the Drive API host or the token endpoint.
-_REFUSAL_SUBJECT = "The Google Drive endpoint"
-# What a not-found failure names (bead 313r6).
-_MISSING = "folder or file"
+from security.stream_outbound import SSRFPinnedTransport
 
 logger = logging.getLogger(__name__)
 
-# Fixed Google Drive API endpoint host — pre-validated through the .5 chokepoint
-# so a poisoned resolver pointing it at an internal address is refused.
-_GOOGLE_API_ENDPOINT = "https://www.googleapis.com/"
+TOKEN_URL = "https://oauth2.googleapis.com/token"
+DRIVE_API = "https://www.googleapis.com/drive/v3"
+UPLOAD_API = "https://www.googleapis.com/upload/drive/v3"
 
-# Google's well-known service-account token-exchange endpoint. Used as the
-# default when the service-account JSON omits ``token_uri`` so the SSRF
-# validation always has a concrete host to check (SEC-1, bead
-# enhancedchannelmanager-uomwu).
-_DEFAULT_TOKEN_URI = "https://oauth2.googleapis.com/token"
+# The only hosts the adapter reaches, over https on the default port.
+_ALLOWED_HOSTS = frozenset({"oauth2.googleapis.com", "www.googleapis.com"})
+# The JWT's audience is Google's token endpoint, whatever the key file says.
+_TOKEN_AUDIENCE = "https://oauth2.googleapis.com/token"
+_JWT_GRANT = "urn:ietf:params:oauth:grant-type:jwt-bearer"
+# Files this app creates or opens, as the SDK-based adapter asked for.
+_SCOPE = "https://www.googleapis.com/auth/drive.file"
+_ASSERTION_LIFETIME = 3600
+# A cached token is renewed this long before Google says it expires.
+_TOKEN_MARGIN = 60
+
+# What a refusal names (bead 54kos).
+_REFUSAL_SUBJECT = "The Google Drive endpoint"
+_PROVIDER = "Google Drive"
+# What a not-found failure names (bead 313r6).
+_MISSING = "folder or file"
+_NOT_A_FOLDER = (
+    "The Google Drive Folder ID names a file, not a folder; check the cloud target settings"
+)
 
 _FOLDER_MIME = "application/vnd.google-apps.folder"
 
@@ -66,56 +83,225 @@ _LIST_PAGE_SIZE = 1000
 # over a subset prunes only files it would also prune over the whole folder.
 _MAX_LIST_PAGES = 100
 
+# One resumable-upload request. Drive wants a multiple of 256 KiB.
+_CHUNK_SIZE = 8 * 1024 * 1024
+# How many answers in a row may leave the upload where it was before it fails.
+_MAX_STALLED_CHUNKS = 3
+
+# Shared drives: a service account has no storage of its own, so its uploads
+# land in a shared drive or a folder shared with it.
+_ALL_DRIVES = {"supportsAllDrives": "true"}
+
+_TIMEOUT = httpx.Timeout(60.0, connect=10.0)
+
+# Drive file and folder IDs, and shared-drive IDs: letters, digits, - and _.
+_DRIVE_ID_RE = re.compile(r"\A[A-Za-z0-9_-]{1,256}\Z")
+
+
+class ServiceAccountKeyError(Exception):
+    """The service-account key cannot sign a token request. Fixed text only."""
+
+
+def _checked_url(url: str) -> str:
+    """Return ``url`` if it is ``https`` on a fixed Google host, else raise.
+
+    Raises:
+        SSRFError: another scheme, host, port or userinfo. Its message names
+            the host for the log; the operator sees fixed text.
+    """
+    parts = urlsplit(url)
+    try:
+        port = parts.port
+    except ValueError:
+        port = -1
+    host = (parts.hostname or "").lower()
+    if (
+        parts.scheme != "https" or host not in _ALLOWED_HOSTS
+        or port not in (None, 443) or parts.username or parts.password
+    ):
+        raise SSRFError(f"Google Drive request to {host or 'no host'} is not a fixed Google host")
+    return url
+
+
+def _drive_id(value) -> str:
+    """Return ``value`` if it has the shape of a Drive ID, else raise ``ValueError``.
+
+    The message never quotes the value.
+    """
+    if not isinstance(value, str) or not _DRIVE_ID_RE.match(value):
+        raise ValueError("Google Drive ID is not a Drive ID")
+    return value
+
 
 def _q(value: str) -> str:
     """Escape ``value`` for a single-quoted string in a Drive ``q`` query."""
     return value.replace("\\", "\\\\").replace("'", "\\'")
 
 
+def _b64(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def _client() -> httpx.AsyncClient:
+    """An httpx client that checks and pins every request and follows no redirect."""
+    return httpx.AsyncClient(
+        timeout=_TIMEOUT, follow_redirects=False, transport=SSRFPinnedTransport(),
+    )
+
+
+def _read_at(handle, offset: int, size: int) -> bytes:
+    handle.seek(offset)
+    return handle.read(size)
+
+
+def _received_through(response: httpx.Response) -> int:
+    """The byte count Google holds after a ``308``: ``Range: bytes=0-N`` is N + 1."""
+    value = response.headers.get("Range")
+    if not value:
+        return 0
+    match = re.fullmatch(r"bytes=0-(\d{1,15})", value.strip())
+    if not match:
+        raise ValueError("Google Drive upload answered an unreadable Range")
+    return int(match.group(1)) + 1
+
+
 class GDriveAdapter(CloudStorageAdapter):
-    """Adapter for Google Drive via service account.
+    """Adapter for Google Drive via a service account.
 
     Required credentials:
-        service_account_json: Full service account key JSON (as string or dict)
-        folder_id: Target Google Drive folder ID
+        service_account_json: the service account's JSON key (text or dict),
+            as the Google Cloud Console downloads it. ``client_email``,
+            ``private_key`` (RSA, PEM) and, optionally, ``private_key_id`` are
+            read; ``token_uri`` is not, the token endpoint is fixed.
+        folder_id: the Drive folder (or shared drive) the backups go in.
 
     Where a file goes (bead enhancedchannelmanager-v3h1u): the Folder ID is
     this provider's root, as the bucket is for S3, and the ``remote_path`` the
     caller passes (the target's Upload Path joined to the file name) names
     subfolders inside it by name. An upload creates any that are missing; a
     listing or delete never creates one. With the default ``/`` Upload Path
-    the file goes into the Folder ID itself, as it always has.
+    the file goes into the Folder ID itself.
+
+    Raises:
+        ValueError: the key is not a JSON object or the Folder ID is not a
+            Drive ID. The message is fixed text that quotes neither.
+        KeyError: a required credential is missing.
     """
 
     def __init__(self, credentials: dict):
         sa_json = credentials["service_account_json"]
-        self.sa_info = json.loads(sa_json) if isinstance(sa_json, str) else sa_json
-        self.folder_id = credentials["folder_id"]
+        if isinstance(sa_json, str):
+            try:
+                sa_json = json.loads(sa_json)
+            except ValueError:
+                raise ValueError("The Google Drive service account key is not valid JSON") from None
+        if not isinstance(sa_json, dict):
+            raise ValueError("The Google Drive service account key is not a JSON object")
+        self.sa_info = sa_json
+        try:
+            self.folder_id = _drive_id(credentials["folder_id"])
+        except ValueError:
+            raise ValueError("The Google Drive Folder ID is not a Drive folder ID") from None
+        self._token: str | None = None
+        self._token_expires = 0.0
 
-    def _resolve_folder(self, service, segments: list[str], create: bool):
+    # -- the token ---------------------------------------------------------
+    def _signed_assertion(self) -> str:
+        """The JWT the token endpoint trades for an access token (RFC 7523)."""
+        email = self.sa_info.get("client_email")
+        pem = self.sa_info.get("private_key")
+        if not isinstance(email, str) or not email or not isinstance(pem, str):
+            raise ServiceAccountKeyError("the service account key lacks client_email or private_key")
+        try:
+            key = serialization.load_pem_private_key(pem.encode("utf-8"), password=None)
+        except Exception:  # noqa: BLE001 - any unreadable key is the same operator failure
+            raise ServiceAccountKeyError("the service account private key is unreadable") from None
+        if not isinstance(key, rsa.RSAPrivateKey):
+            raise ServiceAccountKeyError("the service account private key is not an RSA key")
+        header = {"alg": "RS256", "typ": "JWT"}
+        key_id = self.sa_info.get("private_key_id")
+        if isinstance(key_id, str) and key_id:
+            header["kid"] = key_id
+        now = int(time.time())
+        claims = {
+            "iss": email, "scope": _SCOPE, "aud": _TOKEN_AUDIENCE,
+            "iat": now, "exp": now + _ASSERTION_LIFETIME,
+        }
+        signing_input = ".".join(
+            _b64(json.dumps(part, separators=(",", ":")).encode("utf-8"))
+            for part in (header, claims)
+        )
+        signature = key.sign(signing_input.encode("ascii"), padding.PKCS1v15(), hashes.SHA256())
+        return f"{signing_input}.{_b64(signature)}"
+
+    async def _access_token(self, client: httpx.AsyncClient) -> str:
+        if self._token and time.monotonic() < self._token_expires:
+            return self._token
+        assertion = self._signed_assertion()
+        resp = await client.post(
+            _checked_url(TOKEN_URL),
+            data={"grant_type": _JWT_GRANT, "assertion": assertion},
+        )
+        resp.raise_for_status()
+        body = resp.json()
+        token = body.get("access_token") if isinstance(body, dict) else None
+        if not isinstance(token, str) or not token:
+            raise ValueError("Google token endpoint answered no access token")
+        lifetime = body.get("expires_in")
+        if not isinstance(lifetime, (int, float)) or isinstance(lifetime, bool):
+            lifetime = _ASSERTION_LIFETIME
+        self._token = token
+        self._token_expires = time.monotonic() + max(float(lifetime) - _TOKEN_MARGIN, 0.0)
+        return token
+
+    async def _call(
+        self, client: httpx.AsyncClient, method: str, url: str, *,
+        params: dict | None = None, json_body: dict | None = None,
+        headers: dict | None = None,
+    ) -> httpx.Response:
+        """One authorised Drive request; any answer but 2xx raises."""
+        token = await self._access_token(client)
+        resp = await client.request(
+            method, _checked_url(url), params=params, json=json_body,
+            headers={"Authorization": f"Bearer {token}", **(headers or {})},
+        )
+        resp.raise_for_status()
+        return resp
+
+    # -- folders -----------------------------------------------------------
+    async def _find(self, client, parent: str, name: str | None, folders_only: bool) -> list[str]:
+        """The IDs of the (folder, if ``folders_only``) items named ``name`` in ``parent``."""
+        q = f"'{_q(parent)}' in parents and trashed=false"
+        if name is not None:
+            q = f"name='{_q(name)}' and {q}"
+        if folders_only:
+            q = f"{q} and mimeType='{_FOLDER_MIME}'"
+        resp = await self._call(client, "GET", f"{DRIVE_API}/files", params={
+            "q": q, "fields": "files(id)", "pageSize": "100",
+            "includeItemsFromAllDrives": "true", **_ALL_DRIVES,
+        })
+        files = resp.json().get("files") or []
+        return [_drive_id(f.get("id")) for f in files]
+
+    async def _resolve_folder(self, client, segments: list[str], create: bool) -> str | None:
         """Walk ``segments`` down from the Folder ID; return the last folder's ID.
 
-        Blocking (Drive SDK calls); run it in a worker thread. Returns ``None``
-        when a folder is missing and ``create`` is false.
+        Returns ``None`` when a folder is missing and ``create`` is false.
         """
         parent = self.folder_id
         for name in segments:
-            found = service.files().list(
-                q=(
-                    f"name='{_q(name)}' and '{_q(parent)}' in parents and "
-                    f"mimeType='{_FOLDER_MIME}' and trashed=false"
-                ),
-                fields="files(id)",
-            ).execute().get("files", [])
+            found = await self._find(client, parent, name, folders_only=True)
             if found:
-                parent = found[0]["id"]
+                parent = found[0]
                 continue
             if not create:
                 return None
-            parent = service.files().create(
-                body={"name": name, "parents": [parent], "mimeType": _FOLDER_MIME},
-                fields="id",
-            ).execute()["id"]
+            resp = await self._call(
+                client, "POST", f"{DRIVE_API}/files",
+                params={"fields": "id", **_ALL_DRIVES},
+                json_body={"name": name, "parents": [parent], "mimeType": _FOLDER_MIME},
+            )
+            parent = _drive_id(resp.json().get("id"))
         return parent
 
     @staticmethod
@@ -126,79 +312,84 @@ class GDriveAdapter(CloudStorageAdapter):
             raise RemotePathError("the path names no file")
         return segments[:-1], segments[-1]
 
-    def _validate_endpoint(self) -> None:
-        """Pre-resolve + denylist-validate both Google API hosts (.5 chokepoint).
+    # -- resumable upload --------------------------------------------------
+    async def _start_session(
+        self, client, existing_id: str | None, metadata: dict | None, size: int,
+    ) -> str:
+        """Open a resumable session; return its URL, checked like any other."""
+        params = {"uploadType": "resumable", "fields": "id,webViewLink", **_ALL_DRIVES}
+        headers = {
+            "X-Upload-Content-Type": "application/octet-stream",
+            "X-Upload-Content-Length": str(size),
+        }
+        if existing_id is None:
+            resp = await self._call(
+                client, "POST", f"{UPLOAD_API}/files",
+                params=params, json_body=metadata, headers=headers,
+            )
+        else:
+            resp = await self._call(
+                client, "PATCH", f"{UPLOAD_API}/files/{quote(existing_id, safe='')}",
+                params=params, headers=headers,
+            )
+        location = resp.headers.get("Location")
+        if not location:
+            raise ValueError("Google Drive opened no upload session")
+        return _checked_url(location)
 
-        Two hosts must be validated BEFORE the Drive service / any socket is
-        built:
+    async def _send(self, client, session: str, local_path: Path, size: int) -> dict:
+        """Send the file to ``session`` in chunks; return Drive's file resource."""
+        token = await self._access_token(client)
+        offset = 0
+        stalled = 0
+        with open(local_path, "rb") as handle:
+            while True:
+                chunk = await asyncio.to_thread(_read_at, handle, offset, _CHUNK_SIZE)
+                if chunk:
+                    content_range = f"bytes {offset}-{offset + len(chunk) - 1}/{size}"
+                else:
+                    # Nothing left to send (or an empty file): ask for the result.
+                    content_range = f"bytes */{size}"
+                resp = await client.put(
+                    session, content=chunk,
+                    headers={"Authorization": f"Bearer {token}", "Content-Range": content_range},
+                )
+                if resp.status_code != 308:
+                    resp.raise_for_status()
+                    return resp.json()
+                received = _received_through(resp)
+                if received > size:
+                    raise ValueError("Google Drive upload holds more bytes than the file")
+                if received <= offset:
+                    stalled += 1
+                    if stalled > _MAX_STALLED_CHUNKS:
+                        raise ValueError("Google Drive upload stopped advancing")
+                else:
+                    stalled = 0
+                offset = received
 
-        * ``_GOOGLE_API_ENDPOINT`` — the fixed Drive API host the SDK calls.
-        * ``token_uri`` — the OAuth token-exchange endpoint from the
-          operator-supplied service-account JSON. ``google-auth`` opens an
-          outbound request to THIS host during ``.execute()`` to mint the bearer
-          token, and it is NOT otherwise routed through the chokepoint. A
-          malicious service-account JSON with
-          ``token_uri=http://169.254.169.254/...`` would otherwise trigger an
-          unvalidated request to the cloud-metadata endpoint (SEC-1, bead
-          enhancedchannelmanager-uomwu). Validating it here fails closed before
-          the token exchange runs.
-
-        Raises :class:`SSRFError` if either host resolves to a denied address.
-        """
-        preresolve_endpoint(_GOOGLE_API_ENDPOINT)
-        token_uri = self.sa_info.get("token_uri") if isinstance(self.sa_info, dict) else None
-        preresolve_endpoint(token_uri or _DEFAULT_TOKEN_URI)
-
-    def _get_service(self):
-        from google.oauth2 import service_account as sa_module  # ssrf-ok: endpoint pre-validated (.5)
-        from googleapiclient.discovery import build  # ssrf-ok: endpoint pre-validated (.5)
-
-        creds = sa_module.Credentials.from_service_account_info(
-            self.sa_info, scopes=["https://www.googleapis.com/auth/drive.file"]
-        )
-        return build("drive", "v3", credentials=creds)
-
+    # -- operations --------------------------------------------------------
     async def upload(self, local_path: Path, remote_path: str) -> UploadResult:
         start = time.time()
         try:
             folders, filename = self._file_segments(remote_path)
-            self._validate_endpoint()
-            from googleapiclient.http import MediaFileUpload  # ssrf-ok: endpoint pre-validated (.5)
-
-            service = self._get_service()
             file_size = local_path.stat().st_size
-
-            parent = await asyncio.to_thread(self._resolve_folder, service, folders, True)
-
-            # Check if file already exists in folder (blocking → executor).
-            existing = await asyncio.to_thread(
-                lambda: service.files().list(
-                    q=f"name='{_q(filename)}' and '{_q(parent)}' in parents and trashed=false",
-                    fields="files(id)",
-                ).execute()
-            )
-
-            # resumable=True streams the artifact from the on-disk path in
-            # chunks — never a whole-file read into RAM.
-            media = MediaFileUpload(str(local_path), resumable=True)
-
-            if existing.get("files"):
-                file_id = existing["files"][0]["id"]
-                result = await asyncio.to_thread(
-                    lambda: service.files().update(
-                        fileId=file_id, media_body=media
-                    ).execute()
-                )
-            else:
-                metadata = {"name": filename, "parents": [parent]}
-                result = await asyncio.to_thread(
-                    lambda: service.files().create(
-                        body=metadata, media_body=media, fields="id,webViewLink"
-                    ).execute()
-                )
+            async with _client() as client:
+                parent = await self._resolve_folder(client, folders, True)
+                existing = await self._find(client, parent, filename, folders_only=False)
+                if existing:
+                    session = await self._start_session(client, existing[0], None, file_size)
+                else:
+                    session = await self._start_session(
+                        client, None, {"name": filename, "parents": [parent]}, file_size,
+                    )
+                result = await self._send(client, session, local_path, file_size)
 
             duration_ms = int((time.time() - start) * 1000)
-            remote_url = result.get("webViewLink", f"gdrive://{result.get('id', '')}")
+            # Display only: stored with the backup, never fetched.
+            link = result.get("webViewLink") if isinstance(result, dict) else None
+            file_id = result.get("id", "") if isinstance(result, dict) else ""
+            remote_url = link if isinstance(link, str) and link else f"gdrive://{file_id}"
             logger.info("[GDRIVE] Uploaded %s (%s bytes, %sms)", filename, file_size, duration_ms)
             return UploadResult(success=True, remote_url=remote_url, file_size=file_size, duration_ms=duration_ms)
         except RemotePathError as e:
@@ -224,21 +415,29 @@ class GDriveAdapter(CloudStorageAdapter):
                 "[GDRIVE] Upload to folder %s failed: %s", self.folder_id, type(e).__name__,
             )
             return UploadResult(
-                success=False, error=provider_failure_text("Google Drive", e, _MISSING),
+                success=False, error=provider_failure_text(_PROVIDER, e, _MISSING),
                 duration_ms=duration_ms,
             )
 
     async def test_connection(self) -> ConnectionTestResult:
         try:
-            self._validate_endpoint()
-            service = self._get_service()
-            folder = await asyncio.to_thread(
-                lambda: service.files().get(fileId=self.folder_id, fields="id,name").execute()
-            )
+            async with _client() as client:
+                resp = await self._call(
+                    client, "GET", f"{DRIVE_API}/files/{quote(self.folder_id, safe='')}",
+                    params={"fields": "id,name,mimeType", **_ALL_DRIVES},
+                )
+                folder = resp.json()
+            if not isinstance(folder, dict):
+                raise ValueError("Google Drive answered no folder")
+            mime = folder.get("mimeType")
+            if mime is not None and mime != _FOLDER_MIME:
+                return ConnectionTestResult(success=False, message=_NOT_A_FOLDER)
+            name = folder.get("name")
+            name = name if isinstance(name, str) else ""
             return ConnectionTestResult(
                 success=True,
-                message=f"Connected to folder '{folder.get('name', self.folder_id)}'",
-                provider_info={"folder_id": self.folder_id, "folder_name": folder.get("name", "")},
+                message=f"Connected to folder '{name or self.folder_id}'",
+                provider_info={"folder_id": self.folder_id, "folder_name": name},
             )
         except SSRFError as e:
             # Fixed text in the result; the refusal's host and address only in
@@ -253,28 +452,22 @@ class GDriveAdapter(CloudStorageAdapter):
                 self.folder_id, type(e).__name__,
             )
             return ConnectionTestResult(
-                success=False, message=provider_failure_text("Google Drive", e, _MISSING),
+                success=False, message=provider_failure_text(_PROVIDER, e, _MISSING),
             )
 
     async def delete(self, remote_path: str) -> bool:
         try:
             folders, filename = self._file_segments(remote_path)
-            self._validate_endpoint()
-            service = self._get_service()
-            parent = await asyncio.to_thread(self._resolve_folder, service, folders, False)
-            if parent is None:
-                # The folder is not there, so neither is the file.
-                return True
-            results = await asyncio.to_thread(
-                lambda: service.files().list(
-                    q=f"name='{_q(filename)}' and '{_q(parent)}' in parents and trashed=false",
-                    fields="files(id)",
-                ).execute()
-            )
-            for f in results.get("files", []):
-                await asyncio.to_thread(
-                    lambda fid=f["id"]: service.files().delete(fileId=fid).execute()
-                )
+            async with _client() as client:
+                parent = await self._resolve_folder(client, folders, False)
+                if parent is None:
+                    # The folder is not there, so neither is the file.
+                    return True
+                for file_id in await self._find(client, parent, filename, folders_only=False):
+                    await self._call(
+                        client, "DELETE", f"{DRIVE_API}/files/{quote(file_id, safe='')}",
+                        params=dict(_ALL_DRIVES),
+                    )
             logger.info("[GDRIVE] Deleted %s", filename)
             return True
         except RemotePathError as e:
@@ -289,7 +482,7 @@ class GDriveAdapter(CloudStorageAdapter):
             # (bead uhk8o).
             logger.warning(
                 "[GDRIVE] Delete from folder %s failed: %s", self.folder_id,
-                failure_log_text("Google Drive", e, _MISSING, detail=False),
+                failure_log_text(_PROVIDER, e, _MISSING, detail=False),
             )
             return False
 
@@ -300,32 +493,36 @@ class GDriveAdapter(CloudStorageAdapter):
         ``nextPageToken`` (bead ine6c). A failed page, or a token that is not
         text, lists nothing. Paging stops after :data:`_MAX_LIST_PAGES` pages
         with what it has; a name repeated across pages (Drive allows two files
-        of one name) is kept once.
+        of one name) is kept once. The query is always the one folder, so a
+        token cannot widen it.
         """
         try:
             folders = split_remote_path(remote_path)
-            self._validate_endpoint()
-            service = self._get_service()
-            parent = await asyncio.to_thread(self._resolve_folder, service, folders, False)
-            if parent is None:
-                return []
-            request = {
-                "q": f"'{_q(parent)}' in parents and trashed=false",
-                "fields": "nextPageToken, files(name)",
-                "pageSize": _LIST_PAGE_SIZE,
-            }
-            names: dict[str, None] = {}
-            for _page in range(_MAX_LIST_PAGES):
-                results = await asyncio.to_thread(
-                    lambda kwargs=dict(request): service.files().list(**kwargs).execute()
-                )
-                names.update((f["name"], None) for f in results.get("files", []))
-                token = results.get("nextPageToken")
-                if token is None or token == "":
-                    return list(names)
-                if not isinstance(token, str):
-                    raise TypeError("Google Drive next page token is not text")
-                request["pageToken"] = token
+            async with _client() as client:
+                parent = await self._resolve_folder(client, folders, False)
+                if parent is None:
+                    return []
+                params = {
+                    "q": f"'{_q(parent)}' in parents and trashed=false",
+                    "fields": "nextPageToken, files(name)",
+                    "pageSize": str(_LIST_PAGE_SIZE),
+                    "includeItemsFromAllDrives": "true",
+                    **_ALL_DRIVES,
+                }
+                names: dict[str, None] = {}
+                for _page in range(_MAX_LIST_PAGES):
+                    resp = await self._call(client, "GET", f"{DRIVE_API}/files", params=params)
+                    results = resp.json()
+                    names.update(
+                        (f["name"], None) for f in results.get("files", [])
+                        if isinstance(f.get("name"), str)
+                    )
+                    token = results.get("nextPageToken")
+                    if token is None or token == "":
+                        return list(names)
+                    if not isinstance(token, str):
+                        raise TypeError("Google Drive next page token is not text")
+                    params["pageToken"] = token
             logger.warning(
                 "[GDRIVE] Listing in folder %s stopped after %d pages; %d names listed",
                 self.folder_id, _MAX_LIST_PAGES, len(names),
@@ -341,6 +538,6 @@ class GDriveAdapter(CloudStorageAdapter):
         except Exception as e:
             logger.warning(
                 "[GDRIVE] List files in folder %s failed: %s", self.folder_id,
-                failure_log_text("Google Drive", e, _MISSING, detail=False),
+                failure_log_text(_PROVIDER, e, _MISSING, detail=False),
             )
             return []

@@ -114,8 +114,12 @@ _PROVIDER_FETCH_MODULES = ("routers/m3u.py", "routers/epg.py")
 # would resolve the name and connect by itself.
 #
 # The OneDrive adapter (bead 73dgw) reaches two fixed Microsoft hosts with an
-# httpx client; it is held to the same rule.
-_PINNED_CLOUD_ADAPTERS = ("cloud_storage/onedrive_adapter.py",)
+# httpx client; it is held to the same rule. So is the Google Drive adapter
+# (bead 9buo8), which reaches two fixed Google hosts and imports no Google SDK.
+_PINNED_CLOUD_ADAPTERS = (
+    "cloud_storage/onedrive_adapter.py",
+    "cloud_storage/gdrive_adapter.py",
+)
 _PINNED_CLIENT_MODULES = (
     _MEDIA_CLIENTS + _DISPATCHARR_CLIENTS + _PROVIDER_FETCH_MODULES + _PINNED_CLOUD_ADAPTERS
 )
@@ -130,7 +134,8 @@ _PINNED_CLIENT_MODULES = (
 # security.ssrf before the SDK call). onedrive/dropbox were DEFERRED to a
 # v0.18.x follow-up (policy decision of 2026-06-17 — drop them from v0.18.0), so they
 # keep their raw outbound calls and remain on the baseline. Bead 73dgw moved
-# onedrive onto SSRFPinnedTransport and off the baseline.
+# onedrive onto SSRFPinnedTransport and off the baseline. Bead 9buo8 replaced
+# the Google SDK in gdrive with httpx on SSRFPinnedTransport.
 #
 # Dropbox stays (bead jg3qf). Its SDK opens its own requests connections, and
 # neither the SDK nor requests is a dependency, so the adapter cannot run in
@@ -441,6 +446,43 @@ class TestCloudStorageChokepointGuard:
         unpinned = source.replace("transport=SSRFPinnedTransport(", "_unpinned=SSRFPinnedTransport(")
         assert _unpinned_outbound(unpinned)
         assert _forbidden_outbound_nodes(source.replace("# ssrf-ok:", "# (tag removed):"))
+
+    def test_gdrive_is_scanned_pinned_and_off_the_baseline(self):
+        """Bead 9buo8: no exemption, and its httpx use is checked too."""
+        scanned = set(_adapter_modules())
+        assert CLOUD_DIR / "gdrive_adapter.py" in scanned
+        assert "gdrive_adapter.py" not in _PRE_8_BASELINE
+        assert "cloud_storage/gdrive_adapter.py" in _PINNED_CLIENT_MODULES
+
+    def test_gdrive_fails_once_its_transport_is_dropped(self):
+        source = (CLOUD_DIR / "gdrive_adapter.py").read_text()
+        assert "transport=SSRFPinnedTransport(" in source
+        unpinned = source.replace("transport=SSRFPinnedTransport(", "_unpinned=SSRFPinnedTransport(")
+        assert _unpinned_outbound(unpinned)
+        assert _forbidden_outbound_nodes(source.replace("# ssrf-ok:", "# (tag removed):"))
+
+    def test_gdrive_has_one_tagged_import_and_no_google_sdk(self):
+        """The only allow-tag is the pinned httpx import; no SDK import can hide behind one."""
+        source = (CLOUD_DIR / "gdrive_adapter.py").read_text()
+        tagged = [line for line in source.splitlines() if _ALLOW_TAG in line]
+        assert len(tagged) == 1 and tagged[0].startswith("import httpx")
+        tree = ast.parse(source)
+        roots = {
+            alias.name.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.Import)
+            for alias in node.names
+        } | {
+            node.module.split(".")[0] for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom) and node.module
+        }
+        assert not roots & {"google", "googleapiclient"}
+
+    @pytest.mark.docs_content
+    def test_the_gdrive_hosts_are_documented(self):
+        """Bead 9buo8: the doc lists the adapter's two hosts and why."""
+        doc = (BACKEND_DIR.parent / "docs" / "security" / "stream_outbound_ssrf.md").read_text()
+        assert "### The Google Drive adapter" in doc
+        assert "`oauth2.googleapis.com`" in doc
+        assert "`www.googleapis.com`" in doc
 
     @pytest.mark.docs_content
     def test_the_dropbox_exemption_is_documented(self):

@@ -186,6 +186,8 @@ _TIMEOUT_NAME_PARTS = ("Timeout", "timeout")
 _AUTH_ERROR_NAMES = frozenset({
     "NoCredentialsError", "PartialCredentialsError", "CredentialRetrievalError",
     "RefreshError", "DefaultCredentialsError",
+    # gdrive_adapter: a service-account key that cannot sign (bead 9buo8)
+    "ServiceAccountKeyError",
     # dropbox.exceptions (bead uhk8o)
     "AuthError",
 })
