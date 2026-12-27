@@ -184,6 +184,27 @@ installs dependencies. Use a private aligned venv via `ECM_PYTHON` when repair i
 needed; do not update a shared venv while any process uses it. Ambient Python may
 bootstrap interpreter discovery but is not an implicit test environment.
 
+### Test-only dependencies
+
+`backend/tests/requirements-test.txt` holds the packages the suite needs that
+no image ships. Today that is wsgidav, the WebDAV server
+`tests/test_c0fmc_webdav_real_server.py` runs in-process on 127.0.0.1 to test
+the WebDAV adapter and the DBAS backup task against a real server over HTTP
+and HTTPS (bead `enhancedchannelmanager-c0fmc`). The lock is hash-pinned and
+compiled with `backend/requirements.txt` as a constraint; the command is in
+`requirements-test.in`. CI installs it with `pip install --require-hashes`
+after `requirements.txt`, and `backend/scripts/verify_test_deps.py` fails the
+job if wsgidav is missing. Elsewhere, including the Alpine gate, which installs
+the image's lock only, those tests skip. Install it into your private venv to
+run them:
+
+```bash
+uv pip install --python "$ECM_PYTHON" --require-hashes -r backend/tests/requirements-test.txt
+```
+
+Neither `scripts/generate_sbom.py` nor the Dockerfile reads this file, so it
+changes no SBOM and no image.
+
 ### Completion evidence and local quality wrappers
 
 Each invocation prints `ECM_GATE_START` with a unique `run_id` and receipt path in

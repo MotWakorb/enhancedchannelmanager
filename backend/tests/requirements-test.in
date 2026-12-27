@@ -1,0 +1,19 @@
+# Test-only Python dependencies for the backend suite.
+#
+# Not part of any image: the Dockerfile installs backend/requirements.txt
+# only, and scripts/generate_sbom.py inventories that file and
+# mcp-server/requirements.txt only, so nothing here reaches an image or an
+# SBOM. CI installs this lock after backend/requirements.txt, with hashes
+# (.github/workflows/test.yml, "Install dependencies").
+#
+# Compile with backend/requirements.txt as a constraint, so a shared
+# dependency (PyYAML) keeps the version the image ships and installing this
+# file never changes a runtime package:
+#
+#   uv pip compile backend/tests/requirements-test.in --python-version 3.12 \
+#     --generate-hashes --constraint backend/requirements.txt \
+#     --output-file backend/tests/requirements-test.txt
+#
+# wsgidav (MIT): a real WebDAV server, run in-process on 127.0.0.1 by
+# tests/test_c0fmc_webdav_real_server.py (bead enhancedchannelmanager-c0fmc).
+wsgidav==4.4.1

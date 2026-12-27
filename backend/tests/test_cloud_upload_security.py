@@ -232,67 +232,17 @@ class TestExecutorWrapping:
 
 
 # ===========================================================================
-# Streaming — WebDAV uploads via a file handle, not whole-file bytes
+# WebDAV upload streaming, address pinning and error text live elsewhere
+# (bead qo0uj). The fake client that stood here accepted a sync file object,
+# which the real AsyncClient refuses, and so hid bead qbk4t. Now:
+# * streamed in bounded pieces with a Content-Length, through a real
+#   AsyncClient: tests/test_dn77m_upload_from_open_file.py;
+# * upload, list, download and delete against a real WebDAV server, and the
+#   connection made to the validated address with the host name kept in
+#   Host: tests/test_c0fmc_webdav_real_server.py;
+# * fixed failure text that never carries the exception's own text:
+#   tests/security/test_313r6_cloud_adapter_error_text.py.
 # ===========================================================================
-class TestWebDAVStreaming:
-    @pytest.mark.asyncio
-    async def test_webdav_upload_streams_file_handle(self, tmp_path):
-        adapter = get_adapter("webdav", {
-            "base_url": "https://dav.example.com/files", "username": "u", "password": "secretpw",
-        })
-        artifact = _artifact(tmp_path)
-
-        captured = {}
-        mock_resp = MagicMock()
-        mock_resp.raise_for_status = MagicMock()
-
-        class _FakeClient:
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, *a):
-                return False
-
-            async def put(self, url, content=None, **kw):
-                # content must be a file-like object (streamed), NOT bytes.
-                captured["content_type"] = type(content).__name__
-                captured["is_bytes"] = isinstance(content, (bytes, bytearray))
-                captured["url"] = url
-                return mock_resp
-
-        with _patch_dns("93.184.216.34"):
-            with patch.object(webdav_mod, "pinned_async_client", return_value=_FakeClient()):
-                result = await adapter.upload(artifact, "a.zip")
-
-        assert result.success is True
-        assert captured["is_bytes"] is False, "WebDAV buffered the whole file into RAM"
-        # The connect URL is pinned to the validated IP, not the hostname.
-        assert "93.184.216.34" in captured["url"]
-
-    @pytest.mark.asyncio
-    async def test_webdav_upload_error_is_masked(self, tmp_path):
-        adapter = get_adapter("webdav", {
-            "base_url": "https://dav.example.com/files",
-            "username": "u", "password": "p",
-        })
-
-        class _BoomClient:
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, *a):
-                return False
-
-            async def put(self, *a, **k):
-                raise RuntimeError(
-                    "401 Authorization: Bearer leakedtoken123456 rejected"
-                )
-
-        with _patch_dns("93.184.216.34"):
-            with patch.object(webdav_mod, "pinned_async_client", return_value=_BoomClient()):
-                result = await adapter.upload(_artifact(tmp_path), "a.zip")
-        assert result.success is False
-        assert "leakedtoken123456" not in result.error
 
 
 # ===========================================================================

@@ -628,6 +628,73 @@ NON_ADMIN_LOGIN_NOTICE_SYNC_EXCLUSION_ROLLBACK_REFUSAL_AND_LOCKED_STREAM_PROFILE
 )
 
 
+RESTART_GATE_BULK_COMMIT_REFUSAL_OPEN_FILE_CHECKSUM_REAL_WEBDAV_AND_IGNORED_BUILD_OUTPUT_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/scripts/verify_test_deps.py",
+        "backend/tasks/dbas_backup.py",
+        "frontend/src/components/NotificationCenter.test.tsx",
+        "frontend/src/components/NotificationCenter.tsx",
+    }
+)
+
+
+def _before_restart_gate_bulk_commit_refusal_open_file_checksum_real_webdav_and_ignored_build_output(
+    manifest,
+):
+    key = "restart_gate_bulk_commit_refusal_open_file_checksum_real_webdav_and_ignored_build_output"
+    update = manifest[key]
+    assert update["base_commit"] == "95b5043a45b99a64239773542161da6ba09fcfcb"
+    assert update["beads"] == [
+        "enhancedchannelmanager-xv81s",
+        "enhancedchannelmanager-e0hxz",
+        "enhancedchannelmanager-zj5gx",
+        "enhancedchannelmanager-uuwxd",
+        "enhancedchannelmanager-eh1s2",
+        "enhancedchannelmanager-ojsw3",
+        "enhancedchannelmanager-jf9m3",
+        "enhancedchannelmanager-c0fmc",
+        "enhancedchannelmanager-qo0uj",
+    ]
+    assert update["version"] == "0.18.2-0290"
+    assert update["previous_manifest_sha256"] == (
+        "17af7f39dc4030e9b585e78e6304c7b3ddeaf078c5d1cde924918643dc8f00b0"
+    )
+    assert update["added_files"] == []
+    assert (
+        set(update["changed_files"])
+        == RESTART_GATE_BULK_COMMIT_REFUSAL_OPEN_FILE_CHECKSUM_REAL_WEBDAV_AND_IGNORED_BUILD_OUTPUT_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1307
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_restart_gate_bulk_commit_refusal_open_file_checksum_real_webdav_and_ignored_build_output_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_restart_gate_bulk_commit_refusal_open_file_checksum_real_webdav_and_ignored_build_output(
+        manifest
+    )
+    result = verifier.verify(ROOT, manifest)
+    key = "restart_gate_bulk_commit_refusal_open_file_checksum_real_webdav_and_ignored_build_output"
+    assert result[key] == manifest[key]
+
+
 PROBE_GATE_NOTICE_NAMES_ABORT_LOG_DOWNLOAD_REFUSALS_RESTORE_IDENTITY_SYNC_LOOKUP_OPEN_FILE_UPLOADS_AND_HARD_LINKS_ADDED_FILES = frozenset(
     {
         "frontend/src/components/ChannelsPane.probeNonAdmin.test.tsx",
@@ -680,7 +747,10 @@ PROBE_GATE_NOTICE_NAMES_ABORT_LOG_DOWNLOAD_REFUSALS_RESTORE_IDENTITY_SYNC_LOOKUP
 def _before_probe_gate_notice_names_abort_log_download_refusals_restore_identity_sync_lookup_open_file_uploads_and_hard_links(
     manifest,
 ):
-    key = "probe_gate_notice_names_abort_log_download_refusals_restore_identity_sync_lookup_open_file_uploads_and_hard_links"
+    manifest = _before_restart_gate_bulk_commit_refusal_open_file_checksum_real_webdav_and_ignored_build_output(
+        manifest
+    )
+    key ="probe_gate_notice_names_abort_log_download_refusals_restore_identity_sync_lookup_open_file_uploads_and_hard_links"
     update = manifest[key]
     assert update["base_commit"] == "685e53b79a581e7dca702e50c63027af28693f01"
     assert update["beads"] == [

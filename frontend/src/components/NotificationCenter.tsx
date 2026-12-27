@@ -40,8 +40,9 @@ interface NotificationCenterProps {
   dedupM3uToastSuppressed?: boolean;
   /**
    * Whether the signed-in user is an administrator. The server refuses a
-   * non-admin for mark-read, delete and the probe controls (bead
-   * enhancedchannelmanager-5k016), so those controls are disabled for a
+   * non-admin for mark-read, delete, the probe controls (bead
+   * enhancedchannelmanager-5k016) and Restart Services (bead
+   * enhancedchannelmanager-ojsw3), so those controls are disabled for a
    * non-admin rather than failing on click. Viewing is unaffected. Defaults
    * to `true`, matching an auth-disabled install.
    */
@@ -388,6 +389,7 @@ export function NotificationCenter({
   };
 
   const handleRestartServices = async (notification: Notification) => {
+    if (!isAdmin) return;
     setRestartingFromNotification(notification.id);
     try {
       const result = await api.restartServices();
@@ -645,8 +647,8 @@ export function NotificationCenter({
 
           {!isAdmin && (
             <p className="admin-only-notice" role="note" data-testid="notification-admin-only-notice">
-              Only an administrator can mark notifications read, delete them or control a
-              probe. Controls you can&apos;t use are disabled.
+              Only an administrator can mark notifications read, delete them, control a
+              probe or restart services. Controls you can&apos;t use are disabled.
             </p>
           )}
 
@@ -686,7 +688,8 @@ export function NotificationCenter({
                           e.stopPropagation();
                           handleRestartServices(notification);
                         }}
-                        disabled={restartingFromNotification === notification.id}
+                        disabled={!isAdmin || restartingFromNotification === notification.id}
+                        title={isAdmin ? undefined : ADMIN_ONLY_TITLE}
                       >
                         <span className={`material-icons ${restartingFromNotification === notification.id ? 'spinning' : ''}`}>
                           {restartingFromNotification === notification.id ? 'sync' : 'restart_alt'}

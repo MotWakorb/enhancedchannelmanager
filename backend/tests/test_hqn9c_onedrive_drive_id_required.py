@@ -17,6 +17,7 @@ request at all fails the test.
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -227,11 +228,12 @@ async def test_a_scheduled_backup_to_it_fails_naming_the_drive_id(
         dest_dir.mkdir(parents=True, exist_ok=True)
         zip_path = dest_dir / "ecm-backup-2026-12-27_120000.zip"
         zip_path.write_bytes(b"PK\x03\x04hqn9c")
+        sha = hashlib.sha256(b"PK\x03\x04hqn9c").hexdigest()
         sidecar = Path(str(zip_path) + ".sha256")
-        sidecar.write_text("deadbeef  %s\n" % zip_path.name)
+        sidecar.write_text("%s  %s\n" % (sha, zip_path.name))
         return BackupArtifact(
             zip_path=zip_path, sidecar_path=sidecar,
-            schema_version=1, sha256="deadbeef", file_count=1,
+            schema_version=1, sha256=sha, file_count=1,
         )
 
     notify = AsyncMock(return_value={"id": 1})

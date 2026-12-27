@@ -1200,7 +1200,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "a3f5921347f78d851c43fb94e8162777b6b273fa5fb6e59b65e710b9b5491dc1",
+      "sha256": "b5829852a9f3d762a3882e8fc23f68c7022b6f78c48881dea695fe0bc1403f89",
       "type": "file"
     },
     {
@@ -1374,7 +1374,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "a19cd207fa806a386104813a594b3210c051146f83ffbc1a9d8d93b7799abbbe",
+      "sha256": "78f16ac504e67d060c31e5fc93d7f05dcd2cd9fb83cebe36e68b8288ae3e8708",
       "type": "file"
     },
     {
@@ -1584,7 +1584,7 @@
     {
       "executable": false,
       "path": "backend/scripts/verify_test_deps.py",
-      "sha256": "b56363b4c6840474f60e7dfb29a9c4f99658f8d1f5bbd2810a028d60c50ad1fc",
+      "sha256": "83f7e1b46c438944e71b519437d752253864356ca52988d660a3fb7188d9afba",
       "type": "file"
     },
     {
@@ -1872,7 +1872,7 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_backup.py",
-      "sha256": "3c0df0872d0dab50a041de345d0b85a98b65540fbfa3525e43e6f5e424b2f4d3",
+      "sha256": "063cdb486e31a1127d391f2572a24031744332a99203619d2eec746f6639092f",
       "type": "file"
     },
     {
@@ -2130,7 +2130,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "6893aafdba567c864e46de3b92a598f005d517262a68f9b974ad9757900fdfc4",
+      "sha256": "432e1e561a28577868452423dfc3f938631b36c68cf59cb788982d72b83463b3",
       "type": "file"
     },
     {
@@ -3312,13 +3312,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/NotificationCenter.test.tsx",
-      "sha256": "90ece9ebc04ee2694fce559fa2e7da9be1ba3f20fe976939cc25f187ca364188",
+      "sha256": "fcd96a6cb7f2af01c3ed524f19c4dbc29fa6a1fc9227d38ab53fcc03e4e6e8c6",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/NotificationCenter.tsx",
-      "sha256": "93949c8f0d17c4ca1be985cf15bd5896990207de0c6a03eedf88ca5f5b761812",
+      "sha256": "25692d821e9729d3d1e7982474d57e77adf83ceb4406791be02a502aee7b8897",
       "type": "file"
     },
     {
@@ -13592,5 +13592,32 @@
     "previous_manifest_sha256": "2971bcbd51f08e2cae7895155e3d61c6fad02b3f0bc6f6de1790f66a7dca2dc1",
     "scope": "Channels pane probe controls disabled for a non-admin, the created channel's name in the created-profile notice, aborted requests not logged as failures, a refused saved-backup download shown as the server's message, a refused restore address keeping its live login with the DBAS server_address_refused skip reason and no refused SMTP host written, the sync client's construct-time address check off the event loop with the transport's DNS retries, cloud uploads reading one O_NOFOLLOW-opened file (which also makes real WebDAV uploads work), and a saved-backup download refusing a hard-linked file (beads n9vo6, 6wmh5, 4x5c9, iyl5r, 38uza, b3rb4, wepg0, dn77m, qbk4t, yii02; base 685e53b79, the 0288 merge). frontend/src/components/ChannelsPane.tsx takes isAdmin from frontend/src/App.tsx through frontend/src/components/tabs/ChannelManagerTab.tsx and disables the bulk, group and per-channel probe controls in frontend/src/components/SelectionActionBar.tsx and frontend/src/components/ChannelListItem.tsx and the reset-probe-status button in frontend/src/components/StreamListItem.tsx (updated tests frontend/src/components/SelectionActionBar.test.tsx, frontend/src/components/ChannelListItem.test.tsx and frontend/src/components/StreamListItem.test.tsx; added test frontend/src/components/ChannelsPane.probeNonAdmin.test.tsx). frontend/src/hooks/useEditMode.ts, frontend/src/types/editMode.ts, frontend/src/services/createdChannelProfiles.ts and frontend/src/hooks/useCreatedChannelProfiles.ts carry the created channel's name, which frontend/src/components/CreatedChannelProfilesNotice.tsx renders (updated tests frontend/src/components/CreatedChannelProfilesNotice.test.tsx, frontend/src/hooks/useCreatedChannelProfiles.test.ts and frontend/src/App.bulkCreateStaging.test.tsx). frontend/src/services/httpClient.ts logs an aborted request at debug level only (added test frontend/src/services/httpClient.abort.test.ts). frontend/src/services/api.ts adds checkSavedBackupDownload, which frontend/src/components/settings/BackupRestoreSection.tsx calls before a download (updated test frontend/src/components/settings/BackupRestoreSection.test.tsx; added test frontend/src/services/api.savedBackupDownload.test.ts), and the server_address_refused RestoreSkipReason that frontend/src/components/RestoreCompleteSummary.tsx labels (added test frontend/src/components/RestoreCompleteSummary.38uza.test.tsx). backend/routers/settings.py keeps the login fields with a refused address, backend/dbas/importers/ecm_settings.py skips every held field of a refused destination, SMTP included, with the reason added in backend/dbas/restore_contracts.py. backend/tasks/dbas_sync_client.py makes make_remote_client a coroutine that checks the address through the transport's lookup, and backend/tasks/dbas_sync_engine.py awaits it. backend/cloud_storage/types.py opens the upload file once and reads it positionally; backend/tasks/dbas_backup.py opens the artifact and checksum once and passes them to backend/cloud_storage/s3_adapter.py, backend/cloud_storage/webdav_adapter.py, backend/cloud_storage/gdrive_adapter.py, backend/cloud_storage/onedrive_adapter.py and backend/cloud_storage/dropbox_adapter.py. backend/routers/backup.py refuses a hard-linked saved-backup download after a short re-check. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). Four inventoried files are added, frontend/src/components/ChannelsPane.probeNonAdmin.test.tsx, frontend/src/components/RestoreCompleteSummary.38uza.test.tsx, frontend/src/services/api.savedBackupDownload.test.ts and frontend/src/services/httpClient.abort.test.ts. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
     "version": "0.18.2-0289"
+  },
+  "restart_gate_bulk_commit_refusal_open_file_checksum_real_webdav_and_ignored_build_output": {
+    "added_files": [],
+    "base_commit": "95b5043a45b99a64239773542161da6ba09fcfcb",
+    "beads": [
+      "enhancedchannelmanager-xv81s",
+      "enhancedchannelmanager-e0hxz",
+      "enhancedchannelmanager-zj5gx",
+      "enhancedchannelmanager-uuwxd",
+      "enhancedchannelmanager-eh1s2",
+      "enhancedchannelmanager-ojsw3",
+      "enhancedchannelmanager-jf9m3",
+      "enhancedchannelmanager-c0fmc",
+      "enhancedchannelmanager-qo0uj"
+    ],
+    "changed_files": {
+      "backend/main.py": "a3f5921347f78d851c43fb94e8162777b6b273fa5fb6e59b65e710b9b5491dc1",
+      "backend/routers/backup.py": "a19cd207fa806a386104813a594b3210c051146f83ffbc1a9d8d93b7799abbbe",
+      "backend/scripts/verify_test_deps.py": "b56363b4c6840474f60e7dfb29a9c4f99658f8d1f5bbd2810a028d60c50ad1fc",
+      "backend/tasks/dbas_backup.py": "3c0df0872d0dab50a041de345d0b85a98b65540fbfa3525e43e6f5e424b2f4d3",
+      "frontend/package.json": "6893aafdba567c864e46de3b92a598f005d517262a68f9b974ad9757900fdfc4",
+      "frontend/src/components/NotificationCenter.test.tsx": "90ece9ebc04ee2694fce559fa2e7da9be1ba3f20fe976939cc25f187ca364188",
+      "frontend/src/components/NotificationCenter.tsx": "93949c8f0d17c4ca1be985cf15bd5896990207de0c6a03eedf88ca5f5b761812"
+    },
+    "previous_manifest_sha256": "17af7f39dc4030e9b585e78e6304c7b3ddeaf078c5d1cde924918643dc8f00b0",
+    "scope": "The notification bell's Restart Services disabled for a non-admin, tests pinning that bulk commit refuses a non-admin, the DBAS backup checksum taken from the open file it uploads, the WebDAV adapter tested against a real WebDAV server with the fake client retired, and the seal verifier skipping gitignored build output in a git work tree (beads xv81s, e0hxz, zj5gx, uuwxd, eh1s2, ojsw3, jf9m3, c0fmc, qo0uj; base 95b5043a4, the 0289 merge). frontend/src/components/NotificationCenter.tsx disables the bell's Restart Services action for a non-admin with the shared admin-only title and names it in the admin-only notice (updated test frontend/src/components/NotificationCenter.test.tsx); eh1s2 changes only backend/tests, which is not inventoried. backend/tasks/dbas_backup.py opens the ZIP and its sidecar once before the checksum check and hashes the open ZIP with positional reads; the hash must equal the sidecar's and the builder's, and a mismatch uploads to no target and prunes nothing. backend/scripts/verify_test_deps.py requires wsgidav, the test-only dependency locked in backend/tests/requirements-test.txt. scripts/verify_alpine_application_source.py skips untracked files ignored by a committed, unmodified .gitignore when the root is a git work tree, and reports their count as ignored_untracked_excluded; .gitignore re-admits nine reviewed docs screenshots by name and frontend/test-results/.last-run.json is no longer tracked; neither file is inventoried. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). No inventoried file is added or removed. Changed files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
+    "version": "0.18.2-0290"
   }
 }

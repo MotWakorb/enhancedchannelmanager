@@ -44,6 +44,12 @@ stale/revoked target is a non-silent per-target failure. Every upload routes
 through the ``.5`` SSRF chokepoint, is executor-wrapped, streams from disk, and
 masks credentials in logs. Uploads run ONE AT A TIME (cap=1) to bound memory.
 
+The ZIP and its sidecar are opened once, before the checksum check, and the
+check hashes the open ZIP (bead jf9m3). The hash must match the sidecar and
+the hash the builder computed. A file that does not match is uploaded to no
+target and local retention prunes nothing, so the bytes checked are the bytes
+uploaded even if a name is replaced during the run.
+
 The legacy single ``cloud_target_id`` pre-build gate (below) is unchanged: when
 set, a stale bound target ABORTS the whole run (no artifact) — distinct from the
 ``cloud_targets`` post-build per-target failure path.
@@ -126,6 +132,8 @@ Concurrency: the engine's ``TaskScheduler.run()`` already rejects a second
 concurrent run of the same ``task_id`` (ALREADY_RUNNING guard), so no extra
 self-exclusion is needed here.
 """
+import asyncio
+import hashlib
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
@@ -140,7 +148,13 @@ from cloud_storage.remote_path import (
 )
 from cloud_storage.types import LOCAL_OPEN_FAILED_TEXT
 from cloud_storage.types import REFUSED_TEXT as UPLOAD_REFUSED_TEXT
-from cloud_storage.types import UploadFileRefusedError, open_upload_file
+from cloud_storage.types import (
+    STREAM_CHUNK_BYTES,
+    UploadFileRefusedError,
+    open_upload_file,
+    read_at,
+    upload_file_size,
+)
 from config import CONFIG_DIR
 from services.notification_service import create_notification_internal
 from task_registry import register_task
@@ -160,7 +174,6 @@ from routers.backup import (
     BackupInsufficientSpaceError,
     BackupNotRestorableError,
     build_backup_artifact,
-    verify_artifact_sha256,
 )
 
 logger = logging.getLogger(__name__)
@@ -261,6 +274,57 @@ def _open_artifact_files(artifact) -> tuple[tuple, Optional[str]]:
         )
         return (), (UPLOAD_REFUSED_TEXT if refused else LOCAL_OPEN_FAILED_TEXT)
     return tuple(opened), None
+
+
+# Why an artifact that failed its checksum check was not uploaded. Fixed text.
+CHECKSUM_MISMATCH_TEXT = (
+    "the backup file does not match its SHA-256 checksum, so it was not uploaded"
+)
+
+# A sidecar is one line: a 64-character hash, two spaces and the file name.
+# Anything longer is not a sidecar the builder wrote.
+_SIDECAR_MAX_BYTES = 4096
+
+
+def _sha256_of_open_file(handle) -> str:
+    """The SHA-256 of the open file, read with ``os.pread`` in bounded pieces.
+
+    Positional reads leave the file's shared offset where it was.
+    """
+    digest = hashlib.sha256()
+    size = upload_file_size(handle)
+    offset = 0
+    while offset < size:
+        piece = read_at(handle, offset, min(STREAM_CHUNK_BYTES, size - offset))
+        if not piece:
+            break  # The file shrank; the hash will not match.
+        digest.update(piece)
+        offset += len(piece)
+    return digest.hexdigest()
+
+
+def _artifact_matches_checksum(artifact, files: tuple) -> bool:
+    """Whether the open ZIP matches its open sidecar and the builder's hash (bead jf9m3).
+
+    ``files`` is the ``(zip_file, sidecar_file)`` pair from
+    :func:`_open_artifact_files`: the very files every target uploads. Both
+    are read with ``os.pread``, so their positions do not move. The hash must
+    equal the sidecar's and ``artifact.sha256``, the hash the builder computed
+    before publishing the file, so a ZIP and sidecar replaced as a matching
+    pair are refused as well. An unreadable, oversized or empty sidecar fails.
+    """
+    zip_file, sidecar_file = files
+    try:
+        sidecar_size = upload_file_size(sidecar_file)
+        if sidecar_size > _SIDECAR_MAX_BYTES:
+            return False
+        sidecar_text = read_at(sidecar_file, 0, sidecar_size).decode("utf-8").strip()
+        expected = sidecar_text.split()[0] if sidecar_text else ""
+        if not expected or expected != artifact.sha256:
+            return False
+        return _sha256_of_open_file(zip_file) == expected
+    except (OSError, UnicodeDecodeError):
+        return False
 
 
 @register_task
@@ -500,24 +564,41 @@ class DbasBackupTask(TaskScheduler):
                 artifact.sha256,
             )
 
-            # NEVER-ZERO precondition: the LOCAL artifact is "verified-successful"
-            # only when its bytes match the SHA-256 sidecar (a checksum-verified
-            # success, NOT merely 'the coroutine returned'). Retention keys off
-            # THIS flag — a corrupt local write prunes nothing.
-            local_verified = verify_artifact_sha256(
-                artifact.zip_path, artifact.sidecar_path
-            )
-            if not local_verified:
-                logger.warning(
-                    "[DBAS_BACKUP] Local artifact %s failed checksum verification; "
-                    "retention will NOT prune (never-zero).", filename,
-                )
+            # Open the ZIP and its sidecar once (bead dn77m): no link followed,
+            # regular files only. The checksum check and every upload read
+            # these open files, never the names (bead jf9m3).
+            files, open_error = _open_artifact_files(artifact)
+            try:
+                # NEVER-ZERO precondition: the LOCAL artifact is
+                # "verified-successful" only when the open ZIP's bytes match
+                # the SHA-256 sidecar and the builder's hash (a checksum-verified
+                # success, NOT merely 'the coroutine returned'). Retention keys
+                # off THIS flag: a corrupt or replaced file prunes nothing.
+                local_verified = False
+                if open_error is None:
+                    local_verified = await asyncio.to_thread(
+                        _artifact_matches_checksum, artifact, files,
+                    )
+                    if not local_verified:
+                        # Upload the unverified file to no target.
+                        open_error = CHECKSUM_MISMATCH_TEXT
+                if not local_verified:
+                    logger.warning(
+                        "[DBAS_BACKUP] Local artifact %s failed checksum verification; "
+                        "retention will NOT prune (never-zero).", filename,
+                    )
 
-            # Cloud-upload step (bead 0i2vt.8). The local artifact is the core
-            # value (host-failure survival starts with a redacted on-disk
-            # backup); uploads are layered on top. When cloud_targets are
-            # configured the run result is the per-target tri-state.
-            upload_summary = await self._upload_to_targets(artifact)
+                # Cloud-upload step (bead 0i2vt.8). The local artifact is the
+                # core value (host-failure survival starts with a redacted
+                # on-disk backup); uploads are layered on top. When
+                # cloud_targets are configured the run result is the
+                # per-target tri-state.
+                upload_summary = await self._upload_to_targets(
+                    artifact, files, open_error,
+                )
+            finally:
+                for handle in files:
+                    handle.close()
 
             run_result = upload_summary["run_result"]  # success|partial|failed
             _bump_metric(run_result)
@@ -899,9 +980,17 @@ class DbasBackupTask(TaskScheduler):
     # Cloud upload (bead 0i2vt.8) — per-target tri-state, SSRF-chokepointed,
     # executor-wrapped, streamed, credential-masked.
     # ------------------------------------------------------------------
-    async def _upload_to_targets(self, artifact) -> dict:
+    async def _upload_to_targets(
+        self, artifact, files: tuple, open_error: Optional[str],
+    ) -> dict:
         """Upload the sealed artifact (+ .sha256 sidecar) to each configured
         enabled target and compute the tri-state run result.
+
+        ``files`` is the ZIP and its sidecar, opened once by the caller with
+        :func:`_open_artifact_files` and checked against the checksum
+        (bead jf9m3); the caller closes them. ``open_error`` is the fixed
+        reason they cannot be uploaded (refused, unopenable, or a checksum
+        mismatch), which fails every target.
 
         Policy decision (2026-06-17): run is 'success' only if ALL configured+
         enabled targets succeed, 'partial' if some, 'failed' if none. Both
@@ -941,30 +1030,24 @@ class DbasBackupTask(TaskScheduler):
         # word and two integers.
         succeeded = 0
         failed = 0
-        # Open the ZIP and its sidecar once, for every target (bead dn77m):
-        # no link followed, regular files only. Every adapter reads these open
-        # files, so a name swapped for a symlink after this point changes
-        # nothing that is uploaded. A refusal fails every target below.
-        files, open_error = _open_artifact_files(artifact)
-        try:
-            for idx, entry in enumerate(self.cloud_targets, start=1):
-                self._set_progress(
-                    current_item="Uploading to cloud target %d/%d..." % (idx, total),
-                    status="running",
-                )
-                tid = entry["cloud_target_id"]
-                cfg_version = entry.get("cloud_credential_version")
-                outcome = await self._upload_one_target(
-                    artifact, tid, cfg_version, files, open_error,
-                )
-                summary["results"].append(outcome)
-                if outcome["success"]:
-                    succeeded += 1
-                else:
-                    failed += 1
-        finally:
-            for handle in files:
-                handle.close()
+        # Every adapter reads the files the caller opened once (bead dn77m),
+        # so a name swapped after that point changes nothing that is
+        # uploaded. A refusal or a checksum mismatch fails every target below.
+        for idx, entry in enumerate(self.cloud_targets, start=1):
+            self._set_progress(
+                current_item="Uploading to cloud target %d/%d..." % (idx, total),
+                status="running",
+            )
+            tid = entry["cloud_target_id"]
+            cfg_version = entry.get("cloud_credential_version")
+            outcome = await self._upload_one_target(
+                artifact, tid, cfg_version, files, open_error,
+            )
+            summary["results"].append(outcome)
+            if outcome["success"]:
+                succeeded += 1
+            else:
+                failed += 1
 
         if succeeded == total:
             run_result = "success"

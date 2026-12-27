@@ -111,7 +111,14 @@ scripts/backend-gate.sh --subset tests/unit/test_version_touchpoint_consistency.
 ```
 
 The latter module exercises the real evidence-producing CLI and rejects stale
-version bytes at each touchpoint. Regenerate and verify `sbom/dev/` **after** the
+version bytes at each touchpoint. Both run in a working checkout: when the
+root is a git work tree, the verifier skips untracked files that a committed,
+unmodified `.gitignore` ignores (build output such as `frontend/.dist_root/`,
+`frontend/junit.xml`, `backend/.coverage`) and counts them in the evidence's
+`ignored_untracked_excluded`. Tracked files, and untracked files that are not
+ignored, are still reported, as are files hidden only by `.git/info/exclude`, a
+personal excludes file, an untracked `.gitignore` or an uncommitted
+`.gitignore` edit. Without `.git` (a `git archive` export) every file counts. Regenerate and verify `sbom/dev/` **after** the
 manifest and pin are final, preserving its existing creation timestamp. Neither
 this source-only preflight nor the targeted subset replaces fresh native CI.
 

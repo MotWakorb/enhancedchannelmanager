@@ -8,10 +8,11 @@ import hashlib
 import json
 import os
 import stat
+import subprocess
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFEST_SHA256 = "17af7f39dc4030e9b585e78e6304c7b3ddeaf078c5d1cde924918643dc8f00b0"
+MANIFEST_SHA256 = "0788e3fdbc20e008b2f9cadb778e8adf11c7bef2138daffb1196a9aab1a6abb5"
 IGNORED_DIRECTORIES = frozenset(
     {
         "node_modules",
@@ -66,6 +67,116 @@ def included(path: Path) -> bool:
     )
 
 
+def _git(root: Path, args: list[str], stdin: bytes | None = None) -> bytes | None:
+    """Run git in ``root`` with no inherited GIT_* redirection; None on any failure.
+
+    Hooks and wrappers export GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE, which
+    would make git answer for some other repository. ``core.excludesFile`` is
+    switched off because a personal ignore file is not reviewed tree content.
+    """
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    try:
+        result = subprocess.run(
+            ["git", "-c", "core.excludesFile=" + os.devnull, *args],
+            cwd=root,
+            env=env,
+            input=stdin,
+            capture_output=True,
+            check=False,
+        )
+    except OSError:
+        return None
+    # check-ignore exits 1 when nothing it was asked about is ignored.
+    if result.returncode != 0 and not (args[0] == "check-ignore" and result.returncode == 1):
+        return None
+    return result.stdout
+
+
+def _parent_directories(relative: str) -> list[str]:
+    parts = relative.split("/")
+    return ["/".join(parts[:index]) for index in range(1, len(parts))]
+
+
+def ignored_untracked_paths(root: Path, candidates: list[str]) -> set[str]:
+    """Return the candidates that are gitignored, untracked build output.
+
+    A candidate is skipped only when all of these hold:
+
+    - ``root`` is itself the top of a git work tree (a ``git archive`` export,
+      or any copy without ``.git``, gets the empty set and strict coverage);
+    - git does not track it, so nothing that ships in a checkout is hidden;
+    - it, or a directory above it, is ignored by a ``.gitignore`` whose
+      working-tree bytes equal the one committed at HEAD. Rules from
+      ``.git/info/exclude``, a personal excludes file, an untracked
+      ``.gitignore`` or uncommitted edits never hide a file, so a forgotten
+      new source file is still reported as extra.
+
+    Any git failure returns the empty set, which is the strict behaviour.
+    """
+    toplevel = _git(root, ["rev-parse", "--show-toplevel"])
+    if toplevel is None or Path(os.fsdecode(toplevel.strip())).resolve() != root.resolve():
+        return set()
+    tracked_output = _git(root, ["ls-files", "-z", "--", "backend", "frontend", "mcp-server"])
+    if tracked_output is None:
+        return set()
+    tracked = set(os.fsdecode(tracked_output).split("\0")) - {""}
+    untracked = sorted(set(candidates) - tracked)
+    if not untracked:
+        return set()
+    queries = sorted(
+        set(untracked).union(*(_parent_directories(path) for path in untracked))
+    )
+    checked = _git(
+        root,
+        ["check-ignore", "-z", "-v", "--stdin"],
+        stdin=b"".join(os.fsencode(path) + b"\0" for path in queries),
+    )
+    if checked is None:
+        return set()
+    fields = os.fsdecode(checked).split("\0")[:-1]
+    if len(fields) % 4:
+        return set()
+    source_of = {
+        fields[index + 3]: fields[index] for index in range(0, len(fields), 4)
+    }
+    sources = sorted(
+        {
+            source
+            for source in source_of.values()
+            if source
+            and not os.path.isabs(source)
+            and PurePosixPath(source).name == ".gitignore"
+            and ".." not in PurePosixPath(source).parts
+            and not source.startswith(".git/")
+        }
+    )
+    committed: set[str] = set()
+    if sources:
+        listed = _git(root, ["ls-tree", "-z", "HEAD", "--", *sources])
+        hashed = _git(root, ["hash-object", "--", *sources])
+        if listed is None or hashed is None:
+            return set()
+        at_head = {}
+        for entry in os.fsdecode(listed).split("\0"):
+            if entry:
+                meta, _, path = entry.partition("\t")
+                at_head[path] = meta.split()[-1]
+        in_tree = dict(zip(sources, os.fsdecode(hashed).split()))
+        committed = {
+            source
+            for source in sources
+            if source in at_head
+            and at_head[source] == in_tree.get(source)
+            and not (root / source).is_symlink()
+        }
+    ignored = {path for path, source in source_of.items() if source in committed}
+    return {
+        path
+        for path in untracked
+        if path in ignored or any(parent in ignored for parent in _parent_directories(path))
+    }
+
+
 def verify(root: Path, manifest: dict) -> dict:
     rows = manifest["files"]
     require(
@@ -92,7 +203,7 @@ def verify(root: Path, manifest: dict) -> dict:
             and bool(path.stat().st_mode & 0o111) == row["executable"],
             "application source bytes or executable bit differ: " + row["path"],
         )
-    actual = set()
+    walked = []
     for name in ["backend", "frontend", "mcp-server"]:
         directory = root / name
         if not directory.exists():
@@ -103,21 +214,27 @@ def verify(root: Path, manifest: dict) -> dict:
                 relative = path.relative_to(root)
                 if not included(relative):
                     directories.remove(name)
-                else:
-                    require(
-                        not path.is_symlink(),
-                        "application source directory symlink forbidden: "
-                        + str(relative),
-                    )
+                elif path.is_symlink():
+                    walked.append((relative.as_posix(), True))
             for name in files:
-                path = Path(current) / name
-                relative = path.relative_to(root)
+                relative = (Path(current) / name).relative_to(root)
                 if included(relative):
-                    require(
-                        not path.is_symlink() and stat.S_ISREG(path.lstat().st_mode),
-                        "regular application source file required: " + str(relative),
-                    )
-                    actual.add(relative.as_posix())
+                    walked.append((relative.as_posix(), False))
+    skipped = ignored_untracked_paths(root, [relative for relative, _ in walked])
+    actual = set()
+    for relative, directory_symlink in walked:
+        if relative in skipped:
+            continue
+        require(
+            not directory_symlink,
+            "application source directory symlink forbidden: " + relative,
+        )
+        path = root / relative
+        require(
+            not path.is_symlink() and stat.S_ISREG(path.lstat().st_mode),
+            "regular application source file required: " + relative,
+        )
+        actual.add(relative)
     expected = {row["path"] for row in rows}
     require(
         actual == expected,
@@ -129,6 +246,7 @@ def verify(root: Path, manifest: dict) -> dict:
     return {
         "status": "PINNED_APPLICATION_SOURCE_ONLY",
         "file_count": len(rows),
+        "ignored_untracked_excluded": len(skipped),
         "manifest_sha256": MANIFEST_SHA256,
         "baseline_application_commit": manifest.get("baseline_application_commit"),
         "approved_application_update": manifest.get("approved_application_update"),
@@ -415,6 +533,9 @@ def verify(root: Path, manifest: dict) -> dict:
         "probe_gate_notice_names_abort_log_download_refusals_restore_identity_sync_lookup_open_file_uploads_and_hard_links": manifest.get(
             "probe_gate_notice_names_abort_log_download_refusals_restore_identity_sync_lookup_open_file_uploads_and_hard_links"
         ),
+        "restart_gate_bulk_commit_refusal_open_file_checksum_real_webdav_and_ignored_build_output": manifest.get(
+            "restart_gate_bulk_commit_refusal_open_file_checksum_real_webdav_and_ignored_build_output"
+        ),
         "legacy_full_restore_round_trip": manifest.get(
             "legacy_full_restore_round_trip"
         ),
@@ -482,7 +603,7 @@ def verify(root: Path, manifest: dict) -> dict:
             for row in rows
             if "adaptation_commit" in row or "adaptation_reason" in row
         ],
-        "scope": "Exact pinned application source candidate, including coordinated Vitest development-tool hardening, post-create profile-intent recovery, shared M3U Changes exclusions, prior group-deletion/probe repairs and version touchpoints, retaining date and container-base compatibility history. Excludes backend tests and Docker-excluded build/cache artifacts. Not independent review, runtime, advisory, publication or deployed approval.",
+        "scope": "Exact pinned application source candidate, including coordinated Vitest development-tool hardening, post-create profile-intent recovery, shared M3U Changes exclusions, prior group-deletion/probe repairs and version touchpoints, retaining date and container-base compatibility history. Excludes backend tests and Docker-excluded build/cache artifacts, and, when the root is a git work tree, untracked files ignored by committed, unmodified .gitignore rules (counted in ignored_untracked_excluded). Not independent review, runtime, advisory, publication or deployed approval.",
     }
 
 
