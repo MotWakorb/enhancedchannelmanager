@@ -20,6 +20,7 @@ vi.mock('../../services/api', () => ({
   ])),
   listSavedBackups: vi.fn(() => Promise.resolve([])),
   getSavedBackupDownloadUrl: vi.fn((f: string) => `/api/backup/saved/${f}`),
+  checkSavedBackupDownload: vi.fn(),
   deleteSavedBackup: vi.fn(),
   restoreSavedBackup: vi.fn(),
   restoreDbasBackupSaved: vi.fn(),
@@ -994,5 +995,50 @@ describe('BackupRestoreSection — saved-backup row actions name their file', ()
     expect(screen.getByRole('button', { name: /^Export YAML/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Restore from YAML...' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Download Full Backup' })).toBeInTheDocument();
+  });
+});
+
+describe('BackupRestoreSection — saved-backup download checks the server first (bead iyl5r)', () => {
+  const zip = {
+    filename: 'ecm-backup-2026-01-01_000000.zip',
+    size_bytes: 1024,
+    created_at: '2026-01-01T00:00:00Z',
+    type: 'zip' as const,
+  };
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(api.listSavedBackups).mockResolvedValue([zip]);
+    vi.mocked(api.getSavedBackupDownloadUrl).mockImplementation((f: string) => `/api/backup/saved/${f}`);
+  });
+
+  it('shows the server message and starts no download when the download is refused', async () => {
+    vi.mocked(api.checkSavedBackupDownload).mockRejectedValue(
+      new Error(`'${zip.filename}' in the backups folder is a symbolic link, not a saved backup file. Nothing was downloaded.`),
+    );
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    render(<BackupRestoreSection isAdmin={true} />);
+    fireEvent.click(await screen.findByRole('link', { name: `Download ${zip.filename}` }));
+
+    await waitFor(() => expect(mockError).toHaveBeenCalledWith(
+      expect.stringContaining('is a symbolic link'), 'Download Failed',
+    ));
+    expect(api.checkSavedBackupDownload).toHaveBeenCalledWith(zip.filename);
+    expect(click).not.toHaveBeenCalled();
+    click.mockRestore();
+  });
+
+  it('starts the browser download once the server accepts it', async () => {
+    vi.mocked(api.checkSavedBackupDownload).mockResolvedValue(undefined);
+    const hrefs: string[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      hrefs.push(this.getAttribute('href') ?? '');
+    });
+    render(<BackupRestoreSection isAdmin={true} />);
+    fireEvent.click(await screen.findByRole('link', { name: `Download ${zip.filename}` }));
+
+    await waitFor(() => expect(hrefs).toEqual([`/api/backup/saved/${zip.filename}`]));
+    expect(mockError).not.toHaveBeenCalledWith(expect.anything(), 'Download Failed');
+    click.mockRestore();
   });
 });

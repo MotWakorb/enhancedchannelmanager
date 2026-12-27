@@ -5298,6 +5298,26 @@ export function getSavedBackupDownloadUrl(filename: string): string {
   return `${API_BASE}/backup/saved/${encodeURIComponent(filename)}`;
 }
 
+/**
+ * Ask the server whether a saved backup can be downloaded, before the browser
+ * navigates to it. A refusal (for example a 400 for a symbolic link) is a JSON
+ * body, which a plain download link would show as raw text in the browser.
+ *
+ * Only the response headers are read: the body is cancelled as soon as they
+ * arrive, so a multi-gigabyte backup is never pulled into memory (nor fetched
+ * twice). The route is GET-only, so there is no HEAD to use. Rejects with the
+ * server's own message.
+ */
+export async function checkSavedBackupDownload(filename: string): Promise<void> {
+  const response = await fetch(getSavedBackupDownloadUrl(filename), { credentials: 'include' });
+  if (!response.ok) {
+    const error = await response.json().catch(() => null);
+    const detail = typeof error?.detail === 'string' ? error.detail : '';
+    throw new Error(detail || `The backup could not be downloaded (HTTP ${response.status}).`);
+  }
+  await response.body?.cancel();
+}
+
 export async function deleteSavedBackup(filename: string): Promise<void> {
   const response = await fetch(`${API_BASE}/backup/saved/${encodeURIComponent(filename)}`, {
     method: 'DELETE',
