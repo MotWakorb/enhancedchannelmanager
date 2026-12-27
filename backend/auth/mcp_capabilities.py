@@ -306,3 +306,67 @@ def mcp_bulk_commit_refusal_detail(refused: list[str]) -> str:
         "MCP may not make the same change through its own route, so a human "
         "operator admin is required. Nothing was applied."
     )
+
+
+# ``POST /api/tasks/{task_id}/run`` and the task schedule routes are
+# allow-listed, and each task does what one or more direct routes do. Without a
+# check per task, a task run would let the sidecar make writes whose direct
+# route refuses it (bead 8mijk: ``auto_creation`` with ``run_all_rules`` runs
+# the pipeline in one shot, ``yaml_backup`` with ``retention_count`` deletes
+# saved backups, ``journal_noise_purge`` deletes journal rows).
+#
+# Each task maps to the direct routes it mirrors. The sidecar may run, cancel
+# or schedule a task only when every one of those routes is on
+# MCP_ALLOWED_ROUTES. A task with no entry is refused, and
+# ``tests/routers/test_8mijk_*`` fails until a new task is classified there.
+# Tasks that no route mirrors (``stats_v2_rollup`` prunes raw telemetry with any
+# retention) have no entry. The privileged tasks in ``routers.tasks`` (cleanup,
+# DBAS backup, restore and sync) are refused before this check.
+#
+# Refused today: auto_creation, yaml_backup, journal_noise_purge, m3u_digest,
+# popularity_calculation and stats_v2_rollup.
+_PROBE_BULK = ("POST", "/api/stream-stats/probe/bulk")
+_M3U_REFRESH = ("POST", "/api/m3u/refresh")
+_REORDER_STREAMS = ("POST", "/api/channels/{channel_id}/reorder-streams")
+MCP_TASK_ROUTES: dict[str, tuple[tuple[str, str], ...]] = {
+    "m3u_refresh": (_M3U_REFRESH,),
+    # Reads Dispatcharr's own refreshes and records the changes, the
+    # post-refresh work an MCP-started refresh already does.
+    "m3u_change_monitor": (_M3U_REFRESH,),
+    "epg_refresh": (("POST", "/api/epg/sources/{source_id}/refresh"),),
+    "dummy_epg_refresh": (
+        ("POST", "/api/dummy-epg/generate"),
+        ("POST", "/api/epg/sources/{source_id}/refresh"),
+    ),
+    # A probe run may reorder each channel's streams afterwards.
+    "stream_probe": (("POST", "/api/stream-stats/probe/all"), _REORDER_STREAMS),
+    "failed_stream_reprobe": (_PROBE_BULK, _REORDER_STREAMS),
+    "epg_event_probe": (_PROBE_BULK, _REORDER_STREAMS),
+    "black_screen_scan": (_PROBE_BULK,),
+    "playback_probe": (_PROBE_BULK,),
+    "struck_stream_cleanup": (("POST", "/api/stream-stats/struck-out/remove"),),
+    "auto_creation": (("POST", "/api/channel-pipeline/run"),),
+    "yaml_backup": (
+        ("POST", "/api/backup/save"),
+        ("DELETE", "/api/backup/saved/{filename}"),
+    ),
+    "journal_noise_purge": (("DELETE", "/api/journal/purge"),),
+    "m3u_digest": (("POST", "/api/m3u/digest/test"),),
+    "popularity_calculation": (("POST", "/api/stats/popularity/calculate"),),
+}
+
+
+def mcp_task_refusal_detail(task_id: str) -> str | None:
+    """The 403 body refusing the sidecar ``task_id``, or None when it may run it."""
+    routes = MCP_TASK_ROUTES.get(task_id)
+    if routes is None:
+        reason = "no route MCP may call makes the same change"
+    else:
+        refused = [f"{method} {path}" for method, path in routes if (method, path) not in MCP_ALLOWED_ROUTES]
+        if not refused:
+            return None
+        reason = f"it does what {' and '.join(refused)} does, and MCP may not call that route"
+    return (
+        f"The MCP service principal cannot run, cancel or schedule the {task_id} task: "
+        f"{reason}, so a human operator admin is required. Nothing was changed."
+    )

@@ -621,7 +621,7 @@
     {
       "executable": false,
       "path": "backend/auth/mcp_capabilities.py",
-      "sha256": "8c51af7bc069da9d37adc6dc7c40dc56bfcf69ca07b36e9f4ac506667b26dcb2",
+      "sha256": "eee43ca54a16f6f641b4dabd0df5b50145401258cec5f9c946e6c96bd84882f1",
       "type": "file"
     },
     {
@@ -900,7 +900,7 @@
       "executable": false,
       "path": "backend/date_placeholders.py",
       "scope": "Existing GNU strftime compatibility adaptation; unchanged native GNU path and recorded baseline vectors in test_date_strftime_compat.py.",
-      "sha256": "420f2901803d08d12eae74f1077b91cf940126c7884dfcd08bf10329dd66db3b",
+      "sha256": "24904207a66289e11cc5f11782f9755078988a9ac4ffeee474a3a683d8b5f87a",
       "type": "file"
     },
     {
@@ -1158,7 +1158,7 @@
     {
       "executable": false,
       "path": "backend/log_utils.py",
-      "sha256": "5007a280f02783fcfd857dbd59ae68d6f56bf608a539d7c2588ab3bbdb55611d",
+      "sha256": "b98daa8e10366f87ead46af7e5c9d455d2a853eec53a3a34585dc76a5a12220f",
       "type": "file"
     },
     {
@@ -1200,7 +1200,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "9014d6d1171ff3577bea43417b816fb4abca9763b506e59311ef3f423fa1e223",
+      "sha256": "2406f65db0fbea9b30ebf8084a9736319dbbc29ffd63724cb20bb46f768b8784",
       "type": "file"
     },
     {
@@ -1374,7 +1374,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "73c97744f11dd057a389fd25d5f09a3589467269baae620e955d43cb01d43a97",
+      "sha256": "42846c72a535cc6e6ed48c6f280830231fa896dbd248d34a746e9a969ab39677",
       "type": "file"
     },
     {
@@ -1548,7 +1548,7 @@
     {
       "executable": false,
       "path": "backend/routers/tasks.py",
-      "sha256": "f7955bac2d2728d6db4d34fd03aea78effb8f4dadad1453e5858c2daa883dad2",
+      "sha256": "87ee4535632d2ee2a52c871f3114a6bedd1c1b6ba2eaaa6790390dd8b7cf001a",
       "type": "file"
     },
     {
@@ -1626,7 +1626,7 @@
     {
       "executable": false,
       "path": "backend/services/attribution_reconciler.py",
-      "sha256": "1af34a334be7c81725bc60a44dd7a973a8d1109a35862c3f25accb1537bbeeaf",
+      "sha256": "5c09a02c199bb46d1a7e20549240d690151e27ac253a3e9c660a67944dc83258",
       "type": "file"
     },
     {
@@ -2130,7 +2130,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "c6e3d0209aa8de93f94d2d376e61064c31156b57f0d803c89933dcfa1cb7b31a",
+      "sha256": "f0b9427ccf079a609bf1f0a099ae02a80b79d118ed0b88671f53f0aac8087800",
       "type": "file"
     },
     {
@@ -7087,7 +7087,7 @@
       "executable": false,
       "path": "mcp-server/Dockerfile",
       "baseline_sha256": "c5362f558ffbb15522bda00cc3a088b6e3e82429123c06720549c8a93e56b125",
-      "adaptation_reason": "ADR-017 stable Alpine 3.24 release-qualified Python base alignment; package floors and application instructions unchanged",
+      "adaptation_reason": "ADR-017 stable Alpine 3.24 release-qualified Python base alignment; later reviewed updates changed this file: pip_removal_update (0.18.2-0133) removes pip and the ensurepip seed wheel after the pip install, mcp_sqlite_floor_update (0.18.2-0186) adds the sqlite-libs floor, and alpine_vendor_fix_floors (0.18.2-0268) raises it to 3.54.1-r1 and adds the busybox 1.37.0-r35 floor",
       "sha256": "7502f6d31b82be773842b18457bd2cc93c40b5fd4be101c24c5706ac061cdef3",
       "type": "file"
     },
@@ -13658,5 +13658,38 @@
     "previous_manifest_sha256": "0788e3fdbc20e008b2f9cadb778e8adf11c7bef2138daffb1196a9aab1a6abb5",
     "scope": "WebDAV uploads creating the missing folders of the Upload Path with MKCOL, an MCP bulk commit refused when it holds an operation type whose direct route the MCP allow-list refuses, DELETE /api/notifications/by-source reachable, the M3U Changes row, permission-denied and toolbar-width fixes, hidden Stats charts out of the tab order, and CI test hygiene (beads 45996, dfq2g, f2a14, met8h, pwx2l, 2zyrk, ejh3k, rltz8, vs444, t1r7d, x4mom, dis93; base 245caaa23, the 0290 merge). backend/cloud_storage/webdav_adapter.py checks the remote path with cloud_storage.remote_path.split_remote_path, creates each folder with MKCOL through the pinned client before the PUT, and returns fixed text for a refused path or a 401, 403 or 507 MKCOL. backend/auth/mcp_capabilities.py maps each bulk-commit operation type to its direct route and lists the refused types; backend/auth/dependencies.py, exported from backend/auth/__init__.py, tells whether a request comes from the MCP sidecar, in every auth posture; backend/routers/channels.py refuses such a batch whole with 403 before any work; mcp-server/tools/channels.py no longer advertises renameChannelGroup and names the four refused types. backend/routers/notifications.py declares the by-source delete route before the delete-by-id route. frontend/src/components/tabs/M3UChangesTab.tsx and frontend/src/components/tabs/M3UChangesTab.css give each change row a sibling expand button, withhold the exclusion controls from a denied user and size the filter selects to their labels (updated test frontend/src/components/tabs/M3UChangesTab.test.tsx). frontend/src/components/tabs/UserStatsPanel.tsx and frontend/src/components/tabs/ProvidersPanel.tsx turn off the accessibility layer of charts inside aria-hidden containers (updated test frontend/src/components/tabs/statsCharts.realRecharts.test.tsx). met8h, pwx2l, 2zyrk, ejh3k and dis93 change only backend/tests, e2e, scripts, .github/workflows/build.yml and playwright.verification.config.ts, none of which is inventoried. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). No inventoried file is added or removed. Changed files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
     "version": "0.18.2-0291"
+  },
+  "date_placeholder_glibc_parity_http_client_log_hierarchy_mcp_task_scope_and_mcp_dockerfile_note": {
+    "added_files": [],
+    "base_commit": "50082ab2a626648e662d82aa825c9048b6b643bf",
+    "beads": [
+      "enhancedchannelmanager-xvlbs",
+      "enhancedchannelmanager-8wpwe",
+      "enhancedchannelmanager-3gzsl",
+      "enhancedchannelmanager-63yri",
+      "enhancedchannelmanager-wmdcl",
+      "enhancedchannelmanager-5i9kq",
+      "enhancedchannelmanager-wf6dq.25",
+      "enhancedchannelmanager-8mijk",
+      "enhancedchannelmanager-560cv",
+      "enhancedchannelmanager-2u1yb",
+      "enhancedchannelmanager-l8f0j"
+    ],
+    "changed_adaptation_reasons": {
+      "mcp-server/Dockerfile": "ADR-017 stable Alpine 3.24 release-qualified Python base alignment; package floors and application instructions unchanged"
+    },
+    "changed_files": {
+      "backend/auth/mcp_capabilities.py": "8c51af7bc069da9d37adc6dc7c40dc56bfcf69ca07b36e9f4ac506667b26dcb2",
+      "backend/date_placeholders.py": "420f2901803d08d12eae74f1077b91cf940126c7884dfcd08bf10329dd66db3b",
+      "backend/log_utils.py": "5007a280f02783fcfd857dbd59ae68d6f56bf608a539d7c2588ab3bbdb55611d",
+      "backend/main.py": "9014d6d1171ff3577bea43417b816fb4abca9763b506e59311ef3f423fa1e223",
+      "backend/routers/backup.py": "73c97744f11dd057a389fd25d5f09a3589467269baae620e955d43cb01d43a97",
+      "backend/routers/tasks.py": "f7955bac2d2728d6db4d34fd03aea78effb8f4dadad1453e5858c2daa883dad2",
+      "backend/services/attribution_reconciler.py": "1af34a334be7c81725bc60a44dd7a973a8d1109a35862c3f25accb1537bbeeaf",
+      "frontend/package.json": "c6e3d0209aa8de93f94d2d376e61064c31156b57f0d803c89933dcfa1cb7b31a"
+    },
+    "previous_manifest_sha256": "bbed88850b13117ed38dc25d9195882705998f48c1ed952f422e067a92c625c0",
+    "scope": "Channel Pipeline date placeholders matching glibc on musl, HTTP client log redaction covering the httpx and httpcore logger hierarchy, the MCP sidecar refused the tasks whose direct routes refuse it, umask-independent owned package and resdet modes, CI workflow lint, test-only coverage and nits, and the mcp-server/Dockerfile row note corrected (beads xvlbs, 8wpwe, 3gzsl, 63yri, wmdcl, 5i9kq, wf6dq.25, 8mijk, 560cv, 2u1yb, l8f0j; base 50082ab2a, the 0291 merge). backend/date_placeholders.py applies CPython's own %z, %:z, %Z and %f substitution on the musl path before rendering what glibc would receive, computes %U and %W directly, pads %s with spaces and returns an empty string for output wider than CPython's strftime buffer without building it; the native GNU path is unchanged. backend/log_utils.py filters every existing httpx and httpcore logger at install and has the record factory redact records from any logger under those roots. backend/auth/mcp_capabilities.py maps each task to the direct routes it mirrors (MCP_TASK_ROUTES) and backend/routers/tasks.py refuses the sidecar's run, cancel, configure and schedule requests for a task whose routes are not all allow-listed, recognising the sidecar by its credential as well as its principal; auto_creation, yaml_backup, journal_noise_purge, m3u_digest, popularity_calculation and stats_v2_rollup are refused. backend/services/attribution_reconciler.py gains a comment only (3gzsl). The mcp-server/Dockerfile row's adaptation_reason no longer says its package floors are unchanged; its prior text is recorded in changed_adaptation_reasons and its bytes are unchanged (l8f0j). wmdcl, 5i9kq, wf6dq.25, 63yri, 560cv and 2u1yb change only scripts, .github/workflows, backend/tests, docs and the changelog, none of which is inventoried. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). No inventoried file is added or removed. Changed files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
+    "version": "0.18.2-0292"
   }
 }

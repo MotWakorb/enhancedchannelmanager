@@ -29,7 +29,7 @@ from unittest.mock import patch
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from auth.mcp_capabilities import is_mcp_route_allowed
+from auth.mcp_capabilities import is_mcp_route_allowed, mcp_task_refusal_detail
 from tests._admin_gate_harness import DeadClient, Posture, bearer, seed_user, sidecar_headers
 
 ABSENT = 999_881
@@ -213,7 +213,14 @@ async def test_mcp_sidecar_principal(async_client, case):
     with Posture(sidecar=True, extra=_dead_clients()):
         response = await _send(case, headers)
     if is_mcp_route_allowed(case.method, case.template):
-        assert response.status_code not in (401, 403), response.text
+        if case.template.startswith("/api/tasks/{task_id}"):
+            # Past the gate, the task routes refuse the sidecar a task no
+            # route it may call mirrors, an unknown one included (bead 8mijk).
+            # That handler refusal names the task; the gate's would not.
+            assert response.status_code == 403, response.text
+            assert response.json()["detail"] == mcp_task_refusal_detail(ABSENT_TASK)
+        else:
+            assert response.status_code not in (401, 403), response.text
     else:
         assert response.status_code == 403, response.text
         assert "not authorized for this operation" in response.json()["detail"]

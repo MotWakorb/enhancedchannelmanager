@@ -12,7 +12,7 @@ import subprocess
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFEST_SHA256 = "bbed88850b13117ed38dc25d9195882705998f48c1ed952f422e067a92c625c0"
+MANIFEST_SHA256 = "761cec92c0697a48a57675bd3c0f273bd2be32114879e59678c62fefb097c487"
 IGNORED_DIRECTORIES = frozenset(
     {
         "node_modules",
@@ -538,6 +538,9 @@ def verify(root: Path, manifest: dict) -> dict:
         ),
         "webdav_mkcol_folders_mcp_bulk_commit_scope_notification_route_m3u_changes_and_stats_focus": manifest.get(
             "webdav_mkcol_folders_mcp_bulk_commit_scope_notification_route_m3u_changes_and_stats_focus"
+        ),
+        "date_placeholder_glibc_parity_http_client_log_hierarchy_mcp_task_scope_and_mcp_dockerfile_note": manifest.get(
+            "date_placeholder_glibc_parity_http_client_log_hierarchy_mcp_task_scope_and_mcp_dockerfile_note"
         ),
         "legacy_full_restore_round_trip": manifest.get(
             "legacy_full_restore_round_trip"

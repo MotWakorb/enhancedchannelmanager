@@ -150,6 +150,92 @@ async def test_a_lookup_failure_does_not_block_the_change(async_client, dns, err
     assert [s.ssrf_outbound_mode for s in saved] == ["public_only"]
 
 
+@pytest.fixture
+def mode_checks(monkeypatch):
+    """Record each address check's mode and outcome, in the order they ran.
+
+    The lockout check looks the name up once per mode. The resolver below
+    answers by call order, so this record pins which mode met which answer:
+    a reordering of the two checks fails the test instead of passing it.
+    """
+    from security import stream_outbound
+    from security.ssrf import SSRFError
+
+    real = stream_outbound.validate_outbound_target
+    record: list = []
+
+    async def checked(url, mode=None, **kwargs):
+        try:
+            target = await real(url, mode, **kwargs)
+        except SSRFError as exc:
+            record.append((mode.value, type(exc).__name__))
+            raise
+        record.append((mode.value, "allowed"))
+        return target
+
+    monkeypatch.setattr(stream_outbound, "validate_outbound_target", checked)
+    return record
+
+
+def _answers_in_turn(monkeypatch, *answers):
+    """A resolver giving each lookup the next answer (an address or an exception)."""
+    queue = list(answers)
+
+    def resolve(host, port):
+        answer = queue.pop(0)
+        if isinstance(answer, BaseException):
+            raise answer
+        return [ipaddress.ip_address(answer)]
+
+    monkeypatch.setattr("security.ssrf._resolve", resolve)
+    return queue
+
+
+@pytest.mark.asyncio
+async def test_a_lookup_that_fails_only_under_the_stricter_mode_does_not_block(
+    async_client, monkeypatch, mode_checks,
+):
+    """Bead 2u1yb. public_only's lookup fails, and the current mode's lookup
+    would answer with a LAN address. A lookup failure is unknown, not a
+    refusal, so nothing is cut off, the current mode is not even checked, and
+    the change is saved. Counting the failure as a refusal would go on to the
+    current mode's check, find the LAN address allowed and read Dispatcharr as
+    cut off; with a failure in both modes (the test above) the two readings
+    agree, so only this case tells them apart."""
+    queue = _answers_in_turn(
+        monkeypatch, socket.gaierror(socket.EAI_NONAME, "synthetic"), LAN,
+    )
+
+    response, saved = await _patch_mode(async_client, _settings(), "public_only")
+
+    assert mode_checks == [("public_only", "DNSResolutionError")]
+    assert queue == [LAN]
+    assert response.status_code == 200, response.json()
+    assert [s.ssrf_outbound_mode for s in saved] == ["public_only"]
+
+
+@pytest.mark.asyncio
+async def test_a_lookup_that_fails_only_under_the_current_mode_does_not_block(
+    async_client, monkeypatch, mode_checks,
+):
+    """The other half of the rule: the stricter mode refuses the LAN answer, the
+    current mode's lookup fails. Unknown under the current mode is not
+    "allowed", so the change does not count as cutting the server off."""
+    queue = _answers_in_turn(
+        monkeypatch, LAN, socket.gaierror(socket.EAI_NONAME, "synthetic"),
+    )
+
+    response, saved = await _patch_mode(async_client, _settings(), "public_only")
+
+    assert mode_checks == [
+        ("public_only", "SSRFError"),
+        ("lan_friendly", "DNSResolutionError"),
+    ]
+    assert queue == []
+    assert response.status_code == 200, response.json()
+    assert [s.ssrf_outbound_mode for s in saved] == ["public_only"]
+
+
 @pytest.mark.asyncio
 async def test_a_server_already_refused_under_the_current_mode_does_not_block(async_client, dns):
     # The change does not cut off what the current mode already refuses.

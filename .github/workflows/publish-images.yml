@@ -324,13 +324,15 @@ jobs:
             echo "::error::Refusing publication of $SHA: the policy decision is for branch '$decided_branch', not '$BRANCH'"
             exit 1
           fi
-          echo "publishable=true" >> "$GITHUB_OUTPUT"
-          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
-          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
-          echo "build_run_id=$(jq -r '.build_run_id' <<<"$decision")" >> "$GITHUB_OUTPUT"
-          for name in ecm_amd64 ecm_arm64 mcp_amd64 mcp_arm64; do
-            echo "$name=$(jq -r --arg name "$name" '.digests[$name]' <<<"$decision")" >> "$GITHUB_OUTPUT"
-          done
+          {
+            echo "publishable=true"
+            echo "sha=$SHA"
+            echo "branch=$BRANCH"
+            echo "build_run_id=$(jq -r '.build_run_id' <<<"$decision")"
+            for name in ecm_amd64 ecm_arm64 mcp_amd64 mcp_arm64; do
+              echo "$name=$(jq -r --arg name "$name" '.digests[$name]' <<<"$decision")"
+            done
+          } >> "$GITHUB_OUTPUT"
 
   publish-amd64:
     name: Publish Images (AMD64)

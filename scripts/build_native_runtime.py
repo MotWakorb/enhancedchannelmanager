@@ -20,6 +20,7 @@ import shlex
 import shutil
 import socket
 import ssl
+import stat
 import subprocess
 import sys
 import tarfile
@@ -919,6 +920,23 @@ def validate_embedded_go_version(text: str, binary: Path, *, go_version: str) ->
         text.startswith(f"{binary}: go{go_version}\n"),
         "embedded Go version of the built binary mismatch",
     )
+
+
+def normalize_modes(root: Path) -> None:
+    """Give ``root``, its directories and regular files umask-independent modes.
+
+    Directories become 0o755. A regular file becomes 0o755 when any execute bit
+    is set, else 0o644. Docker COPY keeps the checkout's modes, so without this
+    a builder under umask 002 records group-writable modes that a umask 022
+    build never would (bead enhancedchannelmanager-wmdcl). Symlinks are left
+    alone, and a privileged bit is dropped rather than carried into evidence.
+    """
+    for path in [root, *root.rglob("*")]:
+        mode = path.lstat().st_mode
+        if stat.S_ISDIR(mode):
+            path.chmod(0o755)
+        elif stat.S_ISREG(mode):
+            path.chmod(0o755 if mode & 0o111 else 0o644)
 
 
 def owned_artifacts(root: Path) -> list[dict]:

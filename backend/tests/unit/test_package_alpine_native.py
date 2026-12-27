@@ -5,7 +5,10 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
 import re
+import shutil
+import stat
 from pathlib import Path
 
 import pytest
@@ -303,3 +306,122 @@ def test_owned_package_rejects_reentry_of_gosu(packager, tmp_path, relative):
 def test_owned_package_license_metadata_is_resdet_and_kiss_fft_only(packager):
     """gosu's Apache-2.0 and the retired FFmpeg's GPL leave the APK metadata."""
     assert packager.LICENSES == ("BSD-3-Clause", "LGPL-2.1-only", "MIT")
+
+
+def _fixed_mode_component(packager, directory: Path) -> dict:
+    """Component evidence whose recorded modes do not depend on the test umask.
+
+    Component file modes are bound by the component's own receipt, so they
+    are fixed here; the umask under test varies only what the packager writes.
+    """
+    files = {
+        "root/usr/local/bin/resdet": (b"owned executable bytes", 0o755),
+        "root/usr/share/doc/resdet/COPYING": (b"owned notice", 0o644),
+        "sources/resdet.tar.gz": (b"opaque source archive", 0o644),
+    }
+    for relative, (data, mode) in files.items():
+        path = directory / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        path.chmod(mode)
+    recipe, status = packager.COMPONENTS["resdet"]
+    record = {
+        "recipe_sha256": recipe,
+        "status": status,
+        "architecture": "amd64",
+        "owned_artifacts": packager.owned_artifacts(directory / "root"),
+        "source_files": packager.owned_artifacts(directory / "sources"),
+    }
+    receipt = directory / "build-output.json"
+    receipt.write_text(json.dumps(record))
+    receipt.chmod(0o644)
+    return record
+
+
+def _stage_under_umask(packager, tmp_path: Path, umask: int) -> Path:
+    """Stage the owned payload as a checkout made under ``umask`` would.
+
+    Docker COPY keeps the checkout's modes, so under umask 002 the packager
+    script arrives as 0o775 (bead enhancedchannelmanager-wmdcl).
+    """
+    previous = os.umask(umask)
+    try:
+        base = tmp_path / f"umask-{umask:03o}"
+        base.mkdir()
+        helper = base / "checkout/package_alpine_native.py"
+        helper.parent.mkdir()
+        shutil.copyfile(ROOT / "scripts/package_alpine_native.py", helper)
+        helper.chmod(0o777 & ~umask)
+        component = base / "resdet"
+        record = _fixed_mode_component(packager, component)
+        stage = base / "payload"
+        packager.stage_payload(
+            {"resdet": component}, {"resdet": record}, stage, "amd64", helper
+        )
+        return stage
+    finally:
+        os.umask(previous)
+
+
+def _modes(stage: Path) -> dict[str, int]:
+    return {
+        path.relative_to(stage).as_posix(): stat.S_IMODE(path.lstat().st_mode)
+        for path in [stage, *stage.rglob("*")]
+        if not path.is_symlink()
+    }
+
+
+def test_staged_package_is_identical_under_group_writable_and_default_umask(
+    packager, tmp_path
+):
+    """Bead enhancedchannelmanager-wmdcl: the builder's umask never reaches the APK.
+
+    Every packaged file and directory, its bytes and its mode, must match
+    between a checkout made under umask 002 and one made under umask 022.
+    """
+    loose = _stage_under_umask(packager, tmp_path, 0o002)
+    strict = _stage_under_umask(packager, tmp_path, 0o022)
+    assert packager.owned_artifacts(loose) == packager.owned_artifacts(strict)
+    assert _modes(loose) == _modes(strict)
+    assert set(_modes(loose).values()) <= {0o644, 0o755}
+    rows = {row["path"]: row for row in packager.owned_artifacts(loose)}
+    assert rows["usr/share/ecm/sources/owned/package_alpine_native.py"]["mode"] == 0o755
+    assert rows["etc/ld-musl-x86_64.path"]["mode"] == 0o644
+    assert rows["usr/share/ecm/provenance/owned/resdet.json"]["mode"] == 0o644
+
+
+def test_umask_002_staged_inventory_satisfies_the_owned_package_verifier(
+    packager, tmp_path
+):
+    """The real verifier, not a restated expectation, accepts the 002 build."""
+    stage = _stage_under_umask(packager, tmp_path, 0o002)
+    verifier_spec = importlib.util.spec_from_file_location(
+        "alpine_owned_native", ROOT / "scripts/alpine_owned_native.py"
+    )
+    assert verifier_spec and verifier_spec.loader
+    verifier = importlib.util.module_from_spec(verifier_spec)
+    verifier_spec.loader.exec_module(verifier)
+    raw = (stage / "usr/share/ecm/provenance/owned/resdet.json").read_bytes()
+    recipe, _status = packager.COMPONENTS["resdet"]
+    components = {
+        "resdet": {
+            "recipe_sha256": recipe,
+            "receipt_sha256": hashlib.sha256(raw).hexdigest(),
+        }
+    }
+    helper_sha = hashlib.sha256(
+        (ROOT / "scripts/package_alpine_native.py").read_bytes()
+    ).hexdigest()
+    receipt = {
+        "architecture": "amd64",
+        "status": "SIGNED_OWNED_APK_ONLY",
+        "components": components,
+        "helper_sha256": helper_sha,
+        "package": {"version": packager.package_version(components, helper_sha)},
+        "loader_path": "etc/ld-musl-x86_64.path",
+        "installed_artifacts": packager.owned_artifacts(stage),
+    }
+    result = verifier.bind_components(receipt, {"resdet": raw}, "amd64")
+    assert result["complete_package_entries_verified"] == len(
+        receipt["installed_artifacts"]
+    )

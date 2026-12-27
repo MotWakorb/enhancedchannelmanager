@@ -77,6 +77,20 @@ work and in every mode. Today that refuses `renameChannelGroup`,
 `setProfileMembership`, `restoreChannelGroup` and `clearStreamStats` (bead
 `enhancedchannelmanager-dfq2g`). Human callers are unaffected.
 
+The task routes get the same check per task: running, cancelling and
+scheduling (`POST /api/tasks/{task_id}/run`, `/cancel`, `/schedules`, and
+`DELETE /api/tasks/{task_id}/schedules/{schedule_id}`). `MCP_TASK_ROUTES` maps
+each task to the direct routes whose change it makes, and the sidecar may use a
+task only when every one of those routes is on `MCP_ALLOWED_ROUTES`. A task
+with no entry, an unknown task id included, is refused. The refusal is a `403`
+naming the task and the route, before any work and in every mode. Today that
+refuses `auto_creation` (the one-shot pipeline run; MCP runs the pipeline
+through prepare and commit), `yaml_backup`, `journal_noise_purge`,
+`m3u_digest`, `popularity_calculation` and `stats_v2_rollup`, besides the
+privileged cleanup and DBAS tasks (bead `enhancedchannelmanager-8mijk`).
+`backend/tests/routers/test_8mijk_mcp_task_scope.py` fails until a newly
+registered task is classified.
+
 With authentication off this refuses the sidecar on routes an anonymous caller
 may still use. That is deliberate: the key is an automation credential for the
 MCP tools, and default-deny means it reaches those tools' routes and nothing
