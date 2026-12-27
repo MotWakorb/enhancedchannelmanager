@@ -69,6 +69,10 @@ VERIFICATION_SPECS = {
     "sync-target-preview-edit.spec.ts",
     "post-create-profiles.spec.ts",
     "sync-reporting.spec.ts",
+    # Backend-free since its appPage fixture was overridden to open the
+    # deterministic no-auth shell (enhancedchannelmanager-ejh3k); 70 tests, two
+    # full green runs.
+    "operator-shell.spec.ts",
 }
 ISOLATED_SPECS = {
     "desktop-visual-repairs.spec.ts",
@@ -93,7 +97,6 @@ VISUAL_SPECS = {
 NEEDS_A_RUNNING_APP = {
     "export.spec.ts",
     "dummy-epg.spec.ts",
-    "operator-shell.spec.ts",
     "settings-nav-groups.spec.ts",
     "channel-name-mappings.spec.ts",
     "event-sync-cleanup.spec.ts",
