@@ -324,7 +324,9 @@ def mcp_bulk_commit_refusal_detail(refused: list[str]) -> str:
 # DBAS backup, restore and sync) are refused before this check.
 #
 # Refused today: auto_creation, yaml_backup, journal_noise_purge, m3u_digest,
-# popularity_calculation and stats_v2_rollup.
+# popularity_calculation and stats_v2_rollup. The MCP ``run_task`` and
+# ``create_task_schedule`` tools list them with the privileged tasks, and
+# ``tests/routers/test_oqda9_*`` fails when that list drifts from this table.
 _PROBE_BULK = ("POST", "/api/stream-stats/probe/bulk")
 _M3U_REFRESH = ("POST", "/api/m3u/refresh")
 _REORDER_STREAMS = ("POST", "/api/channels/{channel_id}/reorder-streams")
