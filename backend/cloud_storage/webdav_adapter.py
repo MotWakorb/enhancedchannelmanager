@@ -20,6 +20,12 @@ Security posture (HARD ACs, grooming SRE + Security):
   ``Content-Length``, so the whole artifact is NEVER buffered into RAM
   (HARD AC #2) and the file is never re-opened by path.
 
+* **Missing folders are created (bead 45996).** Before the PUT, each folder
+  of the remote path is created with MKCOL through the same pinned client.
+  An existing folder's 405 (or a 3xx, never followed, or a 409) lets the PUT
+  go ahead; a refused MKCOL (401, 403, 507) is fixed text. The remote path is
+  checked by :func:`cloud_storage.remote_path.split_remote_path` first.
+
 * **Executor safety.** Reads/writes are async httpx calls on the event loop;
   each file read runs in a worker thread. No blocking SDK call runs on the
   loop (HARD AC #1).
@@ -43,6 +49,7 @@ from pathlib import PurePosixPath
 from typing import BinaryIO
 from urllib.parse import quote, urlsplit
 
+from cloud_storage.remote_path import RemotePathError, split_remote_path
 from cloud_storage.types import (
     CloudStorageAdapter,
     ConnectionTestResult,
@@ -65,6 +72,30 @@ from cloud_storage.upload_security import (
 _REFUSAL_SUBJECT = "The WebDAV server URL"
 # What a not-found failure names (bead 313r6).
 _MISSING = "folder or file"
+
+# A refused MKCOL (bead 45996): fixed text, never the server's body or the URL.
+_FOLDER_REFUSED = "The upload folder could not be created on the WebDAV server"
+_FOLDER_REFUSED_TEXT = {
+    401: _FOLDER_REFUSED + ": it did not accept the credentials; check them on the cloud target",
+    403: _FOLDER_REFUSED + ": it refused access; check the account's permissions and the Upload Path",
+    507: _FOLDER_REFUSED + ": it has no space left",
+}
+# MKCOL answers that mean the folder is usable, or may be, so the PUT goes
+# ahead and its own answer decides. 405 is RFC 4918's "already exists"
+# (9.3.1). Some servers answer an existing folder with a redirect to its
+# canonical URL (never followed: the client refuses redirects) or with 409.
+_MKCOL_EXISTS = frozenset({405, 409, 301, 302, 303, 307, 308})
+# A remote path that is not plain (a ".." segment, a backslash, a drive
+# prefix, a control character): refused before any request.
+_PATH_REFUSED_TEXT = "The WebDAV upload path is not a plain folder path inside the target"
+
+
+class _FolderRefused(Exception):
+    """MKCOL was refused with one of the :data:`_FOLDER_REFUSED_TEXT` statuses."""
+
+    def __init__(self, status: int) -> None:
+        super().__init__(f"MKCOL refused with HTTP {status}")
+        self.status = status
 
 logger = logging.getLogger(__name__)
 
@@ -131,12 +162,57 @@ class WebDAVAdapter(CloudStorageAdapter):
             "extensions": {"sni_hostname": target.hostname},
         }
 
+    async def _ensure_folders(self, client, target, folders: list[str]) -> None:
+        """Create each folder of ``folders`` with MKCOL, from the top down (bead 45996).
+
+        A PUT into a folder the server does not have is 409 Conflict (RFC
+        4918 9.7.1), so the folders are made first. Each MKCOL goes through
+        the caller's pinned client, to the validated address, with the same
+        ``Host``, SNI and TLS posture as the PUT; no name is resolved again.
+
+        Args:
+            client: the pinned client the PUT will use.
+            target: the validated target the client connects to.
+            folders: the checked segments of the folder part, in order.
+
+        Raises:
+            _FolderRefused: an MKCOL was answered 401, 403 or 507.
+            httpx.HTTPStatusError: an MKCOL got another answer that is not a
+                success and not one of :data:`_MKCOL_EXISTS`.
+        """
+        path = self._base_path
+        for segment in folders:
+            # Each segment is encoded whole, so "/", "?", "#" and "%" in a
+            # name stay part of it; the trailing "/" names a collection.
+            path = f"{path}/{quote(segment, safe='')}"
+            req = self._request_kwargs(target)
+            resp = await client.request(
+                "MKCOL", pinned_request_url(target, path + "/"), **req,
+            )
+            status = resp.status_code
+            if status in _FOLDER_REFUSED_TEXT:
+                raise _FolderRefused(status)
+            if status in _MKCOL_EXISTS or 200 <= status < 300:
+                continue
+            resp.raise_for_status()
+
     # -- ABC surface -------------------------------------------------------
     async def _upload_open(self, handle: BinaryIO, size: int, remote_path: str) -> UploadResult:
         start = time.time()
         name = PurePosixPath(remote_path).name
         try:
-            target, display_url, connect_url = self._validate(remote_path)
+            # The adapter's own path check (cloud_storage.remote_path): no
+            # "..", backslash, drive prefix or control character reaches the
+            # server, and "a//b" or "./a" is sent as "a/b" and "a".
+            segments = split_remote_path(remote_path)
+        except RemotePathError as e:
+            logger.warning("[WEBDAV] Upload of %s refused: %s", name, e)
+            return UploadResult(
+                success=False, error=_PATH_REFUSED_TEXT,
+                duration_ms=int((time.time() - start) * 1000),
+            )
+        try:
+            target, display_url, connect_url = self._validate("/".join(segments))
             file_size = size
             req = self._request_kwargs(target)
             # A streamed body has no length of its own; without this httpx
@@ -146,6 +222,13 @@ class WebDAVAdapter(CloudStorageAdapter):
             async with pinned_async_client(
                 target, verify=not self.insecure, timeout=UPLOAD_TIMEOUT_SECONDS
             ) as client:
+                # Folders first, then one PUT. Trying the PUT first and
+                # creating folders on 409 would save the MKCOLs when the
+                # folder exists, but a server that refuses the PUT can close
+                # the connection before reading the body, so the client sees
+                # a dropped connection rather than the 409, and the artifact
+                # would be sent twice on the first run into a new folder.
+                await self._ensure_folders(client, target, segments[:-1])
                 # Stream the artifact from the open file in bounded pieces,
                 # never buffering it whole (bead dn77m). An AsyncClient needs
                 # an async body: a sync file object raises before sending.
@@ -174,6 +257,16 @@ class WebDAVAdapter(CloudStorageAdapter):
             return UploadResult(
                 success=False, error=refused_destination_text(_REFUSAL_SUBJECT, e),
                 duration_ms=duration_ms,
+            )
+        except _FolderRefused as e:
+            # Fixed text for the status; never the server's body or the URL.
+            logger.warning(
+                "[WEBDAV] Upload of %s failed: the server refused to create a "
+                "folder of the Upload Path (HTTP %s)", name, e.status,
+            )
+            return UploadResult(
+                success=False, error=_FOLDER_REFUSED_TEXT[e.status],
+                duration_ms=int((time.time() - start) * 1000),
             )
         except Exception as e:
             duration_ms = int((time.time() - start) * 1000)

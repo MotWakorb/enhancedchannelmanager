@@ -216,7 +216,9 @@ async def test_webdav_streams_the_open_file_through_a_real_async_client(monkeypa
         result = await adapter.upload(handle, "backups/a.zip")
 
     assert result.success is True, result.error
-    (request,), (parts,) = recorder.requests, recorder.parts
+    # The "backups" folder is created first (bead 45996), then one PUT.
+    (mkcol, request), (_mkcol_parts, parts) = recorder.requests, recorder.parts
+    assert mkcol.method == "MKCOL"
     assert request.method == "PUT"
     assert b"".join(parts) == ORIGINAL
     assert request.headers["Content-Length"] == str(len(ORIGINAL))

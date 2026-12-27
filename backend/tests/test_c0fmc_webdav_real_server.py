@@ -14,9 +14,13 @@ path is faked.
   ``verify=True``, refuses it; the per-target ``insecure`` opt-in accepts it;
   and once the certificate is trusted, ``verify=True`` accepts it too, so the
   refusal is about trust and nothing else.
+* A missing Upload Path folder (bead 45996): the upload creates each folder
+  with MKCOL, tolerates the answers servers give for one that exists, refuses
+  a path that is not plain before any request, and reports a refused MKCOL
+  with fixed text.
 * Through the DBAS backup task: a scheduled run uploads the artifact and its
   checksum file to the server and prunes older backups there with the
-  adapter's real list and delete.
+  adapter's real list and delete, and a run into a fresh folder creates it.
 
 wsgidav is a test-only dependency (backend/tests/requirements-test.txt).
 CI installs it and scripts/verify_test_deps.py fails the job if it is
@@ -147,15 +151,45 @@ def _self_signed(tmp_path: Path) -> tuple[Path, Path]:
     return cert_path, key_path
 
 
-class _DavServer:
-    """wsgidav serving ``root`` on 127.0.0.1, in a thread, with Basic auth."""
+def _intercepting(app, intercept, requests: list):
+    """Record each request's method and path; let ``intercept`` answer some.
 
-    def __init__(self, root: Path, tls: tuple[Path, Path] | None = None) -> None:
+    ``intercept(method, path)`` returns ``None`` to pass the request to the
+    real server, or ``(status line, headers)`` to answer it here instead.
+    """
+    def wrapped(environ, start_response):
+        method = environ.get("REQUEST_METHOD", "")
+        path = environ.get("PATH_INFO", "")
+        requests.append((method, path))
+        answer = intercept(method, path) if intercept is not None else None
+        if answer is None:
+            return app(environ, start_response)
+        status, headers, *rest = answer
+        body = rest[0] if rest else b""
+        start_response(status, list(headers) + [("Content-Length", str(len(body)))])
+        return [body]
+
+    return wrapped
+
+
+class _DavServer:
+    """wsgidav serving ``root`` on 127.0.0.1, in a thread, with Basic auth.
+
+    ``readonly`` makes the real server refuse every write (403).
+    ``intercept`` answers chosen requests in place of the server (see
+    :func:`_intercepting`; an answer may add a body as a third item). Every request's ``(method, path)`` is appended to
+    ``requests``, with ``path`` as the server decoded it.
+    """
+
+    def __init__(
+        self, root: Path, tls: tuple[Path, Path] | None = None, *,
+        readonly: bool = False, intercept=None,
+    ) -> None:
         self.root = root
         app = WsgiDAVApp({
             "host": "127.0.0.1",
             "port": 0,
-            "provider_mapping": {"/": str(root)},
+            "provider_mapping": {"/": {"root": str(root), "readonly": readonly}},
             "http_authenticator": {
                 "domain_controller": None,
                 "accept_basic": True,
@@ -168,8 +202,10 @@ class _DavServer:
             "logging": {"enable": False},
         })
         self.hosts: list[str] = []
+        self.requests: list[tuple[str, str]] = []
         self._server = make_server(
-            "127.0.0.1", 0, _bounded_body(app, self.hosts),
+            "127.0.0.1", 0,
+            _bounded_body(_intercepting(app, intercept, self.requests), self.hosts),
             server_class=_ThreadingWSGIServer, handler_class=_QuietHandler,
         )
         scheme = "http"
@@ -237,7 +273,7 @@ def _artifact(tmp_path: Path, data: bytes = PAYLOAD) -> Path:
 @pytest.mark.asyncio
 async def test_upload_list_download_and_delete_over_http(dav, tmp_path):
     adapter = dav.adapter()
-    (dav.root / "ecm").mkdir()
+    # No folder made on the server first: the upload creates "ecm" (bead 45996).
     local = _artifact(tmp_path)
 
     connected = await adapter.test_connection()
@@ -366,6 +402,178 @@ async def test_verified_tls_accepts_the_certificate_once_trusted(
 
 
 # ---------------------------------------------------------------------------
+# A missing Upload Path folder is created (bead 45996).
+#
+# Before 45996 the adapter only sent PUT, and a PUT into a folder the server
+# does not have is 409 Conflict (RFC 4918 9.7.1), so every upload into a new
+# Upload Path failed. Now each folder of the path is created with MKCOL, from
+# the top down, before the PUT.
+# ---------------------------------------------------------------------------
+FOLDER_REFUSED_PREFIX = "The upload folder could not be created on the WebDAV server"
+
+
+def _dav_with(tmp_path, **options):
+    root = tmp_path / "dav"
+    root.mkdir()
+    return _DavServer(root, **options)
+
+
+@pytest.mark.asyncio
+async def test_an_upload_creates_nested_missing_folders(dav, tmp_path):
+    """Each missing folder is made, top down, through the validated address.
+
+    The server is named by a host name only the SSRF check's resolver knows,
+    as in the qo0uj test above, so a MKCOL that looked the name up again
+    would fail the suite's DNS guard.
+    """
+    from tests.conftest import patch_ssrf_dns
+
+    port = dav.base_url.rsplit(":", 1)[1]
+    adapter = dav.adapter(base_url="http://dav.c0fmc.test:%s" % port)
+    local = _artifact(tmp_path)
+
+    with patch_ssrf_dns("127.0.0.1"):
+        uploaded = await adapter.upload(local, "ecm/nightly/box1/" + local.name)
+
+    assert uploaded.success is True, uploaded.error
+    assert (dav.root / "ecm" / "nightly" / "box1" / local.name).read_bytes() == PAYLOAD
+    methods = [method for method, _path in dav.requests]
+    assert methods == ["MKCOL", "MKCOL", "MKCOL", "PUT"], dav.requests
+    assert [path.rstrip("/") for _m, path in dav.requests[:3]] == [
+        "/ecm", "/ecm/nightly", "/ecm/nightly/box1",
+    ]
+    assert set(dav.hosts) == {"dav.c0fmc.test:%s" % port}
+
+
+@pytest.mark.asyncio
+async def test_an_upload_into_an_existing_folder_keeps_what_is_there(dav, tmp_path):
+    """wsgidav answers MKCOL on an existing folder with 405 (RFC 4918 9.3.1)."""
+    folder = dav.root / "ecm" / "nightly"
+    folder.mkdir(parents=True)
+    (folder / "notes.txt").write_bytes(b"keep")
+    adapter = dav.adapter()
+    local = _artifact(tmp_path)
+
+    uploaded = await adapter.upload(local, "/ecm/nightly/" + local.name)
+
+    assert uploaded.success is True, uploaded.error
+    assert (folder / local.name).read_bytes() == PAYLOAD
+    assert (folder / "notes.txt").read_bytes() == b"keep"
+    assert [method for method, _path in dav.requests] == ["MKCOL", "MKCOL", "PUT"]
+
+
+@pytest.mark.asyncio
+async def test_an_upload_to_the_root_sends_no_mkcol(dav, tmp_path):
+    adapter = dav.adapter()
+    local = _artifact(tmp_path)
+
+    uploaded = await adapter.upload(local, local.name)
+
+    assert uploaded.success is True, uploaded.error
+    assert dav.requests == [("PUT", "/" + local.name)]
+
+
+@pytest.mark.asyncio
+async def test_folder_names_are_percent_encoded(dav, tmp_path):
+    """A space, ``%``, ``#`` and ``?`` reach the server as part of the name."""
+    adapter = dav.adapter()
+    local = _artifact(tmp_path, b"small")
+    folder = "my backups/50% #1?x"
+
+    uploaded = await adapter.upload(local, folder + "/" + local.name)
+
+    assert uploaded.success is True, uploaded.error
+    assert (dav.root / "my backups" / "50% #1?x" / local.name).read_bytes() == b"small"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("remote", [
+    "../escape/ecm-backup.zip",
+    "ecm/../../ecm-backup.zip",
+    "ecm\\nightly\\ecm-backup.zip",
+])
+async def test_a_path_that_is_not_plain_sends_nothing(dav, tmp_path, remote):
+    adapter = dav.adapter()
+    local = _artifact(tmp_path, b"small")
+
+    uploaded = await adapter.upload(local, remote)
+
+    assert uploaded.success is False
+    assert dav.requests == []
+    assert remote not in uploaded.error
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", [
+    # Some servers redirect a folder URL; the redirect is never followed,
+    # and this one points at another host.
+    ("301 Moved Permanently", [("Location", "http://elsewhere.c0fmc.test/ecm/")]),
+    # Some servers answer 409 for a folder that is already there.
+    ("409 Conflict", []),
+])
+async def test_other_already_exists_answers_are_tolerated(tmp_path, answer):
+    def intercept(method, _path):
+        return answer if method == "MKCOL" else None
+
+    with _dav_with(tmp_path, intercept=intercept) as dav:
+        (dav.root / "ecm").mkdir()
+        adapter = dav.adapter()
+        local = _artifact(tmp_path, b"small")
+
+        uploaded = await adapter.upload(local, "ecm/" + local.name)
+
+    assert uploaded.success is True, uploaded.error
+    assert (dav.root / "ecm" / local.name).read_bytes() == b"small"
+    # Every request went to this server; the redirect was not followed.
+    assert [method for method, _path in dav.requests] == ["MKCOL", "PUT"]
+    assert len(set(dav.hosts)) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_read_only_server_refuses_the_folder_with_fixed_text(tmp_path):
+    """The real server refuses MKCOL with 403; no PUT follows."""
+    with _dav_with(tmp_path, readonly=True) as dav:
+        adapter = dav.adapter()
+        local = _artifact(tmp_path, b"small")
+
+        uploaded = await adapter.upload(local, "ecm/nightly/" + local.name)
+
+    assert uploaded.success is False
+    assert uploaded.error.startswith(FOLDER_REFUSED_PREFIX), uploaded.error
+    assert "permission" in uploaded.error
+    assert [method for method, _path in dav.requests] == ["MKCOL"]
+    assert not (dav.root / "ecm").exists()
+    for leak in ("127.0.0.1", dav.base_url, "ecm", "nightly"):
+        assert leak not in uploaded.error
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("status", "clause"), [
+    ("507 Insufficient Storage", "no space"),
+    ("403 Forbidden", "permission"),
+    ("401 Unauthorized", "credentials"),
+])
+async def test_a_refused_mkcol_names_the_folder_not_the_server_body(tmp_path, status, clause):
+    marker = b"SERVER-BODY-MARKER /secret/path"
+
+    def intercept(method, _path):
+        return (status, [("Content-Type", "text/plain")], marker) if method == "MKCOL" else None
+
+    with _dav_with(tmp_path, intercept=intercept) as dav:
+        adapter = dav.adapter()
+        local = _artifact(tmp_path, b"small")
+
+        uploaded = await adapter.upload(local, "ecm/" + local.name)
+
+    assert uploaded.success is False
+    assert uploaded.error.startswith(FOLDER_REFUSED_PREFIX), uploaded.error
+    assert clause in uploaded.error
+    assert "SERVER-BODY-MARKER" not in uploaded.error
+    assert "127.0.0.1" not in uploaded.error
+    assert [method for method, _path in dav.requests] == ["MKCOL"]
+
+
+# ---------------------------------------------------------------------------
 # Through the DBAS backup task.
 # ---------------------------------------------------------------------------
 @pytest.fixture
@@ -388,26 +596,19 @@ def _reset_metrics():
     observability.reset_for_tests()
 
 
-@pytest.mark.asyncio
-async def test_a_scheduled_backup_uploads_to_the_server_and_prunes_there(
-    dav, tmp_path, test_session, _wire_db, _reset_metrics,
-):
+async def _run_scheduled_backup(dav, tmp_path, test_session, upload_path: str):
+    """Run the DBAS backup task once, uploading to ``dav`` under ``upload_path``.
+
+    Retention keeps the newest backup, so older ones in the folder are pruned.
+    """
     from export_models import CloudStorageTarget
     from routers.backup import BackupArtifact
     from tasks import dbas_backup
     from tasks.dbas_backup import DbasBackupTask
 
-    folder = dav.root / "ecm"
-    folder.mkdir()
-    old = ["ecm-backup-2020-01-0%d_000000.zip" % day for day in (1, 2)]
-    for name in old:
-        (folder / name).write_bytes(b"old")
-        (folder / (name + ".sha256")).write_bytes(b"old")
-    (folder / "notes.txt").write_bytes(b"keep")
-
     target = CloudStorageTarget(
         name="nas", provider_type="webdav", credentials="enc-blob",
-        upload_path="/ecm", enabled=True, credential_version=1,
+        upload_path=upload_path, enabled=True, credential_version=1,
         token_revoked_at=None, insecure=False,
     )
     test_session.add(target)
@@ -439,7 +640,23 @@ async def test_a_scheduled_backup_uploads_to_the_server_and_prunes_there(
             "retention_last_n": 1,
             "retention_max_age_days": 3650,
         })
-        result = await task.execute()
+        return await task.execute()
+
+
+@pytest.mark.asyncio
+async def test_a_scheduled_backup_uploads_to_the_server_and_prunes_there(
+    dav, tmp_path, test_session, _wire_db, _reset_metrics,
+):
+    # The folder is made here because it has to hold older backups to prune.
+    folder = dav.root / "ecm"
+    folder.mkdir()
+    old = ["ecm-backup-2020-01-0%d_000000.zip" % day for day in (1, 2)]
+    for name in old:
+        (folder / name).write_bytes(b"old")
+        (folder / (name + ".sha256")).write_bytes(b"old")
+    (folder / "notes.txt").write_bytes(b"keep")
+
+    result = await _run_scheduled_backup(dav, tmp_path, test_session, "/ecm")
 
     assert result.details["upload"]["run_result"] == "success", result.details
     uploaded = folder / "ecm-backup-2026-12-27_120000.zip"
@@ -450,3 +667,23 @@ async def test_a_scheduled_backup_uploads_to_the_server_and_prunes_there(
     # server through the adapter's list and delete; other files stay.
     remaining = sorted(path.name for path in folder.iterdir())
     assert remaining == sorted([uploaded.name, uploaded.name + ".sha256", "notes.txt"])
+
+
+@pytest.mark.asyncio
+async def test_a_scheduled_backup_into_a_fresh_folder_creates_it(
+    dav, tmp_path, test_session, _wire_db, _reset_metrics,
+):
+    """Nothing is made on the server first (bead 45996): the run creates the folder."""
+    assert list(dav.root.iterdir()) == []
+
+    result = await _run_scheduled_backup(dav, tmp_path, test_session, "/ecm/nightly")
+
+    assert result.details["upload"]["run_result"] == "success", result.details
+    folder = dav.root / "ecm" / "nightly"
+    uploaded = folder / "ecm-backup-2026-12-27_120000.zip"
+    assert uploaded.read_bytes() == PAYLOAD
+    sidecar_text = (folder / (uploaded.name + ".sha256")).read_text()
+    assert sidecar_text.split()[0] == hashlib.sha256(PAYLOAD).hexdigest()
+    assert sorted(path.name for path in folder.iterdir()) == sorted(
+        [uploaded.name, uploaded.name + ".sha256"],
+    )
