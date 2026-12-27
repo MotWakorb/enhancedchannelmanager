@@ -171,8 +171,14 @@ pre-filter, because a second list of trigger patterns drifts from the mask
 rules (one missed bare IPv4 and AWS key ids). Input over 16,000 characters is cut first, after the
 registered-value sweep and at a token boundary, so a later shortening cannot
 pull a cut secret prefix into the output. That function replaces
-an embedded `"failed: <status> - <JSON body>"` with the safe detail and httpx
-status text with the fixed per-status message, then applies the detail scrub
+an embedded `"failed: <status> - <JSON body>"` with `"failed: "` and the
+safe detail `upstream_error_detail` gives for that error: the fixed sentence
+naming the upstream and the HTTP status, then the body's safe message. The
+upstream is named from the fixed client-error prefix right before `failed:`,
+otherwise "The remote server" (bead 6qem7; until then the status was dropped
+and every upstream was called Dispatcharr). httpx status text becomes the
+fixed per-status sentence for "The remote server", since it names no
+upstream ECM can trust. Then it applies the detail scrub
 (URLs dropped, credentials masked), keeping line breaks and bounding the text
 to 4000 characters. A body cut short by the old summary bound is left to that
 scrub. Already-safe text passes through unchanged. Direct database readers

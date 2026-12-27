@@ -560,8 +560,14 @@ async def test_pre_existing_raw_row_is_scrubbed_in_api_responses(async_client, t
     _assert_clean(listing.text)
     body = detail.json()
     errors = [a["error"] for e in body["execution_log"] for a in e["actions_executed"]]
-    assert "name: This field is required." in errors[0]
-    assert "Dispatcharr" in errors[1]
+    # The status is kept and the upstream named from ECM's own prefix; httpx
+    # text names no upstream ECM can trust (bead 6qem7).
+    assert errors[0] == (
+        "Channel creation failed: Dispatcharr rejected the request (HTTP 400): "
+        "name: This field is required. streams: Invalid stream [URL omitted] "
+        "non_field_errors: Provider rejected [URL omitted]"
+    )
+    assert errors[1] == "The remote server returned an error (HTTP 500)."
     assert errors[2] is None
     assert body["execution_log"][2]["actions_executed"][0]["description"] == "Created channel 'Three'"
     assert "name: This field is required." in body["error_message"]
@@ -803,7 +809,7 @@ async def test_legacy_details_summary_and_dry_run_results_are_scrubbed(async_cli
     actions = live_detail.json()["execution_log"][0]["actions_executed"]
     # Safe detail text is unchanged; the non-string error keeps its shape.
     assert actions[0]["details"][1] == "tvg_id left empty (tvg_id_mode=none)"
-    assert "Dispatcharr" in actions[1]["error"]["message"]
+    assert actions[1]["error"]["message"] == "The remote server returned an error (HTTP 500)."
     assert actions[1]["error"]["items"][1] == 3
     assert "name: This field is required." in actions[1]["error"]["items"][0]
     summary = live_detail.json()["event_sync_summary"][0]

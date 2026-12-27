@@ -105,16 +105,18 @@ class TestSnapshotRestore:
 
         result = await ChannelPipelineEngine(client).restore_snapshot(execution_id)
 
-        assert result["failed_channels"] == [{
-            "id": GROUP_ID, "name": "Sports",
-            "error": (
-                "Dispatcharr refused to delete the group 'Sports' this run "
-                "created: it is linked to an M3U account"
-            ),
+        # Since bead ew4p6 the refusal is final on the restore too: the group
+        # is reported in the rollback's shape and holds nothing open.
+        assert result["failed_channels"] == []
+        assert result["entities_not_reverted"] == [{
+            "entityType": "group", "entityId": GROUP_ID, "entityName": "Sports",
+            "reason": "rejected", "statusCode": 400,
+            "refusal": "m3u_account_linked",
         }]
 
     @pytest.mark.asyncio
-    async def test_any_other_refusal_keeps_the_generic_text(self, db):
+    async def test_any_other_refusal_carries_no_reason_and_no_upstream_text(self, db):
+        """Since bead 9bnrd any permanent refusal is final on the restore too."""
         execution_id = _record_run(
             db, created=[GROUP],
             snapshot_channels=[{"id": CHANNEL, "name": "ch-3", "stream_ids": [10]}],
@@ -124,7 +126,9 @@ class TestSnapshotRestore:
 
         result = await ChannelPipelineEngine(client).restore_snapshot(execution_id)
 
-        assert [f["error"] for f in result["failed_channels"]] == [
-            f"Failed to delete the group {GROUP_ID} this run created"
-        ]
+        assert result["entities_not_reverted"] == [{
+            "entityType": "group", "entityId": GROUP_ID, "entityName": "Sports",
+            "reason": "rejected", "statusCode": 400,
+        }]
         assert "hunter2" not in json.dumps(result)
+        assert "Refused by" not in json.dumps(result)

@@ -48,13 +48,35 @@ replaced, the log scrubber's floor for an unanchored literal sweep
 (``obfuscate._MIN_LITERAL_SWEEP_LENGTH``): a one-character password replaced
 everywhere would destroy every pattern without protecting anything.
 
+THE LOGIN IN THE SERVER URL (bead xwmtp)
+----------------------------------------
+
+A plain (non-XC) account usually leaves ``username`` and ``password`` empty
+and carries its login in ``server_url`` instead: ``?username=…&password=…``,
+``?u=…&p=…``, userinfo, or an Xtream Codes path pair. :func:`server_url_login`
+reads it by the rule an admin's read of the account masks it with (bead 5ke10,
+``services.m3u_account_read.shown_server_url``): every part
+:func:`obfuscate.redact_url_credentials` masks, with the playlist ``u``/``p``
+pair, is a login value. Detection is that function's, read back by comparing
+the URL with its masked form, so the two cannot drift.
+
+:func:`account_login` fills the username and password slots: the account's own
+field when it holds a value, otherwise the first URL value of that kind (a
+query value named like a username, a path pair's first half or userinfo's user
+is a username; every other masked part is a password). The same placeholders,
+spellings and floor apply. A known URL value without a slot (a second secret
+such as ``token``, or a URL value that differs from the account's own field)
+cannot be put back from a placeholder, so a pattern still holding one after
+redaction is replaced whole by :data:`PATTERN_WITHHELD`.
+
 WHAT IS NOT COVERED (an accepted residual exposure)
 ---------------------------------------------------
 
 A login in a pattern that is not the account's own ``username`` or
-``password`` field (the alternate login a profile switches TO, or a credential
-shorter than the floor, or one Dispatcharr did not return to ECM) stays in the
-backup as typed. ECM cannot tell such text from the rest of a regex.
+``password`` field or in its ``server_url`` (the alternate login a profile
+switches TO, or a credential shorter than the floor, or one Dispatcharr did
+not return to ECM) stays in the backup as typed. ECM cannot tell such text
+from the rest of a regex.
 
 Where the username and password overlap in a pattern without one containing
 the other, the password is replaced first, so a fragment of the username can
@@ -64,17 +86,19 @@ THE RESTORE RULE
 ----------------
 
 Never write a placeholder into Dispatcharr. :func:`resolve_profile_pattern_placeholders`
-puts the account's values back where the payload has them, and otherwise drops
-the pattern and names the profile.
+puts the account's values back where the payload has them (its own fields, or
+the login in the ``server_url`` it carries, by :func:`account_login`), and
+otherwise drops the pattern and names the profile.
 """
 
 from __future__ import annotations
 
 import re
-from urllib.parse import quote, quote_plus
+from urllib.parse import parse_qsl, quote, quote_plus, unquote, urlsplit
 
-from credential_sentinel import credential_is_present
-from obfuscate import _MIN_LITERAL_SWEEP_LENGTH
+from credential_sentinel import PROVIDER_IDENTITY_KEYS, credential_is_present
+from obfuscate import REDACTED as _URL_MASK
+from obfuscate import _MIN_LITERAL_SWEEP_LENGTH, redact_url_credentials
 import safe_regex
 
 PATTERN_KEYS: tuple[str, ...] = ("search_pattern", "replace_pattern")
@@ -142,6 +166,126 @@ def _usable(value: object) -> bool:
         and credential_is_present(value)
         and len(value) >= MIN_PATTERN_CREDENTIAL_LENGTH
     )
+
+
+# The short credential pair a provider playlist URL can use (``?u=…&p=…``),
+# masked by name on top of the shared vocabulary when an admin's read shows an
+# M3U server URL (bead 5ke10). ``services.m3u_account_read`` reads it from here.
+PLAYLIST_PAIR_QUERY_KEYS = frozenset({"u", "p"})
+
+# Query names whose masked value is the username half of a login. Every other
+# masked query value is the password half.
+_URL_USERNAME_QUERY_KEYS = PROVIDER_IDENTITY_KEYS | {"user", "u"}
+
+# What ``obfuscate`` writes over the username half of an Xtream Codes path pair.
+_XC_PATH_USERNAME_MASK = "user"
+
+
+def server_url_login(server_url: object) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The login values an M3U ``server_url`` carries (bead xwmtp).
+
+    A value is whatever :func:`obfuscate.redact_url_credentials` masks with
+    :data:`PLAYLIST_PAIR_QUERY_KEYS`, the rule an admin's read of the account
+    uses (bead 5ke10), read back by comparing the URL with its masked form:
+    userinfo, masked path segments (an Xtream Codes pair) and masked query
+    values. A URL nested in a query value is not read.
+
+    Args:
+        server_url: The account's ``server_url``. Anything that is not a
+            usable string (None, blank, ECM's redaction placeholder) has none.
+
+    Returns:
+        ``(usernames, passwords)``, each in URL order, decoded.
+    """
+    if not isinstance(server_url, str) or not credential_is_present(server_url):
+        return (), ()
+    masked = redact_url_credentials(server_url, PLAYLIST_PAIR_QUERY_KEYS)
+    if masked == server_url:
+        return (), ()
+    try:
+        stored, shown = urlsplit(server_url), urlsplit(masked)
+    except ValueError:
+        return (), ()
+    usernames: list[str] = []
+    passwords: list[str] = []
+
+    # Userinfo: the masked authority is the mask plus everything from the
+    # delimiter on, so the length difference locates the delimiter.
+    if stored.netloc != shown.netloc and shown.netloc.startswith(_URL_MASK):
+        kept = len(shown.netloc) - len(_URL_MASK)
+        userinfo = stored.netloc[: len(stored.netloc) - kept]
+        if stored.netloc[len(userinfo):] == shown.netloc[len(_URL_MASK):]:
+            user, _, secret = userinfo.partition(":")
+            if user:
+                usernames.append(unquote(user))
+            if secret:
+                passwords.append(unquote(secret))
+
+    old_path, new_path = stored.path.split("/"), shown.path.split("/")
+    if len(old_path) == len(new_path):
+        for before, after in zip(old_path, new_path):
+            if before and before != after:
+                kind = usernames if after == _XC_PATH_USERNAME_MASK else passwords
+                kind.append(unquote(before))
+
+    old_query = parse_qsl(stored.query, keep_blank_values=True)
+    new_query = parse_qsl(shown.query, keep_blank_values=True)
+    if len(old_query) == len(new_query):
+        for (key, before), (_, after) in zip(old_query, new_query):
+            # A value rewritten as a nested URL is not itself a login.
+            if before and after == _URL_MASK and before != after:
+                kind = usernames if key.lower() in _URL_USERNAME_QUERY_KEYS else passwords
+                kind.append(before)
+    return tuple(usernames), tuple(passwords)
+
+
+def _fill_slot(field: object, found: tuple[str, ...]) -> tuple[object, list[str]]:
+    """The slot's value (the field when present, else the first URL value) and the rest."""
+    chosen = field if credential_is_present(field) else (found[0] if found else field)
+    return chosen, [value for value in found if value != chosen]
+
+
+def _login_slots(username: object, password: object, server_url: object):
+    """``(username, password, unslotted)``; see :func:`account_login`.
+
+    ``unslotted`` are the usable URL values that fill neither slot.
+    """
+    url_usernames, url_passwords = server_url_login(server_url)
+    username, spare_usernames = _fill_slot(username, url_usernames)
+    password, spare_passwords = _fill_slot(password, url_passwords)
+    unslotted = [
+        value for value in spare_passwords + spare_usernames
+        if _usable(value) and value not in (username, password)
+    ]
+    return username, password, unslotted
+
+
+def account_login(username: object, password: object, server_url: object) -> tuple[object, object]:
+    """The username and password a pattern placeholder stands for (bead xwmtp).
+
+    The account's own field when it holds a value, otherwise the first login
+    value of that kind in ``server_url`` (:func:`server_url_login`). The backup
+    and every restore use this one rule, so a placeholder is filled from the
+    same source it was taken from.
+
+    Args:
+        username: The account's ``username``.
+        password: The account's ``password``.
+        server_url: The account's ``server_url``.
+
+    Returns:
+        ``(username, password)``; either may be absent (None, blank or the
+        redaction placeholder), in which case no placeholder for it resolves.
+    """
+    username, password, _ = _login_slots(username, password, server_url)
+    return username, password
+
+
+def _holds_a_spelling(text: object, values: list[str]) -> bool:
+    """True when ``text`` holds any spelling of any of ``values``."""
+    if not isinstance(text, str) or not values:
+        return False
+    return any(_spell(value, spelling) in text for value in values for spelling in _SPELLING_NAMES)
 
 
 def _needles(username: object, password: object) -> list[tuple[str, str]]:
@@ -271,7 +415,9 @@ def redact_account_profile_patterns(account: object) -> object:
     """
     if not isinstance(account, dict) or not isinstance(account.get("profiles"), list):
         return account
-    username, password = account.get("username"), account.get("password")
+    username, password, unslotted = _login_slots(
+        account.get("username"), account.get("password"), account.get("server_url"),
+    )
     profiles = []
     for profile in account["profiles"]:
         if not isinstance(profile, dict):
@@ -281,6 +427,9 @@ def redact_account_profile_patterns(account: object) -> object:
         for key in PATTERN_KEYS:
             value = shaped.get(key)
             redacted = redact_pattern_credentials(value, username, password)
+            if _holds_a_spelling(redacted, unslotted):
+                # A known URL login no placeholder can stand for (bead xwmtp).
+                redacted = PATTERN_WITHHELD
             if redacted == value:
                 continue
             if key == SEARCH_PATTERN_KEY and not _search_pattern_parses(redacted):
@@ -295,9 +444,10 @@ def resolve_profile_pattern_placeholders(payload: dict) -> tuple[dict, list[str]
 
     The restore side of the rule: no placeholder reaches Dispatcharr. The
     values come from the payload itself, the account's ``username`` and
-    ``password`` as the restore is about to send them (an encrypted backup with
-    credentials carries them; a standard backup's are already stripped, so its
-    placeholder-bearing patterns are dropped).
+    ``password`` as the restore is about to send them, or the login in the
+    ``server_url`` it carries (:func:`account_login`, bead xwmtp). An encrypted
+    backup with credentials carries them; a standard backup's are already
+    stripped, so its placeholder-bearing patterns are dropped.
 
     Args:
         payload: An M3U account create payload, after
@@ -312,7 +462,9 @@ def resolve_profile_pattern_placeholders(payload: dict) -> tuple[dict, list[str]
     profiles = payload.get("profiles") if isinstance(payload, dict) else None
     if not isinstance(profiles, list):
         return payload, []
-    username, password = payload.get("username"), payload.get("password")
+    username, password = account_login(
+        payload.get("username"), payload.get("password"), payload.get("server_url"),
+    )
     unresolved: list[str] = []
     shaped_profiles = []
     for profile in profiles:

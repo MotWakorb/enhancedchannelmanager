@@ -554,3 +554,10 @@
     border-right: none;
   }
 }
+
+/* Admin-only notice (shared .admin-only-notice) sized for the narrow panel. */
+.notification-panel > .admin-only-notice {
+  margin: 0.5rem 0.75rem;
+  padding: 0.5rem 0.75rem;
+  font-size: var(--type-meta-size);
+}

@@ -563,13 +563,13 @@ async def update_cloud_target(
             _refuse_credential_echo(req.credentials)
             _require_complete_credentials(effective_provider, req.credentials)
             # The request model checks only a provider_type sent in the body;
-            # a credentials-only update has the stored one (bead 9buo8).
+            # a credentials-only update has the stored one, so every
+            # provider's checks run again here against it (beads 9buo8,
+            # 4upwh). Each message names the key and never quotes the value.
             try:
-                _validate_gdrive_credentials(effective_provider, req.credentials)
-            except ValueError:
-                raise HTTPException(
-                    status_code=422, detail=f"credentials.folder_id: {FOLDER_ID_REFUSED}",
-                ) from None
+                _validate_request_credentials(effective_provider, req.credentials)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from None
         elif effective_provider != target.provider_type:
             raise HTTPException(
                 status_code=422,
