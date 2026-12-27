@@ -205,6 +205,15 @@ export async function tryRefreshToken(): Promise<boolean> {
   return refreshPromise;
 }
 
+/**
+ * True when `error` is the rejection of a request its own caller cancelled:
+ * an AbortError, or any rejection once the request's signal has aborted
+ * (`controller.abort(reason)` rejects with `reason`, which need not be one).
+ */
+function isAbort(error: unknown, signal?: AbortSignal | null): boolean {
+  return (error instanceof Error && error.name === 'AbortError') || signal?.aborted === true;
+}
+
 /** Check if a URL is the refresh endpoint itself (to avoid infinite loops). */
 function isRefreshRequest(url: string): boolean {
   return url.includes('/auth/refresh');
@@ -273,6 +282,12 @@ export async function fetchJson<T>(url: string, options?: RequestInit, logPrefix
     logger.info(`${logPrefix} success: ${method} ${url} - ${response.status}`);
     return data;
   } catch (error) {
+    // An abort (unmount, a cancelled run) is expected, not a failure. The
+    // caller still sees the rejection (bead enhancedchannelmanager-4x5c9).
+    if (isAbort(error, options?.signal)) {
+      logger.debug(`${logPrefix} request aborted: ${method} ${url}`);
+      throw error;
+    }
     logger.exception(`${logPrefix} request failed: ${method} ${url}`, error as Error);
     throw error;
   }
@@ -323,6 +338,12 @@ export async function fetchText(url: string, options?: RequestInit, logPrefix = 
     logger.info(`${logPrefix} success: ${method} ${url} - ${response.status}`);
     return text;
   } catch (error) {
+    // An abort (unmount, a cancelled run) is expected, not a failure. The
+    // caller still sees the rejection (bead enhancedchannelmanager-4x5c9).
+    if (isAbort(error, options?.signal)) {
+      logger.debug(`${logPrefix} request aborted: ${method} ${url}`);
+      throw error;
+    }
     logger.exception(`${logPrefix} request failed: ${method} ${url}`, error as Error);
     throw error;
   }
