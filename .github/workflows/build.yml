@@ -164,6 +164,14 @@ jobs:
         # PYSEC-2024-48: aiohttp (no fix available for our version range)
         run: pip-audit -r requirements.txt --ignore-vuln PYSEC-2024-48
 
+      # The test-only lock (backend/tests/requirements-test.txt) is in no
+      # image, but CI installs it. Its own step because it is hash-pinned and
+      # the runtime lock is not, and so the aiohttp exception above does not
+      # reach it.
+      - name: Run pip-audit on the test-only lock
+        working-directory: backend
+        run: pip-audit -r tests/requirements-test.txt
+
   # MCP dependencies are a publication gate on dev and main as well as a
   # pre-merge signal. Unlike the legacy backend scan above, this job cannot
   # skip on dev: both MCP image builders require it before pushing a digest.
