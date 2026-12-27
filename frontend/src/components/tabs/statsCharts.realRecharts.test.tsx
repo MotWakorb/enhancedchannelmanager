@@ -325,10 +325,14 @@ describe('real recharts: UserStatsPanel', () => {
     expect(seriesCount(wrappers[0], SELECTORS.line)).toBeGreaterThanOrEqual(1);
   });
 
-  it('makes the chart keyboard-focusable (accessibilityLayer)', async () => {
+  // enhancedchannelmanager-x4mom: this chart sits in an aria-hidden container
+  // (its data table is the accessible alternative), so it must not be a tab
+  // stop: axe aria-hidden-focus.
+  it('is not keyboard-focusable, because it is aria-hidden', async () => {
     const { container } = render(<UserStatsPanel />);
     const wrappers = await waitForCharts(container, 1);
-    expect(isFocusable(wrappers[0])).toBe(true);
+    expect(isFocusable(wrappers[0])).toBe(false);
+    expect(container.querySelectorAll('[aria-hidden="true"] [tabindex]:not([tabindex="-1"])')).toHaveLength(0);
   });
 });
 
@@ -414,10 +418,13 @@ describe('real recharts: ProvidersPanel', () => {
     expect(new Set(fills).size).toBe(3);
   });
 
-  it('makes all three charts keyboard-focusable (accessibilityLayer)', async () => {
+  // enhancedchannelmanager-x4mom: all three sit in aria-hidden containers
+  // with data tables as the accessible alternative, so none may be a tab stop.
+  it('leaves all three charts out of the tab order, because they are aria-hidden', async () => {
     const { container } = render(<ProvidersPanel />);
     const wrappers = await waitForCharts(container, 3);
-    for (const w of wrappers) expect(isFocusable(w)).toBe(true);
+    for (const w of wrappers) expect(isFocusable(w)).toBe(false);
+    expect(container.querySelectorAll('[aria-hidden="true"] [tabindex]:not([tabindex="-1"])')).toHaveLength(0);
   });
 });
 
@@ -528,7 +535,9 @@ describe('real recharts: StatsTab', () => {
     await waitFor(() => {
       expect(container.querySelector('.bandwidth-chart .recharts-wrapper')).not.toBeNull();
     });
-    const all = chartWrappers(container);
+    // Visible charts only: the aria-hidden ones are deliberately out of the
+    // tab order (enhancedchannelmanager-x4mom).
+    const all = chartWrappers(container).filter(w => !w.closest('[aria-hidden="true"]'));
     // bandwidth bar + speed line + transfer area (+ any from nested panels)
     expect(all.length).toBeGreaterThanOrEqual(3);
     for (const w of all) expect(isFocusable(w)).toBe(true);
