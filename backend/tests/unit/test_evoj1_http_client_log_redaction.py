@@ -11,8 +11,12 @@ A filter on the ``httpx`` and ``httpcore`` loggers now rewrites each record
 before any handler sees it: every URL becomes its origin, and the text then
 goes through the log scrubber. The values are synthetic (docs/pytest_conventions.md).
 """
+import json
 import logging
 import re
+import subprocess
+import sys
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
@@ -118,6 +122,117 @@ def test_install_is_idempotent(http_client_loggers):
     for name in HTTP_CLIENT_LOGGER_NAMES:
         filters = logging.getLogger(name).filters
         assert sum(isinstance(f, HttpClientLogRedactionFilter) for f in filters) == 1, name
+
+
+# ---------------------------------------------------------------------------
+# The whole httpx/httpcore hierarchy, not a list of names (bead 8wpwe)
+# ---------------------------------------------------------------------------
+
+# Synthetic names standing in for a child logger a later httpcore adds. A
+# logger's filters do not apply to its children's records, so a name the
+# install list does not know about must still be covered.
+FUTURE_CHILD = "httpcore.evoj1_future_child"
+EXISTING_CHILD = "httpcore._evoj1_existing.child"
+
+
+@pytest.fixture
+def isolated_http_client_logging():
+    """The app's record factory and the filter on every httpx/httpcore logger; restored after."""
+    saved_factory = logging.getLogRecordFactory()
+    manager = logging.Logger.manager
+    saved = {}
+    for name in list(manager.loggerDict) + list(HTTP_CLIENT_LOGGER_NAMES):
+        logger = logging.getLogger(name)
+        saved[name] = (logger.level, list(logger.filters))
+    try:
+        log_utils.install_safe_logging()
+        yield
+    finally:
+        logging.setLogRecordFactory(saved_factory)
+        for name, (level, filters) in saved.items():
+            logger = logging.getLogger(name)
+            logger.setLevel(level)
+            logger.filters[:] = filters
+        for name in (FUTURE_CHILD, EXISTING_CHILD):
+            if name not in saved:
+                manager.loggerDict.pop(name, None)
+
+
+def _has_redaction_filter(name):
+    return any(isinstance(f, HttpClientLogRedactionFilter) for f in logging.getLogger(name).filters)
+
+
+def test_install_covers_every_existing_descendant_by_prefix(isolated_http_client_logging):
+    logging.getLogger(EXISTING_CHILD)
+    logging.getLogger("httpcorex.unrelated")
+    install_http_client_log_redaction()
+
+    assert _has_redaction_filter(EXISTING_CHILD)
+    assert _has_redaction_filter("httpcore._evoj1_existing")
+    assert not _has_redaction_filter("httpcorex.unrelated")
+
+
+@pytest.mark.parametrize("url", [XC_URL, QUERY_URL], ids=["xc-path", "xc-query"])
+def test_a_child_logger_created_after_install_is_redacted(
+    isolated_http_client_logging, caplog, url
+):
+    install_http_client_log_redaction()
+    assert FUTURE_CHILD not in logging.Logger.manager.loggerDict
+    child = logging.getLogger(FUTURE_CHILD)
+    child.setLevel(logging.DEBUG)
+    assert not child.filters
+
+    with caplog.at_level(logging.DEBUG, logger=FUTURE_CHILD):
+        child.debug("send_request_headers.started request=<Request [b'GET' %s]>", url)
+
+    [message] = [r.getMessage() for r in caplog.records if r.name == FUTURE_CHILD]
+    _assert_origin_only(message)
+    for secret in (USER, PASSWORD, TOKEN):
+        assert secret not in message
+
+
+def test_records_outside_the_http_client_hierarchy_are_untouched(
+    isolated_http_client_logging, caplog
+):
+    install_http_client_log_redaction()
+    with caplog.at_level(logging.INFO, logger="httpcorex"):
+        logging.getLogger("httpcorex").info("fetch %s", XC_URL)
+    [record] = [r for r in caplog.records if r.name == "httpcorex"]
+    assert record.getMessage() == f"fetch {XC_URL}"
+
+
+_APP_STARTUP_PROBE = """
+import json, logging, sys
+import main  # the app's real logging setup
+seen = []
+class Collect(logging.Handler):
+    def emit(self, record):
+        seen.append(record.getMessage())
+child = logging.getLogger(sys.argv[1])
+child.setLevel(logging.DEBUG)
+child.addHandler(Collect())
+child.propagate = False
+child.debug("connect_tcp.started url=%s", sys.argv[2])
+print("PROBE=" + json.dumps(seen))
+"""
+
+
+def test_the_app_redacts_a_child_logger_created_after_startup():
+    """A fresh interpreter: the app's startup alone covers a logger it never named."""
+    result = subprocess.run(
+        [sys.executable, "-c", _APP_STARTUP_PROBE, FUTURE_CHILD, XC_URL],
+        cwd=Path(__file__).resolve().parents[2],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+    [line] = [l for l in result.stdout.splitlines() if l.startswith("PROBE=")]
+    [message] = json.loads(line.removeprefix("PROBE="))
+    _assert_origin_only(message)
+    for secret in (USER, PASSWORD, TOKEN):
+        assert secret not in message
 
 
 def test_the_app_installs_the_filter_at_startup():

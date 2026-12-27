@@ -41,13 +41,20 @@ def _sanitize_value(value):
 
 
 def _safe_record_factory(*args, **kwargs):
-    """LogRecord factory that sanitizes args to prevent log injection."""
+    """LogRecord factory that sanitizes args to prevent log injection.
+
+    A record from any logger in the httpx or httpcore hierarchy also has its
+    URLs reduced to their origin here (enhancedchannelmanager-8wpwe), so a
+    child logger that a later httpcore adds is covered without being named.
+    """
     record = _ORIGINAL_FACTORY(*args, **kwargs)
     if record.args:
         if isinstance(record.args, dict):
             record.args = {k: _sanitize_value(v) for k, v in record.args.items()}
         elif isinstance(record.args, tuple):
             record.args = tuple(_sanitize_value(a) for a in record.args)
+    if is_http_client_logger(record.name):
+        _redact_http_client_record(record)
     return record
 
 
@@ -263,8 +270,13 @@ def install_log_redaction(logger_names: tuple[str, ...] = _REDACTED_LOGGER_NAMES
 # level change would hand that URL to every handler, including one that does
 # not scrub (pytest's ``caplog``, a handler added after startup). A filter on
 # the logger rewrites the record itself, before any handler sees it. A
-# logger's filters do not apply to its children's records, so each httpcore
-# child logger (httpcore 1.x names) is listed.
+# logger's filters do not apply to its children's records, so coverage goes
+# by hierarchy (enhancedchannelmanager-8wpwe): the install filters every
+# existing logger under these roots, and the record factory
+# (_safe_record_factory) rewrites records from a child created later. The
+# listed httpcore 1.x child names are kept so they are filtered even before
+# httpcore is imported.
+HTTP_CLIENT_LOGGER_ROOTS = ("httpx", "httpcore")
 HTTP_CLIENT_LOGGER_NAMES = (
     "httpx",
     "httpcore",
@@ -298,25 +310,45 @@ class HttpClientLogRedactionFilter(logging.Filter):
     """
 
     def filter(self, record: logging.LogRecord) -> bool:  # noqa: A003 - stdlib signature
-        try:
-            message = record.getMessage()
-        except Exception:  # noqa: BLE001 - logging must not raise or print raw args
-            text = _REDACTION_WITHHELD % "format failed"
-        else:
-            try:
-                text = _redact_http_client_message(message)
-            except Exception:  # noqa: BLE001 - fail closed, keep the record
-                text = _REDACTION_WITHHELD % "redaction failed"
-        record.msg = text
-        record.args = ()
+        _redact_http_client_record(record)
         return True
+
+
+def _redact_http_client_record(record: logging.LogRecord) -> None:
+    """Replace the record's message with its redacted text. Never raises."""
+    try:
+        message = record.getMessage()
+    except Exception:  # noqa: BLE001 - logging must not raise or print raw args
+        text = _REDACTION_WITHHELD % "format failed"
+    else:
+        try:
+            text = _redact_http_client_message(message)
+        except Exception:  # noqa: BLE001 - fail closed, keep the record
+            text = _REDACTION_WITHHELD % "redaction failed"
+    record.msg = text
+    record.args = ()
+
+
+def is_http_client_logger(name: str) -> bool:
+    """True for ``httpx``, ``httpcore`` and every logger beneath either."""
+    return any(name == root or name.startswith(root + ".") for root in HTTP_CLIENT_LOGGER_ROOTS)
 
 
 def install_http_client_log_redaction(
     logger_names: tuple[str, ...] = HTTP_CLIENT_LOGGER_NAMES,
 ) -> None:
-    """Add :class:`HttpClientLogRedactionFilter` to each HTTP client logger. Idempotent."""
-    for name in logger_names:
+    """Add :class:`HttpClientLogRedactionFilter` to each HTTP client logger. Idempotent.
+
+    Covers ``logger_names`` and every logger that already exists under
+    :data:`HTTP_CLIENT_LOGGER_ROOTS`. A child logger created after this call
+    is covered by the record factory that :func:`install_safe_logging` installs.
+    """
+    existing = [
+        name
+        for name in list(logging.Logger.manager.loggerDict)
+        if is_http_client_logger(name)
+    ]
+    for name in dict.fromkeys([*logger_names, *existing]):
         logger = logging.getLogger(name)
         if not any(isinstance(f, HttpClientLogRedactionFilter) for f in logger.filters):
             logger.addFilter(HttpClientLogRedactionFilter())
