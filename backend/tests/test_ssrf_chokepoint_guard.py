@@ -442,6 +442,46 @@ class TestCloudStorageChokepointGuard:
         assert _unpinned_outbound(unpinned)
         assert _forbidden_outbound_nodes(source.replace("# ssrf-ok:", "# (tag removed):"))
 
+    # Bead 0mr9t: the one host OneDrive reaches outside its two fixed hosts is
+    # an upload session's uploadUrl. The exception is pinned to one pattern,
+    # Microsoft 365 endpoint set 31 (*.sharepoint.com) narrowed to one label,
+    # and documented in docs/security/stream_outbound_ssrf.md.
+    def test_onedrive_upload_hosts_are_one_label_under_sharepoint_com(self):
+        from cloud_storage import onedrive_adapter
+
+        assert onedrive_adapter._UPLOAD_HOST_RE.pattern == (
+            r"\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.sharepoint\.com\Z"
+        )
+        accepted = onedrive_adapter._checked_upload_url(
+            "https://contoso-my.sharepoint.com/personal/x/_api/v2.0/uploadSession?tempauth=t"
+        )
+        assert accepted.startswith("https://contoso-my.sharepoint.com/")
+
+    @pytest.mark.parametrize("url", [
+        "https://evil.example/up",
+        "https://contoso.sharepoint.com.evil.example/up",
+        "https://a.b.sharepoint.com/up",
+        "https://sharepoint.com/up",
+        "https://sn3302.up.1drv.com/up",
+        "https://graph.microsoft.com/v1.0/up",
+        "https://169.254.169.254/up",
+        "http://contoso.sharepoint.com/up",
+        "https://contoso.sharepoint.com:8443/up",
+        "https://u:p@contoso.sharepoint.com/up",
+    ])
+    def test_an_upload_host_outside_the_allowlist_is_refused(self, url):
+        from cloud_storage import onedrive_adapter
+        from security.ssrf import SSRFError
+
+        with pytest.raises(SSRFError):
+            onedrive_adapter._checked_upload_url(url)
+
+    @pytest.mark.docs_content
+    def test_the_onedrive_upload_host_exception_is_documented(self):
+        doc = (BACKEND_DIR.parent / "docs" / "security" / "stream_outbound_ssrf.md").read_text()
+        assert "### The OneDrive upload-session exception" in doc
+        assert "*.sharepoint.com" in doc
+
     @pytest.mark.docs_content
     def test_the_dropbox_exemption_is_documented(self):
         """Bead jg3qf: the exemption names its reason and its residual risk."""

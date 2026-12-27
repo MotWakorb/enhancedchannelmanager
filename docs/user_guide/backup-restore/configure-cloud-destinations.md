@@ -1,6 +1,6 @@
 # Configure Cloud Destinations
 
-> **Status:** Shipped in v0.18.0. **S3 (including S3-compatible), Google Drive, and WebDAV are fully shipped. OneDrive is shipped, for backups up to 250 MB. The Dropbox adapter exists in the codebase but is deferred. See the per-provider notes below.**
+> **Status:** Shipped in v0.18.0. **S3 (including S3-compatible), Google Drive, WebDAV and OneDrive are fully shipped. The Dropbox adapter exists in the codebase but is deferred. See the per-provider notes below.**
 
 ---
 
@@ -172,20 +172,19 @@ The OneDrive adapter uses the Microsoft Graph API with app-only authentication (
 ### Setup notes
 
 - In the Microsoft Entra admin center, register an app and create a client secret for it. Copy the secret when it is shown; it is not shown again.
-- Give the app the Microsoft Graph **application** permission `Files.ReadWrite.All` (or `Sites.ReadWrite.All` for a SharePoint library), and grant admin consent. A delegated permission does not work: ECM signs in as the app.
+- Give the app the Microsoft Graph **application** permission `Sites.ReadWrite.All`, and grant admin consent. A backup over 250 MB is uploaded in parts, which Graph allows an app only with that permission; `Files.ReadWrite.All` is enough for smaller backups alone. A delegated permission does not work: ECM signs in as the app.
 - Find the Drive ID with Microsoft Graph, for example in Graph Explorer: `GET /users/{user}/drive` for a user's OneDrive, or `GET /sites/{site-id}/drive` for a SharePoint library. The Drive ID is the `id` in the response and often starts with `b!`.
 - A wrong client ID or client secret shows "OneDrive did not accept the credentials; check them on the cloud target". A wrong tenant shows "OneDrive request failed; see the server log for details"; the server log has the detail, with secrets removed.
 - A target saved without a Drive ID, before ECM required one, still appears in the list. Its Test Connection and its backups fail with "OneDrive needs a Drive ID; set it on the cloud target", and ECM sends nothing to Microsoft for it. Edit the target, retype its credentials with the Drive ID, and save.
 
 ### Limits
 
-- **Backups up to 250 MB.** ECM uploads each file in one request, and Microsoft Graph accepts at most 250 MB that way. A larger backup fails its upload to OneDrive; use another provider for it.
-- The whole backup file is read into memory for the upload.
+- **Large backups go up in parts.** A backup up to 250 MB is uploaded in one request and is read into memory for it. A larger one goes through a Microsoft Graph upload session: it is read and sent 10 MiB at a time, a part that fails with a server error or a dropped connection is retried up to three times, and if the upload fails ECM cancels the session so Microsoft discards the parts already sent (if the cancel itself fails, Microsoft discards them when the session expires).
 - Retention reads at most 100 pages of the folder listing (about 20,000 items). In a folder with more than that, retention works from the part it read: it can leave old backups, but never deletes one it would keep over the whole folder.
 
 ### Security notes
 
-- ECM connects only to `login.microsoftonline.com` and `graph.microsoft.com`, over HTTPS. Every connection passes the same address check as every other provider, and goes to the address that check approved.
+- ECM connects only to `login.microsoftonline.com` and `graph.microsoft.com`, over HTTPS. For a backup over 250 MB it also connects to the upload address Microsoft Graph gives it, and only if that address is HTTPS on a `<name>.sharepoint.com` host. ECM sends that address no access token, since the address itself authorizes the upload. The address is never written to a log, a notification or the journal; debug-level connection lines name only its host. Every connection passes the same address check as every other provider, and goes to the address that check approved.
 - Redirects are not followed.
 - Failure messages are fixed text. The error text Microsoft returns goes to neither the notification nor the journal, and the client secret and access token are not logged.
 
