@@ -55,6 +55,7 @@ from channel_pipeline_executor import (
 )
 from channel_pipeline_sort import sort_channels_by_name
 from channel_number_apply import _slot_key, numbers_match_baseline
+from group_delete_refusals import is_m3u_association_refusal
 from log_utils import redact_exception, redact_log_diagnostic, stored_exception_text
 from operator_names import UNNAMED_M3U_ACCOUNT, display_name, name_phrase
 from operator_time import operator_today
@@ -441,6 +442,12 @@ def _is_channel_not_found(exc: BaseException, channel_id) -> bool:
     (``/api/channels/channels/{channel_id}/``), bead hjtln.36; see
     :func:`_is_entity_not_found`."""
     return _is_entity_not_found(exc, "channel", channel_id)
+
+
+#: The ``refusal`` a rolled-back group carries when Dispatcharr 0.33+ would not
+#: delete it because an M3U account links it (bead 3smia). A fixed code, so
+#: no upstream text reaches the result.
+M3U_ACCOUNT_LINKED_REFUSAL = "m3u_account_linked"
 
 
 def _permanent_rollback_failure(
@@ -2393,14 +2400,23 @@ class ChannelPipelineEngine:
             removed_channels = 0
             failed_channels: list[dict] = []
             for entity in reversed(created):
-                if await self._rollback_created_entity(entity) is not None:
+                failure = await self._rollback_created_entity(entity)
+                if failure is not None:
+                    if failure.get("refusal") == M3U_ACCOUNT_LINKED_REFUSAL:
+                        error = (
+                            f"Dispatcharr refused to delete the "
+                            f"{name_phrase(entity, 'group')} "
+                            f"this run created: it is linked to an M3U account"
+                        )
+                    else:
+                        error = (
+                            f"Failed to delete the {entity.get('type')} "
+                            f"{entity.get('id')} this run created"
+                        )
                     failed_channels.append({
                         "id": entity.get("id"),
                         "name": entity.get("name"),
-                        "error": (
-                            f"Failed to delete the {entity.get('type')} "
-                            f"{entity.get('id')} this run created"
-                        ),
+                        "error": error,
                     })
                 elif entity.get("type") == "channel":
                     removed_channels += 1
@@ -8226,7 +8242,10 @@ class ChannelPipelineEngine:
         failed delete. When the delete failed and the entity may still exist,
         returns ``{"reason": "delete_failed"}``, or ``{"reason": "rejected",
         "statusCode": n}`` when Dispatcharr refused it for good (see
-        :meth:`_failure_reason`).
+        :meth:`_failure_reason`). A group delete Dispatcharr 0.33+ refused
+        because an M3U account links the group also carries ``"refusal":
+        "m3u_account_linked"`` (bead 3smia), the one upstream reason reported;
+        any other refusal's body stays out of the result.
         """
         entity_type = entity.get("type")
         entity_id = entity.get("id")
@@ -8249,10 +8268,17 @@ class ChannelPipelineEngine:
                 "[AUTO-CREATE-ENGINE] Failed to rollback %s %s: %s",
                 entity_type, entity_id, redact_log_diagnostic(str(e)),
             )
-            return await self._trusted_failure_reason(
+            failure = await self._trusted_failure_reason(
                 e, "delete_failed",
                 channel_id=entity_id if entity_type == "channel" else None,
             )
+            if (
+                entity_type == "group"
+                and failure.get("reason") == "rejected"
+                and is_m3u_association_refusal(e)
+            ):
+                failure["refusal"] = M3U_ACCOUNT_LINKED_REFUSAL
+            return failure
         return None
 
     @staticmethod

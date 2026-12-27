@@ -93,3 +93,26 @@ async def test_a_long_leftover_list_is_capped_with_a_count_of_the_rest():
     assert "stream 119 still on ch-3" in text
     assert "stream 120 still on ch-3" not in text
     assert "... and 5 more" in text
+
+
+@pytest.mark.asyncio
+async def test_a_group_an_m3u_account_links_is_listed_with_the_reason():
+    """Bead 3smia: the refusal reason is kept next to the left-over group."""
+    flagged = {
+        **FLAGGED,
+        "rollback_not_reverted": {
+            **FLAGGED["rollback_not_reverted"],
+            "entities_not_reverted": [
+                *FLAGGED["rollback_not_reverted"]["entities_not_reverted"],
+                {"entityType": "group", "entityId": 77, "entityName": "Sports",
+                 "reason": "rejected", "statusCode": 400,
+                 "refusal": "m3u_account_linked"},
+            ],
+        },
+    }
+
+    text = await _list([flagged])
+
+    assert (
+        "group Sports (#77) not reverted (rejected: it is linked to an M3U account)"
+    ) in text
