@@ -67,6 +67,8 @@ ROOTS = (
     ("log_utils", "_sensitive_forms"),
     ("log_utils", "_redact_http_client_message"),
     ("log_utils", "HTTP_CLIENT_LOGGER_NAMES"),
+    # Hierarchy membership for the httpx/httpcore record rewrite (bead obyyh).
+    ("log_utils", "is_http_client_logger"),
 )
 # Reached by the backend chain but implemented by the MCP module itself.
 MCP_OWN = frozenset({"get_registered_sensitive_value_forms"})

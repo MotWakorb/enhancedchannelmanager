@@ -528,3 +528,73 @@ def test_custom_arguments_keep_the_canonical_e2e_ignore(selection_tree):
     assert call[2][:4] == ["-p", "ecm_e2e_guard", "--ignore=tests/e2e", "--ignore=tests/performance"]
     _guarded(selection_tree, call, allow="0")
     assert receipt(result)["scope"] == "backend-custom"
+
+
+# ─── xdist worker environments (bead enhancedchannelmanager-5oe0y) ───────────
+#
+# verify_pins checks the gate's own interpreter. xdist's `-n` workers are popen
+# gateways that run that same sys.executable, but `--tx` (and a `--px` proxy)
+# can start workers under another interpreter or on another host, and
+# `--rsyncdir` ships code to them, so the receipt would certify pins the tests
+# never ran against. `-d`/`--dist` only schedule among the `-n` workers and stay
+# allowed.
+
+WORKER_ENVIRONMENT_OPTIONS = [
+    (["--tx", "popen//python=/other/python"], "--tx"),
+    (["--tx=popen//python=/other/python"], "--tx"),
+    (["--tx=ssh=user@example.invalid//chdir=x"], "--tx"),
+    (["--tx", "3*popen"], "--tx"),
+    (["-q", "--tx", "socket=192.0.2.1:8888"], "--tx"),
+    (["--px", "id=proxy//socket=192.0.2.1:8888"], "--px"),
+    (["--px=popen//python=/other/python"], "--px"),
+    (["--rsyncdir", "/elsewhere"], "--rsyncdir"),
+    (["--rsyncdir=/elsewhere"], "--rsyncdir"),
+    (["--rsyncignore=*.pyc"], "--rsyncignore"),
+    (["-o", "rsyncdirs=/elsewhere"], "rsyncdirs"),
+    (["-orsyncdirs=/elsewhere"], "rsyncdirs"),
+    (["-qo", "rsyncignore=x"], "rsyncignore"),
+    (["--override-ini=rsyncdirs=/elsewhere"], "rsyncdirs"),
+    (["--override-ini", " rsyncdirs = /elsewhere"], "rsyncdirs"),
+]
+
+
+@pytest.mark.parametrize("tokens, fragment", WORKER_ENVIRONMENT_OPTIONS)
+def test_xdist_worker_environment_options_raise_the_named_error(policy, tokens, fragment):
+    with pytest.raises(policy.WorkerEnvironmentOptionError, match=fragment) as caught:
+        policy.check_options(tokens, "argument")
+    # main() reports every ValueError as a refused run with a failed receipt.
+    assert isinstance(caught.value, ValueError)
+    assert "verify_pins" in str(caught.value)
+
+
+@pytest.mark.parametrize("tokens", [
+    ["-d"], ["-qd"], ["-dq"], ["--dist=loadfile"], ["--dist", "worksteal"],
+    ["-n", "2"], ["--numprocesses=logical"], ["-k", "tx or px"], ["-k=--tx"],
+    ["-o", "markers=x"], ["--maxprocesses=2"], ["-p", "xdist"],
+])
+def test_xdist_scheduling_options_stay_allowed(policy, tokens):
+    policy.check_options(tokens, "argument")
+
+
+@pytest.mark.parametrize("tokens, fragment", WORKER_ENVIRONMENT_OPTIONS[:3] + [
+    (["--rsyncdir=/elsewhere"], "--rsyncdir"),
+    (["--px=popen"], "--px"),
+])
+@pytest.mark.parametrize("mode", [("--subset", "tests/test_ok.py"), ("-k", "some_case")])
+def test_gate_refuses_worker_environment_options_before_pytest(gate_tree, tokens, fragment, mode):
+    result = invoke(gate_tree, "backend-gate.sh", args=(*mode, *tokens))
+    _refused(result, gate_tree, fragment)
+
+
+def test_pytest_addopts_cannot_add_a_worker_environment(gate_tree):
+    result = invoke(gate_tree, "backend-gate.sh", args=("-k", "some_case"),
+                    PYTEST_ADDOPTS="--tx popen//python=/other/python")
+    _refused(result, gate_tree, "--tx")
+    assert "PYTEST_ADDOPTS" in result.stderr
+
+
+def test_custom_scheduling_options_reach_pytest(gate_tree):
+    result = invoke(gate_tree, "backend-gate.sh", args=("-k", "some_case", "--dist=loadfile"))
+    assert result.returncode == 0, result.stdout + result.stderr
+    [call] = calls(gate_tree)
+    assert call[2][-3:] == ["-k", "some_case", "--dist=loadfile"]

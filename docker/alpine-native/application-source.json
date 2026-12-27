@@ -621,7 +621,7 @@
     {
       "executable": false,
       "path": "backend/auth/mcp_capabilities.py",
-      "sha256": "eee43ca54a16f6f641b4dabd0df5b50145401258cec5f9c946e6c96bd84882f1",
+      "sha256": "0be53a967d82046444683d177cdb4d7bf63756057f6f8915dad187d929f87474",
       "type": "file"
     },
     {
@@ -723,7 +723,7 @@
     {
       "executable": false,
       "path": "backend/channel_pipeline_engine.py",
-      "sha256": "4c9eceae5b496688f695003221829522fd22c3ef2f8bb4735727e50bb90ae5ff",
+      "sha256": "3623fd9c262aefdcd44906a4360878cdb6e5d788fa45f6cf7d1c31b7396d7863",
       "type": "file"
     },
     {
@@ -1200,7 +1200,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "2406f65db0fbea9b30ebf8084a9736319dbbc29ffd63724cb20bb46f768b8784",
+      "sha256": "664aa284f76ec9217dc90965a891729863c3d8a763f448a2d97e225e3d4b2e68",
       "type": "file"
     },
     {
@@ -1224,7 +1224,7 @@
     {
       "executable": false,
       "path": "backend/models.py",
-      "sha256": "01e9a707ebe0a8780bcd908a866bbba975a5fc72d834d4366f51ff03aee69932",
+      "sha256": "c579702ac2c19117bad7294db10bbf16820d1d0be779880486a9a19cad60ec48",
       "type": "file"
     },
     {
@@ -1374,7 +1374,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "42846c72a535cc6e6ed48c6f280830231fa896dbd248d34a746e9a969ab39677",
+      "sha256": "e98bb792d608832910444bc5163db2b95fe8e4f7a15ac2ea95e2c1ba169bb40b",
       "type": "file"
     },
     {
@@ -1470,7 +1470,7 @@
     {
       "executable": false,
       "path": "backend/routers/m3u_digest.py",
-      "sha256": "03de77ff934da775fc95a2ebc65e95daf7c44c06400c6f9e2005fbbc0fc3cfa9",
+      "sha256": "1f68d5522ba0e90314e7e3fe7a24d5ebeeb3b28c59a39fcb32a8788b549063a1",
       "type": "file"
     },
     {
@@ -1662,7 +1662,7 @@
     {
       "executable": false,
       "path": "backend/services/event_sync_cleanup.py",
-      "sha256": "b80e50eb0212f4b42fe6772478eed57444272dbed07d1d0ff44ef53be92aad44",
+      "sha256": "a308f0553f76f4602b729bf0bc25e1e93e34b69e56d50b22413510218ffea8f1",
       "type": "file"
     },
     {
@@ -2082,7 +2082,7 @@
     {
       "executable": false,
       "path": "backend/tls/subprocess_proxy.py",
-      "sha256": "eefeccc30eab42d1e4ef1e03b9fe1f24e772ff0e08777529a9ebff4c778464d3",
+      "sha256": "94df7dbb6a5255eb3c596aa610bbcf1f091db09e6f79b423ca2de64936365af7",
       "type": "file"
     },
     {
@@ -2130,7 +2130,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "f0b9427ccf079a609bf1f0a099ae02a80b79d118ed0b88671f53f0aac8087800",
+      "sha256": "e6a513b6b73e7ed9d1291b881683b2827605c7b22780f344bd8bbd7b3601deb6",
       "type": "file"
     },
     {
@@ -7118,7 +7118,7 @@
     {
       "executable": false,
       "path": "mcp-server/log_redaction.py",
-      "sha256": "4e053e461f0bc892abdfaa1dfd98cf93485cb568b447f493dc5c753069a48abc",
+      "sha256": "658e20ba47f8ac04a63a5a6cb625ca934fd3af5e9fb8cce21b929804a8821b8f",
       "type": "file"
     },
     {
@@ -7597,6 +7597,12 @@
     },
     {
       "executable": false,
+      "path": "mcp-server/tests/test_obyyh_http_client_logger_hierarchy.py",
+      "sha256": "811e7ad37f039dfbb45bbafc29e62f937f9eb75101d345d2c4871d983ffe3788",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "mcp-server/tests/test_omxy5_dummy_epg_crud.py",
       "sha256": "e8733af45d95144217ac5d5f83f0f2d37b758c95f083a03b175bfe4e23bd8f29",
       "type": "file"
@@ -7886,7 +7892,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/m3u.py",
-      "sha256": "6303cea76a70e9df3c82db06548393f6de5e9d4c50ff8fabdcb7d787a152e9e6",
+      "sha256": "906e1d6cebf5c79f4884bb5d7ca0888e3cbf87816842b0a2e29bdd61d7318d0e",
       "type": "file"
     },
     {
@@ -7940,7 +7946,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/tasks.py",
-      "sha256": "e74153ab654ff61d5a497d4c37e22a59373f53cd6432137ffc743c4db8ea1ba0",
+      "sha256": "4b30386a1a1e56c4efe3356a1db3f5eb991d7579b5da07f6a45189b41ae71449",
       "type": "file"
     }
   ],
@@ -13691,5 +13697,38 @@
     "previous_manifest_sha256": "bbed88850b13117ed38dc25d9195882705998f48c1ed952f422e067a92c625c0",
     "scope": "Channel Pipeline date placeholders matching glibc on musl, HTTP client log redaction covering the httpx and httpcore logger hierarchy, the MCP sidecar refused the tasks whose direct routes refuse it, umask-independent owned package and resdet modes, CI workflow lint, test-only coverage and nits, and the mcp-server/Dockerfile row note corrected (beads xvlbs, 8wpwe, 3gzsl, 63yri, wmdcl, 5i9kq, wf6dq.25, 8mijk, 560cv, 2u1yb, l8f0j; base 50082ab2a, the 0291 merge). backend/date_placeholders.py applies CPython's own %z, %:z, %Z and %f substitution on the musl path before rendering what glibc would receive, computes %U and %W directly, pads %s with spaces and returns an empty string for output wider than CPython's strftime buffer without building it; the native GNU path is unchanged. backend/log_utils.py filters every existing httpx and httpcore logger at install and has the record factory redact records from any logger under those roots. backend/auth/mcp_capabilities.py maps each task to the direct routes it mirrors (MCP_TASK_ROUTES) and backend/routers/tasks.py refuses the sidecar's run, cancel, configure and schedule requests for a task whose routes are not all allow-listed, recognising the sidecar by its credential as well as its principal; auto_creation, yaml_backup, journal_noise_purge, m3u_digest, popularity_calculation and stats_v2_rollup are refused. backend/services/attribution_reconciler.py gains a comment only (3gzsl). The mcp-server/Dockerfile row's adaptation_reason no longer says its package floors are unchanged; its prior text is recorded in changed_adaptation_reasons and its bytes are unchanged (l8f0j). wmdcl, 5i9kq, wf6dq.25, 63yri, 560cv and 2u1yb change only scripts, .github/workflows, backend/tests, docs and the changelog, none of which is inventoried. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). No inventoried file is added or removed. Changed files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
     "version": "0.18.2-0292"
+  },
+  "tls_plan_pair_forwarding_cleanup_rollback_resume_mcp_digest_delivery_scope_and_action_pins": {
+    "added_files": [
+      "mcp-server/tests/test_obyyh_http_client_logger_hierarchy.py"
+    ],
+    "base_commit": "8b5a1a58277e3ab119fcdba7f8c5e1b16e3bcd1a",
+    "beads": [
+      "enhancedchannelmanager-hjtln.28",
+      "enhancedchannelmanager-hjtln.34",
+      "enhancedchannelmanager-oqda9",
+      "enhancedchannelmanager-obyyh",
+      "enhancedchannelmanager-0wttx",
+      "enhancedchannelmanager-00u4b",
+      "enhancedchannelmanager-7dhkl",
+      "enhancedchannelmanager-5oe0y"
+    ],
+    "changed_files": {
+      "backend/auth/mcp_capabilities.py": "eee43ca54a16f6f641b4dabd0df5b50145401258cec5f9c946e6c96bd84882f1",
+      "backend/channel_pipeline_engine.py": "4c9eceae5b496688f695003221829522fd22c3ef2f8bb4735727e50bb90ae5ff",
+      "backend/main.py": "2406f65db0fbea9b30ebf8084a9736319dbbc29ffd63724cb20bb46f768b8784",
+      "backend/models.py": "01e9a707ebe0a8780bcd908a866bbba975a5fc72d834d4366f51ff03aee69932",
+      "backend/routers/backup.py": "42846c72a535cc6e6ed48c6f280830231fa896dbd248d34a746e9a969ab39677",
+      "backend/routers/m3u_digest.py": "03de77ff934da775fc95a2ebc65e95daf7c44c06400c6f9e2005fbbc0fc3cfa9",
+      "backend/services/event_sync_cleanup.py": "b80e50eb0212f4b42fe6772478eed57444272dbed07d1d0ff44ef53be92aad44",
+      "backend/tls/subprocess_proxy.py": "eefeccc30eab42d1e4ef1e03b9fe1f24e772ff0e08777529a9ebff4c778464d3",
+      "frontend/package.json": "f0b9427ccf079a609bf1f0a099ae02a80b79d118ed0b88671f53f0aac8087800",
+      "mcp-server/log_redaction.py": "4e053e461f0bc892abdfaa1dfd98cf93485cb568b447f493dc5c753069a48abc",
+      "mcp-server/tools/m3u.py": "6303cea76a70e9df3c82db06548393f6de5e9d4c50ff8fabdcb7d787a152e9e6",
+      "mcp-server/tools/tasks.py": "e74153ab654ff61d5a497d4c37e22a59373f53cd6432137ffc743c4db8ea1ba0"
+    },
+    "previous_manifest_sha256": "761cec92c0697a48a57675bd3c0f273bd2be32114879e59678c62fefb097c487",
+    "scope": "TLS-mode forwarding of the Emby clear-logos and normalization apply plan pairs to the main process, the Event Sync cleanup rollback listing what it left and resuming its own inverse, the MCP sidecar refused changes to the M3U digest delivery settings, MCP HTTP client log redaction covering the httpx and httpcore logger hierarchy, the MCP task tools listing the refused tasks, and CI action pins, canary alert wiring and gate worker options (beads hjtln.28, hjtln.34, oqda9, obyyh, 0wttx, 00u4b, 7dhkl, 5oe0y; base 8b5a1a582, the 0292 merge). backend/tls/subprocess_proxy.py forwards POST /api/emby/clear-logos/prepare, POST /api/emby/clear-logos, GET /api/emby/clear-logos/{job_id} and POST /api/normalization/apply-to-channels to the main process. backend/services/event_sync_cleanup.py returns streams_not_restored from a failed surgical rollback and resumes an inverse an earlier attempt left open from its undo journal row; backend/channel_pipeline_engine.py flags such a run rollback_incomplete with that list; backend/models.py keeps the rollback's undo journal rows of a held run out of the journal purge. backend/auth/mcp_capabilities.py names the refused digest delivery settings (MCP_REFUSED_M3U_DIGEST_SETTINGS_FIELDS: enabled, frequency, email_recipients, send_to_discord, send_to_webhook) and backend/routers/m3u_digest.py refuses a sidecar request that changes any of them with a 403 naming the fields, before any write. mcp-server/log_redaction.py filters every existing httpx and httpcore logger and hooks the record factory, with is_http_client_logger copied from backend/log_utils.py by scripts/sync_mcp_log_redaction.py. mcp-server/tools/m3u.py and mcp-server/tools/tasks.py change tool descriptions only. 00u4b, 7dhkl and 5oe0y change only .github/workflows, backend/tests, scripts and docs, none of which is inventoried. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). One inventoried file is added, mcp-server/tests/test_obyyh_http_client_logger_hierarchy.py (obyyh); none is removed, and no adaptation note changes. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
+    "version": "0.18.2-0293"
   }
 }

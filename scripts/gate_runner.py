@@ -49,6 +49,14 @@ GUARD_DIR = ROOT / "scripts/pytest_plugins"
 _SHORT_WITH_VALUE = "kmpocWr"
 _DISABLED_PLUGINS = frozenset({"no:skipping", f"no:{GUARD_PLUGIN}"})
 _COLLECTION_INI_KEYS = frozenset({"testpaths", "addopts"})
+# pytest-xdist options that choose where workers run. `-n` workers are popen
+# gateways on this interpreter, the one verify_pins checked; `--tx` (and a
+# `--px` proxy) can start them under another interpreter or on another host,
+# and the rsync options ship code to such workers. `-d`/`--dist` only schedule
+# among the `-n` workers, so they are allowed. pytest does not accept
+# abbreviated long options, so only these exact names need matching.
+_WORKER_ENVIRONMENT_OPTIONS = frozenset({"--tx", "--px", "--rsyncdir", "--rsyncignore"})
+_WORKER_ENVIRONMENT_INI_KEYS = frozenset({"rsyncdirs", "rsyncignore"})
 _PIN_RE = re.compile(r"([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)==([^\s;*]+)")
 _NAME_RE = re.compile(r"[-_.]+")
 
@@ -112,6 +120,10 @@ def verify_pins(requirements: Path) -> str:
     return hashlib.sha256(content).hexdigest()
 
 
+class WorkerEnvironmentOptionError(ValueError):
+    """A pytest-xdist option would run tests outside the interpreter verify_pins checked."""
+
+
 def _option_values(tokens: list[str]):
     """Yield (option, value) for each value-taking option, in every spelling pytest accepts."""
     for index, token in enumerate(tokens):
@@ -133,7 +145,19 @@ def check_options(tokens: list[str], source: str) -> None:
         if token == "--noconftest":
             raise ValueError(f"Refusing --noconftest ({source}): it drops the tests/e2e "
                              "conftest that keeps the live suite from being collected")
+        name = token.partition("=")[0]
+        if name in _WORKER_ENVIRONMENT_OPTIONS:
+            raise WorkerEnvironmentOptionError(
+                f"Refusing {name} ({source}): it can run xdist workers under an interpreter "
+                "or on a host that verify_pins never checked, so the receipt would certify "
+                "pins the tests did not run against; use -n for parallel workers")
     for option, value in _option_values(tokens):
+        if option in ("-o", "--override-ini"):
+            key = value.split("=", 1)[0].strip()
+            if key in _WORKER_ENVIRONMENT_INI_KEYS:
+                raise WorkerEnvironmentOptionError(
+                    f"Refusing {option} {value!r} ({source}): {key} ships code to xdist workers "
+                    "outside the interpreter verify_pins checked")
         if option in ("-c", "--config-file"):
             raise ValueError(f"Refusing {option} ({source}): an alternate config file can "
                              "change testpaths and addopts, which the selection checks cannot see")

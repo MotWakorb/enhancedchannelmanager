@@ -130,10 +130,13 @@ GATED = (
           f"/api/m3u/server-groups/{GROUP}"),
     # --- routers/m3u_digest.py (security review of this bead) -------------
     # The digest settings name the e-mail recipients, so a non-admin could
-    # redirect every digest. An invalid frequency stops an admitted request at
-    # the handler's own 400 after the witness fired, with nothing written.
+    # redirect every digest. An invalid threshold stops an admitted request at
+    # the handler's own 400 after the witness fired, with nothing written. It
+    # is a content setting: the MCP principal may not change a delivery
+    # setting such as the frequency at all (bead 0wttx), so a delivery probe
+    # would stop the sidecar at that refusal instead.
     _case("PUT", "/api/m3u/digest/settings", "/api/m3u/digest/settings",
-          json={"frequency": "f88y3-10-probe"}, module="m3u_digest"),
+          json={"min_changes_threshold": 0}, module="m3u_digest"),
 )
 
 # Gated before this bead: the upload by f88y3.8, the guided auto-sync toggle

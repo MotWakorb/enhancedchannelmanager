@@ -72,6 +72,8 @@ ROOTS = (
     # The httpx and httpcore record rewrite (bead evoj1).
     (log_utils, "_redact_http_client_message"),
     (log_utils, "HTTP_CLIENT_LOGGER_NAMES"),
+    # Hierarchy membership for that rewrite (bead obyyh).
+    (log_utils, "is_http_client_logger"),
 )
 # Reached by the backend chain but implemented by the MCP module itself.
 MCP_OWN = frozenset({"get_registered_sensitive_value_forms"})
@@ -244,6 +246,7 @@ def test_closure_walk_reaches_the_whole_chain():
         "REDACTION_SENTINEL", "_sensitive_forms", "get_registered_sensitive_value_forms",
         "_redact_http_client_message", "_HTTP_CLIENT_URL_RE", "journal_url_origin",
         "_HOSTNAME_RE", "JOURNAL_URL_UNPARSEABLE", "HTTP_CLIENT_LOGGER_NAMES",
+        "is_http_client_logger", "HTTP_CLIENT_LOGGER_ROOTS",
     ):
         assert name in reached, name
     assert len(reached) > 60

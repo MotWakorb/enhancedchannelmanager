@@ -182,16 +182,23 @@ def journal_purgeable(held_execution_ids):
     from. Every other row of those runs ages out as before. ``batch_id`` is
     nullable, so a row without one is named purgeable explicitly: ``NOT IN``
     alone would read NULL and keep it.
+
+    The Event Sync cleanup rollback's own inverse rows (``batch_id``
+    ``undo:<execution id>:<row id>``) are kept too: a retry resumes the
+    inverse an earlier attempt left open from them (bead hjtln.34).
     """
-    from sqlalchemy import or_, true
+    from sqlalchemy import and_, or_, true
 
     batch_ids = sorted({str(execution_id) for execution_id in held_execution_ids})
     if not batch_ids:
         return true()
     return or_(
         JournalEntry.batch_id.is_(None),
-        JournalEntry.batch_id.notin_(batch_ids),
         JournalEntry.action_type.notin_(ROLLBACK_JOURNAL_ACTION_TYPES),
+        and_(
+            JournalEntry.batch_id.notin_(batch_ids),
+            *(~JournalEntry.batch_id.like(f"undo:{batch_id}:%") for batch_id in batch_ids),
+        ),
     )
 
 
