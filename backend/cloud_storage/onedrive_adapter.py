@@ -20,12 +20,18 @@ import logging
 import re
 import time
 from pathlib import Path
+from typing import BinaryIO
 from urllib.parse import quote, urlsplit
 
 import httpx  # ssrf-ok: every client is built on SSRFPinnedTransport, every URL on a fixed host (_checked_url)
 
 from cloud_storage.remote_path import RemotePathError, split_remote_path
-from cloud_storage.types import CloudStorageAdapter, UploadResult, ConnectionTestResult
+from cloud_storage.types import (
+    CloudStorageAdapter,
+    ConnectionTestResult,
+    UploadResult,
+    iter_file_chunks,
+)
 from cloud_storage.upload_security import (
     SSRFError,
     failure_log_text,
@@ -176,8 +182,8 @@ async def _put_range(
     raise AssertionError("unreachable: the last attempt returns or raises")
 
 
-async def _send_ranges(upload_url: str, local_path: Path, file_size: int) -> dict:
-    """Send the file in order, one range read from the open file at a time.
+async def _send_ranges(upload_url: str, handle: BinaryIO, file_size: int) -> dict:
+    """Send the open file in order, one range read from it at a time.
 
     Returns the item Graph answers once the last byte is in.
 
@@ -187,21 +193,17 @@ async def _send_ranges(upload_url: str, local_path: Path, file_size: int) -> dic
         OSError: the file could not be read, or shrank.
     """
     async with _client(60.0) as client:
-        with open(local_path, "rb") as f:
-            offset = 0
-            while offset < file_size:
-                chunk = f.read(min(_SESSION_CHUNK_BYTES, file_size - offset))
-                if not chunk:
-                    raise OSError("the backup file shrank during its upload")
-                resp = await _put_range(client, upload_url, chunk, offset, file_size)
-                offset += len(chunk)
-                if offset >= file_size:
-                    if resp.status_code not in (200, 201):
-                        raise _session_status_error(resp)
-                    body = resp.json()
-                    return body if isinstance(body, dict) else {}
-                if resp.status_code != 202:
+        offset = 0
+        async for chunk in iter_file_chunks(handle, file_size, _SESSION_CHUNK_BYTES):
+            resp = await _put_range(client, upload_url, chunk, offset, file_size)
+            offset += len(chunk)
+            if offset >= file_size:
+                if resp.status_code not in (200, 201):
                     raise _session_status_error(resp)
+                body = resp.json()
+                return body if isinstance(body, dict) else {}
+            if resp.status_code != 202:
+                raise _session_status_error(resp)
     raise OSError("the backup file is empty")
 
 
@@ -418,7 +420,7 @@ class OneDriveAdapter(CloudStorageAdapter):
         return _checked_url(f"{GRAPH_BASE}/drives/{self.drive_id}")
 
     async def _upload_in_session(
-        self, prefix: str, item_path: str, token: str, local_path: Path, file_size: int,
+        self, prefix: str, item_path: str, token: str, handle: BinaryIO, file_size: int,
     ) -> dict:
         """Upload through a Graph upload session (bead 0mr9t); return the item.
 
@@ -438,12 +440,12 @@ class OneDriveAdapter(CloudStorageAdapter):
             body = resp.json()
         upload_url = _checked_upload_url(body.get("uploadUrl") if isinstance(body, dict) else None)
         try:
-            return await _send_ranges(upload_url, local_path, file_size)
+            return await _send_ranges(upload_url, handle, file_size)
         except (Exception, asyncio.CancelledError):
             await _cancel_session(upload_url)
             raise
 
-    async def upload(self, local_path: Path, remote_path: str) -> UploadResult:
+    async def _upload_open(self, handle: BinaryIO, size: int, remote_path: str) -> UploadResult:
         start = time.time()
         try:
             segments = self._segments(remote_path)
@@ -453,22 +455,28 @@ class OneDriveAdapter(CloudStorageAdapter):
             filename = segments[-1]
             prefix = self._drive_prefix()
             token = await self._get_token()
-            file_size = local_path.stat().st_size
+            file_size = size
 
             if file_size > _SIMPLE_UPLOAD_MAX_BYTES:
-                data = await self._upload_in_session(prefix, item_path, token, local_path, file_size)
+                data = await self._upload_in_session(prefix, item_path, token, handle, file_size)
             else:
                 headers = {
                     "Authorization": f"Bearer {token}",
                     "Content-Type": "application/octet-stream",
+                    # The body streams, so it carries its length explicitly
+                    # rather than going chunked.
+                    "Content-Length": str(file_size),
                 }
-                # One request, so the file is read whole (at most
-                # _SIMPLE_UPLOAD_MAX_BYTES); a session streams it (bead dn77m).
+                # One request to graph.microsoft.com, its body streamed from
+                # the open file in bounded pieces (bead dn77m), so the file is
+                # never read whole. Kept up to Graph's 250 MB simple-upload
+                # limit rather than moved to a session, which would send
+                # nearly every backup to the upload-session host exception.
                 async with _client(60.0) as client:
-                    with open(local_path, "rb") as f:
-                        resp = await client.put(
-                            f"{prefix}/root:/{item_path}:/content", headers=headers, content=f.read(),
-                        )
+                    resp = await client.put(
+                        f"{prefix}/root:/{item_path}:/content", headers=headers,
+                        content=iter_file_chunks(handle, file_size),
+                    )
                     resp.raise_for_status()
                 data = resp.json()
 

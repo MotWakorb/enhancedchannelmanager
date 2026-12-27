@@ -173,6 +173,27 @@ what all three do with httpx, not only that the import is tagged: every client
 must be built on `SSRFPinnedTransport`. S3 checks the endpoint host before the
 SDK call, and the SDK then resolves it again.
 
+### The file being uploaded
+
+The DBAS backup task opens the ZIP and its `.sha256` once, before the first
+target, and every adapter reads those open files; none re-opens a backup by
+path (bead `enhancedchannelmanager-dn77m`). The open
+(`cloud_storage/types.py`, `open_upload_file`) uses `O_NOFOLLOW` and
+`O_NONBLOCK`, and an `fstat` of the open descriptor must show a regular file.
+A backup name swapped for a symlink, which needs write access to the backups
+folder, is uploaded to no target: each fails with `The backup file is a
+symbolic link or not a regular file, so it was not uploaded`. A swap after the
+open changes nothing that is sent.
+
+Reads are positional and bounded: S3 hands boto3's `upload_fileobj` a view of
+the open file; WebDAV and OneDrive's one-request upload (up to 250 MB) stream
+an async body in 1 MiB pieces with a `Content-Length`; OneDrive sessions,
+Google Drive and Dropbox read one chunk per request. No adapter reads a backup
+whole. OneDrive keeps its 250 MB switch to an upload session rather than
+lowering it: a lower switch would send nearly every backup to the
+upload-session host exception below, for no memory gain now that the
+one-request body streams.
+
 ### The Google Drive adapter
 
 `gdrive_adapter.py` uses no Google SDK. The image never shipped
