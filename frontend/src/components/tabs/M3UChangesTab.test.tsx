@@ -550,6 +550,36 @@ describe('M3UChangesTab', () => {
     });
   });
 
+  // enhancedchannelmanager-rltz8: the row must not be an interactive element
+  // that contains the Actions button (axe nested-interactive).
+  describe('row controls', () => {
+    it('keeps the actions menu button outside any interactive ancestor', async () => {
+      renderWithProviders(<M3UChangesTab />);
+      const actions = await screen.findByRole('button', { name: 'Actions for Sports (Test M3U 1)' });
+      expect(actions.closest('[role="button"]')).toBeNull();
+      expect(actions.parentElement?.closest('button, [tabindex]')).toBeNull();
+    });
+
+    it('expands and collapses a row from its keyboard-focusable toggle button', async () => {
+      renderWithProviders(<M3UChangesTab />);
+      const toggle = await screen.findByRole('button', { name: 'Show details for Sports (Test M3U 1)' });
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      toggle.focus();
+      fireEvent.click(toggle); // a keyboard Enter/Space on a native button is a click
+      expect(await screen.findByText('Change ID:')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Hide details for Sports (Test M3U 1)' })).toHaveAttribute('aria-expanded', 'true');
+      fireEvent.click(screen.getByRole('button', { name: 'Hide details for Sports (Test M3U 1)' }));
+      expect(screen.queryByText('Change ID:')).not.toBeInTheDocument();
+    });
+
+    it('opening the actions menu does not toggle the row', async () => {
+      renderWithProviders(<M3UChangesTab />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Actions for Sports (Test M3U 1)' }));
+      expect(screen.getByRole('menuitem', { name: 'Exclude this group' })).toBeInTheDocument();
+      expect(screen.queryByText('Change ID:')).not.toBeInTheDocument();
+    });
+  });
+
   describe('refresh functionality', () => {
     it('refreshes data when refresh button is clicked', async () => {
       renderWithProviders(<M3UChangesTab />);

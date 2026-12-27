@@ -529,17 +529,11 @@ export function M3UChangesTab({ initialHours = 168 }: { initialHours?: number })
               <div key={change.id} className="change-wrapper">
                 <div
                   className={`change-row ${expandedId === change.id ? 'expanded' : ''}`}
+                  // Mouse convenience only. The keyboard and assistive-tech
+                  // control is the toggle button below; the row itself carries
+                  // no role, so the Actions button is not nested in a control
+                  // (enhancedchannelmanager-rltz8).
                   onClick={() => toggleExpand(change.id)}
-                  role="button"
-                  tabIndex={0}
-                  aria-expanded={expandedId === change.id}
-                  onKeyDown={(e) => {
-                    if (e.target !== e.currentTarget) return;
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      toggleExpand(change.id);
-                    }
-                  }}
                 >
                   <span className="change-time" title={formatTimestamp(change.change_time)}>
                     {formatRelativeTime(change.change_time)}
@@ -577,9 +571,17 @@ export function M3UChangesTab({ initialHours = 168 }: { initialHours?: number })
                         }),
                       }]}
                     />}
-                    <span className="material-icons">
-                      {expandedId === change.id ? 'expand_less' : 'expand_more'}
-                    </span>
+                    <button
+                      type="button"
+                      className="btn-icon"
+                      aria-expanded={expandedId === change.id}
+                      aria-label={`${expandedId === change.id ? 'Hide' : 'Show'} details for ${change.group_name || 'change'} (${getAccountName(change.m3u_account_id)})`}
+                      onClick={(e) => { e.stopPropagation(); toggleExpand(change.id); }}
+                    >
+                      <span className="material-icons" aria-hidden="true">
+                        {expandedId === change.id ? 'expand_less' : 'expand_more'}
+                      </span>
+                    </button>
                   </span>
                 </div>
                 {expandedId === change.id && (
