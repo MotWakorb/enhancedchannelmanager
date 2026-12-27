@@ -56,6 +56,9 @@ logger = logging.getLogger(__name__)
 #     the planned-run lock are in-process; bead hjtln.27)
 #   - the Channel Pipeline rollback / restore-snapshot endpoints (the
 #     per-execution revert claim is in-process; bead hjtln.20)
+#   - the Emby clear-logos and normalization apply prepare/commit pairs (the
+#     plan store, the clear-logos job table and the apply lock are
+#     in-process; bead hjtln.28)
 #   - ANY task run (the task registry IS populated in the subprocess, so a
 #     subprocess run of m3u_change_monitor would sweep and channel_pipeline would
 #     write membership — with a per-process _active_tasks that can't see main's
@@ -101,6 +104,17 @@ _FORWARD_ALLOWLIST = [
     ("POST", re.compile(r"^/api/tasks/[^/]+/run$")),
     ("POST", re.compile(r"^/api/tasks/[^/]+/cancel$")),
     ("POST", re.compile(r"^/api/profile-conflict-reviews/[^/]+/accept$")),
+    # The other two prepare/commit pairs on the in-memory mutation_plan_store
+    # (bead hjtln.28), forwarded together as hjtln.27 did for the planned
+    # run, so a plan prepared over either listener commits over either.
+    # Emby logo clearing: prepare creates the plan, the POST consumes it and
+    # starts a job held in this process's _CLEAR_LOGOS_JOBS, so the job's
+    # status poll must reach main too, or a job started there is a 404 here.
+    ("POST", re.compile(r"^/api/emby/clear-logos(?:/prepare)?$")),
+    ("GET", re.compile(r"^/api/emby/clear-logos/[^/]+$")),
+    # Normalization apply: one route, a dry run with actions prepares and an
+    # execute consumes, under the in-process _APPLY_TO_CHANNELS_EXECUTE_LOCK.
+    ("POST", re.compile(r"^/api/normalization/apply-to-channels$")),
 ]
 
 # Hop-by-hop / length headers that must NOT be copied verbatim (httpx / the
