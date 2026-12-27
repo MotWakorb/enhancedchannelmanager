@@ -225,9 +225,23 @@ def _reject_reserved_credential_keys(creds: Optional[dict]) -> Optional[dict]:
     return creds
 
 
+def _validate_dropbox_credentials(provider_type: Optional[str], creds: Optional[dict]) -> Optional[dict]:
+    """If provider_type is dropbox, refuse a refresh token without the app key.
+
+    The token endpoint needs the app key as ``client_id``, so such a set could
+    never authenticate (bead nponj). The message names keys only.
+    """
+    if provider_type != "dropbox" or not creds:
+        return creds
+    if _present(creds.get("refresh_token")) and not _present(creds.get("app_key")):
+        raise ValueError("credentials.app_key: a Dropbox refresh_token needs the app_key")
+    return creds
+
+
 def _validate_request_credentials(provider_type: Optional[str], creds: Optional[dict]) -> Optional[dict]:
     """Shared credential validation for every cloud-target request model."""
     _reject_reserved_credential_keys(creds)
+    _validate_dropbox_credentials(provider_type, creds)
     return _validate_onedrive_credentials(provider_type, creds)
 
 
@@ -293,7 +307,9 @@ _REQUIRED_CREDENTIAL_KEYS: dict[str, tuple[tuple[str, ...], ...]] = {
     "gdrive": (("service_account_json",), ("folder_id",)),
     "webdav": (("base_url", "url"),),
     "onedrive": (("client_id",), ("client_secret",), ("tenant_id",)),
-    "dropbox": (("access_token",),),
+    # A refresh token (with the app key, checked by
+    # ``_validate_dropbox_credentials``) or a legacy access token (bead nponj).
+    "dropbox": (("refresh_token", "access_token"),),
 }
 
 
@@ -706,9 +722,9 @@ def _adapter_credentials(creds: dict, insecure: bool) -> dict:
 def _deferred_provider_result(provider_type: str) -> Optional[dict]:
     """Fail-closed test result for a DEFERRED (un-hardened) provider, else None.
 
-    OneDrive and Dropbox adapters are not yet routed through the SSRF chokepoint
-    (policy decision of 2026-06-17; see ``cloud_storage.SUPPORTED_PROVIDERS``). The
-    config-UI "Test Connection" surface must not exercise a deferred adapter's
+    A provider outside ``cloud_storage.SUPPORTED_PROVIDERS`` is deferred: its
+    adapter is not yet routed through the SSRF chokepoint (policy decision of
+    2026-06-17). The config-UI "Test Connection" surface must not exercise a deferred adapter's
     raw outbound call, so this returns a non-silent "not supported" result for
     such a provider and ``None`` for a supported one (test proceeds normally).
     SEC-4, bead enhancedchannelmanager-uomwu.

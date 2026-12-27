@@ -3,8 +3,9 @@
  *
  * - WebDAV is offered as a first-class provider and selecting it renders its
  *   credential form (WebDAV URL / Username / Password).
- * - OneDrive and Dropbox are greyed out and labeled "not yet supported" in the
- *   create-target dropdown (policy decision of 2026-07-25) — selecting them is a no-op.
+ * - OneDrive is greyed out and labeled "not yet supported" in the
+ *   create-target dropdown (policy decision of 2026-07-25) — selecting it is a no-op.
+ *   Dropbox is selectable since bead nponj.
  * - An existing OneDrive target still renders its editor (edit/delete keep
  *   working; only new-target creation gets the disabled affordance).
  */
@@ -98,11 +99,43 @@ describe('CloudTargetEditor — provider affordances (0i2vt.8)', () => {
     expect(urlGroup?.querySelector('.modal-required')).not.toBeNull();
   });
 
-  it('greys out OneDrive and Dropbox as "not yet supported" and refuses selection', () => {
+  it('offers Dropbox with the refresh-token credentials (bead nponj)', async () => {
+    const cloudApi = await import('../../services/cloudTargetsApi');
     renderEditor();
     openProviderDropdown();
 
-    for (const label of [/OneDrive \(not yet supported\)/, /Dropbox \(not yet supported\)/]) {
+    const option = screen.getByRole('option', { name: 'Dropbox' });
+    expect(option).not.toHaveClass('disabled');
+    fireEvent.click(option);
+
+    // The refresh token and app key are required; the app secret is not
+    // (a PKCE app has none). No access-token box: those expire in hours.
+    for (const [label, required] of [['Refresh Token', true], ['App Key', true], ['App Secret', false]] as const) {
+      const group = screen.getByText(label).closest('.modal-form-group');
+      expect(group?.querySelector('.modal-required') !== null).toBe(required);
+      expect(group?.querySelector('input')).toHaveAttribute('type', 'password');
+    }
+    expect(screen.queryByText('Access Token')).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText('My S3 Bucket'), { target: { value: 'Dropbox' } });
+    for (const [label, value] of [['Refresh Token', 'synthetic-refresh'], ['App Key', 'synthetic-key']] as const) {
+      const input = screen.getByText(label).closest('.modal-form-group')?.querySelector('input');
+      if (!input) throw new Error(`missing field for ${label}`);
+      fireEvent.change(input, { target: { value } });
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Create Target' }));
+
+    await vi.waitFor(() => expect(cloudApi.createCloudTarget).toHaveBeenCalled());
+    const payload = vi.mocked(cloudApi.createCloudTarget).mock.calls[0][0];
+    expect(payload.provider_type).toBe('dropbox');
+    expect(payload.credentials).toEqual({ refresh_token: 'synthetic-refresh', app_key: 'synthetic-key' });
+  });
+
+  it('greys out OneDrive as "not yet supported" and refuses selection', () => {
+    renderEditor();
+    openProviderDropdown();
+
+    for (const label of [/OneDrive \(not yet supported\)/]) {
       const option = screen.getByRole('option', { name: label });
       expect(option).toHaveClass('disabled');
       expect(option).toHaveAttribute('aria-disabled', 'true');

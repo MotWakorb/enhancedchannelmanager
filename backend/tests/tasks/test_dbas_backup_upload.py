@@ -366,10 +366,14 @@ async def test_insecure_target_writes_insecure_audit_row(
 # ---------------------------------------------------------------------------
 @pytest.mark.asyncio
 async def test_deferred_provider_is_non_silent_failure(
-    _wire_db, _reset_metrics, test_session, tmp_path
+    _wire_db, _reset_metrics, test_session, tmp_path, monkeypatch
 ):
     from tasks import dbas_backup
     from tasks.dbas_backup import DbasBackupTask
+
+    # Dropbox is supported since bead nponj; defer it here so the gate is
+    # checked whichever providers a release defers.
+    monkeypatch.setattr(dbas_backup, "_SUPPORTED_UPLOAD_PROVIDERS", ("s3", "gdrive", "webdav"))
 
     t1 = _make_target(test_session, name="dbx", provider_type="dropbox")
     adapter = _adapter(_ok_upload)

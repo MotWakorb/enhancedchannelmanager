@@ -27,7 +27,7 @@ The UX label for this feature is **Backup & Restore**. The internal acronym DBAS
 | [Take a Backup](take-a-backup.md) | Manual and scheduled backup workflows, encrypted backup walkthrough. |
 | [Verify a Backup](verify-a-backup.md) | Dry-run preview; what the preview report tells you; counts-only limit. |
 | [Restore a Backup](restore-a-backup.md) | Full restore flow, category ordering, 4-tier stream matching, rollback/partial-state callout, user restore semantics. |
-| [Configure Cloud Destinations](configure-cloud-destinations.md) | Per-provider setup: S3/S3-compatible (shipped), WebDAV (shipped), Google Drive (shipped), OneDrive (deferred), Dropbox (deferred). |
+| [Configure Cloud Destinations](configure-cloud-destinations.md) | Per-provider setup: S3/S3-compatible (shipped), WebDAV (shipped), Google Drive (shipped), OneDrive (deferred), Dropbox (shipped). |
 | [Troubleshoot a Restore](troubleshoot-restore.md) | Failure modes, log patterns, rollback-incomplete recovery, logo misses. |
 | [Migrate to a New Install](migrate-to-a-new-install.md) | End-to-end migration: backup on old install, install on new host, restore, verify. |
 | [Cross-Instance Sync](cross-instance-sync.md) | One-way A→B config replication for DR standbys and multi-instance setups. |

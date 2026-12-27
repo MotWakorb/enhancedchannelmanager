@@ -17,13 +17,12 @@ Now a pruned ZIP's sidecar goes with it:
 
 Each cloud adapter runs for real over an in-memory fake of its provider: S3's
 client, the WebDAV server behind ``pinned_async_client``, the Drive service,
-the Graph client and the Dropbox SDK client. No network.
+the Graph client and the Dropbox HTTP API. No network.
 """
 from __future__ import annotations
 
 import os
 import re
-import sys
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -35,6 +34,8 @@ from cloud_storage import get_adapter
 from cloud_storage import onedrive_adapter as onedrive_mod
 from cloud_storage import webdav_adapter as webdav_mod
 from dbas import retention
+from tests._fake_dropbox import FakeDropbox
+from tests._fake_dropbox import serving as serving_dropbox
 from tests.conftest import patch_ssrf_dns
 
 _NOW = datetime(2026, 12, 1, 12, 0, 0, tzinfo=timezone.utc)
@@ -287,27 +288,25 @@ def _onedrive(files):
     return adapter, backend, patch.object(onedrive_mod, "_client", backend.client)
 
 
-class FakeDropbox:
+class _DropboxBackend:
+    """The fake Dropbox HTTP API (bead nponj) seen as ``files`` and ``deletes``."""
+
     def __init__(self, files):
-        self.files = set(files)
-        self.deletes: list[str] = []
+        self.api = FakeDropbox(files)
 
-    def files_list_folder(self, path):
-        names = _children(self.files, path.lstrip("/"))
-        return SimpleNamespace(
-            entries=[SimpleNamespace(name=n) for n in names], has_more=False, cursor="c",
-        )
+    @property
+    def files(self) -> set[str]:
+        return self.api.names()
 
-    def files_delete_v2(self, path):
-        self.deletes.append(path.lstrip("/"))
-        self.files.discard(path.lstrip("/"))
+    @property
+    def deletes(self) -> list[str]:
+        return self.api.deletes
 
 
 def _dropbox(files):
-    backend = FakeDropbox(files)
+    backend = _DropboxBackend(files)
     adapter = get_adapter("dropbox", {"access_token": "synthetic-dropbox-token"})
-    adapter._get_client = lambda: backend
-    return adapter, backend, None
+    return adapter, backend, serving_dropbox(backend.api, ["93.184.216.34"])
 
 
 ADAPTERS = {
@@ -318,7 +317,6 @@ ADAPTERS = {
 
 @pytest.fixture(autouse=True)
 def _quiet_journal(monkeypatch):
-    monkeypatch.setitem(sys.modules, "dropbox", MagicMock(name="dropbox"))
     audit = MagicMock()
     monkeypatch.setattr(retention.journal, "log_entry", audit)
     return audit

@@ -305,13 +305,17 @@ class TestDeferredProviderGate:
         assert "s3" in SUPPORTED_PROVIDERS
         assert "gdrive" in SUPPORTED_PROVIDERS
         assert "webdav" in SUPPORTED_PROVIDERS
-        assert "dropbox" not in SUPPORTED_PROVIDERS
         assert "onedrive" not in SUPPORTED_PROVIDERS
 
     @pytest.mark.asyncio
-    async def test_inline_test_refuses_deferred_dropbox(self, async_client):
+    async def test_inline_test_refuses_a_deferred_provider(self, async_client, monkeypatch):
         """A 'Test Connection' for a deferred provider returns a non-silent
-        'not supported' result without building/exercising the adapter."""
+        'not supported' result without building/exercising the adapter.
+
+        Dropbox is supported since bead nponj; the gate is checked by
+        deferring it here, so the test does not depend on which providers a
+        release defers."""
+        monkeypatch.setattr("routers.cloud_targets.SUPPORTED_PROVIDERS", ("s3", "gdrive", "webdav"))
         with patch("routers.cloud_targets.get_adapter") as mock_get_adapter:
             response = await async_client.post("/api/cloud-targets/test", json={
                 "provider_type": "dropbox",

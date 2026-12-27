@@ -114,8 +114,12 @@ _PROVIDER_FETCH_MODULES = ("routers/m3u.py", "routers/epg.py")
 # would resolve the name and connect by itself.
 #
 # The OneDrive adapter (bead 73dgw) reaches two fixed Microsoft hosts with an
-# httpx client; it is held to the same rule.
-_PINNED_CLOUD_ADAPTERS = ("cloud_storage/onedrive_adapter.py",)
+# httpx client; it is held to the same rule. So is the Dropbox adapter (bead
+# nponj), which reaches three fixed Dropbox hosts.
+_PINNED_CLOUD_ADAPTERS = (
+    "cloud_storage/onedrive_adapter.py",
+    "cloud_storage/dropbox_adapter.py",
+)
 _PINNED_CLIENT_MODULES = (
     _MEDIA_CLIENTS + _DISPATCHARR_CLIENTS + _PROVIDER_FETCH_MODULES + _PINNED_CLOUD_ADAPTERS
 )
@@ -130,19 +134,11 @@ _PINNED_CLIENT_MODULES = (
 # security.ssrf before the SDK call). onedrive/dropbox were DEFERRED to a
 # v0.18.x follow-up (policy decision of 2026-06-17 — drop them from v0.18.0), so they
 # keep their raw outbound calls and remain on the baseline. Bead 73dgw moved
-# onedrive onto SSRFPinnedTransport and off the baseline.
-#
-# Dropbox stays (bead jg3qf). Its SDK opens its own requests connections, and
-# neither the SDK nor requests is a dependency, so the adapter cannot run in
-# the image, and the provider is not in SUPPORTED_PROVIDERS, so no route
-# reaches it. The reasoning and the residual risk are in
-# docs/security/stream_outbound_ssrf.md, "The Dropbox exemption".
-# test_dropbox_is_not_a_supported_provider and
-# test_the_dropbox_sdk_is_not_a_dependency fail as soon as either condition
-# stops holding.
-_PRE_8_BASELINE = {
-    "dropbox_adapter.py",
-}
+# onedrive onto SSRFPinnedTransport and off the baseline. Bead nponj replaced
+# the Dropbox SDK with httpx on SSRFPinnedTransport and took dropbox off the
+# baseline too, so the baseline is empty and the guard is a pure "no raw
+# outbound" gate for cloud_storage/.
+_PRE_8_BASELINE: set[str] = set()
 
 
 def _adapter_modules():
@@ -442,31 +438,37 @@ class TestCloudStorageChokepointGuard:
         assert _unpinned_outbound(unpinned)
         assert _forbidden_outbound_nodes(source.replace("# ssrf-ok:", "# (tag removed):"))
 
-    @pytest.mark.docs_content
-    def test_the_dropbox_exemption_is_documented(self):
-        """Bead jg3qf: the exemption names its reason and its residual risk."""
-        doc = (BACKEND_DIR.parent / "docs" / "security" / "stream_outbound_ssrf.md").read_text()
-        assert "### The Dropbox exemption" in doc
-        assert "**Residual risk.**" in doc
-
-    def test_dropbox_is_not_a_supported_provider(self):
-        """The exemption holds only while no route can reach the adapter (bead jg3qf).
-
-        Enabling Dropbox means pinning its outbound calls and removing it from
-        _PRE_8_BASELINE first.
-        """
+    def test_dropbox_is_scanned_pinned_and_off_the_baseline(self):
+        """Bead nponj: a supported Dropbox goes through the guard, no exemption."""
         from cloud_storage import SUPPORTED_PROVIDERS
 
-        assert "s3" in SUPPORTED_PROVIDERS
-        assert "dropbox" not in SUPPORTED_PROVIDERS
-        assert "dropbox_adapter.py" in _PRE_8_BASELINE
+        scanned = set(_adapter_modules())
+        assert CLOUD_DIR / "dropbox_adapter.py" in scanned
+        assert "dropbox_adapter.py" not in _PRE_8_BASELINE
+        assert "cloud_storage/dropbox_adapter.py" in _PINNED_CLOUD_ADAPTERS
+        assert "dropbox" in SUPPORTED_PROVIDERS
+
+    @pytest.mark.docs_content
+    def test_the_doc_no_longer_describes_a_dropbox_exemption(self):
+        doc = (BACKEND_DIR.parent / "docs" / "security" / "stream_outbound_ssrf.md").read_text()
+        assert "### The Dropbox exemption" not in doc
+        assert "`dropbox_adapter.py`" in doc
+
+    def test_dropbox_fails_once_its_transport_is_dropped(self):
+        source = (CLOUD_DIR / "dropbox_adapter.py").read_text()
+        assert "transport=SSRFPinnedTransport(" in source
+        assert not _unpinned_outbound(source)
+        assert not _forbidden_outbound_nodes(source)
+        unpinned = source.replace("transport=SSRFPinnedTransport(", "_unpinned=SSRFPinnedTransport(")
+        assert _unpinned_outbound(unpinned)
+        assert _forbidden_outbound_nodes(source.replace("# ssrf-ok:", "# (tag removed):"))
 
     @pytest.mark.parametrize("package", ["dropbox", "requests"])
     def test_the_dropbox_sdk_is_not_a_dependency(self, package):
-        """The exemption holds only while the image cannot import the SDK (bead jg3qf).
+        """The adapter speaks Dropbox's HTTP API on httpx (bead nponj).
 
-        Adding either package to the image means pinning the SDK's session (or
-        replacing the SDK with httpx on SSRFPinnedTransport) first.
+        Neither the SDK nor ``requests`` is needed, and either would bring
+        connections the pinned transport does not see.
         """
         requirements = (BACKEND_DIR / "requirements.txt").read_text().splitlines()
         pinned = {
