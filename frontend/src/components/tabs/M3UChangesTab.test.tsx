@@ -372,6 +372,38 @@ describe('M3UChangesTab', () => {
       });
     });
 
+    // enhancedchannelmanager-vs444: the exclusions share the Changes list's
+    // authorization, so a denial must read as one permission message.
+    it('shows only the permission message when the exclusions are denied too', async () => {
+      const denied = () => Promise.reject(new HttpError('Forbidden', 403));
+      vi.mocked(api.getM3UChanges).mockImplementation(denied);
+      vi.mocked(api.getM3UChangesSummary).mockImplementation(denied);
+      vi.mocked(api.getM3UChangeExclusions).mockImplementation(denied);
+      vi.mocked(api.getM3UChangeGroups).mockImplementation(denied);
+
+      renderWithProviders(<M3UChangesTab />);
+
+      expect(await screen.findByText(/don't have permission to view M3U changes/i)).toBeInTheDocument();
+      await waitFor(() => expect(api.getM3UChangeExclusions).toHaveBeenCalled());
+      expect(screen.queryByText('Forbidden')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Retry exclusions' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+      expect(screen.queryByText(/Loading excluded groups/)).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Excluded groups/ })).not.toBeInTheDocument();
+    });
+
+    it('hides the loading text and retry when only the exclusions are denied', async () => {
+      vi.mocked(api.getM3UChangeExclusions).mockRejectedValue(new HttpError('Forbidden', 403));
+
+      renderWithProviders(<M3UChangesTab />);
+
+      await screen.findByText('Sports');
+      await waitFor(() => expect(api.getM3UChangeExclusions).toHaveBeenCalled());
+      expect(screen.queryByText('Forbidden')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Retry exclusions' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Excluded groups/ })).not.toBeInTheDocument();
+    });
+
     it('clears protected rows and suppresses the retry action on 403', async () => {
       vi.mocked(api.getM3UChanges).mockRejectedValue(new HttpError('Forbidden', 403));
 
