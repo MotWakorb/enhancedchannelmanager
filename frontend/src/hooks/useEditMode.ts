@@ -2735,6 +2735,8 @@ export function useEditMode({
         }, commitBatchId);
 
         // Store temp ID mappings
+        const createdNames = new Map(channelCreateOps.flatMap((op) =>
+          typeof op.name === 'string' && op.name.trim() ? [[Number(op.tempId), op.name] as const] : []));
         const requestedNumbers = new Map(channelCreateOps.map((op) => [
           Number(op.tempId), typeof op.channelNumber === 'number' ? op.channelNumber : null,
         ]));
@@ -2774,7 +2776,8 @@ export function useEditMode({
           options?.onCreatesCommitted?.(tempIdMap, createResponse.profileRecoveryBinding,
             [...tempIdMap].flatMap(([tempId, channelId]) => {
               const intent = profileIntents.get(tempId);
-              return intent ? [{ channelId, profileIds: [...intent.profileIds] }] : [];
+              const name = createdNames.get(tempId);
+              return intent ? [{ channelId, ...(name ? { channelName: name } : {}), profileIds: [...intent.profileIds] }] : [];
             }));
           for (const op of channelCreateOps) {
             if (tempIdMap.has(Number(op.tempId))) retired.add(operationIds.get(op)!);

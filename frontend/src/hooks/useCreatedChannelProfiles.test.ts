@@ -171,3 +171,14 @@ it('never includes URL credentials or query strings in the persisted destination
   const keys = Array.from({ length: sessionStorage.length }, (_, index) => decodeURIComponent(sessionStorage.key(index)!));
   expect(keys).toEqual(['ecm.created-channel-profiles.v1:["local:7","https://first.invalid/base"]']);
 });
+
+it('keeps the channel name on the intent through storage and remount', async () => {
+  const named = { channelId: 50000, channelName: 'Kids Cartoons', profileIds: [6] };
+  const first = renderHook(() => useCreatedChannelProfiles('local:7', vi.fn()));
+  act(() => first.result.current.enqueue([named]));
+  await waitFor(() => expect(first.result.current.busy).toBe(false));
+  expect(first.result.current.pending).toEqual([named]);
+  first.unmount();
+  const restored = renderHook(() => useCreatedChannelProfiles('local:7', vi.fn()));
+  expect(restored.result.current.pending).toEqual([named]);
+});

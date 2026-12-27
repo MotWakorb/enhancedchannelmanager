@@ -5,6 +5,8 @@ import { applyProfileMembership } from './profileMembership';
 
 export interface CreatedChannelProfileIntent {
   channelId: number;
+  /** The created channel's name, so the notice can name it. Absent on intent saved before names were kept. */
+  channelName?: string;
   profileIds: number[];
 }
 

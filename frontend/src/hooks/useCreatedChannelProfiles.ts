@@ -34,6 +34,7 @@ function restore(key: string): Map<string, PendingIntent> {
       if (!item || !validId(item.channelId) || !Array.isArray(item.profileIds) || !item.profileIds.every(validId)) continue;
       const intent = {
         channelId: item.channelId, profileIds: item.profileIds,
+        ...(typeof item.channelName === 'string' && item.channelName ? { channelName: item.channelName } : {}),
         ...(validBinding(item.binding) ? { binding: item.binding } : {}),
       };
       queue.set(intentKey(intent), intent);
@@ -86,7 +87,7 @@ export function useCreatedChannelProfiles(
     if (current) setPending(intents);
     try {
       if (intents.length > 0) sessionStorage.setItem(key, JSON.stringify(
-        intents.map(({ channelId, profileIds, binding }) => ({ channelId, profileIds, binding })),
+        intents.map(({ channelId, channelName, profileIds, binding }) => ({ channelId, channelName, profileIds, binding })),
       ));
       else sessionStorage.removeItem(key);
       if (current) setStorageUnavailable(false);
@@ -151,8 +152,8 @@ export function useCreatedChannelProfiles(
     const target = current?.key === scope.key ? current : null;
     const queue = target?.queue ?? restore(scope.key);
     const entries = new Map<string, SavedIntent>();
-    for (const { channelId, profileIds } of intents) {
-      const intent = { channelId, profileIds: [...profileIds], ...(validBinding(binding) ? { binding } : {}) };
+    for (const { channelId, channelName, profileIds } of intents) {
+      const intent = { channelId, ...(channelName ? { channelName } : {}), profileIds: [...profileIds], ...(validBinding(binding) ? { binding } : {}) };
       const id = intentKey(intent);
       queue.set(id, intent);
       entries.set(id, intent);

@@ -497,7 +497,7 @@ export interface CommitOptions {
   onCreatesCommitted?: (
     tempIds: ReadonlyMap<number, number>,
     binding: string | undefined,
-    profileAssignments: Array<{ channelId: number; profileIds: number[] }>,
+    profileAssignments: Array<{ channelId: number; channelName?: string; profileIds: number[] }>,
   ) => void;
   currentProfileDestination?: string;
 }
