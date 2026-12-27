@@ -41,6 +41,8 @@ export interface ChannelListItemProps {
   channelUrl?: string;
   showStreamUrls?: boolean;
   onProbeChannel?: () => void;
+  /** Disables Probe Channel for a non-admin: the probe routes are admin-only (bead n9vo6). */
+  probeDisabled?: boolean;
   isProbing?: boolean;
   hasFailedStreams?: boolean;
   hasBlackScreenStreams?: boolean;
@@ -93,6 +95,7 @@ interface ChannelMenuProps {
   channel: Channel;
   isEditMode: boolean;
   isProbing: boolean;
+  probeDisabled?: boolean;
   channelUrl?: string;
   onProbeChannel?: () => void;
   onPreviewChannel?: () => void;
@@ -105,6 +108,7 @@ const ChannelMenu = memo(function ChannelMenu({
   channel,
   isEditMode,
   isProbing,
+  probeDisabled = false,
   channelUrl,
   onProbeChannel,
   onPreviewChannel,
@@ -215,9 +219,11 @@ const ChannelMenu = memo(function ChannelMenu({
             <button
               className={`channel-menu-item ${isProbing ? 'loading' : ''}`}
               role="menuitem"
-              title={isProbing ? 'Probing channel streams' : 'Probe channel streams'}
+              title={probeDisabled
+                ? 'Only an administrator can probe streams.'
+                : isProbing ? 'Probing channel streams' : 'Probe channel streams'}
               onClick={() => runAction(onProbeChannel, true)}
-              disabled={isProbing}
+              disabled={isProbing || probeDisabled}
             >
               <span className={`material-icons ${isProbing ? 'spinning' : ''}`} aria-hidden="true">
                 {isProbing ? 'sync' : 'speed'}
@@ -336,6 +342,7 @@ export const ChannelListItem = memo(function ChannelListItem({
   channelUrl,
   showStreamUrls = true,
   onProbeChannel,
+  probeDisabled = false,
   isProbing = false,
   hasFailedStreams = false,
   hasBlackScreenStreams = false,
@@ -615,6 +622,7 @@ export const ChannelListItem = memo(function ChannelListItem({
         channel={channel}
         isEditMode={isEditMode}
         isProbing={isProbing}
+        probeDisabled={probeDisabled}
         channelUrl={channelUrl}
         onProbeChannel={onProbeChannel}
         onPreviewChannel={onPreviewChannel}

@@ -136,6 +136,8 @@ export interface ChannelManagerTabProps {
   onChannelProfilesChange: () => Promise<void>;
   /** False for a non-admin: group and profile writes are admin-only (bead 5k016). */
   canChangeGroupsAndProfiles?: boolean;
+  /** False for a non-admin: probe and reset-probe-status controls are disabled (bead n9vo6). */
+  isAdmin?: boolean;
 
   // Provider & Filter Settings
   providerGroupSettings: Record<number, M3UGroupSetting>;
@@ -355,6 +357,7 @@ export function ChannelManagerTab({
   channelProfiles,
   onChannelProfilesChange,
   canChangeGroupsAndProfiles = true,
+  isAdmin = true,
 
   // Provider & Filter Settings
   providerGroupSettings,
@@ -655,6 +658,7 @@ export function ChannelManagerTab({
           channelProfiles={channelProfiles}
           onChannelProfilesChange={onChannelProfilesChange}
           canChangeGroupsAndProfiles={canChangeGroupsAndProfiles}
+          isAdmin={isAdmin}
           channelDefaults={channelDefaults}
           providerGroupSettings={providerGroupSettings}
           renamedGroupNames={renamedGroupNames}

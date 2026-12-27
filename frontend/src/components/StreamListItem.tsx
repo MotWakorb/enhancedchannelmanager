@@ -13,6 +13,8 @@ export interface StreamListItemProps {
   onRemove: (streamId: number) => void;
   onCopyUrl?: () => void;
   onClearStats?: (streamId: number) => void;
+  /** Disables the reset-probe-status button for a non-admin: the clear route is admin-only (bead n9vo6). */
+  clearStatsDisabled?: boolean;
   onPreview?: (stream: Stream) => void;
   showStreamUrls?: boolean;
   streamStats?: StreamStats | null;
@@ -34,6 +36,7 @@ export const StreamListItem = memo(function StreamListItem({
   onRemove,
   onCopyUrl,
   onClearStats,
+  clearStatsDisabled = false,
   onPreview,
   showStreamUrls = true,
   streamStats,
@@ -273,7 +276,8 @@ export const StreamListItem = memo(function StreamListItem({
             logger.debug('Clear stats button clicked for stream:', stream.id);
             onClearStats(stream.id);
           }}
-          title="Reset probe status"
+          disabled={clearStatsDisabled}
+          title={clearStatsDisabled ? 'Only an administrator can reset probe status.' : 'Reset probe status'}
           aria-label="Reset probe status"
         >
           <span className="material-icons" aria-hidden="true">restart_alt</span>

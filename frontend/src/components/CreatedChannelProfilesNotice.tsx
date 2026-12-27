@@ -135,7 +135,7 @@ export function CreatedChannelProfilesNotice({
         <details>
           <summary>Review requested profile assignments</summary>
           <ul>{pending.map(intent => <li key={`${intent.binding ?? ''}:${intent.channelId}`}>
-            Channel #{intent.channelId}: {intent.profileIds.length === 0 ? 'No profiles' :
+            {intent.channelName?.trim() || 'a channel with no name'}: {intent.profileIds.length === 0 ? 'No profiles' :
               profileList(intent.profileIds, profiles)}
             {!!intent.missingProfiles?.length && ` — missing ${unreadableProfiles(intent.missingProfiles.length)}`}
           </li>)}</ul>
