@@ -628,6 +628,92 @@ NON_ADMIN_LOGIN_NOTICE_SYNC_EXCLUSION_ROLLBACK_REFUSAL_AND_LOCKED_STREAM_PROFILE
 )
 
 
+DATE_PLACEHOLDER_GLIBC_PARITY_HTTP_CLIENT_LOG_HIERARCHY_MCP_TASK_SCOPE_AND_MCP_DOCKERFILE_NOTE_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/auth/mcp_capabilities.py",
+        "backend/date_placeholders.py",
+        "backend/log_utils.py",
+        "backend/routers/tasks.py",
+        "backend/services/attribution_reconciler.py",
+    }
+)
+
+MCP_DOCKERFILE_ADAPTATION_REASON = (
+    "ADR-017 stable Alpine 3.24 release-qualified Python base alignment; later "
+    "reviewed updates changed this file: pip_removal_update (0.18.2-0133) removes "
+    "pip and the ensurepip seed wheel after the pip install, "
+    "mcp_sqlite_floor_update (0.18.2-0186) adds the sqlite-libs floor, and "
+    "alpine_vendor_fix_floors (0.18.2-0268) raises it to 3.54.1-r1 and adds the "
+    "busybox 1.37.0-r35 floor"
+)
+
+
+def _before_date_placeholder_glibc_parity_http_client_log_hierarchy_mcp_task_scope_and_mcp_dockerfile_note(
+    manifest,
+):
+    key = "date_placeholder_glibc_parity_http_client_log_hierarchy_mcp_task_scope_and_mcp_dockerfile_note"
+    update = manifest[key]
+    assert update["base_commit"] == "50082ab2a626648e662d82aa825c9048b6b643bf"
+    assert update["beads"] == [
+        "enhancedchannelmanager-xvlbs",
+        "enhancedchannelmanager-8wpwe",
+        "enhancedchannelmanager-3gzsl",
+        "enhancedchannelmanager-63yri",
+        "enhancedchannelmanager-wmdcl",
+        "enhancedchannelmanager-5i9kq",
+        "enhancedchannelmanager-wf6dq.25",
+        "enhancedchannelmanager-8mijk",
+        "enhancedchannelmanager-560cv",
+        "enhancedchannelmanager-2u1yb",
+        "enhancedchannelmanager-l8f0j",
+    ]
+    assert update["version"] == "0.18.2-0292"
+    assert update["previous_manifest_sha256"] == (
+        "bbed88850b13117ed38dc25d9195882705998f48c1ed952f422e067a92c625c0"
+    )
+    assert update["added_files"] == []
+    assert (
+        set(update["changed_files"])
+        == DATE_PLACEHOLDER_GLIBC_PARITY_HTTP_CLIENT_LOG_HIERARCHY_MCP_TASK_SCOPE_AND_MCP_DOCKERFILE_NOTE_CHANGED_FILES
+    )
+    # l8f0j corrects only the row's note; the Dockerfile's bytes are unchanged.
+    assert set(update["changed_adaptation_reasons"]) == {"mcp-server/Dockerfile"}
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        prior_reason = update["changed_adaptation_reasons"].get(row["path"])
+        if prior_reason is not None:
+            assert row["adaptation_reason"] == MCP_DOCKERFILE_ADAPTATION_REASON
+            assert prior_reason != row["adaptation_reason"]
+            row = {**row, "adaptation_reason": prior_reason}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1307
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_date_placeholder_glibc_parity_http_client_log_hierarchy_mcp_task_scope_and_mcp_dockerfile_note_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_date_placeholder_glibc_parity_http_client_log_hierarchy_mcp_task_scope_and_mcp_dockerfile_note(
+        manifest
+    )
+    result = verifier.verify(ROOT, manifest)
+    key = "date_placeholder_glibc_parity_http_client_log_hierarchy_mcp_task_scope_and_mcp_dockerfile_note"
+    assert result[key] == manifest[key]
+
+
 WEBDAV_MKCOL_FOLDERS_MCP_BULK_COMMIT_SCOPE_NOTIFICATION_ROUTE_M3U_CHANGES_AND_STATS_FOCUS_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -651,6 +737,9 @@ WEBDAV_MKCOL_FOLDERS_MCP_BULK_COMMIT_SCOPE_NOTIFICATION_ROUTE_M3U_CHANGES_AND_ST
 def _before_webdav_mkcol_folders_mcp_bulk_commit_scope_notification_route_m3u_changes_and_stats_focus(
     manifest,
 ):
+    manifest = _before_date_placeholder_glibc_parity_http_client_log_hierarchy_mcp_task_scope_and_mcp_dockerfile_note(
+        manifest
+    )
     key = "webdav_mkcol_folders_mcp_bulk_commit_scope_notification_route_m3u_changes_and_stats_focus"
     update = manifest[key]
     assert update["base_commit"] == "245caaa23c599a4575d56e58ea1fdd88fdbdd931"
