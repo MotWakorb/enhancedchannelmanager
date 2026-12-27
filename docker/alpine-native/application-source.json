@@ -783,7 +783,7 @@
     {
       "executable": false,
       "path": "backend/cloud_storage/dropbox_adapter.py",
-      "sha256": "7cd11bda4b5ded93a727e30411f1f638629e14515ac11c8d652212c616d2197a",
+      "sha256": "aee66f71bc10360be88dc16f18e2ce92f638e6c33e0e5bb64d590922f91e31e9",
       "type": "file"
     },
     {
@@ -795,7 +795,7 @@
     {
       "executable": false,
       "path": "backend/cloud_storage/gdrive_adapter.py",
-      "sha256": "a7a2da74ad30259e1190a74fad4cd2f2b90baed394ced6c756d2ecd3438891e1",
+      "sha256": "d1b3d1f330d947d20deddc92e19a07649c1f7479fe46847f4e144183a5a378a3",
       "type": "file"
     },
     {
@@ -807,7 +807,7 @@
     {
       "executable": false,
       "path": "backend/cloud_storage/onedrive_adapter.py",
-      "sha256": "dfee09572d4a67b3bef821e0300071ae39c521015f6b0efbfe1d154dfd6ffb4b",
+      "sha256": "cb2140f2e090c89b5c435f99027871ab57372c0d6cdd98bedee4a6830bb8ecc9",
       "type": "file"
     },
     {
@@ -819,13 +819,13 @@
     {
       "executable": false,
       "path": "backend/cloud_storage/s3_adapter.py",
-      "sha256": "0b82cffd6ac51db9f832bcb15f7fc6225cc165e56bd3ca8086e6f7c55282245e",
+      "sha256": "77155816ac34e21bae3e3c66ad8726085a5e4b1df065f51db3cda0d5d10243d3",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/cloud_storage/types.py",
-      "sha256": "aba0b04d0e8ff3dc3dd91003592e5d66438bea697ee3be0177dbec75b64f0748",
+      "sha256": "9930c5efe55f7159b176fd91c0f65c49b90b093904bc0bc49790583464145695",
       "type": "file"
     },
     {
@@ -837,7 +837,7 @@
     {
       "executable": false,
       "path": "backend/cloud_storage/webdav_adapter.py",
-      "sha256": "957802091a178d1f02295da23953f9787fcd6b0657dbce3aa5e60f3e4e6ea7a5",
+      "sha256": "281687cc0436d2ce7c23b6648298a5f3b5e9551b4cf5434066b7b2f7aea541db",
       "type": "file"
     },
     {
@@ -972,7 +972,7 @@
     {
       "executable": false,
       "path": "backend/dbas/importers/ecm_settings.py",
-      "sha256": "5eb074b7894159b04ed73268b70c81fd40b7c233f6cdbfa795e820ef2f66de29",
+      "sha256": "16c7fd003a40a841cb1b5b6d0ece88d4fa9c5d2cff23fc03fbfd9c8e0e946ea8",
       "type": "file"
     },
     {
@@ -1038,7 +1038,7 @@
     {
       "executable": false,
       "path": "backend/dbas/restore_contracts.py",
-      "sha256": "4b89494bd961bd55444849e99b9f30db5a731d44efd4ff69184f3cf3b1f78b8e",
+      "sha256": "6da1fbbc31b770b488114b2ca64779833a2a4e88e72bdd5ebc2bddeed2659621",
       "type": "file"
     },
     {
@@ -1200,7 +1200,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "b9e4673da35bc3e9ed5e3b02c6763f71716509e3e3bbc478a945ddf947fd64ea",
+      "sha256": "a3f5921347f78d851c43fb94e8162777b6b273fa5fb6e59b65e710b9b5491dc1",
       "type": "file"
     },
     {
@@ -1374,7 +1374,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "0a811aa43bac36ec0405eea76540796684a09dfb70af4705b86041aa5a80d9c6",
+      "sha256": "a19cd207fa806a386104813a594b3210c051146f83ffbc1a9d8d93b7799abbbe",
       "type": "file"
     },
     {
@@ -1506,7 +1506,7 @@
     {
       "executable": false,
       "path": "backend/routers/settings.py",
-      "sha256": "069fe56d597a9609850b781d7b066fd0752f65df051afea7f33dca5b1edec192",
+      "sha256": "dc95c3948eae6e7a6c2310fd4aed3674f2cb85432549c4a4db088f191e9bda91",
       "type": "file"
     },
     {
@@ -1872,7 +1872,7 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_backup.py",
-      "sha256": "628258c6f293a9de7a7ef9ff64f93e2604e736d8cdcf18f832162e43aa686d94",
+      "sha256": "3c0df0872d0dab50a041de345d0b85a98b65540fbfa3525e43e6f5e424b2f4d3",
       "type": "file"
     },
     {
@@ -1890,13 +1890,13 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_sync_client.py",
-      "sha256": "fe08f57dbea3f48c5272745cb9a1800af3baab92d5c888ed69836a62d2ca5f56",
+      "sha256": "cfba1da7b1372bcd3783f19d0399cf8bf0338e8b3d6f77f92a0390a920cf21f5",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/tasks/dbas_sync_engine.py",
-      "sha256": "00a2882a560101cc06cafcb2e4959b34742ca641b6771369194719b4a39d72ac",
+      "sha256": "730bcb8e55e3311470825cbe3497b724783d3c17b4d35e5829bf39cd62a619f4",
       "type": "file"
     },
     {
@@ -2130,7 +2130,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "92efbb2cc56f5a36dcda8de15caa0324d7729ddd719871f2a2c43955f9afd459",
+      "sha256": "6893aafdba567c864e46de3b92a598f005d517262a68f9b974ad9757900fdfc4",
       "type": "file"
     },
     {
@@ -2172,7 +2172,7 @@
     {
       "executable": false,
       "path": "frontend/src/App.bulkCreateStaging.test.tsx",
-      "sha256": "e35f801d79ab5016d2e577e20317a3d6c502cce5f0515bd40b3d4e81a68a52c9",
+      "sha256": "241453193bbd7325158aafba3c5b4420f33e2a1f7638be13ae1b4ce571de12f1",
       "type": "file"
     },
     {
@@ -2238,7 +2238,7 @@
     {
       "executable": false,
       "path": "frontend/src/App.tsx",
-      "sha256": "c0ef3cf24459fa867a9c8f0b5b1663ff87b2684be342d2efaca8d1a2a66f75f0",
+      "sha256": "9484af34676552abb332dcc765ad3bcdd81e0a60722a27f3230a1722c6cd8292",
       "type": "file"
     },
     {
@@ -2436,13 +2436,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/ChannelListItem.test.tsx",
-      "sha256": "2f7329beceb70f7d3c90d14cf126aa5c9939864593f355991398946e4bea305e",
+      "sha256": "9d235f09150b4a91306f0c074d4489c573d34cadd04b5a692079cf69796ff1b3",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/ChannelListItem.tsx",
-      "sha256": "4d4a7b8370e03f2350333433c807aedbfe80faf7c347b5de1497a99c558db4ad",
+      "sha256": "39e0ba292cdd4b5b28623c5e0fa58a0d6276233e638cd788e081d31f96cf7979",
       "type": "file"
     },
     {
@@ -2555,6 +2555,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/ChannelsPane.probeNonAdmin.test.tsx",
+      "sha256": "70802d2892f55908c151c05222a620fc919eb18aa8e3930354e0287579d2abb6",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/ChannelsPane.renumberRange.test.tsx",
       "sha256": "4abfd2f2c1d9a51368a22dc7ef633a3a05c1d62cb8e5d642fb874da2f6e682d4",
       "type": "file"
@@ -2592,7 +2598,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/ChannelsPane.tsx",
-      "sha256": "abeafde91979aae55727e6868839b9ba0b9564ef414f3c126aaf25a6846e24d5",
+      "sha256": "888e2f0654bab9d2295da01b2e6dc54df3a9e79f92cf231b301e402e88517e88",
       "type": "file"
     },
     {
@@ -2610,13 +2616,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/CreatedChannelProfilesNotice.test.tsx",
-      "sha256": "b726cdfc370d8cf03f694e2ad442c55cbaa64d5b4bd8f960decc7b58050de3a0",
+      "sha256": "ac18d88ba0d660e800495045973273cfa4faa6fbf8cbf79956927d927093a5cf",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/CreatedChannelProfilesNotice.tsx",
-      "sha256": "37450d79f84549a81e1fc0a03ce511d7b1e42219cb3cc0a3a93fbe4b60f88b2c",
+      "sha256": "4e4466587034931a5bbf14d812bba147b08ab8570646dc50d0ad3132400d9d26",
       "type": "file"
     },
     {
@@ -3461,6 +3467,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/RestoreCompleteSummary.38uza.test.tsx",
+      "sha256": "0091f6025c16383db4e006fbb253141d4e528053cb48ca24e470438db06085fd",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/RestoreCompleteSummary.56kbr.test.tsx",
       "sha256": "142485f63c305e52af6f403ef48902c56c745a4aff642f5c8ffa80946c58083f",
       "type": "file"
@@ -3486,7 +3498,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/RestoreCompleteSummary.tsx",
-      "sha256": "b56aa495eafc80748469bae397f47eadd87de4d3916f5e42ea6ae837639549b7",
+      "sha256": "5df4252af00aefce538eb3749e319632f6a79c3d67479f26db0f947831c4ad9d",
       "type": "file"
     },
     {
@@ -3600,13 +3612,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/SelectionActionBar.test.tsx",
-      "sha256": "70ad9e3f22b2edb2b97bc186bd5d01beeb084aa71a7e3c29c2abea650edc8a7f",
+      "sha256": "ea2c0afb53e755bc9ee54985a0046c189739e1dddda8633117d15fb50efb8f8a",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/SelectionActionBar.tsx",
-      "sha256": "e691a3340a362420c2dfda4839aa0dc989c1e7ccd4ffdcda2f7bd6ef860d5bb9",
+      "sha256": "fb88d525dbbbf905ae54bc296eb94f69638452efe611896f80edef9af7f96939",
       "type": "file"
     },
     {
@@ -3798,13 +3810,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/StreamListItem.test.tsx",
-      "sha256": "bde42d53eda8b9a9155d531c9dbb4962a1402eeaae9ee5aac2c79ce0f00c471f",
+      "sha256": "6348ffaf6a7dbe2b488e1d9e70e93d20e9ecf625adb872bf12cfbba0660c568a",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/StreamListItem.tsx",
-      "sha256": "2ffe02cc0ab1aa60f755b6cabc087ab9a254d7b2e8385652dec05427f16bb9c0",
+      "sha256": "14ca358491d8676c2f619ade86e258b4bcdf6352a8da76d906e8071e575b898f",
       "type": "file"
     },
     {
@@ -4752,13 +4764,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/BackupRestoreSection.test.tsx",
-      "sha256": "8fca4491a16ca58a0f14271775564c4126b73e1d82da80a5f91afe5908353c96",
+      "sha256": "c8c9ccc42d13058609cdc5e401bdf73071012fed4706f2b9e033fa9e8d778ae4",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/BackupRestoreSection.tsx",
-      "sha256": "4295adcb511a6c25196fff74dc347cd7e6e053ebdb8c20aff19c644fb07b28d4",
+      "sha256": "9c28e2115d86e857bdc385c3e6ceaa3cdf7c2e0c046910470a7c6d834b599590",
       "type": "file"
     },
     {
@@ -5202,7 +5214,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/ChannelManagerTab.tsx",
-      "sha256": "ae7f91f70ee6fa6a5d1b9d7a1ecbebd83fb810d75aa68d8cc247efa0a6f6276a",
+      "sha256": "ec296f2a92e6b3b07d5678f6ad36bc2978cdcf781b9cc6dde51e9b70e7763c18",
       "type": "file"
     },
     {
@@ -5952,13 +5964,13 @@
     {
       "executable": false,
       "path": "frontend/src/hooks/useCreatedChannelProfiles.test.ts",
-      "sha256": "e7ca0fc9d228f3ba32eb30cb6fa4faf61822f236380ac19fc11eb96ad5b8dca6",
+      "sha256": "739a1106f12f1a324e8f9fbcd327bb2afbcd4a3fe89f6d4d90e9c870ed0a62b8",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/hooks/useCreatedChannelProfiles.ts",
-      "sha256": "82a9984f3061b919ec1e7a655533a1123bdb31f6378ff5454a4153b481b56ef4",
+      "sha256": "de8d922fd1440fcdaeaca32a7793a7c83527f39a788cd31a635a6b43a5ad7543",
       "type": "file"
     },
     {
@@ -6054,7 +6066,7 @@
     {
       "executable": false,
       "path": "frontend/src/hooks/useEditMode.ts",
-      "sha256": "c0b187376a742a8d4bf2865f2c9be1cf1776486f24efa47452cb8b4558597342",
+      "sha256": "c52e88a42e56136494959339b6d0df3ddebe8c3a62b3e29fe10b6321a8ba0344",
       "type": "file"
     },
     {
@@ -6239,6 +6251,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/services/api.savedBackupDownload.test.ts",
+      "sha256": "42b18fdcdaa719b0937325f6b922067860e07dea2ed2acc62ad5f280b77efe4d",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/services/api.test.ts",
       "sha256": "8a33916a60aa27188ca5818f1fb1a8fcb4612dafa46c4911c7041a269cf55649",
       "type": "file"
@@ -6246,7 +6264,7 @@
     {
       "executable": false,
       "path": "frontend/src/services/api.ts",
-      "sha256": "212748fc4107bb1e9004f402035e64ab7c7e2b296f19668dacb255ff8a243b8e",
+      "sha256": "64360347dc5afb6c4167602b3c03e0a25f0962bf05d39d7c835a0ed6c39f5d8d",
       "type": "file"
     },
     {
@@ -6306,7 +6324,7 @@
     {
       "executable": false,
       "path": "frontend/src/services/createdChannelProfiles.ts",
-      "sha256": "5d01fd6b572b9129b4117108d0f587e4a1725094f1d7d229d703b3dcca2a27b9",
+      "sha256": "12f5717a7e1da92e42b5b247fb33821d447d68e9367c5c37d7fd278b5157fb98",
       "type": "file"
     },
     {
@@ -6325,6 +6343,12 @@
       "executable": false,
       "path": "frontend/src/services/epgGuideWatch.ts",
       "sha256": "16b8fe74491eb6d43d60e3d0a9bd063a7b430661f58b0740a8fb1e554a972700",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/services/httpClient.abort.test.ts",
+      "sha256": "ab25f9496d70a0bd5f611759a90d90db027c0bd90913ee83a7d7df98a11866a5",
       "type": "file"
     },
     {
@@ -6348,7 +6372,7 @@
     {
       "executable": false,
       "path": "frontend/src/services/httpClient.ts",
-      "sha256": "4df69d62976703b26dd95f083b4be6d4bf8f718f2e47cc29a10c7f3940c9c971",
+      "sha256": "586f528eb176497cac62647a0adc416b923a8e08c1d120c69acfdcdbd094ebea",
       "type": "file"
     },
     {
@@ -6474,7 +6498,7 @@
     {
       "executable": false,
       "path": "frontend/src/types/editMode.ts",
-      "sha256": "b16206957ae50e55a14fc4d6683d4f22463df8ff33be55a0fee8d4bc61060581",
+      "sha256": "19ee2a0554b928eb03eaa544cdc54a7de814fea299a63f948303d278c53e7c3a",
       "type": "file"
     },
     {
@@ -13505,5 +13529,68 @@
     "previous_manifest_sha256": "3e0f510301ff25ce63f719f7a06f6f8abcbe56493ff5f98ec06945576a5567e9",
     "scope": "Non-admin notification and probe controls, a deterministic late-notification browser test, snapshot restore refusals left in place as final, stored upstream error text that keeps the HTTP status and names the upstream, OneDrive credential checks on a credentials-only PATCH, and the login in a plain M3U account's server URL treated as its own in profile patterns (beads er4mm, zczwm, ew4p6, 6qem7, 9bnrd, 4upwh, xwmtp; base 627b9d5fd, the 0287 merge). frontend/src/components/NotificationCenter.tsx (with frontend/src/components/NotificationCenter.css) disables the notification and probe controls for a non-admin, taking isAdmin from frontend/src/App.tsx (updated test frontend/src/components/NotificationCenter.test.tsx), and frontend/src/components/tabs/SettingsTab.tsx disables the Maintenance probe controls for a non-admin (added test frontend/src/components/tabs/SettingsTab.probeControlsGate.test.tsx); zczwm changes only e2e, which is not inventoried. backend/channel_pipeline_engine.py leaves a run-created channel or group whose delete Dispatcharr refused for good in place in entities_not_reverted, classified by the rollback's _RETRYABLE_ENTITY_REASONS, backend/routers/channel_pipeline.py names it in the journal, frontend/src/types/channelPipeline.ts and frontend/src/components/channelPipeline/ChannelPipelineTab.tsx show it under Left in place (updated test frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx), and mcp-server/tools/channel_pipeline.py names it in the restore and rollback text (added test mcp-server/tests/test_ew4p6_restore_group_left_in_place.py). backend/dispatcharr_client.py makes scrub_upstream_error_text keep the HTTP status and name the upstream from the fixed client-error prefix. backend/routers/cloud_targets.py re-runs _validate_request_credentials against the stored provider on a credentials-only PATCH. backend/m3u_pattern_credentials.py reads the login in a plain account's server_url by the rule an admin's read masks it with and fills the placeholder slots through account_login, which backend/dbas/m3u_account_profiles.py uses on restore; backend/services/m3u_account_read.py shares the playlist u/p pair constant with it. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). Two inventoried files are added, frontend/src/components/tabs/SettingsTab.probeControlsGate.test.tsx and mcp-server/tests/test_ew4p6_restore_group_left_in_place.py. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
     "version": "0.18.2-0288"
+  },
+  "probe_gate_notice_names_abort_log_download_refusals_restore_identity_sync_lookup_open_file_uploads_and_hard_links": {
+    "added_files": [
+      "frontend/src/components/ChannelsPane.probeNonAdmin.test.tsx",
+      "frontend/src/components/RestoreCompleteSummary.38uza.test.tsx",
+      "frontend/src/services/api.savedBackupDownload.test.ts",
+      "frontend/src/services/httpClient.abort.test.ts"
+    ],
+    "base_commit": "685e53b79a581e7dca702e50c63027af28693f01",
+    "beads": [
+      "enhancedchannelmanager-n9vo6",
+      "enhancedchannelmanager-6wmh5",
+      "enhancedchannelmanager-4x5c9",
+      "enhancedchannelmanager-iyl5r",
+      "enhancedchannelmanager-38uza",
+      "enhancedchannelmanager-b3rb4",
+      "enhancedchannelmanager-wepg0",
+      "enhancedchannelmanager-dn77m",
+      "enhancedchannelmanager-qbk4t",
+      "enhancedchannelmanager-yii02"
+    ],
+    "changed_files": {
+      "backend/cloud_storage/dropbox_adapter.py": "7cd11bda4b5ded93a727e30411f1f638629e14515ac11c8d652212c616d2197a",
+      "backend/cloud_storage/gdrive_adapter.py": "a7a2da74ad30259e1190a74fad4cd2f2b90baed394ced6c756d2ecd3438891e1",
+      "backend/cloud_storage/onedrive_adapter.py": "dfee09572d4a67b3bef821e0300071ae39c521015f6b0efbfe1d154dfd6ffb4b",
+      "backend/cloud_storage/s3_adapter.py": "0b82cffd6ac51db9f832bcb15f7fc6225cc165e56bd3ca8086e6f7c55282245e",
+      "backend/cloud_storage/types.py": "aba0b04d0e8ff3dc3dd91003592e5d66438bea697ee3be0177dbec75b64f0748",
+      "backend/cloud_storage/webdav_adapter.py": "957802091a178d1f02295da23953f9787fcd6b0657dbce3aa5e60f3e4e6ea7a5",
+      "backend/dbas/importers/ecm_settings.py": "5eb074b7894159b04ed73268b70c81fd40b7c233f6cdbfa795e820ef2f66de29",
+      "backend/dbas/restore_contracts.py": "4b89494bd961bd55444849e99b9f30db5a731d44efd4ff69184f3cf3b1f78b8e",
+      "backend/main.py": "b9e4673da35bc3e9ed5e3b02c6763f71716509e3e3bbc478a945ddf947fd64ea",
+      "backend/routers/backup.py": "0a811aa43bac36ec0405eea76540796684a09dfb70af4705b86041aa5a80d9c6",
+      "backend/routers/settings.py": "069fe56d597a9609850b781d7b066fd0752f65df051afea7f33dca5b1edec192",
+      "backend/tasks/dbas_backup.py": "628258c6f293a9de7a7ef9ff64f93e2604e736d8cdcf18f832162e43aa686d94",
+      "backend/tasks/dbas_sync_client.py": "fe08f57dbea3f48c5272745cb9a1800af3baab92d5c888ed69836a62d2ca5f56",
+      "backend/tasks/dbas_sync_engine.py": "00a2882a560101cc06cafcb2e4959b34742ca641b6771369194719b4a39d72ac",
+      "frontend/package.json": "92efbb2cc56f5a36dcda8de15caa0324d7729ddd719871f2a2c43955f9afd459",
+      "frontend/src/App.bulkCreateStaging.test.tsx": "e35f801d79ab5016d2e577e20317a3d6c502cce5f0515bd40b3d4e81a68a52c9",
+      "frontend/src/App.tsx": "c0ef3cf24459fa867a9c8f0b5b1663ff87b2684be342d2efaca8d1a2a66f75f0",
+      "frontend/src/components/ChannelListItem.test.tsx": "2f7329beceb70f7d3c90d14cf126aa5c9939864593f355991398946e4bea305e",
+      "frontend/src/components/ChannelListItem.tsx": "4d4a7b8370e03f2350333433c807aedbfe80faf7c347b5de1497a99c558db4ad",
+      "frontend/src/components/ChannelsPane.tsx": "abeafde91979aae55727e6868839b9ba0b9564ef414f3c126aaf25a6846e24d5",
+      "frontend/src/components/CreatedChannelProfilesNotice.test.tsx": "b726cdfc370d8cf03f694e2ad442c55cbaa64d5b4bd8f960decc7b58050de3a0",
+      "frontend/src/components/CreatedChannelProfilesNotice.tsx": "37450d79f84549a81e1fc0a03ce511d7b1e42219cb3cc0a3a93fbe4b60f88b2c",
+      "frontend/src/components/RestoreCompleteSummary.tsx": "b56aa495eafc80748469bae397f47eadd87de4d3916f5e42ea6ae837639549b7",
+      "frontend/src/components/SelectionActionBar.test.tsx": "70ad9e3f22b2edb2b97bc186bd5d01beeb084aa71a7e3c29c2abea650edc8a7f",
+      "frontend/src/components/SelectionActionBar.tsx": "e691a3340a362420c2dfda4839aa0dc989c1e7ccd4ffdcda2f7bd6ef860d5bb9",
+      "frontend/src/components/StreamListItem.test.tsx": "bde42d53eda8b9a9155d531c9dbb4962a1402eeaae9ee5aac2c79ce0f00c471f",
+      "frontend/src/components/StreamListItem.tsx": "2ffe02cc0ab1aa60f755b6cabc087ab9a254d7b2e8385652dec05427f16bb9c0",
+      "frontend/src/components/settings/BackupRestoreSection.test.tsx": "8fca4491a16ca58a0f14271775564c4126b73e1d82da80a5f91afe5908353c96",
+      "frontend/src/components/settings/BackupRestoreSection.tsx": "4295adcb511a6c25196fff74dc347cd7e6e053ebdb8c20aff19c644fb07b28d4",
+      "frontend/src/components/tabs/ChannelManagerTab.tsx": "ae7f91f70ee6fa6a5d1b9d7a1ecbebd83fb810d75aa68d8cc247efa0a6f6276a",
+      "frontend/src/hooks/useCreatedChannelProfiles.test.ts": "e7ca0fc9d228f3ba32eb30cb6fa4faf61822f236380ac19fc11eb96ad5b8dca6",
+      "frontend/src/hooks/useCreatedChannelProfiles.ts": "82a9984f3061b919ec1e7a655533a1123bdb31f6378ff5454a4153b481b56ef4",
+      "frontend/src/hooks/useEditMode.ts": "c0b187376a742a8d4bf2865f2c9be1cf1776486f24efa47452cb8b4558597342",
+      "frontend/src/services/api.ts": "212748fc4107bb1e9004f402035e64ab7c7e2b296f19668dacb255ff8a243b8e",
+      "frontend/src/services/createdChannelProfiles.ts": "5d01fd6b572b9129b4117108d0f587e4a1725094f1d7d229d703b3dcca2a27b9",
+      "frontend/src/services/httpClient.ts": "4df69d62976703b26dd95f083b4be6d4bf8f718f2e47cc29a10c7f3940c9c971",
+      "frontend/src/types/editMode.ts": "b16206957ae50e55a14fc4d6683d4f22463df8ff33be55a0fee8d4bc61060581"
+    },
+    "previous_manifest_sha256": "2971bcbd51f08e2cae7895155e3d61c6fad02b3f0bc6f6de1790f66a7dca2dc1",
+    "scope": "Channels pane probe controls disabled for a non-admin, the created channel's name in the created-profile notice, aborted requests not logged as failures, a refused saved-backup download shown as the server's message, a refused restore address keeping its live login with the DBAS server_address_refused skip reason and no refused SMTP host written, the sync client's construct-time address check off the event loop with the transport's DNS retries, cloud uploads reading one O_NOFOLLOW-opened file (which also makes real WebDAV uploads work), and a saved-backup download refusing a hard-linked file (beads n9vo6, 6wmh5, 4x5c9, iyl5r, 38uza, b3rb4, wepg0, dn77m, qbk4t, yii02; base 685e53b79, the 0288 merge). frontend/src/components/ChannelsPane.tsx takes isAdmin from frontend/src/App.tsx through frontend/src/components/tabs/ChannelManagerTab.tsx and disables the bulk, group and per-channel probe controls in frontend/src/components/SelectionActionBar.tsx and frontend/src/components/ChannelListItem.tsx and the reset-probe-status button in frontend/src/components/StreamListItem.tsx (updated tests frontend/src/components/SelectionActionBar.test.tsx, frontend/src/components/ChannelListItem.test.tsx and frontend/src/components/StreamListItem.test.tsx; added test frontend/src/components/ChannelsPane.probeNonAdmin.test.tsx). frontend/src/hooks/useEditMode.ts, frontend/src/types/editMode.ts, frontend/src/services/createdChannelProfiles.ts and frontend/src/hooks/useCreatedChannelProfiles.ts carry the created channel's name, which frontend/src/components/CreatedChannelProfilesNotice.tsx renders (updated tests frontend/src/components/CreatedChannelProfilesNotice.test.tsx, frontend/src/hooks/useCreatedChannelProfiles.test.ts and frontend/src/App.bulkCreateStaging.test.tsx). frontend/src/services/httpClient.ts logs an aborted request at debug level only (added test frontend/src/services/httpClient.abort.test.ts). frontend/src/services/api.ts adds checkSavedBackupDownload, which frontend/src/components/settings/BackupRestoreSection.tsx calls before a download (updated test frontend/src/components/settings/BackupRestoreSection.test.tsx; added test frontend/src/services/api.savedBackupDownload.test.ts), and the server_address_refused RestoreSkipReason that frontend/src/components/RestoreCompleteSummary.tsx labels (added test frontend/src/components/RestoreCompleteSummary.38uza.test.tsx). backend/routers/settings.py keeps the login fields with a refused address, backend/dbas/importers/ecm_settings.py skips every held field of a refused destination, SMTP included, with the reason added in backend/dbas/restore_contracts.py. backend/tasks/dbas_sync_client.py makes make_remote_client a coroutine that checks the address through the transport's lookup, and backend/tasks/dbas_sync_engine.py awaits it. backend/cloud_storage/types.py opens the upload file once and reads it positionally; backend/tasks/dbas_backup.py opens the artifact and checksum once and passes them to backend/cloud_storage/s3_adapter.py, backend/cloud_storage/webdav_adapter.py, backend/cloud_storage/gdrive_adapter.py, backend/cloud_storage/onedrive_adapter.py and backend/cloud_storage/dropbox_adapter.py. backend/routers/backup.py refuses a hard-linked saved-backup download after a short re-check. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). Four inventoried files are added, frontend/src/components/ChannelsPane.probeNonAdmin.test.tsx, frontend/src/components/RestoreCompleteSummary.38uza.test.tsx, frontend/src/services/api.savedBackupDownload.test.ts and frontend/src/services/httpClient.abort.test.ts. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
+    "version": "0.18.2-0289"
   }
 }

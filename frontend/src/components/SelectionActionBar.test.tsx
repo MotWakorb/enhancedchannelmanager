@@ -548,3 +548,17 @@ describe('SelectionActionBar', () => {
     });
   });
 });
+
+describe('SelectionActionBar — Probe for a non-admin (bead enhancedchannelmanager-n9vo6)', () => {
+  it('disables Probe with an explanatory title when probeDisabled', () => {
+    renderBar({ probeDisabled: true });
+    const btn = screen.getAllByRole('button', { name: /^Probe/ })[0];
+    expect(btn).toBeDisabled();
+    expect(btn).toHaveAttribute('title', 'Only an administrator can probe streams.');
+  });
+
+  it('keeps Probe enabled by default', () => {
+    renderBar();
+    expect(screen.getAllByRole('button', { name: /^Probe/ })[0]).toBeEnabled();
+  });
+});

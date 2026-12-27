@@ -13,10 +13,11 @@ Security (bead 0i2vt.8):
   endpoints (no custom ``endpoint_url``) are public AWS infrastructure and are
   not operator-influenceable, so they are not pre-resolved.
 * **Event-loop safety.** boto3 is synchronous; every blocking SDK call
-  (``upload_file``, ``head_bucket`` …) is wrapped in :func:`asyncio.to_thread`
+  (``upload_fileobj``, ``head_bucket`` …) is wrapped in :func:`asyncio.to_thread`
   so it runs on a worker thread, never blocking the event loop (HARD AC #1).
-* **Stream from disk.** ``upload_file`` streams the artifact from the on-disk
-  path — it never reads the whole file into RAM (HARD AC #2).
+* **Stream from the open file.** ``upload_fileobj`` reads the artifact from
+  the file the caller opened, in part-sized pieces — it never reads the whole
+  file into RAM (HARD AC #2) and never re-opens it by path (bead dn77m).
 * **Credential masking.** Logged/surfaced error strings are passed through
   :func:`cloud_storage.upload_security.redact_secrets` so access keys, secret
   keys, and X-Amz-Signature query strings never reach the logs (HARD AC #5).
@@ -27,10 +28,16 @@ Security (bead 0i2vt.8):
 import asyncio
 import logging
 import time
-from pathlib import Path
+from pathlib import PurePosixPath
+from typing import BinaryIO
 
 from cloud_storage.remote_path import RemotePathError, split_remote_path
-from cloud_storage.types import CloudStorageAdapter, UploadResult, ConnectionTestResult
+from cloud_storage.types import (
+    CloudStorageAdapter,
+    ConnectionTestResult,
+    PositionalReader,
+    UploadResult,
+)
 from cloud_storage.upload_security import (
     SSRFError,
     exception_log_text,
@@ -97,22 +104,25 @@ class S3Adapter(CloudStorageAdapter):
             kwargs["endpoint_url"] = self.endpoint_url
         return boto3.client(**kwargs)
 
-    async def upload(self, local_path: Path, remote_path: str) -> UploadResult:
+    async def _upload_open(self, handle: BinaryIO, size: int, remote_path: str) -> UploadResult:
         start = time.time()
         try:
             # SSRF guard FIRST — refuse a denied custom endpoint before any
             # client/socket is created.
             self._validate_endpoint()
             client = self._get_client()
-            content_type = CONTENT_TYPES.get(local_path.suffix, "application/octet-stream")
-            file_size = local_path.stat().st_size
+            content_type = CONTENT_TYPES.get(
+                PurePosixPath(remote_path).suffix, "application/octet-stream",
+            )
+            file_size = size
 
-            # Executor-wrap the blocking boto3 upload — boto3 streams the file
-            # from the path (no whole-file read), and to_thread keeps the call
-            # off the event loop.
+            # Executor-wrap the blocking boto3 upload. upload_fileobj reads
+            # the open file in its own part-sized pieces (no whole-file read,
+            # no re-open by path, bead dn77m) through a view with its own
+            # position, and to_thread keeps the call off the event loop.
             await asyncio.to_thread(
-                client.upload_file,
-                str(local_path),
+                client.upload_fileobj,
+                PositionalReader(handle, size),
                 self.bucket,
                 remote_path,
                 ExtraArgs={"ContentType": content_type},
@@ -123,7 +133,10 @@ class S3Adapter(CloudStorageAdapter):
             if self.endpoint_url:
                 remote_url = f"{self.endpoint_url}/{self.bucket}/{remote_path}"
 
-            logger.info("[S3] Uploaded %s to %s (%s bytes, %sms)", local_path.name, remote_path, file_size, duration_ms)
+            logger.info(
+                "[S3] Uploaded %s to %s (%s bytes, %sms)",
+                PurePosixPath(remote_path).name, remote_path, file_size, duration_ms,
+            )
             return UploadResult(success=True, remote_url=remote_url, file_size=file_size, duration_ms=duration_ms)
         except SSRFError as e:
             duration_ms = int((time.time() - start) * 1000)

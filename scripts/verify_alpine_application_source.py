@@ -11,7 +11,7 @@ import stat
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFEST_SHA256 = "2971bcbd51f08e2cae7895155e3d61c6fad02b3f0bc6f6de1790f66a7dca2dc1"
+MANIFEST_SHA256 = "17af7f39dc4030e9b585e78e6304c7b3ddeaf078c5d1cde924918643dc8f00b0"
 IGNORED_DIRECTORIES = frozenset(
     {
         "node_modules",
@@ -411,6 +411,9 @@ def verify(root: Path, manifest: dict) -> dict:
         ),
         "non_admin_controls_restore_refusals_upstream_status_onedrive_patch_and_m3u_url_login": manifest.get(
             "non_admin_controls_restore_refusals_upstream_status_onedrive_patch_and_m3u_url_login"
+        ),
+        "probe_gate_notice_names_abort_log_download_refusals_restore_identity_sync_lookup_open_file_uploads_and_hard_links": manifest.get(
+            "probe_gate_notice_names_abort_log_download_refusals_restore_identity_sync_lookup_open_file_uploads_and_hard_links"
         ),
         "legacy_full_restore_round_trip": manifest.get(
             "legacy_full_restore_round_trip"

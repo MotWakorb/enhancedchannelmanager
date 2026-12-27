@@ -187,7 +187,7 @@ LEGACY_RESTORE_DIRS = ["uploads/logos", "tls", "m3u_uploads"]
 # scripts/check_version_consistency.py that used to fail the PR on divergence
 # were removed. Do NOT rename it, change its shape, or repurpose it. It is an INFORMATIONAL human-readable string ("which
 # ECM build produced this artifact") — it is NOT a compatibility gate.
-APP_VERSION = "0.18.2-0288"
+APP_VERSION = "0.18.2-0289"
 
 # DBAS backup-artifact schema version (ADR-008 D1 / ADR-012 D1). This is a
 # DEDICATED, MONOTONIC INTEGER that is DISTINCT from the human-readable
@@ -10370,6 +10370,28 @@ async def restore_dbas_saved(
     }
 
 
+# How long a download waits for a backup caught mid-publish to drop its
+# .partial name (bead yii02): _PUBLISH_SETTLE_CHECKS pauses of
+# _PUBLISH_SETTLE_DELAY seconds. The window is two consecutive system calls
+# (os.link, then unlink), so this is ample; a name that stays linked past it
+# is refused.
+_PUBLISH_SETTLE_CHECKS = 20
+_PUBLISH_SETTLE_DELAY = 0.025
+
+
+async def _publish_settle_pause() -> None:
+    await asyncio.sleep(_PUBLISH_SETTLE_DELAY)
+
+
+async def _publish_settled(descriptor: int) -> bool:
+    """True once the open file has one name, within a bounded number of pauses."""
+    for _ in range(_PUBLISH_SETTLE_CHECKS):
+        await _publish_settle_pause()
+        if os.fstat(descriptor).st_nlink <= 1:
+            return True
+    return False
+
+
 @router.get("/saved/{filename}")
 async def download_saved_backup(filename: str, _admin=RequireAdminIfEnabled):
     """Download a saved backup file (YAML export or ZIP archive)."""
@@ -10423,8 +10445,26 @@ async def download_saved_backup(filename: str, _admin=RequireAdminIfEnabled):
             raise HTTPException(status_code=404, detail="Backup not found")
         raise
     try:
-        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        opened = os.fstat(descriptor)
+        if not stat.S_ISREG(opened.st_mode):
             raise HTTPException(status_code=404, detail="Backup not found")
+        # A second name for the open file (bead yii02), as the saved restore
+        # refuses: bytes from outside the folder, or another backup, under
+        # this name. A published backup has one name; it has two only
+        # between _publish_partial_backup's link and its unlink of the
+        # .partial, so the count is read again for a short, bounded time
+        # before refusing.
+        if opened.st_nlink > 1 and not await _publish_settled(descriptor):
+            logger.warning(
+                "[BACKUP] Refused to download saved backup '%s': it is hard-linked", filename,
+            )
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"'{filename}' in the backups folder has another name (a hard link), "
+                    "so it is not a saved backup file on its own. Nothing was downloaded."
+                ),
+            )
         handle = os.fdopen(descriptor, "rb")
     except (Exception, asyncio.CancelledError):
         os.close(descriptor)

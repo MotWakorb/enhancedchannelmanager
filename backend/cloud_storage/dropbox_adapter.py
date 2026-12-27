@@ -36,16 +36,17 @@ Every remote path is split with
 character is refused before any request, and repeated slashes and ``.``
 folders are dropped. Dropbox paths start with ``/``; its root is ``""``.
 """
+import asyncio
 import json
 import logging
 import time
-from pathlib import Path
+from typing import BinaryIO
 from urllib.parse import urlsplit
 
 import httpx  # ssrf-ok: every client is built on SSRFPinnedTransport, every URL on a fixed host (_checked_url)
 
 from cloud_storage.remote_path import RemotePathError, split_remote_path
-from cloud_storage.types import CloudStorageAdapter, UploadResult, ConnectionTestResult
+from cloud_storage.types import CloudStorageAdapter, UploadResult, ConnectionTestResult, read_at
 from cloud_storage.upload_security import (
     SSRFError,
     failure_log_text,
@@ -229,50 +230,54 @@ class DropboxAdapter(CloudStorageAdapter):
         }
         return _checked(await client.post(url, headers=headers, content=data))
 
-    async def _send(self, client: httpx.AsyncClient, local_path: Path, path: str, size: int) -> int:
-        """Upload ``local_path`` to ``path``, overwriting; return the bytes sent.
+    async def _send(self, client: httpx.AsyncClient, handle: BinaryIO, path: str, size: int) -> int:
+        """Upload the open file to ``path``, overwriting; return the bytes sent.
 
         One ``files/upload`` for a file up to :data:`_CHUNK_SIZE`; an upload
-        session above it. A session ends with the first short chunk, or the
-        chunk that reaches the size taken before the upload, so a file that
-        grows while it is read still ends after a bounded number of requests.
+        session above it. Each chunk is one positional read of the open file
+        in a worker thread (bead dn77m). A session ends with the first short
+        chunk, or the chunk that reaches the size taken before the upload, so
+        a file that grows while it is read still ends after a bounded number
+        of requests.
         """
         commit = {"path": path, "mode": "overwrite", "autorename": False, "mute": True}
-        with open(local_path, "rb") as handle:
-            if size <= _CHUNK_SIZE:
-                data = handle.read(_CHUNK_SIZE)
-                await self._content(client, "files/upload", commit, data)
-                return len(data)
-            first = handle.read(_CHUNK_SIZE)
-            started = _json_object(
-                await self._content(client, "files/upload_session/start", {"close": False}, first)
-            )
-            session_id = started.get("session_id")
-            if not isinstance(session_id, str) or not session_id:
-                raise TypeError("Dropbox upload session has no id")
-            offset = len(first)
-            while True:
-                chunk = handle.read(_CHUNK_SIZE)
-                cursor = {"session_id": session_id, "offset": offset}
-                if len(chunk) < _CHUNK_SIZE or offset + len(chunk) >= size:
-                    await self._content(
-                        client, "files/upload_session/finish",
-                        {"cursor": cursor, "commit": commit}, chunk,
-                    )
-                    return offset + len(chunk)
-                await self._content(
-                    client, "files/upload_session/append_v2",
-                    {"cursor": cursor, "close": False}, chunk,
-                )
-                offset += len(chunk)
 
-    async def upload(self, local_path: Path, remote_path: str) -> UploadResult:
+        async def read(offset: int) -> bytes:
+            return await asyncio.to_thread(read_at, handle, offset, _CHUNK_SIZE)
+
+        if size <= _CHUNK_SIZE:
+            data = await read(0)
+            await self._content(client, "files/upload", commit, data)
+            return len(data)
+        first = await read(0)
+        started = _json_object(
+            await self._content(client, "files/upload_session/start", {"close": False}, first)
+        )
+        session_id = started.get("session_id")
+        if not isinstance(session_id, str) or not session_id:
+            raise TypeError("Dropbox upload session has no id")
+        offset = len(first)
+        while True:
+            chunk = await read(offset)
+            cursor = {"session_id": session_id, "offset": offset}
+            if len(chunk) < _CHUNK_SIZE or offset + len(chunk) >= size:
+                await self._content(
+                    client, "files/upload_session/finish",
+                    {"cursor": cursor, "commit": commit}, chunk,
+                )
+                return offset + len(chunk)
+            await self._content(
+                client, "files/upload_session/append_v2",
+                {"cursor": cursor, "close": False}, chunk,
+            )
+            offset += len(chunk)
+
+    async def _upload_open(self, handle: BinaryIO, size: int, remote_path: str) -> UploadResult:
         start = time.time()
         try:
             remote_path = _dropbox_file(remote_path)
-            size = local_path.stat().st_size
             async with _client(_CONTENT_TIMEOUT) as client:
-                sent = await self._send(client, local_path, remote_path, size)
+                sent = await self._send(client, handle, remote_path, size)
             duration_ms = int((time.time() - start) * 1000)
             logger.info("[DROPBOX] Uploaded %s (%s bytes, %sms)", remote_path, sent, duration_ms)
             return UploadResult(

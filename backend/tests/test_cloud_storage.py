@@ -63,7 +63,7 @@ class TestS3Adapter:
         assert result.success is True
         assert result.file_size > 0
         assert "my-bucket" in result.remote_url
-        mock_client.upload_file.assert_called_once()
+        mock_client.upload_fileobj.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_upload_failure(self, tmp_path):
@@ -72,7 +72,7 @@ class TestS3Adapter:
         test_file.write_text("#EXTM3U\n")
 
         mock_client = MagicMock()
-        mock_client.upload_file.side_effect = Exception("Access denied")
+        mock_client.upload_fileobj.side_effect = Exception("Access denied")
         with patch.object(adapter, "_get_client", return_value=mock_client):
             result = await adapter.upload(test_file, "exports/test.m3u")
 

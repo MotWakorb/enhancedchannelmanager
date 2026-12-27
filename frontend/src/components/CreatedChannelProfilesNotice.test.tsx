@@ -5,13 +5,13 @@ import { CreatedChannelProfilesNotice } from './CreatedChannelProfilesNotice';
 
 it('names unresolved profile intent and offers a membership-only retry', () => {
   const retry = vi.fn();
-  render(<CreatedChannelProfilesNotice pending={[{ channelId: 50000, profileIds: [6] }]}
+  render(<CreatedChannelProfilesNotice pending={[{ channelId: 50000, channelName: 'Kids Cartoons', profileIds: [6] }]}
     busy={false} unknown storageUnavailable={false} profiles={[{ id: 6, name: 'Kids', channels: [] }]} onRetry={retry} onDismiss={vi.fn()} />);
   // A fixed, non-live region (review S3 on bead 0m06f.3.4.4): the announcer
   // below speaks the outcomes, so the section itself must not re-announce.
   expect(screen.getByRole('region', { name: 'Profile assignments' })).toHaveTextContent('Profile assignments unresolved');
   expect(screen.getByText(/The channels are already created/)).toBeInTheDocument();
-  expect(screen.getByText('Channel #50000: Kids')).toBeInTheDocument();
+  expect(screen.getByText('Kids Cartoons: Kids')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Retry profile assignments' }));
   expect(retry).toHaveBeenCalledOnce();
 });
@@ -21,7 +21,7 @@ it('disables retry while busy and reports unavailable tab storage', () => {
     busy unknown={false} storageUnavailable profiles={[]} onRetry={vi.fn()} onDismiss={vi.fn()} />);
   expect(screen.getByRole('button', { name: 'Retry profile assignments' })).toBeDisabled();
   expect(screen.getByText(/Keep this page open/)).toBeInTheDocument();
-  expect(screen.getByText('Channel #50000: No profiles')).toBeInTheDocument();
+  expect(screen.getByText('a channel with no name: No profiles')).toBeInTheDocument();
 });
 
 it('requires explicit confirmation before discarding saved intent', () => {
@@ -163,7 +163,7 @@ it('names missing profiles in words instead of showing profile id numbers', () =
     pending={[{ channelId: 50000, profileIds: [99], missingProfiles: [99] }]}
     busy={false} unknown={false} storageUnavailable={false} profiles={[]}
     onRetry={vi.fn()} onDismiss={vi.fn()} />);
-  const item = screen.getByText(/^Channel #50000:/);
+  const item = screen.getByText(/^a channel with no name:/);
   expect(item).toHaveTextContent('a profile whose name ECM could not read — missing a profile whose name ECM could not read');
   expect(item).not.toHaveTextContent('Profile #');
 });
@@ -174,7 +174,20 @@ it('counts several unreadable profiles once instead of repeating the phrase', ()
     busy={false} unknown={false} storageUnavailable={false}
     profiles={[{ id: 6, name: 'Kids', channels: [] }]}
     onRetry={vi.fn()} onDismiss={vi.fn()} />);
-  expect(screen.getByText(/^Channel #50000:/)).toHaveTextContent(
-    'Channel #50000: Kids, 2 profiles whose names ECM could not read — missing 2 profiles whose names ECM could not read',
+  expect(screen.getByText(/^a channel with no name:/)).toHaveTextContent(
+    'a channel with no name: Kids, 2 profiles whose names ECM could not read — missing 2 profiles whose names ECM could not read',
   );
+});
+
+it('never shows the channel id number, and treats a blank name as no name', () => {
+  const { container } = render(<CreatedChannelProfilesNotice
+    pending={[
+      { channelId: 50000, channelName: '   ', profileIds: [] },
+      { channelId: 50001, channelName: 'Sports HD', profileIds: [] },
+    ]}
+    busy={false} unknown={false} storageUnavailable={false} profiles={[]}
+    onRetry={vi.fn()} onDismiss={vi.fn()} />);
+  expect(screen.getByText('a channel with no name: No profiles')).toBeInTheDocument();
+  expect(screen.getByText('Sports HD: No profiles')).toBeInTheDocument();
+  expect(container).not.toHaveTextContent('#5000');
 });

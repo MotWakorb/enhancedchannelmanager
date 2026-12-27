@@ -112,7 +112,7 @@ def _s3():
 async def test_s3_upload_and_test_show_fixed_category_text(tmp_path, error, category):
     adapter = _s3()
     client = MagicMock()
-    client.upload_file.side_effect = error
+    client.upload_fileobj.side_effect = error
     client.head_bucket.side_effect = error
 
     with patch.object(adapter, "_get_client", return_value=client):
@@ -129,7 +129,7 @@ async def test_s3_upload_and_test_show_fixed_category_text(tmp_path, error, cate
 async def test_s3_failure_detail_goes_to_the_log(tmp_path, caplog):
     adapter = _s3()
     client = MagicMock()
-    client.upload_file.side_effect = _client_error("NoSuchBucket", 404)
+    client.upload_fileobj.side_effect = _client_error("NoSuchBucket", 404)
 
     with patch.object(adapter, "_get_client", return_value=client), caplog.at_level("WARNING"):
         await adapter.upload(_artifact(tmp_path), "backups/a.zip")

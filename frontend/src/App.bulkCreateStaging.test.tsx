@@ -414,7 +414,7 @@ describe('App bulk-create staging', () => {
     fireEvent.click(screen.getByTitle('Apply changes'));
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
     expect(await screen.findByText(/profile assignments unresolved/i)).toBeInTheDocument();
-    expect(screen.getByText(/Channel #50000/)).toBeInTheDocument();
+    expect(screen.getByText(/Mapped channel:/)).toBeInTheDocument();
     expect(testState.exitDialogProps?.commitFailure).toMatchObject({
       applied: mixed ? 2 : 1, failed: failure === 'later-batch' ? 1 : 2,
     });
@@ -607,7 +607,7 @@ describe('App bulk-create staging', () => {
     testState.operatorId = 7;
     rerender(<App />);
     expect(await screen.findByText(/profile assignments unresolved/i)).toBeInTheDocument();
-    expect(screen.getByText(/Channel #50000/)).toBeInTheDocument();
+    expect(screen.getByText(/Original operator channel:/)).toBeInTheDocument();
     expect(api.getChannelProfiles).not.toHaveBeenCalledWith(recoveryBinding);
   });
 
@@ -678,7 +678,7 @@ describe('App bulk-create staging', () => {
     fireEvent.click(retry);
     expect(await screen.findByText(/Profile assignments unresolved.*1 created channel/)).toBeInTheDocument();
     expect(screen.getByText(/Restore the original profile IDs or set visibility manually/)).toBeInTheDocument();
-    expect(screen.getByText('Channel #50000: a profile whose name ECM could not read — missing a profile whose name ECM could not read')).toBeInTheDocument();
+    expect(screen.getByText('a channel with no name: a profile whose name ECM could not read — missing a profile whose name ECM could not read')).toBeInTheDocument();
     expect(api.bulkUpdateProfileChannels).toHaveBeenCalledExactlyOnceWith(6, [50001], true, recoveryBinding);
     expect(testState.bulkCommit).not.toHaveBeenCalled();
   });

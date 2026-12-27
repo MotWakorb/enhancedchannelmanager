@@ -67,7 +67,7 @@ async def test_the_remote_client_is_built_on_the_shared_pinned_transport(
     test_session, monkeypatch, sockets, mode,
 ):
     install_resolver(monkeypatch, [PUBLIC_IP])
-    client = make_remote_client(_target(test_session))
+    client = await make_remote_client(_target(test_session))
     try:
         assert isinstance(client._client._transport, SSRFPinnedTransport)
         # The client owns what it built, so pool self-heal can rebuild it.
@@ -89,7 +89,7 @@ async def test_tls_verification_and_pool_limits_reach_the_socket_layer(
     test_session, monkeypatch, sockets, mode, insecure,
 ):
     install_resolver(monkeypatch, [PUBLIC_IP])
-    client = make_remote_client(_target(test_session, insecure=insecure))
+    client = await make_remote_client(_target(test_session, insecure=insecure))
     try:
         await client.get_channel_groups()
     finally:
@@ -106,7 +106,7 @@ async def test_a_self_heal_rebuild_keeps_the_targets_tls_setting(
     test_session, monkeypatch, sockets, mode,
 ):
     install_resolver(monkeypatch, [PUBLIC_IP])
-    client = make_remote_client(_target(test_session, insecure=True))
+    client = await make_remote_client(_target(test_session, insecure=True))
     try:
         rebuilt = client._build_http_client()
         try:
@@ -133,7 +133,7 @@ async def test_a_rebind_between_requests_is_refused_before_any_socket(
     mode.value = ssrf_mode
     # Construct-time check, first request, then the name answers a denied address.
     install_resolver(monkeypatch, [PUBLIC_IP], [PUBLIC_IP], [denied])
-    client = make_remote_client(_target(test_session))
+    client = await make_remote_client(_target(test_session))
     try:
         await client.get_channel_groups()
         with pytest.raises(OutboundRefusedError):
@@ -148,12 +148,13 @@ async def test_a_rebind_between_requests_is_refused_before_any_socket(
     "http://169.254.169.254/latest",
     "http://127.0.0.1:9191",
 ])
-def test_a_denied_base_url_is_still_refused_when_the_client_is_built(
+@pytest.mark.asyncio
+async def test_a_denied_base_url_is_still_refused_when_the_client_is_built(
     test_session, mode, base_url,
 ):
     mode.value = "public_only"
     with pytest.raises(SSRFError):
-        make_remote_client(_target(test_session, base_url=base_url))
+        await make_remote_client(_target(test_session, base_url=base_url))
 
 
 @pytest.mark.asyncio
@@ -162,7 +163,7 @@ async def test_a_redirect_to_the_metadata_address_is_not_followed(
 ):
     install_resolver(monkeypatch, [PUBLIC_IP])
     sockets.body.update(status=302, value="", headers={"Location": "http://169.254.169.254/latest/meta-data/"})
-    client = make_remote_client(_target(test_session))
+    client = await make_remote_client(_target(test_session))
     try:
         with pytest.raises(httpx.HTTPStatusError):
             await client.get_channel_groups()
@@ -180,7 +181,7 @@ async def test_a_transient_lookup_failure_is_retried(test_session, monkeypatch, 
         socket.gaierror(socket.EAI_AGAIN, "synthetic transient failure"),
         [PUBLIC_IP],
     )
-    client = make_remote_client(_target(test_session))
+    client = await make_remote_client(_target(test_session))
     try:
         assert await client.get_channel_groups() == []
     finally:
@@ -203,14 +204,14 @@ async def test_the_per_request_lookup_runs_off_the_event_loop(
         return real_call(host, port)
 
     monkeypatch.setattr("security.ssrf._resolve", recording)
-    client = make_remote_client(_target(test_session))
+    client = await make_remote_client(_target(test_session))
     loop_thread = threading.current_thread()
     try:
         await client.get_channel_groups()
     finally:
         await client.close()
 
-    # threads[0] is the construct-time check (synchronous, by design); every
-    # request-time lookup is in a worker thread.
+    # threads[0] is the construct-time check, threads[1] the request's lookup.
+    # Since bead wepg0 both run in a worker thread.
     assert len(threads) == 2
-    assert threads[1] is not loop_thread
+    assert all(thread is not loop_thread for thread in threads)

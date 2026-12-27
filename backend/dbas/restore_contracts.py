@@ -271,6 +271,14 @@ class SkipReason(str, Enum):
     # category, and one such row used to roll the whole restore back. A note
     # names the method; it never names the host or the address.
     DESTINATION_REFUSED = "destination_refused"
+    # An ECM setting held back because its server address was refused (bead
+    # …-38uza): an archived Emby, Plex or Jellyfin base URL or SMTP host that
+    # Save would refuse, and the secret and login that go with it. The live
+    # values are kept, and a report note names the service and the reason.
+    # Used to be reported as ALREADY_EXISTS_IDENTICAL, which was untrue: the
+    # archive's value differed. Not a shortfall: it is what the run
+    # deliberately did not write.
+    SERVER_ADDRESS_REFUSED = "server_address_refused"
     # An M3U account profile whose URL patterns were not sent (bead …-56kbr):
     # they hold the account's login and the backup does not carry it, or the
     # account already exists with a login the backup does not carry, so the

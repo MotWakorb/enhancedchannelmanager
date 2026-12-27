@@ -138,6 +138,9 @@ from cloud_storage.remote_path import (
     split_remote_path,
     upload_path_needed_normalizing,
 )
+from cloud_storage.types import LOCAL_OPEN_FAILED_TEXT
+from cloud_storage.types import REFUSED_TEXT as UPLOAD_REFUSED_TEXT
+from cloud_storage.types import UploadFileRefusedError, open_upload_file
 from config import CONFIG_DIR
 from services.notification_service import create_notification_internal
 from task_registry import register_task
@@ -233,6 +236,31 @@ def _bump_upload_metric(provider: str, result: str) -> None:
         logger.warning(
             "[DBAS_BACKUP] Failed to increment backup_upload_total: %s", redact_exception_text(e)
         )
+
+
+def _open_artifact_files(artifact) -> tuple[tuple, Optional[str]]:
+    """Open the artifact's ZIP and sidecar once for upload (bead dn77m).
+
+    Returns ``((zip_file, sidecar_file), None)``, or ``((), reason)`` with
+    fixed text and nothing left open when either is a symlink, not a regular
+    file, or cannot be opened.
+    """
+    opened = []
+    try:
+        for path in (artifact.zip_path, artifact.sidecar_path):
+            opened.append(open_upload_file(path))
+    except OSError as exc:
+        for handle in opened:
+            handle.close()
+        refused = isinstance(exc, UploadFileRefusedError)
+        logger.warning(
+            "[DBAS_BACKUP] Not uploading artifact %s: %s",
+            Path(artifact.zip_path).name,
+            "it or its checksum file is a symbolic link or not a regular file" if refused
+            else "it could not be opened (%s)" % type(exc).__name__,
+        )
+        return (), (UPLOAD_REFUSED_TEXT if refused else LOCAL_OPEN_FAILED_TEXT)
+    return tuple(opened), None
 
 
 @register_task
@@ -913,19 +941,30 @@ class DbasBackupTask(TaskScheduler):
         # word and two integers.
         succeeded = 0
         failed = 0
-        for idx, entry in enumerate(self.cloud_targets, start=1):
-            self._set_progress(
-                current_item="Uploading to cloud target %d/%d..." % (idx, total),
-                status="running",
-            )
-            tid = entry["cloud_target_id"]
-            cfg_version = entry.get("cloud_credential_version")
-            outcome = await self._upload_one_target(artifact, tid, cfg_version)
-            summary["results"].append(outcome)
-            if outcome["success"]:
-                succeeded += 1
-            else:
-                failed += 1
+        # Open the ZIP and its sidecar once, for every target (bead dn77m):
+        # no link followed, regular files only. Every adapter reads these open
+        # files, so a name swapped for a symlink after this point changes
+        # nothing that is uploaded. A refusal fails every target below.
+        files, open_error = _open_artifact_files(artifact)
+        try:
+            for idx, entry in enumerate(self.cloud_targets, start=1):
+                self._set_progress(
+                    current_item="Uploading to cloud target %d/%d..." % (idx, total),
+                    status="running",
+                )
+                tid = entry["cloud_target_id"]
+                cfg_version = entry.get("cloud_credential_version")
+                outcome = await self._upload_one_target(
+                    artifact, tid, cfg_version, files, open_error,
+                )
+                summary["results"].append(outcome)
+                if outcome["success"]:
+                    succeeded += 1
+                else:
+                    failed += 1
+        finally:
+            for handle in files:
+                handle.close()
 
         if succeeded == total:
             run_result = "success"
@@ -944,9 +983,14 @@ class DbasBackupTask(TaskScheduler):
         return summary
 
     async def _upload_one_target(
-        self, artifact, target_id: int, cfg_version: Optional[int]
+        self, artifact, target_id: int, cfg_version: Optional[int],
+        files: tuple, open_error: Optional[str],
     ) -> dict:
         """Re-validate one target FRESH, then upload artifact + sidecar to it.
+
+        ``files`` is the ZIP and its sidecar, opened once by
+        :func:`_open_artifact_files` for every target; ``open_error`` is the
+        fixed reason when they could not be opened, which fails this target.
 
         Returns a per-target outcome dict. Never raises — an upload failure is
         captured as success=False so the tri-state can be computed across all
@@ -1019,11 +1063,19 @@ class DbasBackupTask(TaskScheduler):
                 target_name, normalize_upload_path(upload_path),
             )
 
+        if open_error is not None:
+            reason = "upload to target '%s' failed: %s" % (target_name, open_error)
+            await self._fail_target(target_id, target_name, reason, provider=provider)
+            _bump_upload_metric(provider, "failed")
+            return {"target_id": target_id, "success": False, "reason": reason}
+
         # --- upload artifact + sidecar (each through the adapter) -----------
+        # From the files opened once for every target, never by path.
+        zip_file, sidecar_file = files
         try:
             adapter = get_adapter(provider, creds)
-            zip_res = await adapter.upload(Path(artifact.zip_path), zip_remote)
-            sidecar_res = await adapter.upload(Path(artifact.sidecar_path), sidecar_remote)
+            zip_res = await adapter.upload(zip_file, zip_remote)
+            sidecar_res = await adapter.upload(sidecar_file, sidecar_remote)
         except Exception as e:  # adapter construction / unexpected error
             # SEC-2: mask credential-shaped material before the raw exception
             # text reaches the journal / notification. ``redact_secrets``

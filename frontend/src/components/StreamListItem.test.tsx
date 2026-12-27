@@ -260,3 +260,19 @@ describe('StreamListItem — ECM-side probe error (bead enhancedchannelmanager-q
     expect(screen.getByRole('button', { name: 'Reset probe status' })).toBeInTheDocument();
   });
 });
+
+describe('StreamListItem — reset probe status for a non-admin (bead enhancedchannelmanager-n9vo6)', () => {
+  const failedStats = { stream_id: 10, probe_status: 'failed' } as unknown as import('../types').StreamStats;
+
+  it('disables the reset button when clearStatsDisabled', () => {
+    renderItem({ onClearStats: vi.fn(), streamStats: failedStats, clearStatsDisabled: true });
+    const btn = screen.getByRole('button', { name: 'Reset probe status' });
+    expect(btn).toBeDisabled();
+    expect(btn).toHaveAttribute('title', 'Only an administrator can reset probe status.');
+  });
+
+  it('keeps the reset button enabled by default', () => {
+    renderItem({ onClearStats: vi.fn(), streamStats: failedStats });
+    expect(screen.getByRole('button', { name: 'Reset probe status' })).toBeEnabled();
+  });
+});

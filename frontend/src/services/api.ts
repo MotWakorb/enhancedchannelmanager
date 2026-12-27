@@ -4700,7 +4700,14 @@ export type RestoreSkipReason =
    * account already exists with a login the backup does not carry. A restore
    * note names the account and the profile to set up again by hand.
    */
-  | 'profile_patterns_withheld';
+  | 'profile_patterns_withheld'
+  /**
+   * An ECM setting held back because the backup's server address for it was
+   * refused (bead 38uza): an Emby, Plex or Jellyfin base URL or SMTP host Save
+   * would refuse, and the secret and login that go with it. The current value
+   * is kept, and a restore note names the service and the reason.
+   */
+  | 'server_address_refused';
 
 /** Why an entity failed to apply. */
 export type RestoreFailureReason =
@@ -5296,6 +5303,26 @@ export async function listSavedBackups(): Promise<SavedBackup[]> {
 
 export function getSavedBackupDownloadUrl(filename: string): string {
   return `${API_BASE}/backup/saved/${encodeURIComponent(filename)}`;
+}
+
+/**
+ * Ask the server whether a saved backup can be downloaded, before the browser
+ * navigates to it. A refusal (for example a 400 for a symbolic link) is a JSON
+ * body, which a plain download link would show as raw text in the browser.
+ *
+ * Only the response headers are read: the body is cancelled as soon as they
+ * arrive, so a multi-gigabyte backup is never pulled into memory (nor fetched
+ * twice). The route is GET-only, so there is no HEAD to use. Rejects with the
+ * server's own message.
+ */
+export async function checkSavedBackupDownload(filename: string): Promise<void> {
+  const response = await fetch(getSavedBackupDownloadUrl(filename), { credentials: 'include' });
+  if (!response.ok) {
+    const error = await response.json().catch(() => null);
+    const detail = typeof error?.detail === 'string' ? error.detail : '';
+    throw new Error(detail || `The backup could not be downloaded (HTTP ${response.status}).`);
+  }
+  await response.body?.cancel();
 }
 
 export async function deleteSavedBackup(filename: string): Promise<void> {

@@ -1625,6 +1625,27 @@ _RESTORE_OUTBOUND_URLS: tuple[tuple[str, tuple[str, ...], tuple[str, ...], str],
     if destination in _BASE_URL_DESTINATIONS or destination == "smtp_host"
 )
 
+# Bead 38uza: the login that goes with an outbound address. When a restore
+# refuses the address it keeps these live values too, so the backup's login is
+# never paired with the live host.
+_RESTORE_LOGIN_FIELDS: dict[str, tuple[str, ...]] = {
+    "url": ("username", "auth_method"),
+    "smtp_host": ("smtp_user",),
+}
+
+
+def restore_fields_held_for_refused(destination: str) -> tuple[str, ...]:
+    """Every setting a restore keeps live when it refuses ``destination``.
+
+    The address itself, the secrets sent to it and its login
+    (:func:`check_restored_outbound_settings`). The DBAS ECM-settings importer
+    reports each of these that the archive would have changed as held back.
+    """
+    for candidate, secret_fields, _, _ in _RESTORE_OUTBOUND_URLS:
+        if candidate == destination:
+            return (destination, *secret_fields, *_RESTORE_LOGIN_FIELDS.get(destination, ()))
+    return (destination,)
+
 # How strict each outbound-policy mode is, and its name on the Settings page.
 _OUTBOUND_MODE_STRICTNESS = {"lan_friendly": 0, "public_only": 1}
 _OUTBOUND_MODE_LABELS = {
@@ -1705,7 +1726,10 @@ def check_restored_outbound_settings(
     nnqqz). An accepted URL is stored as the save
     stores it. A refused one is not: the live URL and the live secrets of that
     service are kept, so a secret the archive brought for the refused address
-    is not taken. A restore never refuses as a whole.
+    is not taken. So is the live login for it (bead 38uza: the Dispatcharr
+    username and authentication method, the SMTP username), so the backup's
+    login is never paired with the live host, and the note names any login
+    setting the backup would have changed. A restore never refuses as a whole.
 
     A value that is not text (a YAML ``!!binary`` scalar, a number, a list) is
     refused the same way rather than left for the model to convert.
@@ -1763,8 +1787,17 @@ def check_restored_outbound_settings(
                 for field in members
             )
         ]
+        # Bead 38uza: the login the archive would change, named in the note.
+        login_fields = _RESTORE_LOGIN_FIELDS.get(destination, ())
+        login_changed = [
+            settings_field_label(field)
+            for field in login_fields
+            if field in archived
+            and not is_redaction_sentinel(archived[field])
+            and archived[field] != stored.get(field)
+        ]
         keep_live(destination)
-        for field in secret_fields:
+        for field in (*secret_fields, *login_fields):
             keep_live(field)
         refused.append(destination)
         verb, kept = ("would not be", "would keep") if is_dry_run else ("was not", "kept")
@@ -1773,9 +1806,14 @@ def check_restored_outbound_settings(
             not_taken = " and %s the backup's %s" % (
                 "would not take" if is_dry_run else "did not take", " and ".join(brought),
             )
+        kept_names = [destination_label, *login_changed]
+        kept_items = (
+            ", ".join(kept_names[:-1]) + " and " + kept_names[-1]
+            if len(kept_names) > 1 else destination_label
+        )
         notes.append(
             f"This backup's {destination_label} {verb} restored: {err}. The restore "
-            f"{kept} the current {destination_label}{not_taken}. Check the address under Settings."
+            f"{kept} the current {kept_items}{not_taken}. Check the address under Settings."
         )
     return refused, notes
 

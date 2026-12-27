@@ -40,6 +40,7 @@ export function BackupRestoreSection({ isAdmin }: Props) {
   const [showRestoreModal, setShowRestoreModal] = useState(false);
   const [showDbasRestoreModal, setShowDbasRestoreModal] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const downloadingSavedRef = useRef<string | null>(null);
 
   // Export section selection
   const [exportSections, setExportSections] = useState<{key: string; label: string}[]>([]);
@@ -163,6 +164,27 @@ export function BackupRestoreSection({ isAdmin }: Props) {
       notifications.error(err instanceof Error ? err.message : 'Failed to create backup', 'Backup Failed');
     } finally {
       setDownloading(false);
+    }
+  };
+
+  // Saved backups can be gigabytes, so the file is never fetched into memory
+  // here: the server is asked first (headers only), and only an accepted
+  // download is handed to the browser to stream to disk (bead iyl5r).
+  const handleDownloadSaved = async (filename: string) => {
+    if (downloadingSavedRef.current) return;
+    downloadingSavedRef.current = filename;
+    try {
+      await api.checkSavedBackupDownload(filename);
+      const a = document.createElement('a');
+      a.href = api.getSavedBackupDownloadUrl(filename);
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    } catch (err) {
+      notifications.error(err instanceof Error ? err.message : 'The backup could not be downloaded.', 'Download Failed');
+    } finally {
+      downloadingSavedRef.current = null;
     }
   };
 
@@ -495,6 +517,12 @@ export function BackupRestoreSection({ isAdmin }: Props) {
                     href={api.getSavedBackupDownloadUrl(backup.filename)}
                     className="btn-secondary saved-backup-btn"
                     download
+                    onClick={(e) => {
+                      // Ask the server first: a refused download is a JSON body
+                      // that the browser would show as raw text (bead iyl5r).
+                      e.preventDefault();
+                      void handleDownloadSaved(backup.filename);
+                    }}
                     aria-label={`Download ${backup.filename}`}
                     title="Download"
                   >

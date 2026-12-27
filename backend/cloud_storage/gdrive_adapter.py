@@ -19,8 +19,9 @@ returns, and redirects are not followed (a 3xx is a failed request). An
 upload's ``webViewLink`` is stored for display, never fetched.
 
 Uploads use Drive's resumable protocol: one session per file, sent in
-:data:`_CHUNK_SIZE` pieces read from disk, so the artifact is never read whole
-into memory. Failures show fixed category text
+:data:`_CHUNK_SIZE` pieces read from the file the caller opened (never
+re-opened by path, bead dn77m), so the artifact is never read whole into
+memory. Failures show fixed category text
 (:func:`cloud_storage.upload_security.provider_failure_text`); the log gets
 known-safe fields and the exception type, never Google's error text, the
 token, the signed assertion or the session URL.
@@ -31,7 +32,7 @@ import json
 import logging
 import re
 import time
-from pathlib import Path
+from typing import BinaryIO
 from urllib.parse import quote, urlsplit
 
 import httpx  # ssrf-ok: every client is built on SSRFPinnedTransport, every URL on a fixed host (_checked_url)
@@ -40,7 +41,7 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from cloud_storage.gdrive_ids import DRIVE_ID_RE, validate_folder_id
 from cloud_storage.remote_path import RemotePathError, split_remote_path
-from cloud_storage.types import CloudStorageAdapter, UploadResult, ConnectionTestResult
+from cloud_storage.types import CloudStorageAdapter, UploadResult, ConnectionTestResult, read_at
 from cloud_storage.upload_security import (
     SSRFError,
     failure_log_text,
@@ -155,8 +156,8 @@ def _client() -> httpx.AsyncClient:
 
 
 def _read_at(handle, offset: int, size: int) -> bytes:
-    handle.seek(offset)
-    return handle.read(size)
+    """One positional read of the open file (bead dn77m)."""
+    return read_at(handle, offset, size)
 
 
 def _received_through(response: httpx.Response) -> int:
@@ -339,43 +340,44 @@ class GDriveAdapter(CloudStorageAdapter):
             raise ValueError("Google Drive opened no upload session")
         return _checked_url(location)
 
-    async def _send(self, client, session: str, local_path: Path, size: int) -> dict:
-        """Send the file to ``session`` in chunks; return Drive's file resource."""
+    async def _send(self, client, session: str, handle: BinaryIO, size: int) -> dict:
+        """Send the open file to ``session`` in chunks; return Drive's file resource."""
         token = await self._access_token(client)
         offset = 0
         stalled = 0
-        with open(local_path, "rb") as handle:
-            while True:
-                chunk = await asyncio.to_thread(_read_at, handle, offset, _CHUNK_SIZE)
-                if chunk:
-                    content_range = f"bytes {offset}-{offset + len(chunk) - 1}/{size}"
-                else:
-                    # Nothing left to send (or an empty file): ask for the result.
-                    content_range = f"bytes */{size}"
-                resp = await client.put(
-                    session, content=chunk,
-                    headers={"Authorization": f"Bearer {token}", "Content-Range": content_range},
-                )
-                if resp.status_code != 308:
-                    resp.raise_for_status()
-                    return resp.json()
-                received = _received_through(resp)
-                if received > size:
-                    raise ValueError("Google Drive upload holds more bytes than the file")
-                if received <= offset:
-                    stalled += 1
-                    if stalled > _MAX_STALLED_CHUNKS:
-                        raise ValueError("Google Drive upload stopped advancing")
-                else:
-                    stalled = 0
-                offset = received
+        while True:
+            # Never past the size the session was opened for.
+            want = min(_CHUNK_SIZE, size - offset)
+            chunk = await asyncio.to_thread(_read_at, handle, offset, want) if want > 0 else b""
+            if chunk:
+                content_range = f"bytes {offset}-{offset + len(chunk) - 1}/{size}"
+            else:
+                # Nothing left to send (or an empty file): ask for the result.
+                content_range = f"bytes */{size}"
+            resp = await client.put(
+                session, content=chunk,
+                headers={"Authorization": f"Bearer {token}", "Content-Range": content_range},
+            )
+            if resp.status_code != 308:
+                resp.raise_for_status()
+                return resp.json()
+            received = _received_through(resp)
+            if received > size:
+                raise ValueError("Google Drive upload holds more bytes than the file")
+            if received <= offset:
+                stalled += 1
+                if stalled > _MAX_STALLED_CHUNKS:
+                    raise ValueError("Google Drive upload stopped advancing")
+            else:
+                stalled = 0
+            offset = received
 
     # -- operations --------------------------------------------------------
-    async def upload(self, local_path: Path, remote_path: str) -> UploadResult:
+    async def _upload_open(self, handle: BinaryIO, size: int, remote_path: str) -> UploadResult:
         start = time.time()
         try:
             folders, filename = self._file_segments(remote_path)
-            file_size = local_path.stat().st_size
+            file_size = size
             async with _client() as client:
                 parent = await self._resolve_folder(client, folders, True)
                 existing = await self._find(client, parent, filename, folders_only=False)
@@ -385,7 +387,7 @@ class GDriveAdapter(CloudStorageAdapter):
                     session = await self._start_session(
                         client, None, {"name": filename, "parents": [parent]}, file_size,
                     )
-                result = await self._send(client, session, local_path, file_size)
+                result = await self._send(client, session, handle, file_size)
 
             duration_ms = int((time.time() - start) * 1000)
             # Display only: stored with the backup, never fetched.

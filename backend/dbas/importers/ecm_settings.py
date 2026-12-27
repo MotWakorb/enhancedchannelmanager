@@ -78,7 +78,11 @@ WHAT IT WILL NOT WRITE (and why each exclusion is not optional)
    after the restore. A refused URL keeps the live URL and the live secret of
    that service, with a report note naming the service and the reason; an
    accepted one is written as the save writes it. ``ssrf_outbound_mode`` may
-   be tightened by the archive, never loosened.
+   be tightened by the archive, never loosened. Bead 38uza: the SMTP host is
+   held back the same way, a refused address keeps its live login too (the
+   SMTP username), and each setting held back that the archive would have
+   changed is skipped with ``SkipReason.SERVER_ADDRESS_REFUSED`` rather than
+   as identical.
 
 ----------------------------------------------------------------------------
 NOT LEDGERED, NOT ROLLED BACK
@@ -211,6 +215,14 @@ async def import_ecm_settings(
     stored, restored, accepted = _restorable_values(settings, archive_settings, known_keys)
     outbound_refused, outbound_notes = _check_outbound(stored, restored, archive_settings, is_dry_run)
     report.notes.extend(outbound_notes)
+    # Bead 38uza: every setting kept live for a refused address (the address,
+    # its secrets and its login), never written from the archive.
+    from routers.settings import restore_fields_held_for_refused
+
+    held = {
+        field for destination in outbound_refused
+        for field in restore_fields_held_for_refused(destination)
+    }
     # Bead vbbhy: a stored secret this restore would keep for a destination it
     # moves is cleared instead (exclusion 6 in the module docstring).
     from routers.settings import secrets_a_restore_moves
@@ -239,6 +251,17 @@ async def import_ecm_settings(
             if key not in LEGACY_NOTIFICATION_FIELDS:
                 redacted_fields.append(key)
             _skip(cat, SkipReason.ALREADY_EXISTS_IDENTICAL, key, is_dry_run)
+            continue
+        if key in held:
+            # The live value stays. The row says why when the archive's value
+            # differed; an unchanged one is still an identical skip.
+            unchanged = key in accepted and _validated_value(settings, key, value) == stored.get(key)
+            _skip(
+                cat,
+                SkipReason.ALREADY_EXISTS_IDENTICAL if unchanged else SkipReason.SERVER_ADDRESS_REFUSED,
+                key,
+                is_dry_run,
+            )
             continue
         if key == "user_timezone":
             value = _restorable_user_timezone(value, report)

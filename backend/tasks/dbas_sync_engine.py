@@ -2677,7 +2677,7 @@ async def run_sync(
             return report
 
     # --- 2. Remote dest-B client (SSRF-guarded). ---
-    client = make_remote_client(sync_target)
+    client = await make_remote_client(sync_target)
 
     # --- 2b. Destination-readback gate (…-jqfxm) — fail-closed BEFORE any
     # work. Every count this run will publish is a claim about the destination,
