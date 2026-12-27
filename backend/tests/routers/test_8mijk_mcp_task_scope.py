@@ -127,22 +127,18 @@ def _is_per_target_sync_task_id(task_id: str) -> bool:
 
 
 def _registered_task_ids() -> set[str]:
-    """The task classes' ids, without the per-target sync tasks.
+    """Every registered task id.
 
-    A ``dbas_sync_<target_id>`` task is registered at runtime for each sync
-    target, so the shared registry holds one whenever an earlier test in the
-    same process created a target. Those ids are privileged by prefix
-    (``routers.tasks.PRIVILEGED_TASK_ID_PREFIXES``), which
-    ``test_per_target_sync_tasks_are_privileged`` pins.
+    A ``dbas_sync_<target_id>`` task registered by an earlier test's sync
+    target does not appear here: the ``_isolate_task_registry`` fixture in
+    tests/conftest.py removes it when that test ends (bead 097r7). Those ids
+    are privileged by prefix, which ``test_per_target_sync_tasks_are_privileged``
+    pins.
     """
     import tasks  # noqa: F401 - registers every task class
     from task_registry import get_registry
 
-    return {
-        task_id
-        for task_id in get_registry().list_task_ids()
-        if not _is_per_target_sync_task_id(task_id)
-    }
+    return set(get_registry().list_task_ids())
 
 
 @pytest.fixture

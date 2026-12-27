@@ -44,16 +44,12 @@ REFUSED_LIST_RE = re.compile(r"Refused for MCP:(.*?)\.\n", re.S)
 
 
 def _registered_task_ids() -> set[str]:
-    """The task classes' ids, without the per-target sync tasks other tests register."""
+    """Every registered task id. Per-target sync tasks an earlier test
+    registered are gone by now (``_isolate_task_registry``, bead 097r7)."""
     import tasks  # noqa: F401 - registers every task class
-    from routers.tasks import PRIVILEGED_TASK_ID_PREFIXES
     from task_registry import get_registry
 
-    return {
-        task_id
-        for task_id in get_registry().list_task_ids()
-        if not task_id.startswith(PRIVILEGED_TASK_ID_PREFIXES)
-    }
+    return set(get_registry().list_task_ids())
 
 
 def _server_refused_task_ids() -> set[str]:
