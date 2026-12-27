@@ -17,8 +17,8 @@
   a numeric hook id and a lower-case page name still stay.
 
 Every secret here is unregistered, so a pass proves the structural rule
-caught it. Budgets are thread CPU seconds, as in
-tests/security/test_upstream_scrub_timing.py. The secrets are built from
+caught it. The pathological-input guards count scrubs and compare thread
+CPU seconds at two input sizes (tests/_cpu_cost.py). The secrets are built from
 patterned parts (docs/pytest_conventions.md).
 """
 import re
@@ -30,7 +30,7 @@ import obfuscate
 import regex_lint
 from log_utils import redact_log_diagnostic, redact_stored_credentials
 from obfuscate import REDACTED, obfuscate_text, redact_text_url_credentials
-from tests._cpu_cost import cpu_seconds
+from tests._cpu_cost import assert_linear_growth
 
 TEAM_ID = "T0" + "WRAP" + "7EAM"
 BOT_ID = "B0" + "WRAP" + "8OOK"
@@ -200,15 +200,25 @@ def test_new_patterns_pass_the_redos_lint(name):
     assert regex_lint.lint_pattern(pattern.pattern) == []
 
 
-_PATHOLOGICAL = [
-    "https://h/hooks/x\nab12CD34ef56/\n" * 50_000,
-    "a/\nb" * 100_000,
-    "https://h/x?tok\nen=" * 50_000,
-    "x" * 300_000 + "/\n" + "y" * 300_000,
-    "/" * 300_000 + "\n" * 300_000,
-    "https://h/hooks/" + "Ab1_-" * 60_000,
-    "\r\n " * 200_000,
+def _repeated(unit):
+    return lambda n: unit * (n // len(unit))
+
+
+# Each shape builds a text of about ``n`` characters, so the growth guard
+# below can measure the same shape at two sizes.
+_PATHOLOGICAL_SHAPES = [
+    _repeated("https://h/hooks/x\nab12CD34ef56/\n"),
+    _repeated("a/\nb"),
+    _repeated("https://h/x?tok\nen="),
+    lambda n: "x" * (n // 2) + "/\n" + "y" * (n // 2),
+    lambda n: "/" * (n // 2) + "\n" * (n // 2),
+    lambda n: "https://h/hooks/" + "Ab1_-" * (n // 5),
+    _repeated("\r\n "),
 ]
+_PATHOLOGICAL = [shape(600_000) for shape in _PATHOLOGICAL_SHAPES]
+# The growth guard's larger size. Healthy, the larger input costs 0.04 to
+# 0.3 CPU s on an idle development host; a quadratic rule costs minutes.
+_GROWTH_SIZE = 400_000
 
 
 def _all_entry_points(text):
@@ -260,13 +270,22 @@ def test_pathological_input_scrubs_each_text_a_bounded_number_of_times(text, mon
     assert most <= _SCRUBS_PER_TEXT_BOUND
 
 
-@pytest.mark.parametrize("text", _PATHOLOGICAL, ids=range(len(_PATHOLOGICAL)))
-def test_pathological_input_is_within_the_cpu_budget(text):
-    """A catastrophic bound only: a superlinear rule on these 0.6 to 1.5 MB
-    texts costs orders of magnitude more than 15 CPU s. The highest cost
-    measured is 1.1 CPU s idle and 4.8 CPU s in a full parallel gate run."""
-    spent = cpu_seconds(lambda: _all_entry_points(text))
-    assert spent < 15.0, f"{spent:.3f} CPU s"
+@pytest.mark.parametrize("shape", _PATHOLOGICAL_SHAPES, ids=range(len(_PATHOLOGICAL_SHAPES)))
+def test_pathological_input_cost_grows_linearly(shape):
+    """The scrub cost of each shape grows linearly with its length.
+
+    This was an absolute budget of 15 CPU s, which an emulated Alpine CI
+    run crossed at 15.2 s with the scrubber unchanged
+    (enhancedchannelmanager-met8h): the healthy cost was 1.1 CPU s idle and
+    4.8 CPU s in a full parallel gate run, so a slow runner alone came within
+    the margin. The ratio between two sizes of the same shape does not depend
+    on the runner's speed (tests/_cpu_cost.py)."""
+
+    def call(n):
+        text = shape(n)
+        return lambda: _all_entry_points(text)
+
+    assert_linear_growth(call, _GROWTH_SIZE, label=repr(shape(40)[:40]))
 
 
 def test_scrub_bound_fails_when_the_join_cap_is_removed(monkeypatch):

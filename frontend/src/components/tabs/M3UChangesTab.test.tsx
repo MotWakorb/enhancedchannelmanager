@@ -372,6 +372,38 @@ describe('M3UChangesTab', () => {
       });
     });
 
+    // enhancedchannelmanager-vs444: the exclusions share the Changes list's
+    // authorization, so a denial must read as one permission message.
+    it('shows only the permission message when the exclusions are denied too', async () => {
+      const denied = () => Promise.reject(new HttpError('Forbidden', 403));
+      vi.mocked(api.getM3UChanges).mockImplementation(denied);
+      vi.mocked(api.getM3UChangesSummary).mockImplementation(denied);
+      vi.mocked(api.getM3UChangeExclusions).mockImplementation(denied);
+      vi.mocked(api.getM3UChangeGroups).mockImplementation(denied);
+
+      renderWithProviders(<M3UChangesTab />);
+
+      expect(await screen.findByText(/don't have permission to view M3U changes/i)).toBeInTheDocument();
+      await waitFor(() => expect(api.getM3UChangeExclusions).toHaveBeenCalled());
+      expect(screen.queryByText('Forbidden')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Retry exclusions' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+      expect(screen.queryByText(/Loading excluded groups/)).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Excluded groups/ })).not.toBeInTheDocument();
+    });
+
+    it('hides the loading text and retry when only the exclusions are denied', async () => {
+      vi.mocked(api.getM3UChangeExclusions).mockRejectedValue(new HttpError('Forbidden', 403));
+
+      renderWithProviders(<M3UChangesTab />);
+
+      await screen.findByText('Sports');
+      await waitFor(() => expect(api.getM3UChangeExclusions).toHaveBeenCalled());
+      expect(screen.queryByText('Forbidden')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Retry exclusions' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Excluded groups/ })).not.toBeInTheDocument();
+    });
+
     it('clears protected rows and suppresses the retry action on 403', async () => {
       vi.mocked(api.getM3UChanges).mockRejectedValue(new HttpError('Forbidden', 403));
 
@@ -547,6 +579,36 @@ describe('M3UChangesTab', () => {
         expect(screen.getByText('Movie 2')).toBeInTheDocument();
         expect(screen.getByText('Movie 3')).toBeInTheDocument();
       });
+    });
+  });
+
+  // enhancedchannelmanager-rltz8: the row must not be an interactive element
+  // that contains the Actions button (axe nested-interactive).
+  describe('row controls', () => {
+    it('keeps the actions menu button outside any interactive ancestor', async () => {
+      renderWithProviders(<M3UChangesTab />);
+      const actions = await screen.findByRole('button', { name: 'Actions for Sports (Test M3U 1)' });
+      expect(actions.closest('[role="button"]')).toBeNull();
+      expect(actions.parentElement?.closest('button, [tabindex]')).toBeNull();
+    });
+
+    it('expands and collapses a row from its keyboard-focusable toggle button', async () => {
+      renderWithProviders(<M3UChangesTab />);
+      const toggle = await screen.findByRole('button', { name: 'Show details for Sports (Test M3U 1)' });
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      toggle.focus();
+      fireEvent.click(toggle); // a keyboard Enter/Space on a native button is a click
+      expect(await screen.findByText('Change ID:')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Hide details for Sports (Test M3U 1)' })).toHaveAttribute('aria-expanded', 'true');
+      fireEvent.click(screen.getByRole('button', { name: 'Hide details for Sports (Test M3U 1)' }));
+      expect(screen.queryByText('Change ID:')).not.toBeInTheDocument();
+    });
+
+    it('opening the actions menu does not toggle the row', async () => {
+      renderWithProviders(<M3UChangesTab />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Actions for Sports (Test M3U 1)' }));
+      expect(screen.getByRole('menuitem', { name: 'Exclude this group' })).toBeInTheDocument();
+      expect(screen.queryByText('Change ID:')).not.toBeInTheDocument();
     });
   });
 

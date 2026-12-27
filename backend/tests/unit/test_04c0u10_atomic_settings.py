@@ -200,7 +200,15 @@ save_settings(DispatcharrSettings(user_timezone=sys.argv[1]))
         only the file it reads. Both ends are pinned into this test's private
         directory so the assertion cannot be satisfied by whatever the shared
         test ``CONFIG_DIR`` happens to hold.
+
+        The sidecar's config imports its sibling ``log_redaction``, so
+        mcp-server goes on ``sys.path`` for this test only. Without it the
+        test passed only when an earlier test had put it there for good, and
+        failed with ModuleNotFoundError when tests/unit ran on its own
+        (enhancedchannelmanager-pwx2l). The backend's ``config`` is already
+        imported, so the sidecar's ``config.py`` cannot shadow it.
         """
+        monkeypatch.syspath_prepend(str(REPOSITORY_ROOT / "mcp-server"))
         module_path = REPOSITORY_ROOT / "mcp-server" / "config.py"
         specification = importlib.util.spec_from_file_location(
             "mcp_server_config_for_04c0u10", module_path

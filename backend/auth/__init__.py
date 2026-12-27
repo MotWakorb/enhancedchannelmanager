@@ -103,6 +103,7 @@ try:
         ResolveIsHumanAdminIfEnabled,
         resolve_is_mcp_service_principal_if_enabled,
         ResolveIsMcpServicePrincipalIfEnabled,
+        request_presents_mcp_service_credential,
     )
     __all__.extend([
         "AuthenticationError",
@@ -133,6 +134,7 @@ try:
         "ResolveIsHumanAdminIfEnabled",
         "resolve_is_mcp_service_principal_if_enabled",
         "ResolveIsMcpServicePrincipalIfEnabled",
+        "request_presents_mcp_service_credential",
     ])
 except ImportError as e:
     logger.debug("[AUTH] Suppressed dependencies import error: %s", e)
