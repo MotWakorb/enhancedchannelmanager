@@ -283,3 +283,64 @@ describe('NotificationCenter for a non-admin (er4mm)', () => {
     for (const b of screen.getAllByRole('button', { name: 'Delete notification' })) expect(b).toBeEnabled();
   });
 });
+
+/**
+ * Bead enhancedchannelmanager-ojsw3: POST /api/settings/restart-services
+ * refuses a non-admin, so the bell's Restart Services action is disabled for
+ * one, named in the shared admin-only notice, instead of failing on click.
+ */
+describe('NotificationCenter Restart Services for a non-admin (ojsw3)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  function restartNotification(): Notification {
+    return probeNotification('completed', {
+      id: 7,
+      type: 'warning',
+      title: 'Settings changed',
+      message: 'Restart services to apply the new settings.',
+      source: 'settings',
+      metadata: { action_type: 'restart_services' },
+    });
+  }
+
+  async function openAs(isAdmin: boolean) {
+    render(<NotificationCenter isAdmin={isAdmin} />);
+    await waitFor(() => expect(api.getNotifications).toHaveBeenCalled());
+    fireEvent.click(await screen.findByRole('button', { name: /Notifications/i }));
+    await screen.findByText('Notifications');
+  }
+
+  it('disables Restart Services for a non-admin and names it in the admin-only notice', async () => {
+    (api.getNotifications as Mock).mockResolvedValue({
+      notifications: [restartNotification()],
+      unread_count: 1,
+    });
+    await openAs(false);
+
+    const restart = await screen.findByRole('button', { name: /Restart Services/ });
+    expect(restart).toBeDisabled();
+    expect(restart).toHaveAttribute('title', 'Only an administrator can do this.');
+    const notice = screen.getByTestId('notification-admin-only-notice');
+    expect(notice).toHaveClass('admin-only-notice');
+    expect(notice).toHaveTextContent(/restart services/i);
+
+    fireEvent.click(restart);
+    expect(api.restartServices).not.toHaveBeenCalled();
+  });
+
+  it('keeps Restart Services enabled for an admin and runs it on click', async () => {
+    (api.getNotifications as Mock).mockResolvedValue({
+      notifications: [restartNotification()],
+      unread_count: 1,
+    });
+    (api.restartServices as Mock).mockResolvedValue({ success: true, message: 'ok' });
+    await openAs(true);
+
+    const restart = await screen.findByRole('button', { name: /Restart Services/ });
+    expect(restart).toBeEnabled();
+    fireEvent.click(restart);
+    await waitFor(() => expect(api.restartServices).toHaveBeenCalledTimes(1));
+  });
+});
