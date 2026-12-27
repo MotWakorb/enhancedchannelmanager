@@ -339,3 +339,53 @@ def test_every_remote_action_is_pinned_by_commit_sha_with_a_version_comment():
 def test_every_pinned_sha_names_one_release_across_the_tree():
     found = comment_disagreements(GITHUB_DIR)
     assert not found, "one SHA, several version comments:\n" + "\n".join(found)
+
+
+# Actions still pinned at more than one commit across the tree, with the reason.
+# Remove an entry when its pins converge; the test below fails while an entry
+# here no longer diverges.
+KNOWN_SPLIT_PINS = {
+    # publish-images.yml's multi-arch merge job is still on v3; every other job
+    # is on v4. Bumping it needs its own publish verification.
+    "docker/setup-buildx-action",
+}
+
+
+def pinned_commits_by_action(github_dir: Path) -> dict[str, set[str]]:
+    """``owner/repo`` -> every commit SHA it is pinned at, tree-wide."""
+    pins: dict[str, set[str]] = {}
+    for path in _yaml_files(github_dir):
+        for reference in _uses_values(yaml.safe_load(path.read_text(encoding="utf-8"))):
+            if reference.startswith(("./", "docker://")) or pin_violation(reference):
+                continue
+            action, _, sha = _repository_pin(reference).partition("@")
+            pins.setdefault(action, set()).add(sha)
+    return pins
+
+
+def test_checker_groups_sub_actions_under_their_repository(tmp_path):
+    github = _write_workflow(
+        tmp_path,
+        f"on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n"
+        f"      - uses: actions/cache/restore@{SHA} # v6.1.0\n"
+        f"      - uses: actions/cache/save@{'b' * 40} # v6.0.0\n",
+    )
+    assert pinned_commits_by_action(github) == {"actions/cache": {SHA, "b" * 40}}
+
+
+def test_every_action_is_pinned_at_one_release_across_the_tree():
+    """Bead enhancedchannelmanager-dpn7r: docs-pages.yml sat on checkout v4
+    and setup-python v5 while every other workflow had moved to v6, because
+    nothing compared one workflow's pins with another's."""
+    split = {
+        action: sorted(shas)
+        for action, shas in pinned_commits_by_action(GITHUB_DIR).items()
+        if len(shas) > 1 and action not in KNOWN_SPLIT_PINS
+    }
+    assert not split, f"actions pinned at more than one commit: {split}"
+
+
+def test_known_split_pins_still_diverge():
+    pins = pinned_commits_by_action(GITHUB_DIR)
+    converged = sorted(a for a in KNOWN_SPLIT_PINS if len(pins.get(a, ())) < 2)
+    assert not converged, f"remove from KNOWN_SPLIT_PINS: {converged}"
