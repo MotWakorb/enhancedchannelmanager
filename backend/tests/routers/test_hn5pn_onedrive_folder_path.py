@@ -35,7 +35,9 @@ REQUIRED = {
     "client_id": EDITOR_CREDS["client_id"],
     "client_secret": EDITOR_CREDS["client_secret"],
     "tenant_id": EDITOR_CREDS["tenant_id"],
+    "drive_id": EDITOR_CREDS["drive_id"],  # required since bead hqn9c
 }
+DRIVE = f"https://graph.microsoft.com/v1.0/drives/{EDITOR_CREDS['drive_id']}"
 
 
 class _FakeGraph:
@@ -160,7 +162,7 @@ class TestStoredFolderKeys:
     @pytest.mark.asyncio
     async def test_no_folder_uploads_to_the_drive_root(self, tmp_path):
         put_url = await _upload(dict(REQUIRED), "/", tmp_path)
-        assert put_url.endswith("/me/drive/root:/ecm-backup-hn5pn.zip:/content"), put_url
+        assert put_url == f"{DRIVE}/root:/ecm-backup-hn5pn.zip:/content", put_url
 
     @pytest.mark.asyncio
     async def test_list_files_uses_the_editor_folder(self):
@@ -168,6 +170,4 @@ class TestStoredFolderKeys:
         adapter = get_adapter("onedrive", {**REQUIRED, "folder_path": "/ECM/Backups"})
         with patch("cloud_storage.onedrive_adapter.httpx.AsyncClient", fake):
             await adapter.list_files()
-        assert fake.get_urls == [
-            "https://graph.microsoft.com/v1.0/me/drive/root:/ECM/Backups:/children"
-        ]
+        assert fake.get_urls == [f"{DRIVE}/root:/ECM/Backups:/children"]

@@ -160,6 +160,7 @@ class TestOneDriveAdapter:
     def _make_adapter(self):
         return get_adapter("onedrive", {
             "client_id": "cid", "client_secret": "csec", "tenant_id": "tid",
+            "drive_id": "b!drive",
         })
 
     @pytest.mark.asyncio
@@ -1084,7 +1085,8 @@ class TestOneDriveDriveIdValidator:
         assert adapter.drive_id == ""
 
     def test_missing_drive_id_allowed(self):
-        # Omitting the field entirely should also be fine (default drive).
+        # A target saved without one still builds an adapter, which then
+        # refuses every operation (bead hqn9c).
         adapter = get_adapter("onedrive", {
             "client_id": "cid", "client_secret": "csec",
             "tenant_id": "contoso.onmicrosoft.com",

@@ -176,7 +176,9 @@ def _validate_onedrive_credentials(provider_type: Optional[str], creds: Optional
         except ValueError as exc:
             raise ValueError(f"credentials.tenant_id: {exc}") from exc
     drive_id = creds.get("drive_id")
-    if drive_id is not None and drive_id != "":
+    # A blank Drive ID is left to the required-key check, which names it
+    # (bead hqn9c); only a value is shape-checked.
+    if drive_id is not None and not (isinstance(drive_id, str) and not drive_id.strip()):
         try:
             _validate_drive_id(drive_id)
         except ValueError as exc:
@@ -292,9 +294,14 @@ _REQUIRED_CREDENTIAL_KEYS: dict[str, tuple[tuple[str, ...], ...]] = {
     "s3": (("bucket_name",), ("access_key_id",), ("secret_access_key",)),
     "gdrive": (("service_account_json",), ("folder_id",)),
     "webdav": (("base_url", "url"),),
-    "onedrive": (("client_id",), ("client_secret",), ("tenant_id",)),
+    # drive_id: app-only sign-in has no default drive (bead hqn9c).
+    "onedrive": (("client_id",), ("client_secret",), ("tenant_id",), ("drive_id",)),
     "dropbox": (("access_token",),),
 }
+
+# The form's label for a required key whose name alone would not tell the
+# operator which box to fill. A refusal names the key as "<label> (<key>)".
+_REQUIRED_KEY_LABELS = {"drive_id": "Drive ID"}
 
 
 def _present(value) -> bool:
@@ -327,13 +334,17 @@ def _require_complete_credentials(provider_type: str, creds: dict) -> None:
     """
     missing = _missing_required_credentials(provider_type, creds)
     if missing:
+        named = [
+            "%s (%s)" % (_REQUIRED_KEY_LABELS[key], key) if key in _REQUIRED_KEY_LABELS else key
+            for key in missing
+        ]
         raise HTTPException(
             status_code=422,
             detail=(
                 "Incomplete credentials for provider '%s': missing %s. "
                 "Credentials replace the whole stored set, so send every "
                 "required key, or omit credentials to keep the stored set."
-                % (provider_type, ", ".join(missing))
+                % (provider_type, ", ".join(named))
             ),
         )
 
@@ -816,6 +827,10 @@ async def test_cloud_target_inline(
     credentials, the exact primitive bead i4qrp denied the MCP principal on
     ``/api/settings/test``.
     """
+    if req.provider_type == "onedrive":
+        # A OneDrive set without a Drive ID can only fail, so its test is
+        # refused like its save (bead hqn9c).
+        _require_complete_credentials(req.provider_type, req.credentials)
     deferred = _deferred_provider_result(req.provider_type)
     if deferred is not None:
         logger.info("[CLOUD-TARGETS] Inline test refused for deferred provider '%s'", req.provider_type)

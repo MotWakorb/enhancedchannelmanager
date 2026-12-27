@@ -161,7 +161,7 @@ The OneDrive adapter uses the Microsoft Graph API with app-only authentication (
 | **Client ID** | The app registration's Application (client) ID. |
 | **Client Secret** | A client secret created for that app registration. |
 | **Tenant ID** | Your tenant's ID (a GUID) or a verified domain such as `contoso.onmicrosoft.com`. |
-| **Drive ID** | The ID of the drive to upload to. The form does not insist on it, but app-only sign-in cannot use a default drive: leave it blank and Test Connection fails. |
+| **Drive ID** | The ID of the drive to upload to. ECM signs in as an app, and an app has no default drive, so ECM refuses to save or test a OneDrive target without one. |
 
 ### Optional
 
@@ -174,7 +174,8 @@ The OneDrive adapter uses the Microsoft Graph API with app-only authentication (
 - In the Microsoft Entra admin center, register an app and create a client secret for it. Copy the secret when it is shown; it is not shown again.
 - Give the app the Microsoft Graph **application** permission `Files.ReadWrite.All` (or `Sites.ReadWrite.All` for a SharePoint library), and grant admin consent. A delegated permission does not work: ECM signs in as the app.
 - Find the Drive ID with Microsoft Graph, for example in Graph Explorer: `GET /users/{user}/drive` for a user's OneDrive, or `GET /sites/{site-id}/drive` for a SharePoint library. The Drive ID is the `id` in the response and often starts with `b!`.
-- A wrong client ID or client secret shows "OneDrive did not accept the credentials; check them on the cloud target". A wrong tenant, or a blank Drive ID, shows "OneDrive request failed; see the server log for details"; the server log has the detail, with secrets removed.
+- A wrong client ID or client secret shows "OneDrive did not accept the credentials; check them on the cloud target". A wrong tenant shows "OneDrive request failed; see the server log for details"; the server log has the detail, with secrets removed.
+- A target saved without a Drive ID, before ECM required one, still appears in the list. Its Test Connection and its backups fail with "OneDrive needs a Drive ID; set it on the cloud target", and ECM sends nothing to Microsoft for it. Edit the target, retype its credentials with the Drive ID, and save.
 
 ### Limits
 
@@ -193,7 +194,7 @@ The OneDrive adapter uses the Microsoft Graph API with app-only authentication (
 1. Go to **Settings → Backup & Restore → Cloud Storage Targets**.
 2. Click **Add Cloud Target**.
 3. In **Provider**, select **OneDrive**.
-4. Fill in the client ID, client secret, tenant ID and Drive ID, and optionally a Folder Path.
+4. Fill in the client ID, client secret, tenant ID and Drive ID (all four are required), and optionally a Folder Path.
 5. Click **Test Connection**. On success it names the drive.
 6. Click **Create Target**.
 

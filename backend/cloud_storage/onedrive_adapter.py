@@ -46,6 +46,20 @@ _REFUSAL_SUBJECT = "The OneDrive endpoint"
 _PROVIDER = "OneDrive"
 # What a not-found failure names (bead uhk8o).
 _MISSING = "folder or file"
+# What every operation answers for a target with no Drive ID (bead hqn9c).
+# The adapter signs in as an app, and Graph has no default drive (``/me``)
+# for app-only sign-in, so without one nothing can work; it is refused
+# before the token request.
+_DRIVE_ID_TEXT = "OneDrive needs a Drive ID; set it on the cloud target"
+
+
+class _MissingDriveIdError(Exception):
+    """The target has no Drive ID; its message is :data:`_DRIVE_ID_TEXT`."""
+
+    def __init__(self):
+        super().__init__(_DRIVE_ID_TEXT)
+
+
 # The most pages of a folder's children one listing reads (bead 3nwcs). Graph
 # returns up to 200 items a page, so this is about 20,000 items. A listing
 # that stops here returns a subset; retention over a subset prunes only files
@@ -155,10 +169,12 @@ def _validate_drive_id(value: str) -> str:
     Raises ``ValueError`` otherwise.
 
     This guards against SSRF via URL injection into the Microsoft
-    Graph drives endpoint (see CodeQL alert 1362). Empty is allowed
-    because it selects the app's default drive.
+    Graph drives endpoint (see CodeQL alert 1362). A blank value (none,
+    empty or only spaces) returns ``""``: the API refuses it on save
+    (bead hqn9c), but a target saved before that must still load, and the
+    adapter then refuses each operation with :data:`_DRIVE_ID_TEXT`.
     """
-    if value is None or value == "":
+    if value is None or (isinstance(value, str) and not value.strip()):
         return ""
     if not isinstance(value, str):
         raise ValueError("drive_id must be a string")
@@ -176,9 +192,13 @@ class OneDriveAdapter(CloudStorageAdapter):
         client_id: Azure AD app client ID
         client_secret: Azure AD app client secret
         tenant_id: Azure AD tenant ID (GUID or verified domain)
+        drive_id: The drive's ID (base64url-style). App-only sign-in has no
+            default drive, so the API refuses a set without one (bead
+            hqn9c). A target saved without one still builds an adapter;
+            every operation then fails with :data:`_DRIVE_ID_TEXT` before
+            any request.
 
     Optional credentials:
-        drive_id: Specific drive ID (base64url-style; defaults to app's drive)
         folder_path: Folder path within the drive (default: "/"). The key
             ``CloudTargetEditor.tsx`` sends. ``upload_folder_path``, this
             adapter's original spelling, is still read for a target saved
@@ -234,9 +254,15 @@ class OneDriveAdapter(CloudStorageAdapter):
             return self._token
 
     def _drive_prefix(self) -> str:
-        if self.drive_id:
-            return _checked_url(f"{GRAPH_BASE}/drives/{self.drive_id}")
-        return _checked_url(f"{GRAPH_BASE}/me/drive")
+        """The drive's Graph URL.
+
+        Raises:
+            _MissingDriveIdError: the target has no Drive ID (bead hqn9c).
+                Each operation calls this before it asks for a token.
+        """
+        if not self.drive_id:
+            raise _MissingDriveIdError()
+        return _checked_url(f"{GRAPH_BASE}/drives/{self.drive_id}")
 
     async def upload(self, local_path: Path, remote_path: str) -> UploadResult:
         start = time.time()
@@ -246,10 +272,10 @@ class OneDriveAdapter(CloudStorageAdapter):
                 raise RemotePathError("the path names no file")
             item_path = _item_path(segments)
             filename = segments[-1]
+            url = f"{self._drive_prefix()}/root:/{item_path}:/content"
             token = await self._get_token()
             file_size = local_path.stat().st_size
 
-            url = f"{self._drive_prefix()}/root:/{item_path}:/content"
             headers = {
                 "Authorization": f"Bearer {token}",
                 "Content-Type": "application/octet-stream",
@@ -272,6 +298,11 @@ class OneDriveAdapter(CloudStorageAdapter):
                 success=False, error=f"The OneDrive path is not valid: {e}",  # stored-exception-text: RemotePathError is fixed text that never quotes the path (cloud_storage/remote_path.py)
                 duration_ms=duration_ms,
             )
+        except _MissingDriveIdError:
+            return UploadResult(
+                success=False, error=_DRIVE_ID_TEXT,
+                duration_ms=int((time.time() - start) * 1000),
+            )
         except SSRFError as e:
             duration_ms = int((time.time() - start) * 1000)
             return UploadResult(
@@ -291,17 +322,20 @@ class OneDriveAdapter(CloudStorageAdapter):
 
     async def test_connection(self) -> ConnectionTestResult:
         try:
+            url = f"{self._drive_prefix()}/root"
             token = await self._get_token()
             headers = {"Authorization": f"Bearer {token}"}
             async with _client(10.0) as client:
-                resp = await client.get(f"{self._drive_prefix()}/root", headers=headers)
+                resp = await client.get(url, headers=headers)
                 resp.raise_for_status()
                 data = resp.json()
             return ConnectionTestResult(
                 success=True,
                 message=f"Connected to drive '{data.get('name', 'root')}'",
-                provider_info={"drive_name": data.get("name", ""), "drive_id": self.drive_id or "default"},
+                provider_info={"drive_name": data.get("name", ""), "drive_id": self.drive_id},
             )
+        except _MissingDriveIdError:
+            return ConnectionTestResult(success=False, message=_DRIVE_ID_TEXT)
         except SSRFError as e:
             return ConnectionTestResult(
                 success=False, message=refused_destination_text(_REFUSAL_SUBJECT, e),
@@ -318,8 +352,8 @@ class OneDriveAdapter(CloudStorageAdapter):
             if not segments:
                 raise RemotePathError("the path names no file")
             item_path = _item_path(segments)
-            token = await self._get_token()
             url = f"{self._drive_prefix()}/root:/{item_path}"
+            token = await self._get_token()
             headers = {"Authorization": f"Bearer {token}"}
             async with _client(10.0) as client:
                 resp = await client.delete(url, headers=headers)
@@ -328,6 +362,9 @@ class OneDriveAdapter(CloudStorageAdapter):
             return True
         except RemotePathError as e:
             logger.warning("[ONEDRIVE] Delete refused: %s", e)
+            return False
+        except _MissingDriveIdError:
+            logger.warning("[ONEDRIVE] Delete refused: %s", _DRIVE_ID_TEXT)
             return False
         except SSRFError as e:
             # Logs the reason; delete reports only a bool.
@@ -352,11 +389,11 @@ class OneDriveAdapter(CloudStorageAdapter):
         """
         try:
             segments = self._segments(remote_path)
-            token = await self._get_token()
             if segments:
                 url = f"{self._drive_prefix()}/root:/{_item_path(segments)}:/children"
             else:
                 url = f"{self._drive_prefix()}/root/children"
+            token = await self._get_token()
             headers = {"Authorization": f"Bearer {token}"}
             names: dict[str, None] = {}
             async with _client(10.0) as client:
@@ -378,6 +415,9 @@ class OneDriveAdapter(CloudStorageAdapter):
             return list(names)
         except RemotePathError as e:
             logger.warning("[ONEDRIVE] List files refused: %s", e)
+            return []
+        except _MissingDriveIdError:
+            logger.warning("[ONEDRIVE] List files refused: %s", _DRIVE_ID_TEXT)
             return []
         except SSRFError as e:
             # Logs the reason; a listing reports only names.

@@ -117,6 +117,42 @@ describe('CloudTargetEditor — provider affordances (0i2vt.8)', () => {
     expect(screen.getByText('Folder Path')).toBeInTheDocument();
   });
 
+  describe('OneDrive Drive ID is required (bead hqn9c)', () => {
+    function selectOneDrive() {
+      renderEditor();
+      openProviderDropdown();
+      fireEvent.click(screen.getByRole('option', { name: 'OneDrive' }));
+    }
+
+    function driveIdInput() {
+      const input = screen.getByText('Drive ID').closest('.modal-form-group')?.querySelector('input');
+      if (!input) throw new Error('missing Drive ID input');
+      return input as HTMLInputElement;
+    }
+
+    it('marks Drive ID required and says why inline', () => {
+      selectOneDrive();
+      const group = screen.getByText('Drive ID').closest('.modal-form-group');
+      expect(group?.querySelector('.modal-required')).not.toBeNull();
+      const hint = within(group as HTMLElement).getByText(/signs in as an app/i);
+      expect(driveIdInput()).toHaveAttribute('aria-describedby', hint.id);
+    });
+
+    it('refuses to create a OneDrive target without a Drive ID', async () => {
+      const cloudApi = await import('../../services/cloudTargetsApi');
+      selectOneDrive();
+      fireEvent.change(screen.getByPlaceholderText('My S3 Bucket'), { target: { value: 'Work' } });
+      for (const [label, value] of [['Client ID', 'cid'], ['Client Secret', 'sec'], ['Tenant ID', 'contoso.onmicrosoft.com']]) {
+        const input = screen.getByText(label).closest('.modal-form-group')?.querySelector('input');
+        fireEvent.change(input as HTMLInputElement, { target: { value } });
+      }
+      fireEvent.click(screen.getByRole('button', { name: /create target/i }));
+
+      expect(cloudApi.createCloudTarget).not.toHaveBeenCalled();
+      expect(notify.error).toHaveBeenCalledWith(expect.stringMatching(/Drive ID/));
+    });
+  });
+
   it('greys out Dropbox as "not yet supported" and refuses selection', () => {
     renderEditor();
     openProviderDropdown();

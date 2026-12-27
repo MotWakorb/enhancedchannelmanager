@@ -281,7 +281,7 @@ def _onedrive(files):
     backend = FakeGraph(files)
     adapter = get_adapter("onedrive", {
         "client_id": "cid", "client_secret": "synthetic-client-secret",
-        "tenant_id": "contoso.onmicrosoft.com",
+        "tenant_id": "contoso.onmicrosoft.com", "drive_id": "b!synthetic-drive",
     })
     adapter._token = "synthetic-graph-token"
     return adapter, backend, patch.object(onedrive_mod, "_client", backend.client)

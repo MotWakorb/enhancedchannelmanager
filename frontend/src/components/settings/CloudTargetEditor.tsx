@@ -32,6 +32,8 @@ interface CredentialField {
   type: 'text' | 'password' | 'textarea';
   placeholder?: string;
   required?: boolean;
+  /** Shown under the box and linked to it with aria-describedby. */
+  hint?: string;
 }
 
 const PROVIDER_FIELDS: Record<string, CredentialField[]> = {
@@ -57,7 +59,15 @@ const PROVIDER_FIELDS: Record<string, CredentialField[]> = {
     { key: 'client_id', label: 'Client ID', type: 'password', required: true },
     { key: 'client_secret', label: 'Client Secret', type: 'password', required: true },
     { key: 'tenant_id', label: 'Tenant ID', type: 'text', required: true },
-    { key: 'drive_id', label: 'Drive ID', type: 'text' },
+    // Required (bead …-hqn9c): app-only sign-in has no default drive, so a
+    // target without one can never upload; the backend refuses it too.
+    {
+      key: 'drive_id',
+      label: 'Drive ID',
+      type: 'text',
+      required: true,
+      hint: 'ECM signs in as an app, which has no default drive, so name the drive. Its ID often starts with b!.',
+    },
     { key: 'folder_path', label: 'Folder Path', type: 'text', placeholder: '/exports' },
   ],
   dropbox: [
@@ -401,7 +411,11 @@ export function CloudTargetEditor({ target, onClose, onSaved }: CloudTargetEdito
                       value={getCredValue(field.key)}
                       onChange={e => updateCred(field.key, e.target.value)}
                       placeholder={credPlaceholder(field)}
+                      aria-describedby={field.hint ? `cloud-cred-hint-${field.key}` : undefined}
                     />
+                  )}
+                  {field.hint && (
+                    <p className="form-hint" id={`cloud-cred-hint-${field.key}`}>{field.hint}</p>
                   )}
                 </div>
               ))}

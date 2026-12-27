@@ -246,6 +246,8 @@ class TestAdminStillAllowed:
 
         The stub keeps the test off the network and off any one provider's
         support status (bead td9iy made OneDrive, which this used, supported).
+        S3: the handler refuses an incomplete OneDrive set before the adapter
+        (bead hqn9c), and the stub makes the credentials irrelevant.
         """
         with patch("auth.dependencies.get_auth_settings") as auth_mock, \
              patch("auth.dependencies.get_current_user",
@@ -255,7 +257,7 @@ class TestAdminStillAllowed:
             auth_mock.return_value.setup_complete = True
             response = await async_client.post(
                 "/api/cloud-targets/test",
-                json={"provider_type": "onedrive", "credentials": {}},
+                json={"provider_type": "s3", "credentials": {}},
             )
 
         assert response.status_code == 200, response.json()
@@ -293,7 +295,7 @@ class TestSetupModeStillAllowed:
             auth_mock.return_value.setup_complete = setup_complete
             response = await async_client.post(
                 "/api/cloud-targets/test",
-                json={"provider_type": "onedrive", "credentials": {}},
+                json={"provider_type": "s3", "credentials": {}},
             )
 
         assert response.status_code == 200, response.json()

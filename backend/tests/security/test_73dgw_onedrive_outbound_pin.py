@@ -54,7 +54,8 @@ GRAPH_BODY = json.dumps({
 def _adapter(token=None):
     adapter = OneDriveAdapter({
         "client_id": "cid", "client_secret": "synthetic-client-secret",
-        "tenant_id": "contoso.onmicrosoft.com", "folder_path": "/ecm",
+        "tenant_id": "contoso.onmicrosoft.com", "drive_id": "b!synthetic-drive",
+        "folder_path": "/ecm",
     })
     adapter._token = token
     return adapter
