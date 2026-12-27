@@ -65,7 +65,7 @@ jobs:
       browser_specs_affected: ${{ steps.classify.outputs.browser_specs_affected }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           # Only scripts/classify_changed_paths.py is needed; the changed-file
           # set comes from the API, not from git, so no history is required.
@@ -116,11 +116,11 @@ jobs:
       # (bead enhancedchannelmanager-wf6dq.29).
       - name: Checkout repository
         if: needs.detect.outputs.code_paths_changed != 'false' || needs.detect.outputs.docs_paths_changed != 'false'
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Setup Python
         if: needs.detect.outputs.code_paths_changed != 'false' || needs.detect.outputs.docs_paths_changed != 'false'
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.12'
           cache: 'pip'
@@ -283,7 +283,7 @@ jobs:
 
       - name: Upload backend coverage artifact
         if: always() && needs.detect.outputs.code_paths_changed != 'false'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: backend-coverage
           # COVERAGE_FILE moved the data file out of backend/; see Run pytest.
@@ -295,7 +295,7 @@ jobs:
 
       - name: Upload backend JUnit artifact (flake tracking — bead xq19y)
         if: always() && needs.detect.outputs.code_paths_changed != 'false'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           # NOTE: the `junit-backend` artifact name is consumed by
           # .github/workflows/flake-pr-comment.yml — do not rename without
@@ -343,11 +343,11 @@ jobs:
 
       - name: Checkout repository
         if: needs.detect.outputs.code_paths_changed != 'false'
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Setup Python
         if: needs.detect.outputs.code_paths_changed != 'false'
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.12'
           cache: 'pip'
@@ -413,7 +413,7 @@ jobs:
 
       - name: Upload mcp-server coverage artifact
         if: always() && needs.detect.outputs.code_paths_changed != 'false'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: mcp-server-coverage
           path: |
@@ -424,7 +424,7 @@ jobs:
 
       - name: Upload mcp-server JUnit artifact (flake tracking — bead xq19y)
         if: always() && needs.detect.outputs.code_paths_changed != 'false'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           # NOTE: the `junit-mcp` artifact name is consumed by
           # .github/workflows/flake-pr-comment.yml (JUNIT_ARTIFACT_NAMES
@@ -465,14 +465,14 @@ jobs:
 
       - name: Checkout repository
         if: needs.detect.outputs.code_paths_changed != 'false'
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           # Need full history so we can diff against origin/main in PR mode.
           fetch-depth: 0
 
       - name: Setup Node.js
         if: needs.detect.outputs.code_paths_changed != 'false'
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: '22'
           cache: 'npm'
@@ -549,7 +549,7 @@ jobs:
 
       - name: Upload coverage artifact
         if: always() && needs.detect.outputs.code_paths_changed != 'false'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: frontend-coverage
           path: frontend/coverage/
@@ -558,7 +558,7 @@ jobs:
 
       - name: Upload frontend JUnit artifact (flake tracking — bead xq19y)
         if: always() && needs.detect.outputs.code_paths_changed != 'false'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           # NOTE: the `junit-frontend` artifact name is consumed by
           # .github/workflows/flake-pr-comment.yml — do not rename without
@@ -792,11 +792,11 @@ jobs:
 
       - name: Checkout repository
         if: needs.detect.outputs.docs_site_affected != 'false' || (needs.detect.outputs.code_paths_changed == 'false' && needs.detect.outputs.docs_paths_changed != 'false')
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Setup Python
         if: needs.detect.outputs.docs_site_affected != 'false' || (needs.detect.outputs.code_paths_changed == 'false' && needs.detect.outputs.docs_paths_changed != 'false')
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.12'
           cache: 'pip'
