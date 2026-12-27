@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1301
+    assert len(manifest["files"]) == 1303
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -628,9 +628,100 @@ NON_ADMIN_LOGIN_NOTICE_SYNC_EXCLUSION_ROLLBACK_REFUSAL_AND_LOCKED_STREAM_PROFILE
 )
 
 
+NON_ADMIN_CONTROLS_RESTORE_REFUSALS_UPSTREAM_STATUS_ONEDRIVE_PATCH_AND_M3U_URL_LOGIN_ADDED_FILES = frozenset(
+    {
+        "frontend/src/components/tabs/SettingsTab.probeControlsGate.test.tsx",
+        "mcp-server/tests/test_ew4p6_restore_group_left_in_place.py",
+    }
+)
+NON_ADMIN_CONTROLS_RESTORE_REFUSALS_UPSTREAM_STATUS_ONEDRIVE_PATCH_AND_M3U_URL_LOGIN_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/channel_pipeline_engine.py",
+        "backend/dbas/m3u_account_profiles.py",
+        "backend/dispatcharr_client.py",
+        "backend/m3u_pattern_credentials.py",
+        "backend/routers/channel_pipeline.py",
+        "backend/routers/cloud_targets.py",
+        "backend/services/m3u_account_read.py",
+        "frontend/src/App.tsx",
+        "frontend/src/components/NotificationCenter.css",
+        "frontend/src/components/NotificationCenter.test.tsx",
+        "frontend/src/components/NotificationCenter.tsx",
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx",
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx",
+        "frontend/src/components/tabs/SettingsTab.tsx",
+        "frontend/src/types/channelPipeline.ts",
+        "mcp-server/tools/channel_pipeline.py",
+    }
+)
+
+
+def _before_non_admin_controls_restore_refusals_upstream_status_onedrive_patch_and_m3u_url_login(
+    manifest,
+):
+    key = "non_admin_controls_restore_refusals_upstream_status_onedrive_patch_and_m3u_url_login"
+    update = manifest[key]
+    assert update["base_commit"] == "627b9d5fdb17829f30a9be13a8b97b798712b531"
+    assert update["beads"] == [
+        "enhancedchannelmanager-er4mm",
+        "enhancedchannelmanager-zczwm",
+        "enhancedchannelmanager-ew4p6",
+        "enhancedchannelmanager-6qem7",
+        "enhancedchannelmanager-9bnrd",
+        "enhancedchannelmanager-4upwh",
+        "enhancedchannelmanager-xwmtp",
+    ]
+    assert update["version"] == "0.18.2-0288"
+    assert update["previous_manifest_sha256"] == (
+        "3e0f510301ff25ce63f719f7a06f6f8abcbe56493ff5f98ec06945576a5567e9"
+    )
+    assert (
+        set(update["added_files"])
+        == NON_ADMIN_CONTROLS_RESTORE_REFUSALS_UPSTREAM_STATUS_ONEDRIVE_PATCH_AND_M3U_URL_LOGIN_ADDED_FILES
+    )
+    assert (
+        set(update["changed_files"])
+        == NON_ADMIN_CONTROLS_RESTORE_REFUSALS_UPSTREAM_STATUS_ONEDRIVE_PATCH_AND_M3U_URL_LOGIN_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1301
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_non_admin_controls_restore_refusals_upstream_status_onedrive_patch_and_m3u_url_login_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_non_admin_controls_restore_refusals_upstream_status_onedrive_patch_and_m3u_url_login(
+        manifest
+    )
+    result = verifier.verify(ROOT, manifest)
+    key = "non_admin_controls_restore_refusals_upstream_status_onedrive_patch_and_m3u_url_login"
+    assert result[key] == manifest[key]
+
+
 def _before_non_admin_login_notice_sync_exclusion_rollback_refusal_and_locked_stream_profiles(
     manifest,
 ):
+    manifest = _before_non_admin_controls_restore_refusals_upstream_status_onedrive_patch_and_m3u_url_login(
+        manifest
+    )
     key = "non_admin_login_notice_sync_exclusion_rollback_refusal_and_locked_stream_profiles"
     update = manifest[key]
     assert update["base_commit"] == "7b522ee17195231e4d71acf25b7bc051edf3eac2"

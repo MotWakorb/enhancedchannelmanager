@@ -723,7 +723,7 @@
     {
       "executable": false,
       "path": "backend/channel_pipeline_engine.py",
-      "sha256": "9ae44a31334c127934a3d463b1129cd6fea08cfb15eee33be5717ceef950f943",
+      "sha256": "4c9eceae5b496688f695003221829522fd22c3ef2f8bb4735727e50bb90ae5ff",
       "type": "file"
     },
     {
@@ -1014,7 +1014,7 @@
     {
       "executable": false,
       "path": "backend/dbas/m3u_account_profiles.py",
-      "sha256": "83c24dfd9db657e8723af60a15fadf864f1fa42e1eb4efb74ba2e90d15e86116",
+      "sha256": "e16907d542b79927e56999845095dc9d77bc2ca1cd1772d168d581795e422c5d",
       "type": "file"
     },
     {
@@ -1068,7 +1068,7 @@
     {
       "executable": false,
       "path": "backend/dispatcharr_client.py",
-      "sha256": "5993ba905e763eda6e7a53e9c2d123a7dd1d16cfabdf39368d8e3ef2a63a6ebc",
+      "sha256": "10f594937e70477cf81e81ab7bda8215cc911ed8e2184c2d9ddb571fa428febf",
       "type": "file"
     },
     {
@@ -1194,13 +1194,13 @@
     {
       "executable": false,
       "path": "backend/m3u_pattern_credentials.py",
-      "sha256": "18a76a17bedaff4548e0dd1179287ad84857fe495f1b8a2230b9e7a036085af9",
+      "sha256": "304521aafaac2d18b4ebb7867e2a63c1f652df75ccce4e0599c51a25104956f1",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "51c6f8ff6e280e8dae96101997bef5abbe53f826c30c069e2ba45d9dfd0b1cb1",
+      "sha256": "b9e4673da35bc3e9ed5e3b02c6763f71716509e3e3bbc478a945ddf947fd64ea",
       "type": "file"
     },
     {
@@ -1374,7 +1374,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "e829c0eca51d70e94472603f30f64bf0618a2265ce614c455d5c57cf639ab1f7",
+      "sha256": "0a811aa43bac36ec0405eea76540796684a09dfb70af4705b86041aa5a80d9c6",
       "type": "file"
     },
     {
@@ -1392,7 +1392,7 @@
     {
       "executable": false,
       "path": "backend/routers/channel_pipeline.py",
-      "sha256": "96b87f7d4cd06bba224c9b64f8f1328db78627a9b627c19b4267900a78978954",
+      "sha256": "5495b9fdb174196fb4d847c17c826a1e028d2de9a5252e8b6cf914374d45eab2",
       "type": "file"
     },
     {
@@ -1410,7 +1410,7 @@
     {
       "executable": false,
       "path": "backend/routers/cloud_targets.py",
-      "sha256": "7814f34e2ec4b636b3014edc50a8c3fa40ee0dcab9d4f8d14ada162ef16c2e45",
+      "sha256": "5bb6c37aba1d4e024f18bf001a705b7dcf11995ebd320abf81301cbcdee4c7de",
       "type": "file"
     },
     {
@@ -1728,7 +1728,7 @@
     {
       "executable": false,
       "path": "backend/services/m3u_account_read.py",
-      "sha256": "d6f8aa053f2e6be522bc8eb0e6edd56ea697600d626df17daa4be0d32453b786",
+      "sha256": "e3a56593228d31ddaa64705f765919525369015c8cb57f86a86b0f300b8736a2",
       "type": "file"
     },
     {
@@ -2130,7 +2130,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "79429872845f7c03cabc0d9b8b985709dd3f92df1a34a4493f1e5b4ee7f179b0",
+      "sha256": "92efbb2cc56f5a36dcda8de15caa0324d7729ddd719871f2a2c43955f9afd459",
       "type": "file"
     },
     {
@@ -2238,7 +2238,7 @@
     {
       "executable": false,
       "path": "frontend/src/App.tsx",
-      "sha256": "0f722d7dfb5585179ac88fd11969fa2676b4183113af0b4dbf95b6af46f0feda",
+      "sha256": "c0ef3cf24459fa867a9c8f0b5b1663ff87b2684be342d2efaca8d1a2a66f75f0",
       "type": "file"
     },
     {
@@ -3300,19 +3300,19 @@
     {
       "executable": false,
       "path": "frontend/src/components/NotificationCenter.css",
-      "sha256": "3da04c1163f2ae4515ed50ff2928940244df7cde55d21f55e593ef830441e142",
+      "sha256": "abd9a6a33afbca9f5364c50efc108f86f2a582d2e85360466c6da589974ecf33",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/NotificationCenter.test.tsx",
-      "sha256": "cbf80966801c2ad230f0a08b41a7dc500697f7959bda3a7082b9509bc0987dc3",
+      "sha256": "90ece9ebc04ee2694fce559fa2e7da9be1ba3f20fe976939cc25f187ca364188",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/NotificationCenter.tsx",
-      "sha256": "68897c7ec21a9b2c8fab100f6f25f0bb23368ce41a0781f98872d15cf1ecc2ae",
+      "sha256": "93949c8f0d17c4ca1be985cf15bd5896990207de0c6a03eedf88ca5f5b761812",
       "type": "file"
     },
     {
@@ -4224,13 +4224,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx",
-      "sha256": "86a88f158426f8f60dba96e14d8fda1889c4b63af8733c507775b2e0a8401fcd",
+      "sha256": "44cbc9164ac91b89441ba2ccc52e219d6cdce795674c72d87cae06972b97b738",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx",
-      "sha256": "65b44eb902b8ac9463dfc3a3af0f44f39c0a3a4994602ed750dab66cdf15a025",
+      "sha256": "91c5a4fc270edbc41c6604c8705cd223b810b7c2521711d3dcf2babc99f80bd2",
       "type": "file"
     },
     {
@@ -5507,6 +5507,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/tabs/SettingsTab.probeControlsGate.test.tsx",
+      "sha256": "13719cfba32c3c5d920655552f3eac9fcba397ada27521e269b542d895444e53",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.probeDeferred.test.tsx",
       "sha256": "5eaffd0b95aaf4c72734ac1a8f5fc896f0db4a9ef3c278b2fc42f50d065f26a5",
       "type": "file"
@@ -5574,7 +5580,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.tsx",
-      "sha256": "4cfddb03f59f10badb8bf448b117dd97df7365d7ae2f4fd1c0dcbbc88e0ae11c",
+      "sha256": "a8ec8a2ba2a25c3b0db0ede35368abecf9359580288e9331df32e9678f997ead",
       "type": "file"
     },
     {
@@ -6456,7 +6462,7 @@
     {
       "executable": false,
       "path": "frontend/src/types/channelPipeline.ts",
-      "sha256": "564580491e16c2313c4ed79c4041786ce8db87911cdc024c6e46d4ee6afdcc46",
+      "sha256": "df4084563652c9fed7083dd21738bd55cc06e9fb6b2b2d97e582bd65f3589768",
       "type": "file"
     },
     {
@@ -7345,6 +7351,12 @@
     },
     {
       "executable": false,
+      "path": "mcp-server/tests/test_ew4p6_restore_group_left_in_place.py",
+      "sha256": "a16b9876294a9b09f644f39f003b3595461283484527a299e9ff99dbc236d470",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "mcp-server/tests/test_f88y3_32_log_redaction.py",
       "sha256": "e93f917f3f34fa5ba1f1131ae68fc3bc9c36166e18f3cc7c3bc9d498984a05e1",
       "type": "file"
@@ -7790,7 +7802,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/channel_pipeline.py",
-      "sha256": "2e1b418c30feb923d87a704864dddf1604de35d089a24dba8a125b329b5230b5",
+      "sha256": "7e6f72bde50ac99e096d916c1ad8d91e58eceaefd59d0aac2aa592571b59d498",
       "type": "file"
     },
     {
@@ -13453,5 +13465,45 @@
     "previous_manifest_sha256": "295014b50d7d1eb650a2e82ceb097eebfba29f8cb77931ce643e986506dc78c7",
     "scope": "The non-admin Dispatcharr login notice, Dispatcharr 0.35's reverse proxy sign-in setting kept out of cross-instance sync, the named M3U-link refusal when a pipeline rollback cannot delete a group, and the locked stream profile report (beads lkckr, saalv, 3smia, owwh7; base 7b522ee17, the 0286 merge). backend/dispatcharr_client.py builds the non-admin notice from the user level Dispatcharr reports and the version it reports and adds the /api/accounts/users/me/ read, and backend/routers/settings.py makes that read in the connection test and returns user_level_warning; frontend/src/services/api.ts types it and frontend/src/components/SettingsModal.tsx shows it (updated test frontend/src/components/SettingsModal.liveStatus.test.tsx). backend/tasks/dbas_sync_engine.py adds reverse_proxy_auth to NEVER_SYNC_CORE_SETTINGS_BLOBS. backend/channel_pipeline_engine.py marks a rollback group delete Dispatcharr refuses for an M3U account link with refusal m3u_account_linked, frontend/src/types/channelPipeline.ts and frontend/src/components/channelPipeline/ChannelPipelineTab.tsx name the group and the reason (updated test frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx), and mcp-server/tools/channel_pipeline.py does the same in the rollback text (updated tests mcp-server/tests/test_0hjrk_rollback.py and mcp-server/tests/test_hjtln19_rollback_incomplete_marker.py). The new leaf module backend/locked_stream_profiles.py (added) names locked stream profiles that are not Dispatcharr built-ins, served read-only by GET /api/stream-profiles/locked-report in backend/routers/profiles.py, allowed for the MCP sidecar in backend/auth/mcp_capabilities.py and declared in mcp-server/_endpoint_contracts.py, shown by frontend/src/components/StreamProfilesListModal.tsx through frontend/src/services/api.ts and frontend/src/devHarness/apiStub.ts (updated test frontend/src/components/StreamProfilesListModal.test.tsx), and appended by mcp-server/tools/profiles.py to list_stream_profiles (added test mcp-server/tests/test_owwh7_locked_stream_profiles.py). Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). Two inventoried files are added, backend/locked_stream_profiles.py and mcp-server/tests/test_owwh7_locked_stream_profiles.py. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
     "version": "0.18.2-0287"
+  },
+  "non_admin_controls_restore_refusals_upstream_status_onedrive_patch_and_m3u_url_login": {
+    "added_files": [
+      "frontend/src/components/tabs/SettingsTab.probeControlsGate.test.tsx",
+      "mcp-server/tests/test_ew4p6_restore_group_left_in_place.py"
+    ],
+    "base_commit": "627b9d5fdb17829f30a9be13a8b97b798712b531",
+    "beads": [
+      "enhancedchannelmanager-er4mm",
+      "enhancedchannelmanager-zczwm",
+      "enhancedchannelmanager-ew4p6",
+      "enhancedchannelmanager-6qem7",
+      "enhancedchannelmanager-9bnrd",
+      "enhancedchannelmanager-4upwh",
+      "enhancedchannelmanager-xwmtp"
+    ],
+    "changed_files": {
+      "backend/channel_pipeline_engine.py": "9ae44a31334c127934a3d463b1129cd6fea08cfb15eee33be5717ceef950f943",
+      "backend/dbas/m3u_account_profiles.py": "83c24dfd9db657e8723af60a15fadf864f1fa42e1eb4efb74ba2e90d15e86116",
+      "backend/dispatcharr_client.py": "5993ba905e763eda6e7a53e9c2d123a7dd1d16cfabdf39368d8e3ef2a63a6ebc",
+      "backend/m3u_pattern_credentials.py": "18a76a17bedaff4548e0dd1179287ad84857fe495f1b8a2230b9e7a036085af9",
+      "backend/main.py": "51c6f8ff6e280e8dae96101997bef5abbe53f826c30c069e2ba45d9dfd0b1cb1",
+      "backend/routers/backup.py": "e829c0eca51d70e94472603f30f64bf0618a2265ce614c455d5c57cf639ab1f7",
+      "backend/routers/channel_pipeline.py": "96b87f7d4cd06bba224c9b64f8f1328db78627a9b627c19b4267900a78978954",
+      "backend/routers/cloud_targets.py": "7814f34e2ec4b636b3014edc50a8c3fa40ee0dcab9d4f8d14ada162ef16c2e45",
+      "backend/services/m3u_account_read.py": "d6f8aa053f2e6be522bc8eb0e6edd56ea697600d626df17daa4be0d32453b786",
+      "frontend/package.json": "79429872845f7c03cabc0d9b8b985709dd3f92df1a34a4493f1e5b4ee7f179b0",
+      "frontend/src/App.tsx": "0f722d7dfb5585179ac88fd11969fa2676b4183113af0b4dbf95b6af46f0feda",
+      "frontend/src/components/NotificationCenter.css": "3da04c1163f2ae4515ed50ff2928940244df7cde55d21f55e593ef830441e142",
+      "frontend/src/components/NotificationCenter.test.tsx": "cbf80966801c2ad230f0a08b41a7dc500697f7959bda3a7082b9509bc0987dc3",
+      "frontend/src/components/NotificationCenter.tsx": "68897c7ec21a9b2c8fab100f6f25f0bb23368ce41a0781f98872d15cf1ecc2ae",
+      "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx": "86a88f158426f8f60dba96e14d8fda1889c4b63af8733c507775b2e0a8401fcd",
+      "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx": "65b44eb902b8ac9463dfc3a3af0f44f39c0a3a4994602ed750dab66cdf15a025",
+      "frontend/src/components/tabs/SettingsTab.tsx": "4cfddb03f59f10badb8bf448b117dd97df7365d7ae2f4fd1c0dcbbc88e0ae11c",
+      "frontend/src/types/channelPipeline.ts": "564580491e16c2313c4ed79c4041786ce8db87911cdc024c6e46d4ee6afdcc46",
+      "mcp-server/tools/channel_pipeline.py": "2e1b418c30feb923d87a704864dddf1604de35d089a24dba8a125b329b5230b5"
+    },
+    "previous_manifest_sha256": "3e0f510301ff25ce63f719f7a06f6f8abcbe56493ff5f98ec06945576a5567e9",
+    "scope": "Non-admin notification and probe controls, a deterministic late-notification browser test, snapshot restore refusals left in place as final, stored upstream error text that keeps the HTTP status and names the upstream, OneDrive credential checks on a credentials-only PATCH, and the login in a plain M3U account's server URL treated as its own in profile patterns (beads er4mm, zczwm, ew4p6, 6qem7, 9bnrd, 4upwh, xwmtp; base 627b9d5fd, the 0287 merge). frontend/src/components/NotificationCenter.tsx (with frontend/src/components/NotificationCenter.css) disables the notification and probe controls for a non-admin, taking isAdmin from frontend/src/App.tsx (updated test frontend/src/components/NotificationCenter.test.tsx), and frontend/src/components/tabs/SettingsTab.tsx disables the Maintenance probe controls for a non-admin (added test frontend/src/components/tabs/SettingsTab.probeControlsGate.test.tsx); zczwm changes only e2e, which is not inventoried. backend/channel_pipeline_engine.py leaves a run-created channel or group whose delete Dispatcharr refused for good in place in entities_not_reverted, classified by the rollback's _RETRYABLE_ENTITY_REASONS, backend/routers/channel_pipeline.py names it in the journal, frontend/src/types/channelPipeline.ts and frontend/src/components/channelPipeline/ChannelPipelineTab.tsx show it under Left in place (updated test frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx), and mcp-server/tools/channel_pipeline.py names it in the restore and rollback text (added test mcp-server/tests/test_ew4p6_restore_group_left_in_place.py). backend/dispatcharr_client.py makes scrub_upstream_error_text keep the HTTP status and name the upstream from the fixed client-error prefix. backend/routers/cloud_targets.py re-runs _validate_request_credentials against the stored provider on a credentials-only PATCH. backend/m3u_pattern_credentials.py reads the login in a plain account's server_url by the rule an admin's read masks it with and fills the placeholder slots through account_login, which backend/dbas/m3u_account_profiles.py uses on restore; backend/services/m3u_account_read.py shares the playlist u/p pair constant with it. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). Two inventoried files are added, frontend/src/components/tabs/SettingsTab.probeControlsGate.test.tsx and mcp-server/tests/test_ew4p6_restore_group_left_in_place.py. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
+    "version": "0.18.2-0288"
   }
 }
