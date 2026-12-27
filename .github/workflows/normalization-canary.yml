@@ -70,11 +70,12 @@ jobs:
       # -- Alerting: Slack first, GH issue as the durable fallback ----
       - name: Notify Slack on divergence
         if: failure() && env.SLACK_WEBHOOK_URL != ''
+        # action-slack-notify declares no inputs; it reads every setting from
+        # the environment. Under `with:` the color, title and message never
+        # reached it (bead enhancedchannelmanager-5i9kq).
+        uses: rtCamp/action-slack-notify@v2
         env:
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
-        uses: rtCamp/action-slack-notify@v2
-        with:
-          # action-slack-notify reads SLACK_WEBHOOK_URL from env.
           SLACK_COLOR: 'danger'
           SLACK_TITLE: 'Normalization canary DIVERGED'
           SLACK_MESSAGE: |

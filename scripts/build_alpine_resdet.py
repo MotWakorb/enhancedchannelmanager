@@ -14,6 +14,7 @@ from build_alpine_codecs import create_locations, validate_platform
 from build_native_runtime import (
     BuildError,
     _require,
+    normalize_modes,
     owned_artifacts,
     run,
     sha256,
@@ -43,14 +44,15 @@ def source_input(manifest: Path) -> dict:
     }
 
 
-def build(manifest: Path, arch: str, work: Path, output: Path, cache: Path) -> dict:
-    manifest, work, output = manifest.absolute(), work.absolute(), output.absolute()
-    source_input(manifest)
-    release = Path("/etc/alpine-release").read_text()
-    validate_platform(release, platform.machine(), arch)
-    validate_repositories(release, Path("/etc/apk/repositories").read_text())
-    create_locations(work, output)
-    build_resdet(manifest, work / "build", work / "product", cache)
+def collect_outputs(
+    manifest: Path, work: Path, output: Path, scripts: Path | None = None
+) -> tuple[Path, Path]:
+    """Copy the built product and retained source into ``output``.
+
+    Modes are normalized afterwards, so the receipt records the same modes
+    whatever the builder's umask or the checkout's modes were.
+    """
+    scripts = Path(__file__).parent if scripts is None else scripts
     root, sources = output / "root", output / "sources"
     binary = root / "usr/local/bin/resdet"
     binary.parent.mkdir(parents=True)
@@ -60,7 +62,22 @@ def build(manifest: Path, arch: str, work: Path, output: Path, cache: Path) -> d
     shutil.copy2(work / "build/resdet.tar.gz", sources / "resdet.tar.gz")
     shutil.copy2(manifest, sources / "native-dependencies.json")
     for name in ["build_alpine_resdet.py", "build_resdet.py", "generate_sbom.py"]:
-        shutil.copy2(Path(__file__).parent / name, sources / name)
+        shutil.copy2(scripts / name, sources / name)
+    normalize_modes(root)
+    normalize_modes(sources)
+    return root, sources
+
+
+def build(manifest: Path, arch: str, work: Path, output: Path, cache: Path) -> dict:
+    manifest, work, output = manifest.absolute(), work.absolute(), output.absolute()
+    source_input(manifest)
+    release = Path("/etc/alpine-release").read_text()
+    validate_platform(release, platform.machine(), arch)
+    validate_repositories(release, Path("/etc/apk/repositories").read_text())
+    create_locations(work, output)
+    build_resdet(manifest, work / "build", work / "product", cache)
+    root, sources = collect_outputs(manifest, work, output)
+    binary = root / "usr/local/bin/resdet"
     env = {
         "PATH": "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
         "HOME": str(work),

@@ -240,6 +240,58 @@ def package_version(components: dict, helper_sha: str, *, legacy: bool = False) 
     return "1.0." + ".".join(words) + "-r0"
 
 
+def stage_payload(
+    directories: dict[str, Path],
+    records: dict[str, dict],
+    stage: Path,
+    arch: str,
+    helper_source: Path,
+) -> tuple[dict, str]:
+    """Stage the package payload with modes the builder's umask cannot change.
+
+    Component files keep the modes their receipts bind. Everything the packager
+    writes itself gets the mode alpine_owned_native.bind_components expects:
+    receipts and the loader path 0o644, the packager copy 0o755, directories
+    0o755. Docker COPY keeps the checkout's modes, so a checkout made under
+    umask 002 would otherwise record a 0o775 helper (bead
+    enhancedchannelmanager-wmdcl).
+    """
+    stage.mkdir()
+    components = {}
+    for name, directory in sorted(directories.items()):
+        record = records[name]
+        copy_inventory(directory / "root", record["owned_artifacts"], stage)
+        copy_inventory(
+            directory / "sources",
+            record["source_files"],
+            stage / "usr/share/ecm/sources/owned" / name,
+        )
+        target = stage / "usr/share/ecm/provenance/owned" / (name + ".json")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(directory / "build-output.json", target)
+        target.chmod(0o644)
+        components[name] = {
+            "recipe_sha256": record["recipe_sha256"],
+            "receipt_sha256": sha256(target),
+        }
+    # musl does not process glibc ldconfig caches. The search path is the
+    # unchanged reviewed package contract (it first served ECM's own FFmpeg in
+    # /usr/local/lib64); no RPATH, aliases or operator PATH/env are relied on.
+    loader_path = f"etc/ld-musl-{ARCHES[arch][0]}.path"
+    (stage / "etc").mkdir()
+    (stage / loader_path).write_text(
+        "/usr/local/lib64\n/usr/local/lib\n/lib\n/usr/lib\n"
+    )
+    (stage / loader_path).chmod(0o644)
+    helper = stage / "usr/share/ecm/sources/owned/package_alpine_native.py"
+    shutil.copy2(helper_source, helper)
+    helper.chmod(0o755)
+    for path in [stage, *stage.rglob("*")]:
+        if not path.is_symlink() and path.is_dir():
+            path.chmod(0o755)
+    return components, loader_path
+
+
 def package(directories: dict[str, Path], arch: str, work: Path, output: Path) -> dict:
     release = Path("/etc/alpine-release").read_text()
     validate_platform(release, platform.machine(), arch)
@@ -254,30 +306,8 @@ def package(directories: dict[str, Path], arch: str, work: Path, output: Path) -
         "TZ": "UTC",
     }
     stage = work / "payload"
-    stage.mkdir()
-    components = {}
-    for name, directory in sorted(directories.items()):
-        record = records[name]
-        copy_inventory(directory / "root", record["owned_artifacts"], stage)
-        copy_inventory(
-            directory / "sources",
-            record["source_files"],
-            stage / "usr/share/ecm/sources/owned" / name,
-        )
-        target = stage / "usr/share/ecm/provenance/owned" / (name + ".json")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(directory / "build-output.json", target)
-        components[name] = {
-            "recipe_sha256": record["recipe_sha256"],
-            "receipt_sha256": sha256(target),
-        }
-    # musl does not process glibc ldconfig caches. The search path is the
-    # unchanged reviewed package contract (it first served ECM's own FFmpeg in
-    # /usr/local/lib64); no RPATH, aliases or operator PATH/env are relied on.
-    loader_path = f"etc/ld-musl-{ARCHES[arch][0]}.path"
-    (stage / "etc").mkdir()
-    (stage / loader_path).write_text(
-        "/usr/local/lib64\n/usr/local/lib\n/lib\n/usr/lib\n"
+    components, loader_path = stage_payload(
+        directories, records, stage, arch, Path(__file__)
     )
     libraries = []
     for path in sorted(stage.rglob("*")):
@@ -309,8 +339,6 @@ def package(directories: dict[str, Path], arch: str, work: Path, output: Path) -
     provides, depends = dependency_metadata(libraries)
     version = package_version(components, sha256(Path(__file__)))
     archive = output / f"{PACKAGE_NAME}-{version}.apk"
-    helper = stage / "usr/share/ecm/sources/owned/package_alpine_native.py"
-    shutil.copy2(Path(__file__), helper)
     inventory = owned_artifacts(stage)
     licenses = sorted(LICENSES)
     with tempfile.TemporaryDirectory(prefix="build-only-key-", dir=work) as temporary:

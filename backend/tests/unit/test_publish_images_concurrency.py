@@ -465,7 +465,13 @@ TRIGGERS_SHA256 = "ef2ba0aca9d2b8589ea4d01812edbc8dc131b8f0f1b739a1f0f14ffdc1aee
 # publishes it" is false for a docs-only head. A compare the policy reads and
 # refuses still skips as stale. Pinned in test_publish_authorization_wait.py
 # (previous hash 3379078e...89df55f0).
-JOBS_SHA256 = "41c5d8f69f138be44013e4de4d9c5f24650eefb18979ef94ff6bcd100e64fe4a"
+# Re-pinned for bead wf6dq.25: the parsed-YAML diff is exactly the authorize
+# step's script. Its final GITHUB_OUTPUT writes (publishable, sha, branch,
+# build_run_id and the four digests, same order and text) move into one
+# `{ ...; } >> "$GITHUB_OUTPUT"` group, which clears actionlint's shellcheck
+# SC2129 now that the Workflow Lint workflow runs it. Behaviour is pinned in
+# test_publish_authorization_wait.py (previous hash 41c5d8f6...e64fe4a).
+JOBS_SHA256 = "4bed1d173b1055f8b7f45da9ce336d8bb7ba79a636f5a951d1736d78e8cba949"
 
 
 # Set to `true` only after every authorization check passed; `false` only for
