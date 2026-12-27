@@ -1,8 +1,19 @@
-import { test, expect, type Page } from './fixtures/base'
+import { test as baseTest, expect, type Page } from './fixtures/base'
 import type { TestInfo } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
+
+// This spec runs against the exact build with no backend
+// (`npm run test:e2e:operator-shell`). The shared `appPage` fixture logs in
+// to a live backend, so here it opens the same deterministic no-auth shell
+// the other tests use (enhancedchannelmanager-ejh3k).
+const test = baseTest.extend<{ appPage: Page }>({
+  appPage: async ({ page }, use) => {
+    await openDeterministicOperatorShell(page)
+    await use(page)
+  },
+})
 
 const operatorReleaseArtifactDirectory = resolve(process.cwd(), 'test-results/operator-workspace-release')
 
@@ -385,6 +396,12 @@ const intendedPeriodicRequests: Readonly<Record<string, PeriodicRequestPolicy>> 
     owner: 'Channel Manager', maximumPerWindow: 2,
     reason: 'Channel Manager pending-merge badge freshness.',
   },
+  // ProfileConflictReviewModal is mounted by App and refreshes its review
+  // queue every 30 seconds on every route.
+  'GET /api/profile-conflict-reviews': {
+    owner: 'global', maximumPerWindow: 2,
+    reason: 'Profile conflict review queue freshness (ProfileConflictReviewModal).',
+  },
   // The visible Stats overview intentionally refreshes its four primary
   // metrics once per configured interval. The deterministic settings fixture
   // yields one refresh per observation window.
@@ -717,6 +734,16 @@ async function seedPrimaryRouteBudgetData(page: Page) {
       total_changes: 1, groups_added: 1, groups_removed: 0, streams_added: 0,
       streams_removed: 0, accounts_affected: [3], since: '2026-07-27T00:00:00Z',
     }),
+  }))
+  // The Changes view's group exclusions (z6jtf). Unrouted, both reach the
+  // backend-less preview server and fail, and the header grows an error row.
+  await page.route(/\/api\/m3u\/changes\/exclusions(?:\?|$)/, (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ exclusions: [] }),
+  }))
+  await page.route(/\/api\/m3u\/changes\/groups(?:\?|$)/, (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ results: [{ m3u_account_id: 3, group_name: 'Budget changes row' }], total: 1, total_pages: 1 }),
   }))
   await page.route(/\/api\/health(?:\?|$)/, (route) => route.fulfill({
     status: 200, contentType: 'application/json',
@@ -1741,8 +1768,9 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 1920, height: 108
         await recovery.press('ArrowDown')
         const menu = page.getByRole('menu')
         await expect(menu).toBeVisible()
-        for (const name of ['Dry Run', 'Import', 'Export', 'Pipeline Debug Bundle']) {
-          await expect(menu.getByRole('menuitem', { name })).toBeAttached()
+        // Exact names: 'Dry Run' is also a prefix of 'Dry Run as M3U Refresh'.
+        for (const name of ['Dry Run', 'Dry Run as M3U Refresh', 'Import', 'Export', 'Pipeline Debug Bundle']) {
+          await expect(menu.getByRole('menuitem', { name, exact: true })).toBeAttached()
         }
         await expect(menu.getByRole('menuitem', { name: 'Import' })).toBeFocused()
         await menu.press('End')
@@ -2556,7 +2584,9 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 1920, height: 108
       await expect(page.getByRole('status', { name: 'EPG sources unavailable' })).toBeVisible()
       await expect(page.getByRole('button', { name: 'Retry loading EPG sources' })).toBeVisible()
 
-      await page.route(/\/api\/m3u\/changes(?:\?|$)/, (route) => route.fulfill({
+      // An operator denied the Changes list is denied its group exclusions
+      // too: all three GETs share the /api/m3u router's authorization.
+      await page.route(/\/api\/m3u\/changes(?:\/exclusions|\/groups)?(?:\?|$)/, (route) => route.fulfill({
         status: 403,
         contentType: 'application/json',
         body: JSON.stringify({ detail: 'Forbidden' }),
