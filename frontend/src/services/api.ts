@@ -4700,7 +4700,14 @@ export type RestoreSkipReason =
    * account already exists with a login the backup does not carry. A restore
    * note names the account and the profile to set up again by hand.
    */
-  | 'profile_patterns_withheld';
+  | 'profile_patterns_withheld'
+  /**
+   * An ECM setting held back because the backup's server address for it was
+   * refused (bead 38uza): an Emby, Plex or Jellyfin base URL or SMTP host Save
+   * would refuse, and the secret and login that go with it. The current value
+   * is kept, and a restore note names the service and the reason.
+   */
+  | 'server_address_refused';
 
 /** Why an entity failed to apply. */
 export type RestoreFailureReason =

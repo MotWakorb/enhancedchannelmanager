@@ -119,6 +119,9 @@ const SKIP_REASON_LABELS: Record<RestoreSkipReason, string> = {
   // Bead 56kbr. The profile's URL patterns were left out on purpose; a note
   // names the account and the profile.
   profile_patterns_withheld: 'URL patterns not restored (set them up again)',
+  // Bead 38uza. The backup's server address for this setting was refused, so
+  // the current value was kept; a note names the service and the reason.
+  server_address_refused: 'Server address refused (current setting kept)',
 };
 
 const FAILURE_REASON_LABELS: Record<RestoreFailureReason, string> = {
