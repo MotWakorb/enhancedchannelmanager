@@ -67,6 +67,16 @@ its own surface (`reject_mcp_service_principal=True` on
 refusal carries that message in every mode, so the operator learns which
 surface refused.
 
+`POST /api/channels/bulk-commit` is allow-listed, but each of its operation
+types makes the same change as one direct route, so it is also checked per
+operation. `MCP_BULK_COMMIT_OPERATION_ROUTES` maps each operation type to that
+route, and the sidecar may apply an operation type only when the route is on
+`MCP_ALLOWED_ROUTES`. A batch with any other operation type, or a type with no
+entry, is refused whole with a `403` that names the refused types, before any
+work and in every mode. Today that refuses `renameChannelGroup`,
+`setProfileMembership`, `restoreChannelGroup` and `clearStreamStats` (bead
+`enhancedchannelmanager-dfq2g`). Human callers are unaffected.
+
 With authentication off this refuses the sidecar on routes an anonymous caller
 may still use. That is deliberate: the key is an automation credential for the
 MCP tools, and default-deny means it reaches those tools' routes and nothing

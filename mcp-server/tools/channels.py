@@ -1597,8 +1597,13 @@ def register(mcp: FastMCP):
 
         Supported operation types: createChannel, updateChannel, deleteChannel,
         addStreamToChannel, removeStreamFromChannel, reorderChannelStreams,
-        bulkAssignChannelNumbers, createGroup, deleteChannelGroup,
-        renameChannelGroup.
+        bulkAssignChannelNumbers, createGroup, deleteChannelGroup.
+
+        ECM refuses this tool a batch containing any other operation type
+        (renameChannelGroup, setProfileMembership, restoreChannelGroup,
+        clearStreamStats): those are changes MCP may not make directly, so a
+        human operator makes them in the ECM UI. Nothing in such a batch is
+        applied.
 
         NUMBERING AN EXISTING CHANNEL NEEDS ITS BASELINE. Read the channels
         first (list_channels / get_channel). An ``updateChannel`` whose

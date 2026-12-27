@@ -22,7 +22,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, ValidationError, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
-from auth import RequireAdminIfEnabled
+from auth import RequireAdminIfEnabled, request_presents_mcp_service_credential
+from auth.mcp_capabilities import mcp_bulk_commit_refusal_detail, mcp_bulk_commit_refused_operations
 import upload_intake
 from bulk_commit_accounting import (
     SIDE_EFFECTS_LANDED_KEY,
@@ -3007,6 +3008,24 @@ def _prune_old_bulk_commit_jobs() -> None:
         logger.debug("[CHANNELS-BULK] Pruned %s expired bulk-commit jobs", len(stale))
 
 
+def _refuse_mcp_operations_off_allow_list(request: BulkCommitRequest, http_request: Request) -> None:
+    """Refuse the MCP sidecar a batch with an operation its allow-list refuses.
+
+    Bulk commit is allow-listed for the sidecar, but each operation type does
+    what one direct route does, and some of those routes refuse it (bead
+    dfq2g). The whole request is refused before any work, so nothing applies.
+    """
+    if not request_presents_mcp_service_credential(http_request):
+        return
+    refused = mcp_bulk_commit_refused_operations(op.type for op in request.operations)
+    if refused:
+        logger.warning(
+            "[CHANNELS-BULK] MCP service principal refused operation types: %s",
+            ", ".join(refused),
+        )
+        raise HTTPException(status_code=403, detail=mcp_bulk_commit_refusal_detail(refused))
+
+
 @router.post("/bulk-commit")
 async def bulk_commit_operations(request: BulkCommitRequest, http_request: Request, _admin=RequireAdminIfEnabled):
     """
@@ -3033,6 +3052,8 @@ async def bulk_commit_operations(request: BulkCommitRequest, http_request: Reque
     - profileRecoveryDestination: Expected staged connection identity, checked by the worker
     - returnSettledOperationIndexes: Include confirmable positions in the submitted operation list
     """
+    _refuse_mcp_operations_off_allow_list(request, http_request)
+
     # One Apply All is several bulk-commit requests: a create phase, then
     # batches of 200. A client that sends the same X-ECM-Batch-Id on all of
     # them gets every journal row of that session under one correlatable batch

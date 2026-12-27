@@ -23,6 +23,8 @@ pass through this list.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 
 # Routes the MCP server calls that the sidecar credential may reach.
 MCP_ALLOWED_ROUTES: frozenset[tuple[str, str]] = frozenset({
@@ -253,3 +255,54 @@ def is_mcp_route_allowed(method: str, route_template: str | None) -> bool:
     if route_template is None:
         return False
     return (method.upper(), route_template) in MCP_ALLOWED_ROUTES
+
+
+# ``POST /api/channels/bulk-commit`` is allow-listed, and it applies operations
+# that each do what one direct route does. Without a check per operation, bulk
+# commit would let the sidecar make any of those writes, including ones whose
+# direct route refuses it (bead dfq2g: a staged ``clearStreamStats`` cleared
+# probe stats although ``POST /api/stream-stats/clear`` is refused).
+#
+# Each bulk-commit operation type maps to the direct route it mirrors. The
+# sidecar may apply an operation type only when that route is on
+# MCP_ALLOWED_ROUTES, so the two lists cannot disagree. An operation type with
+# no entry is refused, and ``tests/routers/test_dfq2g_*`` fails until a new
+# operation type is added here.
+#
+# Refused today: renameChannelGroup, setProfileMembership, restoreChannelGroup
+# and clearStreamStats.
+MCP_BULK_COMMIT_OPERATION_ROUTES: dict[str, tuple[str, str]] = {
+    "updateChannel": ("PATCH", "/api/channels/{channel_id}"),
+    "addStreamToChannel": ("POST", "/api/channels/{channel_id}/add-stream"),
+    "removeStreamFromChannel": ("POST", "/api/channels/{channel_id}/remove-stream"),
+    "reorderChannelStreams": ("POST", "/api/channels/{channel_id}/reorder-streams"),
+    "bulkAssignChannelNumbers": ("POST", "/api/channels/assign-numbers"),
+    "createChannel": ("POST", "/api/channels"),
+    "deleteChannel": ("DELETE", "/api/channels/{channel_id}"),
+    "createGroup": ("POST", "/api/channel-groups"),
+    "deleteChannelGroup": ("DELETE", "/api/channel-groups/{group_id}"),
+    "renameChannelGroup": ("PATCH", "/api/channel-groups/{group_id}"),
+    "setProfileMembership": ("PATCH", "/api/channel-profiles/{profile_id}/channels/{channel_id}"),
+    "restoreChannelGroup": ("POST", "/api/channel-groups/{group_id}/restore"),
+    "clearStreamStats": ("POST", "/api/stream-stats/clear"),
+}
+
+
+def mcp_bulk_commit_refused_operations(operation_types: Iterable[str]) -> list[str]:
+    """The operation types the sidecar may not apply through bulk commit, sorted."""
+    refused = set()
+    for operation_type in operation_types:
+        route = MCP_BULK_COMMIT_OPERATION_ROUTES.get(operation_type)
+        if route is None or route not in MCP_ALLOWED_ROUTES:
+            refused.add(operation_type)
+    return sorted(refused)
+
+
+def mcp_bulk_commit_refusal_detail(refused: list[str]) -> str:
+    """The 403 body naming the operation types bulk commit refused the sidecar."""
+    named = ", ".join(refused)
+    return (
+        f"The MCP service principal cannot apply {named} through bulk commit: "
+        "MCP may not make the same change through its own route, so a human "
+        "operator admin is required. Nothing was applied."
+    )
