@@ -543,6 +543,12 @@ def _describe_entity_not_reverted(item: dict) -> str:
     if item.get("reason") == "channel_deleted":
         return f"{label}: no longer exists in Dispatcharr"
     if item.get("reason") == "rejected":
+        if item.get("refusal") == "m3u_account_linked":
+            # Bead 3smia: Dispatcharr 0.33+ keeps a group an M3U account links.
+            return (
+                f"{label}: Dispatcharr refused to delete it because it is linked "
+                f"to an M3U account (HTTP {item.get('statusCode')})"
+            )
         return f"{label}: Dispatcharr refused the change (HTTP {item.get('statusCode')})"
     return f"{label}: its earlier state could not be written back"
 
@@ -1789,9 +1795,12 @@ def register(mcp: FastMCP):
             lines.append(f"stream {item.get('streamId')} {verb} {where} ({reason})")
         for item in left.get("entities_not_reverted") or []:
             name = item.get("entityName") or "?"
+            reason = item.get("reason")
+            if item.get("refusal") == "m3u_account_linked":
+                reason = f"{reason}: it is linked to an M3U account"
             lines.append(
                 f"{item.get('entityType')} {name} (#{item.get('entityId')}) "
-                f"not reverted ({item.get('reason')})"
+                f"not reverted ({reason})"
             )
         for item in left.get("failed_channels") or []:
             lines.append(

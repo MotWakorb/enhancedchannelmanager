@@ -2998,6 +2998,40 @@ describe('ChannelPipelineTab', () => {
       expect(notice).toHaveTextContent(/The channel Old no longer exists in Dispatcharr\./i);
     });
 
+    // Bead 3smia: Dispatcharr 0.33+ will not delete a group an M3U account
+    // links. The rollback names the group and that reason, not just the status.
+    it('names a group an M3U account links and gives the reason', async () => {
+      const user = userEvent.setup();
+      server.use(
+        http.post('/api/channel-pipeline/executions/:id/rollback', () =>
+          HttpResponse.json({
+            success: true, entities_removed: 0, entities_restored: 0,
+            skipped_number_restores: [],
+            streams_not_restored: [],
+            entities_not_reverted: [
+              {
+                entityType: 'group', entityId: 77, entityName: 'Sports',
+                reason: 'rejected', statusCode: 400, refusal: 'm3u_account_linked',
+              },
+            ],
+          }),
+        ),
+      );
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'completed', mode: 'execute' }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /rollback/i }));
+      await waitForRollbackConfirmReady();
+      await confirmRollback(user);
+
+      const notice = await screen.findByText(/1 channel or group was not reverted/i);
+      expect(notice).toHaveTextContent(
+        /Dispatcharr refused to delete the group Sports because it is linked to an M3U account \(HTTP 400\)\./i,
+      );
+    });
+
     it('shows no left-as-found notice when every number was restored', async () => {
       const user = userEvent.setup();
       server.use(
