@@ -311,17 +311,59 @@ class TestClearAllNotifications:
 class TestDeleteNotificationsBySource:
     """Tests for DELETE /api/notifications/by-source.
 
-    NOTE: In the monolith, this route is shadowed by DELETE /api/notifications/{notification_id}
-    because the parameterized route is defined first. FastAPI matches routes in definition order,
-    so "by-source" is parsed as notification_id (and fails validation).
-    This will be fixed during router extraction by reordering static routes before dynamic ones.
+    Until bead enhancedchannelmanager-f2a14 the route was unreachable:
+    ``DELETE /{notification_id}`` was declared first, matched "by-source" as a
+    notification id, and answered 422. These go through the real app's routing.
     """
 
+    def test_the_path_resolves_to_the_by_source_route(self):
+        from main import app
+        from route_resolution import resolve_route
+
+        route = resolve_route(app.routes, "DELETE", "/api/notifications/by-source")
+        assert route is not None
+        assert route.path == "/api/notifications/by-source"
+
     @pytest.mark.asyncio
-    async def test_route_shadowed_by_notification_id(self, async_client):
-        """Route is currently shadowed — returns 422 because 'by-source' isn't a valid int."""
+    async def test_deletes_only_the_named_source(self, async_client, test_session):
+        _create_notification(test_session, source="stream_probe", source_id="a")
+        _create_notification(test_session, source="stream_probe", source_id="b")
+        kept = _create_notification(test_session, source="m3u_refresh")
+
         response = await async_client.delete(
-            "/api/notifications/by-source", params={"source": "probe"}
+            "/api/notifications/by-source", params={"source": "stream_probe"}
         )
-        # 422 because FastAPI tries to parse "by-source" as notification_id (int)
+        assert response.status_code == 200, response.text
+        assert response.json() == {"deleted": 2, "source": "stream_probe", "source_id": None}
+
+        test_session.expire_all()
+        assert [n.id for n in test_session.query(Notification).all()] == [kept.id]
+
+    @pytest.mark.asyncio
+    async def test_source_id_narrows_the_delete(self, async_client, test_session):
+        _create_notification(test_session, source="stream_probe", source_id="a")
+        kept = _create_notification(test_session, source="stream_probe", source_id="b")
+
+        response = await async_client.delete(
+            "/api/notifications/by-source",
+            params={"source": "stream_probe", "source_id": "a"},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["deleted"] == 1
+
+        test_session.expire_all()
+        assert [n.id for n in test_session.query(Notification).all()] == [kept.id]
+
+    @pytest.mark.asyncio
+    async def test_source_is_required(self, async_client):
+        response = await async_client.delete("/api/notifications/by-source")
         assert response.status_code == 422
+        assert [entry["loc"] for entry in response.json()["detail"]] == [["query", "source"]]
+
+    @pytest.mark.asyncio
+    async def test_delete_by_id_still_resolves(self, async_client, test_session):
+        notif = _create_notification(test_session)
+
+        response = await async_client.delete(f"/api/notifications/{notif.id}")
+        assert response.status_code == 200, response.text
+        assert response.json() == {"deleted": True}
