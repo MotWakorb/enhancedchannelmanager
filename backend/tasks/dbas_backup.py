@@ -164,8 +164,8 @@ logger = logging.getLogger(__name__)
 
 BACKUPS_DIR = CONFIG_DIR / "backups"
 
-# Provider types whose upload path is wired in v0.18.0 (bead 0i2vt.8). Dropbox
-# and OneDrive are DEFERRED to a v0.18.x follow-up (policy decision of 2026-06-17) —
+# Provider types whose upload path is wired (bead 0i2vt.8; OneDrive since bead
+# td9iy). A provider outside the list (Dropbox today) is DEFERRED —
 # a configured target of a deferred provider is treated as a non-silent
 # per-target failure rather than silently skipped. Single source of truth lives
 # in cloud_storage (also gates the config-UI test surface — SEC-4).

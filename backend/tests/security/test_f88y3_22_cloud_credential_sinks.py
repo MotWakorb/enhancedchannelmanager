@@ -87,6 +87,7 @@ TARGETS = {
         "client_id": ONEDRIVE_CLIENT_ID,
         "client_secret": ONEDRIVE_CLIENT_SECRET,
         "tenant_id": ONEDRIVE_TENANT_ID,
+        "drive_id": "b!f88y3-22-drive",  # required since bead hqn9c; not a secret
     },
 }
 

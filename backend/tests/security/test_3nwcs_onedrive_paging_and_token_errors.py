@@ -34,7 +34,8 @@ from tests._outbound_pin_harness import (  # noqa: F401 -- fixtures
 
 MS_IP = "20.190.151.68"
 GRAPH = "https://graph.microsoft.com/v1.0"
-CHILDREN = f"{GRAPH}/me/drive/root:/ecm/backups:/children"
+DRIVE_ID = "b!synthetic-drive"
+CHILDREN = f"{GRAPH}/drives/{DRIVE_ID}/root:/ecm/backups:/children"
 CREDENTIALS_TEXT = "OneDrive did not accept the credentials; check them on the cloud target"
 GENERIC_TEXT = "OneDrive request failed; see the server log for details"
 
@@ -66,7 +67,7 @@ def graph(monkeypatch, socket_guard):
 def _adapter(token="synthetic-graph-token"):
     adapter = OneDriveAdapter({
         "client_id": "cid", "client_secret": "synthetic-client-secret",
-        "tenant_id": "contoso.onmicrosoft.com", "folder_path": "/ecm",
+        "tenant_id": "contoso.onmicrosoft.com", "drive_id": DRIVE_ID, "folder_path": "/ecm",
     })
     adapter._token = token
     return adapter

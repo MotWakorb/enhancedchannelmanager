@@ -57,7 +57,7 @@ def _onedrive(error_factory=_error):
 
     adapter = OneDriveAdapter({
         "client_id": "cid", "client_secret": "test-only-onedrive-secret",
-        "tenant_id": "common",
+        "tenant_id": "common", "drive_id": "b!synthetic-drive",
     })
     adapter._get_token = AsyncMock(side_effect=error_factory())
     return adapter

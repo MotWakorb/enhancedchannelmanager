@@ -159,9 +159,16 @@ reason. Tests: `backend/tests/security/test_8mpbh_dispatcharr_client_outbound_pi
 `backend/cloud_storage/` to the chokepoint. WebDAV connects to the address
 `preresolve_endpoint` checked. OneDrive sends every request through
 `SSRFPinnedTransport` to its two fixed Microsoft hosts (bead
-`enhancedchannelmanager-73dgw`), and Google Drive to its two fixed Google
-hosts (bead `enhancedchannelmanager-9buo8`). The guard checks what both do
-with httpx, not only that the import is tagged: every client must be built on
+`enhancedchannelmanager-73dgw`), and for a backup over 250 MB to one
+upload-session host (see "The OneDrive upload-session exception" below),
+including each `@odata.nextLink` page of a
+listing (bead `enhancedchannelmanager-3nwcs`), and follows no redirect. That
+is what made it a supported provider, reachable from Test Connection and the
+backup task (bead `enhancedchannelmanager-td9iy`); tests:
+`backend/tests/test_td9iy_onedrive_supported.py`. Google Drive sends every
+request through `SSRFPinnedTransport` to its two fixed Google hosts (bead
+`enhancedchannelmanager-9buo8`). The guard checks what both do with httpx, not
+only that the import is tagged: every client must be built on
 `SSRFPinnedTransport`. S3 checks the endpoint host before the SDK call, and
 the SDK then resolves it again.
 
@@ -212,6 +219,60 @@ Tests: `backend/tests/security/test_9buo8_gdrive_httpx_pinned.py`, against an
 in-memory fake of both hosts at the socket layer
 (`backend/tests/_fake_google_drive.py`). They prove the request paths against
 Google's documented request shapes, not behaviour against the real service.
+
+### The OneDrive upload-session exception
+
+A backup larger than 250 MB, the most Graph's one-request upload takes,
+goes through a Graph upload session (bead `enhancedchannelmanager-0mr9t`).
+`createUploadSession` on `graph.microsoft.com` answers with an `uploadUrl`,
+and the file is sent to it in ordered byte ranges. That URL's host is the
+one host OneDrive reaches outside its two fixed hosts. The exception is held
+narrowly, in `backend/cloud_storage/onedrive_adapter.py`:
+
+- **Where the URL comes from.** Only the `uploadUrl` field of a
+  `createUploadSession` response, which was itself a request to
+  `graph.microsoft.com` through `_checked_url`. Nothing else is accepted as
+  an upload destination.
+- **What it must be.** `https`, on the default port 443, with no user info,
+  on a host matching
+  `\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.sharepoint\.com\Z` (the lowercased
+  host): exactly one DNS label under `sharepoint.com`, such as
+  `contoso.sharepoint.com` or `contoso-my.sharepoint.com`. Anything else is
+  refused before a request is made, and is not contacted to cancel either.
+- **Source of the pattern.** Microsoft 365 URLs and IP address ranges,
+  endpoint set 31, "SharePoint Online and OneDrive for Business":
+  `*.sharepoint.com`, TCP 443. The Graph upload-session pages do not name the
+  host of a business `uploadUrl`; their only example is a personal OneDrive
+  host (`*.up.1drv.com`). The pattern rests on Microsoft's published endpoint
+  list, not on a statement in the Graph documentation. It is narrower than
+  that list's wildcard: tenant hosts are one label. Personal OneDrive hosts
+  are left out because ECM signs in as an app, and app-only sign-in cannot
+  reach a personal drive. Only the global cloud's hosts are listed, as ECM
+  reaches only the global `graph.microsoft.com`.
+- **Pinned like everything else.** Each request to the URL goes through
+  `SSRFPinnedTransport`: one lookup, every answer checked under the live
+  outbound mode, a connection to the checked address. So a `sharepoint.com`
+  name that resolves to a metadata or private address is still refused.
+  Redirects are not followed; a 3xx fails the range.
+- **No bearer.** Graph documents the URL as pre-authenticated and says not to
+  send `Authorization` to it, so ECM's Graph token never goes there.
+- **A secret.** The URL's path and query authenticate the upload. Refusals
+  and failures carry fixed text that names neither the URL nor its host, and
+  the adapter never logs it. Two infrastructure lines written for every
+  outbound request may name its host, and only by origin: the chokepoint's
+  DEBUG `[SSRF] Validated outbound` record, and httpx's request line, which
+  `log_utils.install_http_client_log_redaction` cuts to the origin (bead
+  `enhancedchannelmanager-evoj1`).
+- **Bounded.** Ranges are 10 MiB, a multiple of the 320 KiB Graph requires
+  and under its 60 MiB per-request cap, read from the open file one at a
+  time. A range that fails with a 5xx or a dropped connection is retried
+  three times, after 1, 2 and 4 seconds; any other failure is not retried.
+- **Cancelled on failure.** Once ranges are being sent, any failure sends
+  `DELETE` to the URL (no bearer, pinned) and the upload fails.
+
+Tests: `backend/tests/test_0mr9t_onedrive_upload_session.py`, and the
+allowlist tests in `backend/tests/test_ssrf_chokepoint_guard.py`, which pin
+the pattern and refuse hosts outside it.
 
 ### The Dropbox exemption
 

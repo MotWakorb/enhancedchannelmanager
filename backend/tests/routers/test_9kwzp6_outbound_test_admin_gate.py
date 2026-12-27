@@ -47,8 +47,22 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from cloud_storage.types import ConnectionTestResult
 from config import DispatcharrSettings
 from models import User
+
+# What the stubbed cloud adapter answers, so a response carrying it proves the
+# request got past the gate into the handler.
+_HANDLER_REACHED = "stub adapter reached"
+
+
+def _stub_cloud_adapter():
+    """Replace the cloud-target router's adapter factory with a network-free stub."""
+    adapter = MagicMock()
+    adapter.test_connection = AsyncMock(
+        return_value=ConnectionTestResult(success=False, message=_HANDLER_REACHED),
+    )
+    return patch("routers.cloud_targets.get_adapter", return_value=adapter)
 
 
 def _past_the_allow_list():
@@ -228,21 +242,27 @@ class TestAdminStillAllowed:
 
     @pytest.mark.asyncio
     async def test_admin_reaches_inline_cloud_target_test_handler(self, async_client):
-        """``onedrive`` is a DEFERRED provider, so the handler's own
-        ``_deferred_provider_result`` answers before any adapter is built."""
+        """The handler runs: its stubbed adapter's verdict comes back.
+
+        The stub keeps the test off the network and off any one provider's
+        support status (bead td9iy made OneDrive, which this used, supported).
+        S3: the handler refuses an incomplete OneDrive set before the adapter
+        (bead hqn9c), and the stub makes the credentials irrelevant.
+        """
         with patch("auth.dependencies.get_auth_settings") as auth_mock, \
              patch("auth.dependencies.get_current_user",
-                   new=AsyncMock(return_value=_admin_user())):
+                   new=AsyncMock(return_value=_admin_user())), \
+             _stub_cloud_adapter():
             auth_mock.return_value.require_auth = True
             auth_mock.return_value.setup_complete = True
             response = await async_client.post(
                 "/api/cloud-targets/test",
-                json={"provider_type": "onedrive", "credentials": {}},
+                json={"provider_type": "s3", "credentials": {}},
             )
 
         assert response.status_code == 200, response.json()
         assert response.json()["success"] is False
-        assert "not supported" in response.json()["message"]
+        assert response.json()["message"] == _HANDLER_REACHED
 
 
 class TestSetupModeStillAllowed:
@@ -269,16 +289,17 @@ class TestSetupModeStillAllowed:
     async def test_anonymous_caller_reaches_handler_in_setup_mode(
         self, async_client, require_auth, setup_complete
     ):
-        with patch("auth.dependencies.get_auth_settings") as auth_mock:
+        with patch("auth.dependencies.get_auth_settings") as auth_mock, \
+             _stub_cloud_adapter():
             auth_mock.return_value.require_auth = require_auth
             auth_mock.return_value.setup_complete = setup_complete
             response = await async_client.post(
                 "/api/cloud-targets/test",
-                json={"provider_type": "onedrive", "credentials": {}},
+                json={"provider_type": "s3", "credentials": {}},
             )
 
         assert response.status_code == 200, response.json()
-        assert "not supported" in response.json()["message"]
+        assert response.json()["message"] == _HANDLER_REACHED
 
     @pytest.mark.asyncio
     async def test_owned_auth_disabled_instance_is_refused(self, async_client):

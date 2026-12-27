@@ -166,6 +166,7 @@ ONEDRIVE_IDS = [f"{type(e).__name__}-{cat}" for e, cat in ONEDRIVE_CASES]
 def _onedrive(error):
     adapter = get_adapter("onedrive", {
         "client_id": "cid", "client_secret": "synthetic-client-secret", "tenant_id": "common",
+        "drive_id": "b!synthetic-drive",
     })
     adapter._get_token = AsyncMock(side_effect=error)
     return adapter

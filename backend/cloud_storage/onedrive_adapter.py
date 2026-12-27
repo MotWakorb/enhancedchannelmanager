@@ -15,6 +15,7 @@ address. Before that, :func:`_checked_url` refuses any URL that is not
 failed request). The adapter downloads nothing: an upload's ``webUrl`` is
 stored for display, never fetched.
 """
+import asyncio
 import logging
 import re
 import time
@@ -46,11 +47,177 @@ _REFUSAL_SUBJECT = "The OneDrive endpoint"
 _PROVIDER = "OneDrive"
 # What a not-found failure names (bead uhk8o).
 _MISSING = "folder or file"
+# What every operation answers for a target with no Drive ID (bead hqn9c).
+# The adapter signs in as an app, and Graph has no default drive (``/me``)
+# for app-only sign-in, so without one nothing can work; it is refused
+# before the token request.
+_DRIVE_ID_TEXT = "OneDrive needs a Drive ID; set it on the cloud target"
+
+
+class _MissingDriveIdError(Exception):
+    """The target has no Drive ID; its message is :data:`_DRIVE_ID_TEXT`."""
+
+    def __init__(self):
+        super().__init__(_DRIVE_ID_TEXT)
+
+
 # The most pages of a folder's children one listing reads (bead 3nwcs). Graph
 # returns up to 200 items a page, so this is about 20,000 items. A listing
 # that stops here returns a subset; retention over a subset prunes only files
 # it would also prune over the whole folder.
 _MAX_LIST_PAGES = 100
+
+
+# Upload sessions (bead 0mr9t). Graph's one-request upload (PUT .../content)
+# takes at most 250 MB (Graph docs: "Upload small files"); a larger file is
+# sent in ordered byte ranges to the session's uploadUrl.
+_SIMPLE_UPLOAD_MAX_BYTES = 250_000_000
+# Each range: a multiple of 320 KiB, which Graph requires, and under its
+# 60 MiB per-request cap. 10 MiB is the size Graph recommends.
+_SESSION_CHUNK_BYTES = 32 * 320 * 1024
+# The wait before each retry of a range that failed with a 5xx or a dropped
+# connection. A range is tried once more than there are waits; any other
+# failure is not retried.
+_SESSION_RETRY_DELAYS = (1.0, 2.0, 4.0)
+# What a refused uploadUrl names (bead 54kos style: fixed operator text).
+_SESSION_SUBJECT = "The OneDrive upload session address"
+
+# The hosts an uploadUrl may be on: exactly one DNS label under
+# sharepoint.com, such as contoso.sharepoint.com or contoso-my.sharepoint.com.
+# Source: Microsoft 365 URLs and IP address ranges, endpoint set 31,
+# "SharePoint Online and OneDrive for Business": *.sharepoint.com, TCP 443.
+# Narrower than that wildcard on purpose: tenant hosts are one label.
+# Personal OneDrive hosts (*.1drv.com) are left out: app-only sign-in cannot
+# reach a personal drive. Anchored; matched against the lowercased host.
+_UPLOAD_HOST_RE = re.compile(r"\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.sharepoint\.com\Z")
+
+
+class _UploadSessionRefusedError(SSRFError):
+    """The uploadUrl, or the address it resolved to, was refused.
+
+    Its message is fixed: the uploadUrl authenticates the upload (Graph calls
+    it pre-authenticated), so neither it nor its host goes in a log or an
+    error.
+    """
+
+
+def _checked_upload_url(url: object) -> str:
+    """Return ``url`` if it may receive this upload's byte ranges, else raise.
+
+    Only ever called on the ``uploadUrl`` of a ``createUploadSession``
+    response from ``graph.microsoft.com``. It must be ``https`` on the
+    default port, with no user info, on a host :data:`_UPLOAD_HOST_RE`
+    matches. The address check and pinning still apply when it is used.
+
+    Raises:
+        _UploadSessionRefusedError: anything else, with fixed text.
+    """
+    if not isinstance(url, str):
+        raise _UploadSessionRefusedError("OneDrive upload session URL is missing")
+    parts = urlsplit(url)
+    try:
+        port = parts.port
+    except ValueError:
+        port = -1
+    host = (parts.hostname or "").lower()
+    if (
+        parts.scheme != "https" or port not in (None, 443)
+        or parts.username or parts.password or not _UPLOAD_HOST_RE.match(host)
+    ):
+        raise _UploadSessionRefusedError(
+            "OneDrive upload session URL is not https on an allowed SharePoint host"
+        )
+    return url
+
+
+def _session_status_error(resp: httpx.Response) -> httpx.HTTPStatusError:
+    """An HTTP status failure from the session whose message names no URL."""
+    return httpx.HTTPStatusError(
+        f"OneDrive upload session answered HTTP {resp.status_code}",
+        request=resp.request, response=resp,
+    )
+
+
+async def _put_range(
+    client: httpx.AsyncClient, upload_url: str, chunk: bytes, start: int, total: int,
+) -> httpx.Response:
+    """PUT one byte range, retrying a 5xx or a dropped connection a bounded number of times.
+
+    No ``Authorization`` header: the uploadUrl is pre-authenticated, and
+    Graph may answer 401 to a bearer sent there. Returns the last response;
+    the caller judges its status.
+
+    Raises:
+        _UploadSessionRefusedError: the address check refused the host.
+        httpx.TimeoutException, httpx.ConnectError: every attempt failed to
+            connect or timed out; fixed text, no URL.
+    """
+    headers = {
+        "Content-Range": f"bytes {start}-{start + len(chunk) - 1}/{total}",
+        "Content-Type": "application/octet-stream",
+    }
+    for delay in (*_SESSION_RETRY_DELAYS, None):
+        try:
+            resp = await client.put(upload_url, headers=headers, content=chunk)
+        except SSRFError:
+            raise _UploadSessionRefusedError(
+                "OneDrive upload session address was refused by the outbound address policy"
+            ) from None
+        except httpx.TimeoutException:
+            if delay is None:
+                raise httpx.TimeoutException("OneDrive upload session timed out") from None
+        except httpx.TransportError:
+            if delay is None:
+                raise httpx.ConnectError("OneDrive upload session connection failed") from None
+        else:
+            if resp.status_code < 500 or delay is None:
+                return resp
+        await asyncio.sleep(delay)
+    raise AssertionError("unreachable: the last attempt returns or raises")
+
+
+async def _send_ranges(upload_url: str, local_path: Path, file_size: int) -> dict:
+    """Send the file in order, one range read from the open file at a time.
+
+    Returns the item Graph answers once the last byte is in.
+
+    Raises:
+        httpx.HTTPStatusError: a range was not accepted (202 before the last,
+            200 or 201 for the last); fixed text, no URL.
+        OSError: the file could not be read, or shrank.
+    """
+    async with _client(60.0) as client:
+        with open(local_path, "rb") as f:
+            offset = 0
+            while offset < file_size:
+                chunk = f.read(min(_SESSION_CHUNK_BYTES, file_size - offset))
+                if not chunk:
+                    raise OSError("the backup file shrank during its upload")
+                resp = await _put_range(client, upload_url, chunk, offset, file_size)
+                offset += len(chunk)
+                if offset >= file_size:
+                    if resp.status_code not in (200, 201):
+                        raise _session_status_error(resp)
+                    body = resp.json()
+                    return body if isinstance(body, dict) else {}
+                if resp.status_code != 202:
+                    raise _session_status_error(resp)
+    raise OSError("the backup file is empty")
+
+
+async def _cancel_session(upload_url: str) -> None:
+    """Cancel the session (DELETE its uploadUrl); best effort, logs no URL.
+
+    Graph discards an abandoned session when it expires anyway.
+    """
+    try:
+        async with _client(10.0) as client:
+            await client.delete(upload_url)
+        logger.info("[ONEDRIVE] Upload session cancelled")
+    except Exception:  # noqa: BLE001 - the detail could quote the uploadUrl
+        logger.warning(
+            "[ONEDRIVE] Cancelling the upload session failed; Graph discards it when it expires"
+        )
 
 
 def _checked_url(url: str) -> str:
@@ -155,10 +322,12 @@ def _validate_drive_id(value: str) -> str:
     Raises ``ValueError`` otherwise.
 
     This guards against SSRF via URL injection into the Microsoft
-    Graph drives endpoint (see CodeQL alert 1362). Empty is allowed
-    because it selects the app's default drive.
+    Graph drives endpoint (see CodeQL alert 1362). A blank value (none,
+    empty or only spaces) returns ``""``: the API refuses it on save
+    (bead hqn9c), but a target saved before that must still load, and the
+    adapter then refuses each operation with :data:`_DRIVE_ID_TEXT`.
     """
-    if value is None or value == "":
+    if value is None or (isinstance(value, str) and not value.strip()):
         return ""
     if not isinstance(value, str):
         raise ValueError("drive_id must be a string")
@@ -176,9 +345,13 @@ class OneDriveAdapter(CloudStorageAdapter):
         client_id: Azure AD app client ID
         client_secret: Azure AD app client secret
         tenant_id: Azure AD tenant ID (GUID or verified domain)
+        drive_id: The drive's ID (base64url-style). App-only sign-in has no
+            default drive, so the API refuses a set without one (bead
+            hqn9c). A target saved without one still builds an adapter;
+            every operation then fails with :data:`_DRIVE_ID_TEXT` before
+            any request.
 
     Optional credentials:
-        drive_id: Specific drive ID (base64url-style; defaults to app's drive)
         folder_path: Folder path within the drive (default: "/"). The key
             ``CloudTargetEditor.tsx`` sends. ``upload_folder_path``, this
             adapter's original spelling, is still read for a target saved
@@ -234,9 +407,41 @@ class OneDriveAdapter(CloudStorageAdapter):
             return self._token
 
     def _drive_prefix(self) -> str:
-        if self.drive_id:
-            return _checked_url(f"{GRAPH_BASE}/drives/{self.drive_id}")
-        return _checked_url(f"{GRAPH_BASE}/me/drive")
+        """The drive's Graph URL.
+
+        Raises:
+            _MissingDriveIdError: the target has no Drive ID (bead hqn9c).
+                Each operation calls this before it asks for a token.
+        """
+        if not self.drive_id:
+            raise _MissingDriveIdError()
+        return _checked_url(f"{GRAPH_BASE}/drives/{self.drive_id}")
+
+    async def _upload_in_session(
+        self, prefix: str, item_path: str, token: str, local_path: Path, file_size: int,
+    ) -> dict:
+        """Upload through a Graph upload session (bead 0mr9t); return the item.
+
+        ``createUploadSession`` goes to ``graph.microsoft.com`` with the
+        bearer. Its ``uploadUrl`` must pass :func:`_checked_upload_url`
+        before anything is sent to it; a refused one is never contacted, not
+        even to cancel. Once ranges are being sent, any failure cancels the
+        session.
+        """
+        async with _client(30.0) as client:
+            resp = await client.post(
+                _checked_url(f"{prefix}/root:/{item_path}:/createUploadSession"),
+                headers={"Authorization": f"Bearer {token}"},
+                json={"item": {"@microsoft.graph.conflictBehavior": "replace"}},
+            )
+            resp.raise_for_status()
+            body = resp.json()
+        upload_url = _checked_upload_url(body.get("uploadUrl") if isinstance(body, dict) else None)
+        try:
+            return await _send_ranges(upload_url, local_path, file_size)
+        except (Exception, asyncio.CancelledError):
+            await _cancel_session(upload_url)
+            raise
 
     async def upload(self, local_path: Path, remote_path: str) -> UploadResult:
         start = time.time()
@@ -246,21 +451,27 @@ class OneDriveAdapter(CloudStorageAdapter):
                 raise RemotePathError("the path names no file")
             item_path = _item_path(segments)
             filename = segments[-1]
+            prefix = self._drive_prefix()
             token = await self._get_token()
             file_size = local_path.stat().st_size
 
-            url = f"{self._drive_prefix()}/root:/{item_path}:/content"
-            headers = {
-                "Authorization": f"Bearer {token}",
-                "Content-Type": "application/octet-stream",
-            }
+            if file_size > _SIMPLE_UPLOAD_MAX_BYTES:
+                data = await self._upload_in_session(prefix, item_path, token, local_path, file_size)
+            else:
+                headers = {
+                    "Authorization": f"Bearer {token}",
+                    "Content-Type": "application/octet-stream",
+                }
+                # One request, so the file is read whole (at most
+                # _SIMPLE_UPLOAD_MAX_BYTES); a session streams it (bead dn77m).
+                async with _client(60.0) as client:
+                    with open(local_path, "rb") as f:
+                        resp = await client.put(
+                            f"{prefix}/root:/{item_path}:/content", headers=headers, content=f.read(),
+                        )
+                    resp.raise_for_status()
+                data = resp.json()
 
-            async with _client(60.0) as client:
-                with open(local_path, "rb") as f:
-                    resp = await client.put(url, headers=headers, content=f.read())
-                resp.raise_for_status()
-
-            data = resp.json()
             duration_ms = int((time.time() - start) * 1000)
             # Display only: stored with the backup, never fetched.
             remote_url = data.get("webUrl", f"onedrive://{item_path}")
@@ -271,6 +482,16 @@ class OneDriveAdapter(CloudStorageAdapter):
             return UploadResult(
                 success=False, error=f"The OneDrive path is not valid: {e}",  # stored-exception-text: RemotePathError is fixed text that never quotes the path (cloud_storage/remote_path.py)
                 duration_ms=duration_ms,
+            )
+        except _MissingDriveIdError:
+            return UploadResult(
+                success=False, error=_DRIVE_ID_TEXT,
+                duration_ms=int((time.time() - start) * 1000),
+            )
+        except _UploadSessionRefusedError as e:
+            return UploadResult(
+                success=False, error=refused_destination_text(_SESSION_SUBJECT, e),
+                duration_ms=int((time.time() - start) * 1000),
             )
         except SSRFError as e:
             duration_ms = int((time.time() - start) * 1000)
@@ -291,17 +512,20 @@ class OneDriveAdapter(CloudStorageAdapter):
 
     async def test_connection(self) -> ConnectionTestResult:
         try:
+            url = f"{self._drive_prefix()}/root"
             token = await self._get_token()
             headers = {"Authorization": f"Bearer {token}"}
             async with _client(10.0) as client:
-                resp = await client.get(f"{self._drive_prefix()}/root", headers=headers)
+                resp = await client.get(url, headers=headers)
                 resp.raise_for_status()
                 data = resp.json()
             return ConnectionTestResult(
                 success=True,
                 message=f"Connected to drive '{data.get('name', 'root')}'",
-                provider_info={"drive_name": data.get("name", ""), "drive_id": self.drive_id or "default"},
+                provider_info={"drive_name": data.get("name", ""), "drive_id": self.drive_id},
             )
+        except _MissingDriveIdError:
+            return ConnectionTestResult(success=False, message=_DRIVE_ID_TEXT)
         except SSRFError as e:
             return ConnectionTestResult(
                 success=False, message=refused_destination_text(_REFUSAL_SUBJECT, e),
@@ -318,8 +542,8 @@ class OneDriveAdapter(CloudStorageAdapter):
             if not segments:
                 raise RemotePathError("the path names no file")
             item_path = _item_path(segments)
-            token = await self._get_token()
             url = f"{self._drive_prefix()}/root:/{item_path}"
+            token = await self._get_token()
             headers = {"Authorization": f"Bearer {token}"}
             async with _client(10.0) as client:
                 resp = await client.delete(url, headers=headers)
@@ -328,6 +552,9 @@ class OneDriveAdapter(CloudStorageAdapter):
             return True
         except RemotePathError as e:
             logger.warning("[ONEDRIVE] Delete refused: %s", e)
+            return False
+        except _MissingDriveIdError:
+            logger.warning("[ONEDRIVE] Delete refused: %s", _DRIVE_ID_TEXT)
             return False
         except SSRFError as e:
             # Logs the reason; delete reports only a bool.
@@ -352,11 +579,11 @@ class OneDriveAdapter(CloudStorageAdapter):
         """
         try:
             segments = self._segments(remote_path)
-            token = await self._get_token()
             if segments:
                 url = f"{self._drive_prefix()}/root:/{_item_path(segments)}:/children"
             else:
                 url = f"{self._drive_prefix()}/root/children"
+            token = await self._get_token()
             headers = {"Authorization": f"Bearer {token}"}
             names: dict[str, None] = {}
             async with _client(10.0) as client:
@@ -378,6 +605,9 @@ class OneDriveAdapter(CloudStorageAdapter):
             return list(names)
         except RemotePathError as e:
             logger.warning("[ONEDRIVE] List files refused: %s", e)
+            return []
+        except _MissingDriveIdError:
+            logger.warning("[ONEDRIVE] List files refused: %s", _DRIVE_ID_TEXT)
             return []
         except SSRFError as e:
             # Logs the reason; a listing reports only names.

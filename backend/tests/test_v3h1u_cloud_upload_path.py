@@ -262,7 +262,9 @@ REQUIRED = {
     "client_id": "<synthetic-client-id>",
     "client_secret": "<synthetic-client-secret>",
     "tenant_id": "contoso.onmicrosoft.com",
+    "drive_id": "b!synthetic-drive",  # required since bead hqn9c
 }
+DRIVE_PATH = "/v1.0/drives/b!synthetic-drive"
 
 
 class _FakeGraph:
@@ -337,7 +339,7 @@ class TestOneDriveUploadPath:
             result = await _onedrive().upload(_artifact(tmp_path), "Q1 #2 50%/ecm-backup-1.zip")
         assert result.success is True, result.error
         parts = urlsplit(fake.calls[0][1])
-        assert parts.path == "/v1.0/me/drive/root:/Q1%20%232%2050%25/ecm-backup-1.zip:/content"
+        assert parts.path == f"{DRIVE_PATH}/root:/Q1%20%232%2050%25/ecm-backup-1.zip:/content"
         # Nothing spilled into a query or a fragment.
         assert parts.fragment == "" and parts.query == ""
 
@@ -375,7 +377,7 @@ class TestOneDriveUploadPath:
         fake = _FakeGraph()
         with patch("cloud_storage.onedrive_adapter.httpx.AsyncClient", fake):
             await _onedrive().list_files("/")
-        assert fake.calls == [("GET", "https://graph.microsoft.com/v1.0/me/drive/root/children")]
+        assert fake.calls == [("GET", f"https://graph.microsoft.com{DRIVE_PATH}/root/children")]
 
     @pytest.mark.asyncio
     async def test_delete_removes_the_file_under_the_upload_path(self):

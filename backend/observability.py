@@ -749,8 +749,8 @@ def _build_metrics(registry: CollectorRegistry) -> Dict[str, Any]:
         # DBAS cloud upload outcomes (bead 0i2vt.8).
         #
         # ``ecm_backup_upload_total`` labels by ``provider`` and ``result``:
-        #   provider ∈ {s3, gdrive, webdav} — the three shipping adapters in
-        #            v0.18.0 (dropbox/onedrive deferred to v0.18.x). Cardinality
+        #   provider ∈ cloud_storage.SUPPORTED_PROVIDERS — the shipping
+        #            adapters (s3, gdrive, webdav, onedrive). Cardinality
         #            is bounded by the get_adapter() provider_type allowlist.
         #   result   ∈ {success, failed} — one increment per outbound upload of
         #            the sealed artifact (and its .sha256 sidecar) to a

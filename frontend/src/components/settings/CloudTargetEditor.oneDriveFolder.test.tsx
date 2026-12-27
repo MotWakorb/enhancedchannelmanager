@@ -30,8 +30,7 @@ vi.mock('../../services/cloudTargetsApi', () => ({
 import type { CloudTarget } from '../../types/cloudTargets';
 import { CloudTargetEditor } from './CloudTargetEditor';
 
-// OneDrive is not selectable on create this release, so an existing target is
-// the only way the editor sends a OneDrive payload.
+// An existing target: the recorded payload is the editor's PATCH body.
 function oneDriveTarget(credentials: Record<string, string>): CloudTarget {
   return {
     id: recorded.target.id,
@@ -50,6 +49,7 @@ const MASKED_REQUIRED = {
   client_id: '***-id>',
   client_secret: '***et>',
   tenant_id: '***.com',
+  drive_id: '***_xyz',
 };
 
 function credInput(label: RegExp) {
@@ -124,6 +124,9 @@ describe('CloudTargetEditor — OneDrive folder path (bead …-hn5pn)', () => {
     fireEvent.change(credInput(/^Client ID/), { target: { value: creds.client_id } });
     fireEvent.change(credInput(/^Client Secret/), { target: { value: creds.client_secret } });
     fireEvent.change(credInput(/^Tenant ID/), { target: { value: creds.tenant_id } });
+    // Every required box filled (Drive ID since bead hqn9c), so the refusal
+    // below is the folder clear, not a missing required value.
+    fireEvent.change(credInput(/^Drive ID/), { target: { value: creds.drive_id } });
     fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
 
     expect(cloudApi.updateCloudTarget).not.toHaveBeenCalled();

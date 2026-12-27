@@ -13,16 +13,16 @@ interface CloudTargetEditorProps {
   onSaved: () => void;
 }
 
-// OneDrive and Dropbox are deferred this release (no SSRF hardening yet —
-// Policy decision of 2026-07-25): they stay visible but disabled so operators are
-// not invited to configure targets that only fail at Test Connection.
-// Existing onedrive/dropbox rows still render and edit — the provider select
-// is disabled while editing, so the disabled options never block an edit.
+// Dropbox is deferred this release (no SSRF hardening yet — policy decision of
+// 2026-07-25): it stays visible but disabled so operators are not invited to
+// configure targets that only fail at Test Connection. Existing dropbox rows
+// still render and edit — the provider select is disabled while editing, so
+// the disabled option never blocks an edit.
 const PROVIDER_OPTIONS = [
   { value: 's3', label: 'Amazon S3 / S3-Compatible' },
   { value: 'gdrive', label: 'Google Drive' },
   { value: 'webdav', label: 'WebDAV (Nextcloud, ownCloud, NAS)' },
-  { value: 'onedrive', label: 'OneDrive (not yet supported)', disabled: true },
+  { value: 'onedrive', label: 'OneDrive' },
   { value: 'dropbox', label: 'Dropbox (not yet supported)', disabled: true },
 ];
 
@@ -32,6 +32,8 @@ interface CredentialField {
   type: 'text' | 'password' | 'textarea';
   placeholder?: string;
   required?: boolean;
+  /** Shown under the box and linked to it with aria-describedby. */
+  hint?: string;
 }
 
 const PROVIDER_FIELDS: Record<string, CredentialField[]> = {
@@ -57,7 +59,15 @@ const PROVIDER_FIELDS: Record<string, CredentialField[]> = {
     { key: 'client_id', label: 'Client ID', type: 'password', required: true },
     { key: 'client_secret', label: 'Client Secret', type: 'password', required: true },
     { key: 'tenant_id', label: 'Tenant ID', type: 'text', required: true },
-    { key: 'drive_id', label: 'Drive ID', type: 'text' },
+    // Required (bead …-hqn9c): app-only sign-in has no default drive, so a
+    // target without one can never upload; the backend refuses it too.
+    {
+      key: 'drive_id',
+      label: 'Drive ID',
+      type: 'text',
+      required: true,
+      hint: 'ECM signs in as an app, which has no default drive, so name the drive. Its ID often starts with b!.',
+    },
     { key: 'folder_path', label: 'Folder Path', type: 'text', placeholder: '/exports' },
   ],
   dropbox: [
@@ -401,7 +411,11 @@ export function CloudTargetEditor({ target, onClose, onSaved }: CloudTargetEdito
                       value={getCredValue(field.key)}
                       onChange={e => updateCred(field.key, e.target.value)}
                       placeholder={credPlaceholder(field)}
+                      aria-describedby={field.hint ? `cloud-cred-hint-${field.key}` : undefined}
                     />
+                  )}
+                  {field.hint && (
+                    <p className="form-hint" id={`cloud-cred-hint-${field.key}`}>{field.hint}</p>
                   )}
                 </div>
               ))}
