@@ -13,7 +13,8 @@ which tasks were off limits only from a 403.
 THE RULE
 --------
 
-Each of those two tools lists, after ``Refused for MCP:``, exactly the
+Each of those two tools, and since bead jzy5y ``cancel_task`` and
+``delete_task_schedule``, lists, after ``Refused for MCP:``, exactly the
 registered tasks the server refuses the sidecar, and names every privileged
 task-id prefix (the per-target sync tasks) as refused too. The expected list is
 computed here from the server's own tables (``mcp_task_refusal_detail`` and
@@ -39,7 +40,10 @@ from auth.mcp_capabilities import MCP_ALLOWED_ROUTES, mcp_task_refusal_detail
 
 
 MCP_TOOLS_TASKS = Path(__file__).resolve().parents[3] / "mcp-server" / "tools" / "tasks.py"
-TOOLS = ("run_task", "create_task_schedule")
+# run_task and create_task_schedule since oqda9; cancel_task and
+# delete_task_schedule since jzy5y. The server refuses all four routes the same
+# way (``routers.tasks._reject_mcp_task``).
+TOOLS = ("run_task", "cancel_task", "create_task_schedule", "delete_task_schedule")
 REFUSED_LIST_RE = re.compile(r"Refused for MCP:(.*?)\.\n", re.S)
 
 
