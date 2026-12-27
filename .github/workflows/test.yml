@@ -136,6 +136,11 @@ jobs:
           # pin them here so the CI command is self-documenting.
           pip install pytest pytest-asyncio pytest-cov httpx
           pip install detect-secrets==1.5.0
+          # Test-only dependencies, in no image: wsgidav, the real WebDAV
+          # server tests/test_c0fmc_webdav_real_server.py runs in-process
+          # (enhancedchannelmanager-c0fmc). Hash-locked, and compiled with
+          # requirements.txt as a constraint so no runtime pin moves.
+          pip install --require-hashes -r tests/requirements-test.txt
           # pytest-xdist and execnet, which the Run pytest step below uses to
           # spread the suite over the runner's CPUs, come from requirements.txt
           # above: they are locked there, pinned by sbom/dev/index.json, since
