@@ -1,0 +1,238 @@
+"""Every remote action a workflow or local action uses is pinned by commit SHA.
+
+Bead enhancedchannelmanager-00u4b: some workflows still named actions by tag
+(``rtCamp/action-slack-notify@v2``, ``actions/checkout@v6``, ...). A tag can be
+moved to any commit by whoever controls the action's repository, so the code a
+job runs could change with no change here. scripts/check_mcp_supply_chain.py
+already refused tag refs, but only in build.yml, publish-images.yml and
+release-cut-gate.yml. This test holds every workflow and every local composite
+action to the same rule. First-party ``actions/*`` are not exempt: the repo
+already SHA-pins them in the image workflows and test_workflow_lint_ci.py and
+test_browser_specs_ci.py require it.
+
+The rule, read from the parsed YAML (any ``uses`` key, so job-level reusable
+workflows and composite-action steps are covered):
+
+* ``./...`` (a local action or reusable workflow) is exempt: it is this tree;
+* ``docker://image`` must carry an ``@sha256:<64 hex>`` digest;
+* anything else (``owner/repo[/path]@ref``) must name a full 40-character
+  lowercase commit SHA, and its line must carry a ``# vX[.Y[.Z]]`` comment that
+  says which release that SHA is.
+
+To pin or bump an action, resolve the release tag to its commit
+(``gh api repos/<owner>/<repo>/commits/<tag> --jq .sha``) and write
+``uses: <owner>/<repo>@<sha> # v<version>``.
+
+Run: python -m pytest --no-cov tests/unit/test_workflow_action_pins.py
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[3]
+GITHUB_DIR = ROOT / ".github"
+
+_FULL_SHA = re.compile(r"[0-9a-f]{40}")
+_DOCKER_DIGEST = re.compile(r"docker://[^@\s]+@sha256:[0-9a-f]{64}")
+_VERSION_COMMENT = re.compile(r"#\s*v\d+(?:\.\d+){0,2}\s*$")
+
+
+def _yaml_files(github_dir: Path) -> list[Path]:
+    files = [
+        *(github_dir / "workflows").glob("*.yml"),
+        *(github_dir / "workflows").glob("*.yaml"),
+        *(github_dir / "actions").glob("*/action.yml"),
+        *(github_dir / "actions").glob("*/action.yaml"),
+    ]
+    return sorted(files)
+
+
+def _uses_values(node) -> list[str]:
+    """Every string under a ``uses`` key, at any depth."""
+    found: list[str] = []
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "uses" and isinstance(value, str):
+                found.append(value)
+            else:
+                found.extend(_uses_values(value))
+    elif isinstance(node, list):
+        for item in node:
+            found.extend(_uses_values(item))
+    return found
+
+
+def pin_violation(reference: str) -> str | None:
+    """Why ``reference`` is not an immutable pin, or None when it is."""
+    reference = reference.strip()
+    if reference.startswith("./"):
+        return None
+    if reference.startswith("docker://"):
+        if _DOCKER_DIGEST.fullmatch(reference):
+            return None
+        return "docker action without an @sha256 digest"
+    target, separator, revision = reference.rpartition("@")
+    if not separator or not target:
+        return "remote action without a ref"
+    if not _FULL_SHA.fullmatch(revision):
+        return f"ref {revision!r} is not a full 40-character commit SHA"
+    return None
+
+
+def _line_violations(text: str, reference: str) -> list[str]:
+    """The lines naming ``reference`` must exist and carry a version comment."""
+    pattern = re.compile(
+        r"^\s*(?:-\s*)?uses:\s*[\"']?" + re.escape(reference) + r"[\"']?(\s.*)?$"
+    )
+    lines = [line for line in text.splitlines() if pattern.match(line)]
+    if not lines:
+        return [f"{reference}: no `uses:` line found to carry its version comment"]
+    return [
+        f"{reference}: missing `# vX.Y.Z` comment on {line.strip()!r}"
+        for line in lines
+        if not _VERSION_COMMENT.search(line)
+    ]
+
+
+def violations(github_dir: Path) -> list[str]:
+    problems: list[str] = []
+    for path in _yaml_files(github_dir):
+        text = path.read_text(encoding="utf-8")
+        name = path.relative_to(github_dir).as_posix()
+        references = _uses_values(yaml.safe_load(text))
+        for reference in references:
+            why = pin_violation(reference)
+            if why:
+                problems.append(f"{name}: {reference}: {why}")
+        # Each distinct pinned reference once: _line_violations checks every
+        # line that names it.
+        for reference in dict.fromkeys(references):
+            if pin_violation(reference) is None and not reference.startswith(
+                ("./", "docker://")
+            ):
+                problems.extend(f"{name}: {p}" for p in _line_violations(text, reference))
+    return problems
+
+
+# ─── The checker itself ──────────────────────────────────────────────────────
+
+SHA = "d23441a48e516b6c34aea4fa41551a30e30af803"
+
+
+@pytest.mark.parametrize(
+    "reference",
+    [
+        f"actions/checkout@{SHA}",
+        f"github/codeql-action/init@{SHA}",
+        f"octo/repo/.github/workflows/reuse.yml@{SHA}",
+        "./.github/actions/fetch-candidate",
+        "./.github/workflows/publish-images.yml",
+        "docker://ghcr.io/x/y@sha256:" + "a" * 64,
+    ],
+)
+def test_immutable_references_pass(reference):
+    assert pin_violation(reference) is None
+
+
+@pytest.mark.parametrize(
+    "reference",
+    [
+        "rtCamp/action-slack-notify@v2",
+        "actions/checkout@v6",
+        "actions/checkout@v6.1.0",
+        "actions/checkout@main",
+        "actions/checkout@d23441a",  # short SHA
+        "actions/checkout@" + SHA.upper(),
+        "actions/checkout@" + SHA + "0",  # 41 characters
+        "actions/checkout",  # no ref at all
+        "octo/repo/.github/workflows/reuse.yml@v1",
+        "docker://alpine:3.20",
+        "docker://ghcr.io/x/y@sha256:short",
+    ],
+)
+def test_mutable_references_fail(reference):
+    assert pin_violation(reference) is not None
+
+
+def _write_workflow(tmp_path: Path, body: str) -> Path:
+    workflows = tmp_path / "workflows"
+    workflows.mkdir(parents=True, exist_ok=True)
+    (workflows / "w.yml").write_text(body, encoding="utf-8")
+    return tmp_path
+
+
+def test_checker_reports_a_tag_pin_in_a_step(tmp_path):
+    github = _write_workflow(
+        tmp_path,
+        "on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n"
+        "      - uses: rtCamp/action-slack-notify@v2\n",
+    )
+    found = violations(github)
+    assert len(found) == 1 and "rtCamp/action-slack-notify@v2" in found[0]
+
+
+def test_checker_reports_a_tag_pin_on_a_reusable_workflow_job(tmp_path):
+    github = _write_workflow(
+        tmp_path,
+        "on: push\njobs:\n  a:\n    uses: octo/repo/.github/workflows/r.yml@v1\n",
+    )
+    assert len(violations(github)) == 1
+
+
+def test_checker_reports_a_tag_pin_in_a_composite_action(tmp_path):
+    action = tmp_path / "actions" / "local"
+    action.mkdir(parents=True)
+    (action / "action.yml").write_text(
+        "name: x\nruns:\n  using: composite\n  steps:\n"
+        "    - uses: actions/setup-python@v6\n",
+        encoding="utf-8",
+    )
+    found = violations(tmp_path)
+    assert len(found) == 1 and "actions/setup-python@v6" in found[0]
+
+
+def test_checker_requires_the_version_comment(tmp_path):
+    github = _write_workflow(
+        tmp_path,
+        f"on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n"
+        f"      - uses: actions/checkout@{SHA}\n"
+        f"      - uses: actions/checkout@{SHA} # v6.1.0\n",
+    )
+    found = violations(github)
+    assert len(found) == 1 and "missing `# vX.Y.Z` comment" in found[0]
+
+
+def test_checker_ignores_uses_text_inside_a_run_script(tmp_path):
+    github = _write_workflow(
+        tmp_path,
+        "on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n"
+        "      - run: |\n          echo 'uses: actions/checkout@v6'\n",
+    )
+    assert violations(github) == []
+
+
+# ─── The real tree ───────────────────────────────────────────────────────────
+
+
+def test_discovery_reads_workflows_and_local_actions():
+    files = {p.relative_to(GITHUB_DIR).as_posix() for p in _yaml_files(GITHUB_DIR)}
+    assert "workflows/normalization-canary.yml" in files
+    assert "actions/fetch-candidate/action.yml" in files
+    references = [
+        ref
+        for path in _yaml_files(GITHUB_DIR)
+        for ref in _uses_values(yaml.safe_load(path.read_text(encoding="utf-8")))
+    ]
+    # A vacuous pass (nothing discovered) must not read as "all pinned".
+    assert len(references) > 50
+    assert any(ref.startswith("rtCamp/action-slack-notify@") for ref in references)
+
+
+def test_every_remote_action_is_pinned_by_commit_sha_with_a_version_comment():
+    found = violations(GITHUB_DIR)
+    assert not found, "tag-pinned or uncommented actions:\n" + "\n".join(found)
