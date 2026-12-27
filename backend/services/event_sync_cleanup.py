@@ -34,6 +34,35 @@ class UncertainMutationError(RuntimeError):
     """PATCH started, but its outcome could not be confirmed."""
 
 
+class PendingChangeError(RuntimeError):
+    """Another Event Sync change on the channel is still unresolved."""
+
+
+#: Why the rollback could not resolve a change the run left uncertain (bead
+#: dhjgy), as ``uncertainReason`` on its ``streams_not_restored`` line. A
+#: retry can succeed after the first three; after the others it would stop
+#: at the same change.
+RETRYABLE_UNCERTAIN_REASONS = frozenset({
+    "fresh_read_failed",       # the channel or stream could not be read
+    "verification_mismatch",   # the read-back did not show the pre-run state
+    "write_failed",            # Dispatcharr or the journal write failed
+})
+UNCERTAIN_REASONS = RETRYABLE_UNCERTAIN_REASONS | {
+    "identity_changed",        # the channel or stream is no longer the one the run changed
+    "native_protected",        # removing the stream would detach a native stream
+    "change_pending",          # another unresolved change on the channel blocks writes
+    "unresolvable",            # the journal does not describe an inverse
+}
+
+
+class _Unresolved(Exception):
+    """The inverse of one change stopped for ``reason`` (bead dhjgy)."""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
 @contextmanager
 def _session():
     # StaticPool readers may roll back a shared DBAPI connection. Keep these
@@ -336,7 +365,14 @@ async def plan_cleanup(client, rule_id: int, config: dict) -> dict:
     return plan
 
 
-def write_intent(operation: dict, batch_id: str, channel: dict, before: list, after: list) -> int:
+def write_intent(operation: dict, batch_id: str, channel: dict, before: list, after: list,
+                 resolving: int | None = None) -> int:
+    """Record the intent of one Event Sync write before it is sent.
+
+    Refuses while any Event Sync change on the channel is pending, except
+    ``resolving``: the run's own uncertain change whose inverse this intent
+    is (bead dhjgy).
+    """
     with _session() as session:
         session.execute(text("BEGIN IMMEDIATE"))
         if not str(batch_id).startswith("undo:"):
@@ -351,9 +387,10 @@ def write_intent(operation: dict, batch_id: str, channel: dict, before: list, af
                 raise ValueError("rule configuration or identity changed before intent")
         pending = session.query(JournalEntry).filter(
             JournalEntry.category == "event_sync", JournalEntry.entity_id == channel["id"],
+            JournalEntry.id != (resolving or 0),
         ).all()
         if any(json.loads(row.after_value or "{}").get("state") in {"intent", "uncertain"} for row in pending):
-            raise RuntimeError("uncertain prior Event Sync mutation blocks further writes")
+            raise PendingChangeError("uncertain prior Event Sync mutation blocks further writes")
         entry = JournalEntry(
             category="event_sync", action_type="merge_stream" if operation["action"] == "attach" else "detach_stream",
             entity_id=channel["id"], entity_name=channel.get("name") or str(channel["id"]),
@@ -498,7 +535,7 @@ def _resume_intent(undo_id: int, rid: int, channel: dict, before: list, after: l
             JournalEntry.id.notin_([rid, undo_id]),
         ).all()
         if any(json.loads(row.after_value or "{}").get("state") in {"intent", "uncertain"} for row in pending):
-            raise RuntimeError("uncertain prior Event Sync mutation blocks further writes")
+            raise PendingChangeError("uncertain prior Event Sync mutation blocks further writes")
         intent = session.get(JournalEntry, undo_id)
         if intent is None:
             raise RuntimeError("intent unavailable")
@@ -509,14 +546,17 @@ def _resume_intent(undo_id: int, rid: int, channel: dict, before: list, after: l
         session.commit()
 
 
-def _not_restored(entries: list, names: dict, uncertain: int | None) -> list[dict]:
+def _not_restored(entries: list, names: dict, uncertain: dict) -> list[dict]:
     """The run's changes a failed rollback left, newest first.
 
     One line per change not yet reverted, in the shape of the Channel
     Pipeline rollback's ``streams_not_restored`` (bead hjtln.34): a stream
     the run attached is ``remove_failed``, one it detached
-    ``restore_failed``. The change the run itself left uncertain, at which
-    the rollback stopped, also carries ``uncertain`` True.
+    ``restore_failed``. A change in ``uncertain`` (journal id to reason or
+    None) also carries ``uncertain`` True: one the run itself left
+    uncertain, or the one the rollback stopped at without inverting it.
+    When the rollback tried and could not resolve it, ``uncertainReason``
+    says why (bead dhjgy, :data:`UNCERTAIN_REASONS`).
     """
     lines = []
     for rid, data in entries:
@@ -528,13 +568,31 @@ def _not_restored(entries: list, names: dict, uncertain: int | None) -> list[dic
             "streamId": op.get("stream_id"),
             "reason": "remove_failed" if op.get("action") == "attach" else "restore_failed",
         }
-        if rid == uncertain:
+        if rid in uncertain:
             line["uncertain"] = True
+            if uncertain[rid]:
+                line["uncertainReason"] = uncertain[rid]
         lines.append(line)
     return lines
 
 
-async def rollback_batch(client, batch_id: str, expected_count: int | None = None) -> dict:
+#: Marks an inverse that resolves a change the run left uncertain (bead
+#: dhjgy), so that change stays out of the journal count after it is
+#: reverted, as the run's saved changes never held it.
+_RESOLVES_RUN_UNCERTAIN = "resolves_run_uncertain"
+
+#: Stage of one inverse at which an unexpected error stopped it, to reason.
+_STAGE_REASONS = {
+    "read": "fresh_read_failed",
+    "intent": "write_failed",
+    "write": "write_failed",
+    "verify": "fresh_read_failed",
+    "record": "write_failed",
+}
+
+
+async def rollback_batch(client, batch_id: str, expected_count: int | None = None,
+                         resolve_uncertain: bool = False) -> dict:
     """Invert a run's Event Sync changes, newest first, stopping at the first
     that fails.
 
@@ -543,8 +601,23 @@ async def rollback_batch(client, batch_id: str, expected_count: int | None = Non
     inverse an earlier attempt started (bead hjtln.34): the inverse removes,
     or puts back, one stream id on a fresh read, and a read-back confirms
     it, so the retry reaches the same state whether or not the earlier
-    write landed. A change the run itself left uncertain is not inverted:
-    the attempt stops there with ``uncertain_cleanup_outcome``.
+    write landed.
+
+    A change the run itself left uncertain (its write's outcome unknown) is
+    inverted the same way when ``resolve_uncertain`` is set (bead dhjgy):
+    the inverse restores the stream's pre-run state whatever the run's
+    write did, and the change is marked reverted only once a read confirms
+    that state. Until then it stays uncertain, which keeps refusing later
+    Event Sync writes on its channel, and an attempt that cannot resolve it
+    stops with ``uncertain_cleanup_unresolved`` and ``uncertain_reason``.
+    Without ``resolve_uncertain`` (the prepared-plan replay compensation,
+    which runs while the failed write may still land) the attempt stops
+    there with ``uncertain_cleanup_outcome``, as does any change whose
+    journal describes no inverse.
+
+    ``expected_count`` is the number of changes the run saved. Those are
+    the changes it confirmed, so the changes it left uncertain are not
+    counted against it.
     """
     try:
         with _session() as session:
@@ -566,75 +639,144 @@ async def rollback_batch(client, batch_id: str, expected_count: int | None = Non
     except Exception:
         logger.exception("[EVENT-SYNC] Recovery history unavailable")
         return {"success": False, "error": "cleanup_history_unavailable"}
-    if expected_count is not None and len(entries) != expected_count:
-        return {"success": False, "error": "cleanup_history_incomplete_or_expired"}
+    def own_inverse(rid: int) -> list:
+        return undos.get(_undo_batch(batch_id, rid), [])
+
+    def left_uncertain_by_run(rid: int, data: dict) -> bool:
+        # The rollback writes its inverse intent before it marks a change
+        # uncertain, so an open change with no inverse row is the run's. One
+        # whose inverse carries the marker was the run's before it resolved.
+        own = own_inverse(rid)
+        if not own:
+            return data.get("state") in {"intent", "uncertain"}
+        return len(own) == 1 and (own[0][1].get("operation") or {}).get(_RESOLVES_RUN_UNCERTAIN) is True
+
+    run_uncertain = {rid for rid, data in entries if left_uncertain_by_run(rid, data)}
+    saved = len(entries) - len(run_uncertain)
+    if expected_count is not None and saved != expected_count:
+        return {"success": False, "error": "cleanup_history_incomplete_or_expired",
+                "journal_count": saved}
     if not entries:
         return {"success": False, "error": "cleanup_history_missing_or_expired"}
     touched = 0
     reverted: set[int] = set()
 
-    def failed(error: str, uncertain: int | None = None) -> dict:
+    def failed(error: str, stop: int | None = None, reason: str | None = None) -> dict:
         left = [(i, {**d, "state": "reverted"} if i in reverted else d) for i, d in entries]
-        return {
+        flags = {rid: None for rid in run_uncertain}
+        if stop is not None:
+            flags[stop] = reason
+        result = {
             "success": False, "error": error, "entities_restored": touched,
-            "streams_not_restored": _not_restored(left, names, uncertain),
+            "streams_not_restored": _not_restored(left, names, flags),
         }
+        if reason:
+            result["uncertain_reason"] = reason
+        return result
 
     for rid, data in entries:
         if data.get("state") == "reverted":
             continue
-        own = undos.get(_undo_batch(batch_id, rid), [])
+        own = own_inverse(rid)
+        by_run = rid in run_uncertain
+        if by_run and not resolve_uncertain:
+            return failed("uncertain_cleanup_outcome", stop=rid)
         # An inverse this rollback started and did not finish: its intent is
         # still open, or it was confirmed but the change was not marked
-        # reverted after it.
+        # reverted after it. A run-left change can still read "intent" if
+        # marking it uncertain failed after its inverse intent was written.
         resume = (len(own) == 1 and own[0][1].get("state") in {"intent", "reverted"}
-                  and data.get("state") in {"confirmed", "uncertain"})
-        if not resume and (own or data.get("state") != "confirmed"):
-            return failed("uncertain_cleanup_outcome", uncertain=rid)
+                  and (data.get("state") in {"confirmed", "uncertain"}
+                       or (by_run and data.get("state") == "intent")))
+        fresh = not own and (data.get("state") == "confirmed" or by_run)
+        if not resume and not fresh:
+            return failed("uncertain_cleanup_outcome", stop=rid,
+                          reason="unresolvable" if resolve_uncertain else None)
         try:
-            op = data["operation"]
-            if any(not valid_id(op.get(k)) for k in ("channel_id", "stream_id", "stream_account", "rule_id")):
-                raise ValueError("malformed recovery identity")
-            channel = await client.get_channel(op["channel_id"])
-            if (not valid_id(channel.get("id")) or channel["id"] != op["channel_id"]
-                    or not _uuid(channel.get("uuid")) or _uuid(channel.get("uuid")) != op["channel_uuid"]):
-                raise ValueError("channel identity changed")
-            streams = await client.get_streams_by_ids([op["stream_id"]])
-            if (len(streams) != 1 or not valid_id(streams[0].get("id")) or not valid_id(streams[0].get("m3u_account"))
-                    or streams[0].get("id") != op["stream_id"] or streams[0].get("m3u_account") != op["stream_account"]):
-                raise ValueError("stream identity unavailable")
-            before = _ids(channel)
-            sid = op["stream_id"]
-            if op["action"] == "attach":
-                # Same rule as cleanup, so rollback never detaches a native stream.
-                if native_guard(channel, streams[0],
-                                await _native_groups_for(client, channel, streams[0], op["config"])):
-                    raise ValueError("native attachment protected")
-                after = [s for s in before if s != sid]
-            elif op["action"] == "detach":
-                after = before if sid in before else [*before, sid]
-            else:
-                raise ValueError("unknown recovery action")
-            # Persist inverse intent in a separate batch so retry never inverts
-            # an inverse. A retry reuses the intent an earlier attempt left
-            # and recomputes it from this read; it never guesses an outcome.
-            if resume:
-                undo_id = own[0][0]
-                _resume_intent(undo_id, rid, channel, before, after)
-            else:
-                undo = {**op, "action": "detach" if op["action"] == "attach" else "attach"}
-                undo_id = write_intent(undo, _undo_batch(batch_id, rid), channel, before, after)
-            _outcome(rid, "uncertain")
-            if after != before:
-                await client.update_channel(channel["id"], {"streams": after})
-                actual = await client.get_channel(channel["id"])
-                if _uuid(actual.get("uuid")) != op["channel_uuid"] or _ids(actual) != after:
-                    raise ValueError("inverse outcome uncertain")
-                touched += 1
-            _outcome(undo_id, "reverted")
-            _outcome(rid, "reverted")
+            touched += await _invert_one(client, batch_id, rid, data, own if resume else None, by_run)
             reverted.add(rid)
-        except Exception:
-            logger.exception("[EVENT-SYNC] Surgical cleanup rollback failed")
+        except Exception as error:
+            reason = getattr(error, "reason", None) or "write_failed"
+            if by_run:
+                logger.warning("[EVENT-SYNC] Change %s the run left uncertain is still "
+                               "unresolved: %s", rid, reason)
+                return failed("uncertain_cleanup_unresolved", stop=rid, reason=reason)
+            logger.warning("[EVENT-SYNC] Surgical cleanup rollback failed: %s", reason)
             return failed("cleanup_rollback_failed")
     return {"success": True, "surgical_unmerge": True, "entities_removed": 0, "entities_restored": touched}
+
+
+async def _invert_one(client, batch_id: str, rid: int, data: dict, resume: list | None,
+                      by_run: bool) -> int:
+    """Invert journal row ``rid`` on a fresh read; return the writes made (0 or 1).
+
+    ``resume`` is the inverse row an earlier attempt left, if any. Raises
+    :class:`_Unresolved` naming why the inverse stopped; the change is
+    marked reverted only after a read shows the pre-run state.
+    """
+    stage = "read"
+    try:
+        op = data["operation"]
+        if not isinstance(op, dict) or any(
+            not valid_id(op.get(k)) for k in ("channel_id", "stream_id", "stream_account", "rule_id")
+        ):
+            raise _Unresolved("unresolvable")
+        channel = await client.get_channel(op["channel_id"])
+        if not isinstance(channel, dict) or not valid_id(channel.get("id")) or not _uuid(channel.get("uuid")):
+            raise ValueError("channel read unusable")
+        if channel["id"] != op["channel_id"] or _uuid(channel["uuid"]) != op["channel_uuid"]:
+            raise _Unresolved("identity_changed")
+        streams = await client.get_streams_by_ids([op["stream_id"]])
+        if not isinstance(streams, list):
+            raise ValueError("stream read unusable")
+        if (len(streams) != 1 or not valid_id(streams[0].get("id")) or not valid_id(streams[0].get("m3u_account"))
+                or streams[0].get("id") != op["stream_id"] or streams[0].get("m3u_account") != op["stream_account"]):
+            raise _Unresolved("identity_changed")
+        before = _ids(channel)
+        sid = op["stream_id"]
+        if op["action"] == "attach":
+            # Same rule as cleanup, so rollback never detaches a native stream.
+            if native_guard(channel, streams[0],
+                            await _native_groups_for(client, channel, streams[0], op["config"])):
+                raise _Unresolved("native_protected")
+            after = [s for s in before if s != sid]
+        elif op["action"] == "detach":
+            after = before if sid in before else [*before, sid]
+        else:
+            raise _Unresolved("unresolvable")
+        # Persist inverse intent in a separate batch so retry never inverts
+        # an inverse. A retry reuses the intent an earlier attempt left
+        # and recomputes it from this read; it never guesses an outcome.
+        stage = "intent"
+        if resume:
+            undo_id = resume[0][0]
+            _resume_intent(undo_id, rid, channel, before, after)
+        else:
+            undo = {**op, "action": "detach" if op["action"] == "attach" else "attach"}
+            if by_run:
+                undo[_RESOLVES_RUN_UNCERTAIN] = True
+            undo_id = write_intent(undo, _undo_batch(batch_id, rid), channel, before, after,
+                                   resolving=rid if by_run else None)
+        stage = "record"
+        _outcome(rid, "uncertain")
+        written = 0
+        if after != before:
+            stage = "write"
+            await client.update_channel(channel["id"], {"streams": after})
+            stage = "verify"
+            actual = await client.get_channel(channel["id"])
+            if _uuid(actual.get("uuid")) != op["channel_uuid"] or _ids(actual) != after:
+                raise _Unresolved("verification_mismatch")
+            written = 1
+        # With no write, the fresh read above already shows the pre-run state.
+        stage = "record"
+        _outcome(undo_id, "reverted")
+        _outcome(rid, "reverted")
+        return written
+    except _Unresolved:
+        raise
+    except PendingChangeError as error:
+        raise _Unresolved("change_pending") from error
+    except Exception as error:
+        logger.exception("[EVENT-SYNC] Surgical cleanup rollback step failed (%s)", stage)
+        raise _Unresolved(_STAGE_REASONS[stage]) from error

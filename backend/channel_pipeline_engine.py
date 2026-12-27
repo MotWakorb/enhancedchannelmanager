@@ -697,6 +697,26 @@ def _revert_in_progress_result(execution_id: int) -> dict:
 #: still left 'pending' or 'running' to 'interrupted' or 'abandoned'.
 _UNFINISHED_RUN_STATUSES = frozenset({"pending", "running"})
 
+#: Why an Event Sync cleanup rollback could not resolve a change the run
+#: left uncertain (bead dhjgy), keyed by ``uncertainReason``
+#: (``services.event_sync_cleanup.UNCERTAIN_REASONS``).
+_UNCERTAIN_REASON_TEXT = {
+    "fresh_read_failed": "the channel or stream could not be read from Dispatcharr",
+    "verification_mismatch": (
+        "reading the channel back after the write did not show its pre-run streams"
+    ),
+    "write_failed": "the write to Dispatcharr or to the journal failed",
+    "identity_changed": (
+        "it is no longer the channel the run changed, or the stream is gone "
+        "or on another account"
+    ),
+    "native_protected": (
+        "taking the stream off would detach a stream Dispatcharr's auto-sync put there"
+    ),
+    "change_pending": "another Event Sync change on that channel is still unconfirmed",
+    "unresolvable": "its journal record does not describe a change the rollback can undo",
+}
+
 
 def _run_still_running_result(execution_id: int) -> dict:
     """The refusal a revert gets while the run it would revert is running."""
@@ -1562,7 +1582,10 @@ class ChannelPipelineEngine:
                     return {"success": False, "error": "Cleanup rollback cannot safely restore mixed non-stream mutations"}
                 # End the reader transaction before private intent writes or HTTP.
                 session.close()
-                result = await rollback_batch(self.client, str(execution_id), expected_count=len(modified))
+                result = await rollback_batch(
+                    self.client, str(execution_id), expected_count=len(modified),
+                    resolve_uncertain=True,
+                )
                 if result["success"]:
                     execution = session.get(ChannelPipelineExecution, execution_id)
                     execution.status = "rolled_back"
@@ -9043,13 +9066,19 @@ class ChannelPipelineEngine:
         marks a run rolled back with changes left, so every change it lists
         holds the run open, and the flag keeps what the retry reads (the
         saved entities it counts the journal against, and the journal rows)
-        past retention (beads hjtln.19 and hjtln.35). A change the run
-        itself left uncertain is flagged too, so it is kept and shown in the
-        execution list, not aged out; the result does not call that one
-        retryable, because the rollback will not invert it, so the route
-        answers 400 with the error below. ``cleanup_error`` keeps the
-        rollback's own error code.
+        past retention (beads hjtln.19 and hjtln.35).
+
+        A change the run itself left uncertain is resolved by the rollback's
+        inverse (bead dhjgy). When that could not be confirmed the change
+        stays uncertain and is listed with ``uncertainReason``. If a retry
+        can still resolve it (the read or write failed, or the read-back did
+        not match) the result is retryable; otherwise, and for a change
+        whose journal describes no inverse, it is not, so the route answers
+        400 with the error below, which names the change and why.
+        ``cleanup_error`` keeps the rollback's own error code.
         """
+        from services.event_sync_cleanup import RETRYABLE_UNCERTAIN_REASONS
+
         left = result["streams_not_restored"]
         execution = session.get(ChannelPipelineExecution, execution_id)
         self._record_rollback_outcome(execution, True, streams_not_restored=left)
@@ -9058,19 +9087,40 @@ class ChannelPipelineEngine:
             "[AUTO-CREATE-ENGINE] Event Sync cleanup rollback of execution %s "
             "left %s change(s): %s", execution_id, len(left), result["error"],
         )
-        if result["error"] == "uncertain_cleanup_outcome":
+        error = result["error"]
+        reason = result.get("uncertain_reason")
+        stop = left[0]
+        change = (
+            f"stream {stop.get('streamId')} on "
+            f"{stop.get('channelName') or stop.get('channelId')}"
+        )
+        why = _UNCERTAIN_REASON_TEXT.get(reason)
+        if error == "uncertain_cleanup_outcome" or (
+            error == "uncertain_cleanup_unresolved" and reason not in RETRYABLE_UNCERTAIN_REASONS
+        ):
             fields = {
                 "retryable": False,
                 "error": (
                     f"Rollback of execution {execution_id} stopped at an Event "
                     f"Sync change whose outcome the run could not confirm "
-                    f"(stream {left[0].get('streamId')} on "
-                    f"{left[0].get('channelName') or left[0].get('channelId')}). "
-                    f"Newer changes were reverted; that change and the "
+                    f"({change})"
+                    + (f": {why}" if why else "")
+                    + f". Newer changes were reverted; that change and the "
                     f"{len(left) - 1} older one(s) listed on the execution were "
                     f"not. The run was not marked rolled back and is kept, so "
                     f"the record is not lost to retention; retrying stops at "
                     f"the same change."
+                ),
+            }
+        elif error == "uncertain_cleanup_unresolved":
+            fields = {
+                "retryable": True,
+                "error": (
+                    f"Rollback of execution {execution_id} is incomplete: the "
+                    f"Event Sync change whose outcome the run could not confirm "
+                    f"({change}) is still unconfirmed, because {why}. It still "
+                    f"blocks later Event Sync cleanup on that channel. The run "
+                    f"was not marked rolled back; retry the rollback."
                 ),
             }
         else:
