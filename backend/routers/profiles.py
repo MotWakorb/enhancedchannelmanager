@@ -10,6 +10,7 @@ import time
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from dispatcharr_client import DispatcharrClient, get_client, upstream_http_exception
+from locked_stream_profiles import locked_stream_profile_report
 from log_utils import redact_exception, redact_exception_text
 from profile_recovery import recovery_binding, recovery_destination_matches, recovery_operator
 
@@ -44,6 +45,35 @@ async def get_stream_profiles():
     except Exception as e:
         logger.error("[PROFILES] Failed to fetch stream profiles: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
+
+
+@router.get("/api/stream-profiles/locked-report")
+async def get_locked_stream_profile_report():
+    """Name the locked stream profiles that are not Dispatcharr built-ins.
+
+    Earlier ECM restores could create such profiles and Dispatcharr refuses to
+    delete them (bead owwh7). Read-only: nothing is sent to Dispatcharr but the
+    profile list read.
+    """
+    logger.debug("[PROFILES] GET /stream-profiles/locked-report")
+    client = get_client()
+    try:
+        profiles = await client.get_stream_profiles()
+    except Exception as e:
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning("[PROFILES] Locked stream profile report rejected by Dispatcharr: %s", redact_exception_text(e))
+            raise mapped
+        logger.error("[PROFILES] Failed to read stream profiles for the locked report: %s", redact_exception(e))
+        raise HTTPException(status_code=500, detail="Internal server error")
+    report = locked_stream_profile_report(profiles)
+    if report["profiles"]:
+        logger.info(
+            "[PROFILES] %d locked stream profile(s) are not Dispatcharr built-ins: ids %s",
+            len(report["profiles"]),
+            [p["id"] for p in report["profiles"]],
+        )
+    return report
 
 
 @stream_profile_admin_router.post("/api/stream-profiles")

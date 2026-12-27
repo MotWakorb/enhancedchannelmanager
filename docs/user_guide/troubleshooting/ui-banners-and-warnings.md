@@ -153,6 +153,17 @@ The restore otherwise succeeded. The banner lists the affected channels, with a
 link to each in Dispatcharr when a Dispatcharr URL is configured. Not
 dismissible.
 
+### Locked stream profiles that are not built in
+
+> Dispatcharr has *N* locked stream profiles that are not one of its built-in profiles: ...
+
+Shown in the **Stream Profiles** dialog in M3U Manager. It names each locked
+profile, with its id, that is not one of Dispatcharr's five built-ins. ECM
+restores before 0.18.2-0284 could create such profiles, and Dispatcharr refuses
+to edit or delete them. Not dismissible: it clears once the profiles are gone.
+The MCP `list_stream_profiles` tool reports the same warning. See
+[A stream profile is locked and cannot be deleted](../backup-restore/troubleshoot-restore.md#a-stream-profile-is-locked-and-cannot-be-deleted).
+
 ## Health and connectivity
 
 ### The service status pill
