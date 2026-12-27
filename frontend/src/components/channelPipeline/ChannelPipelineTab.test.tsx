@@ -3372,6 +3372,59 @@ describe('ChannelPipelineTab', () => {
       expect(screen.getByTestId('revert-skipped-count').textContent).toBe('1');
     });
 
+    // Bead ew4p6: a run-created group Dispatcharr will not delete because an
+    // M3U account links it is left in place. Named with the reason, but the
+    // restore finished, so it is neither a failure nor a retry prompt.
+    it('names a group left in place because an M3U account links it', async () => {
+      await confirmRevertWith({
+        success: true,
+        removed_channels: 0,
+        restored_channels: 4,
+        skipped_channels: [],
+        failed_channels: [],
+        entities_not_reverted: [
+          {
+            entityType: 'group', entityId: 77, entityName: 'Sports',
+            reason: 'rejected', statusCode: 400, refusal: 'm3u_account_linked',
+          },
+        ],
+      });
+
+      const left = screen.getByTestId('revert-left-in-place');
+      expect(within(left).getByText(/left in place/i)).toBeInTheDocument();
+      expect(left).toHaveTextContent(
+        'Dispatcharr refused to delete the group Sports because it is linked to an M3U account (HTTP 400).',
+      );
+      expect(screen.getByTestId('revert-left-in-place-count').textContent).toBe('1');
+      expect(screen.queryByTestId('revert-partial-failure')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('revert-failed-channels')).not.toBeInTheDocument();
+    });
+
+    // Bead 9bnrd: any delete Dispatcharr refused for good leaves the entity
+    // in place, a channel as well as a group.
+    it('names a channel whose delete Dispatcharr refused for good', async () => {
+      await confirmRevertWith({
+        success: true,
+        removed_channels: 0,
+        restored_channels: 4,
+        skipped_channels: [],
+        failed_channels: [],
+        entities_not_reverted: [
+          {
+            entityType: 'channel', entityId: 900, entityName: 'New Sports',
+            reason: 'rejected', statusCode: 422,
+          },
+        ],
+      });
+
+      const left = screen.getByTestId('revert-left-in-place');
+      expect(left).toHaveTextContent(
+        'Dispatcharr refused to delete the channel New Sports (HTTP 422).',
+      );
+      expect(screen.getByTestId('revert-left-in-place-count').textContent).toBe('1');
+      expect(screen.queryByTestId('revert-partial-failure')).not.toBeInTheDocument();
+    });
+
     it('renders a response without skipped_channels from an older server', async () => {
       await confirmRevertWith({
         success: true,
@@ -3383,6 +3436,7 @@ describe('ChannelPipelineTab', () => {
       expect(screen.getByTestId('revert-restored-count').textContent).toBe('3');
       expect(screen.queryByTestId('revert-skipped-channels')).not.toBeInTheDocument();
       expect(screen.queryByTestId('revert-dropped-references')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('revert-left-in-place')).not.toBeInTheDocument();
     });
 
     // Bead hjtln.38: a stream, group or EPG entry deleted since the run is

@@ -3345,6 +3345,39 @@ def _skipped_deleted_suffix(result: dict) -> str:
     return f", skipped {len(skipped)} not found since the run (channels {shown}{more})"
 
 
+def _left_in_place_label(item: dict) -> str:
+    """``"<type> <id>: <why>"`` for one entity a snapshot restore left in
+    place: the recognised M3U-link refusal, else the HTTP status."""
+    if item.get("refusal") == "m3u_account_linked":
+        why = "linked to an M3U account"
+    else:
+        why = f"HTTP {item.get('statusCode')}"
+    return f"{item.get('entityType')} {item.get('entityId')}: {why}"
+
+
+def _left_in_place_suffix(result: dict) -> str:
+    """The journal's note on run-created channels and groups a snapshot
+    restore left in place because Dispatcharr refused their delete for good
+    (beads ew4p6 and 9bnrd), naming the first
+    :data:`_MAX_JOURNALED_SKIPPED_IDS` with the reason and counting the rest;
+    empty when there are none."""
+    left = [
+        item for item in result.get("entities_not_reverted") or []
+        if isinstance(item, dict)
+    ]
+    if not left:
+        return ""
+    shown = "; ".join(
+        _left_in_place_label(item) for item in left[:_MAX_JOURNALED_SKIPPED_IDS]
+    )
+    hidden = len(left) - _MAX_JOURNALED_SKIPPED_IDS
+    more = f"; and {hidden} more" if hidden > 0 else ""
+    return (
+        f", left {len(left)} created item(s) in place that Dispatcharr "
+        f"refused to delete ({shown}{more})"
+    )
+
+
 #: How the journal names each kind of reference a restore dropped.
 _DROPPED_REFERENCE_LABELS = {
     "streams": "stream",
@@ -3489,6 +3522,7 @@ async def rollback_auto_creation_execution(
                     f"restored {restored} channel(s)"
                     + _skipped_deleted_suffix(result)
                     + _dropped_references_suffix(result)
+                    + _left_in_place_suffix(result)
                     + (f", {failed} failed" if failed else "")
                 )
             else:
@@ -3658,7 +3692,12 @@ async def restore_auto_creation_snapshot(
     or EPG entry a read confirms Dispatcharr no longer has is listed in
     ``dropped_references`` with its ``result``: a stream is ``removed`` from
     the list, the group is ``kept_current`` (left out of the write), the EPG
-    entry is ``set_to_none`` (bead hjtln.38).
+    entry is ``set_to_none`` (bead hjtln.38). A channel or group the run
+    created whose delete Dispatcharr refused for good (a permanent 4xx, as
+    the no-snapshot rollback classifies it) is left in place and listed in
+    ``entities_not_reverted`` with its ``statusCode``, plus ``refusal``
+    ``m3u_account_linked`` for a group an M3U account links; it is not a
+    failure and does not hold the run open (beads ew4p6 and 9bnrd).
 
     Status codes:
       * 400 — ``confirm`` not set (warning unacknowledged), or the execution is
@@ -3735,6 +3774,7 @@ async def restore_auto_creation_snapshot(
                     f"restored {restored} channel(s)"
                     + _skipped_deleted_suffix(result)
                     + _dropped_references_suffix(result)
+                    + _left_in_place_suffix(result)
                     + (f", {failed} failed" if failed else "")
                 ),
             )

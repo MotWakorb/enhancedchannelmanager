@@ -376,6 +376,12 @@ def upstream_error_detail(exc: Exception) -> Optional[str]:
     status_code, body, upstream = _upstream_failure(exc)
     if status_code is None:
         return None
+    return _upstream_detail_text(status_code, body, upstream)
+
+
+def _upstream_detail_text(status_code: int, body: str, upstream: str) -> str:
+    """The fixed sentence naming ``upstream`` and the status, then the body's
+    safe message after a colon when it has one (bead rd8k1)."""
     generic = _generic_upstream_detail(status_code, upstream)
     message = _safe_upstream_message(body, upstream)
     if not message:
@@ -404,9 +410,14 @@ def scrub_upstream_error_text(text):
     For text stored before enhancedchannelmanager-bvv0m (pipeline execution
     logs and ``error_message``), applied when the API returns it; nothing
     stored is rewritten. Each embedded ``"... failed: <status> - <JSON body>"``
-    becomes the safe detail ``upstream_error_detail`` gives, and httpx
-    ``raise_for_status`` text (which names the internal request URL) becomes
-    the fixed message for its status. Then the whole text gets the detail scrub (URLs dropped, credentials masked), keeping its
+    becomes ``"failed: "`` and the safe detail ``upstream_error_detail``
+    gives for that error: the fixed sentence naming the upstream and the
+    HTTP status, then the body's safe message (bead 6qem7). The upstream is
+    named, as there, from the fixed client-error prefix right before
+    ``failed:`` (:data:`_FAILURE_PREFIX_UPSTREAMS`), otherwise "The remote
+    server". httpx ``raise_for_status`` text (which names the internal
+    request URL, and no upstream ECM can trust) becomes the fixed sentence
+    for its status, naming "The remote server". Then the whole text gets the detail scrub (URLs dropped, credentials masked), keeping its
     line breaks, bounded to ``_STORED_ERROR_MAX_CHARS``. A body that is not
     complete JSON (HTML, or JSON cut short by an earlier summary bound) is
     left to that scrub. Every string takes the full scrub; already-safe text
@@ -449,12 +460,17 @@ def scrub_upstream_error_text(text):
             continue
         if not isinstance(value, (dict, list)):
             continue
-        detail = _format_upstream_detail(int(match.group(1)), text[match.end():end])
+        prefix = _FAILURE_PREFIX_RE.search(text, pos, match.start())
+        upstream = _FAILURE_PREFIX_UPSTREAMS[prefix.group(1)] if prefix else UNNAMED_UPSTREAM_NAME
+        detail = _upstream_detail_text(
+            int(match.group(1)), text[match.end():end], upstream
+        )
         parts.append(f"{text[pos:match.start()]}failed: {detail}")
         pos = end
     parts.append(text[pos:])
     text = _HTTPX_STATUS_TEXT_RE.sub(
-        lambda m: _generic_upstream_detail(int(m.group(1))), "".join(parts)
+        lambda m: _generic_upstream_detail(int(m.group(1)), UNNAMED_UPSTREAM_NAME),
+        "".join(parts),
     )
     return _scrub_upstream_text(
         text,

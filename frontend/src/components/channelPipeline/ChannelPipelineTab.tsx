@@ -183,25 +183,38 @@ const describeStreamsNotRemoved = (items: StreamNotRestored[]): string => {
   );
 };
 
+/** The sentence for one channel or group a rollback did not revert. */
+const describeEntityNotReverted = (e: EntityNotReverted): string => {
+  const label = `The ${e.entityType} ${e.entityName || `#${e.entityId}`}`;
+  if (e.reason === 'delete_failed') return `${label} could not be deleted.`;
+  if (e.reason === 'channel_deleted') return `${label} no longer exists in Dispatcharr.`;
+  if (e.reason === 'rejected') {
+    const target = `${label.charAt(0).toLowerCase()}${label.slice(1)}`;
+    if (e.refusal === 'm3u_account_linked') {
+      return `Dispatcharr refused to delete ${target} because it is linked to an M3U account (HTTP ${e.statusCode}).`;
+    }
+    return `Dispatcharr refused the change to ${target} (HTTP ${e.statusCode}).`;
+  }
+  return `${label} could not be put back to its earlier state.`;
+};
+
+/**
+ * The sentence for one run-created channel or group a snapshot restore left
+ * in place: every such entry is a delete Dispatcharr refused for good (beads
+ * ew4p6 and 9bnrd).
+ */
+const describeLeftInPlace = (e: EntityNotReverted): string => {
+  if (e.refusal === 'm3u_account_linked') return describeEntityNotReverted(e);
+  return `Dispatcharr refused to delete the ${e.entityType} ${e.entityName || `#${e.entityId}`} (HTTP ${e.statusCode}).`;
+};
+
 /**
  * The sentences for channels or groups the rollback did not revert (bead
  * hjtln.17).
  */
 const describeEntitiesNotReverted = (items: EntityNotReverted[]): string => {
   const count = items.length;
-  const lines = items.map((e) => {
-    const label = `The ${e.entityType} ${e.entityName || `#${e.entityId}`}`;
-    if (e.reason === 'delete_failed') return `${label} could not be deleted.`;
-    if (e.reason === 'channel_deleted') return `${label} no longer exists in Dispatcharr.`;
-    if (e.reason === 'rejected') {
-      const target = `${label.charAt(0).toLowerCase()}${label.slice(1)}`;
-      if (e.refusal === 'm3u_account_linked') {
-        return `Dispatcharr refused to delete ${target} because it is linked to an M3U account (HTTP ${e.statusCode}).`;
-      }
-      return `Dispatcharr refused the change to ${target} (HTTP ${e.statusCode}).`;
-    }
-    return `${label} could not be put back to its earlier state.`;
-  });
+  const lines = items.map(describeEntityNotReverted);
   return (
     `${count} channel${count === 1 ? ' or group was' : 's or groups were'} not reverted: ` +
     lines.join(' ')
@@ -2503,6 +2516,14 @@ export function ChannelPipelineTab({ userTimezone = '' }: ChannelPipelineTabProp
                     </span>
                   </div>
                 )}
+                {(revertResult.entities_not_reverted ?? []).length > 0 && (
+                  <div className="detail-row">
+                    <span className="detail-label">Left in place:</span>
+                    <span data-testid="revert-left-in-place-count">
+                      {(revertResult.entities_not_reverted ?? []).length}
+                    </span>
+                  </div>
+                )}
                 {revertResult.failed_channels.length > 0 && (
                   <div className="detail-row">
                     <span className="detail-label">Failed:</span>
@@ -2555,6 +2576,22 @@ export function ChannelPipelineTab({ userTimezone = '' }: ChannelPipelineTabProp
                             (ref.result && DROPPED_REFERENCE_RESULTS[ref.result]) ?? ''
                           }`}
                         </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {/* Beads ew4p6 and 9bnrd: a channel or group the run created
+                  whose delete Dispatcharr refused for good (such as a group
+                  an M3U account links). No retry can change that, so it is
+                  named, not counted as a failure. */}
+              {(revertResult.entities_not_reverted ?? []).length > 0 && (
+                <div className="revert-failed-channels" data-testid="revert-left-in-place">
+                  <h4 className="revert-failed-title">Left in place</h4>
+                  <ul className="revert-failed-list">
+                    {(revertResult.entities_not_reverted ?? []).map((e: EntityNotReverted) => (
+                      <li key={`${e.entityType}-${e.entityId}`} className="revert-failed-item">
+                        <span className="revert-failed-name">{describeLeftInPlace(e)}</span>
                       </li>
                     ))}
                   </ul>
