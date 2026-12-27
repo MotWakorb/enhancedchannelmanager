@@ -62,6 +62,12 @@ export async function exerciseTaskNotifications({ page, task }: PrivateTask, ena
       assert.ok(await matching.count() > 0)
     } else {
       assert.equal(await matching.count(), 0)
+      // Signal that the immediate check has run, so a test injecting a late item
+      // can wait on this instead of a wall-clock delay that a slow runner outruns.
+      await page.evaluate(signal => {
+        (window as unknown as Record<string, unknown>)[signal.flag] = true
+        window.dispatchEvent(new Event(signal.event))
+      }, IMMEDIATE_CHECK_SIGNAL)
       // A bounded negative observation, not a guessed task-completion sleep.
       let appeared = false
       try {
@@ -77,6 +83,12 @@ export async function exerciseTaskNotifications({ page, task }: PrivateTask, ena
     task.show_notifications = original
   }
 }
+
+/** Window flag and event the helper raises once its immediate count check has passed. */
+export const IMMEDIATE_CHECK_SIGNAL = {
+  flag: '__ecmImmediateNotificationCheckDone',
+  event: 'ecm:immediate-notification-check-done',
+} as const
 
 export const test = base.extend<{
   privateTask: PrivateTask
