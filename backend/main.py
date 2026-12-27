@@ -268,7 +268,7 @@ app.add_middleware(
 # ONLY, forward the profile-mutating route allowlist to the main process so
 # channel-profile writes + reconcile execute only there (the in-process lock is
 # authoritative). No-op in the main process. See tls/subprocess_proxy.py.
-from tls.subprocess_proxy import subprocess_proxy_middleware  # noqa: E402
+from tls.subprocess_proxy import MCP_SIDECAR_SCOPE_KEY, subprocess_proxy_middleware  # noqa: E402
 app.middleware("http")(subprocess_proxy_middleware)
 
 
@@ -774,6 +774,10 @@ async def auth_middleware(request: Request, call_next):
                     status_code=403,
                     content={"detail": mcp_refusal_detail_for_route(route)},
                 )
+            # In the HTTPS subprocess the proxy middleware, which runs inside
+            # this one, forwards every sidecar request to main, so main's
+            # single-use claim ledger decides for both listeners (bead kx1z3).
+            request.scope[MCP_SIDECAR_SCOPE_KEY] = True
 
         # Skip auth when it's not required or setup isn't complete
         if auth_settings.require_auth and auth_settings.setup_complete:
