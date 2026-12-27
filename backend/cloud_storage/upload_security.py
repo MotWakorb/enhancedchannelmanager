@@ -197,7 +197,6 @@ _NETWORK_ERROR_NAMES = frozenset({
     # httpx (TransportError also names google.auth's own transport error)
     "TransportError", "NetworkError", "ConnectError", "RemoteProtocolError",
     "ProtocolError",
-    # httplib2, under googleapiclient
     "ServerNotFoundError", "HttpLib2Error",
     # the stdlib
     "ConnectionError", "gaierror",
@@ -250,7 +249,6 @@ def _failure_category(error: BaseException) -> str:
         if status == 400 and _oauth_error_code(response) in _OAUTH_REFUSED_CLIENT_ERRORS:
             return "auth"
     elif "HttpError" in names:
-        # googleapiclient keeps the status on ``resp``; dropbox on the error.
         status = getattr(getattr(error, "resp", None), "status", None)
         if status is None:
             status = getattr(error, "status_code", None)

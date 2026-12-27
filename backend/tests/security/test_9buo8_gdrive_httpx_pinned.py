@@ -201,10 +201,23 @@ async def test_the_token_is_a_signed_jwt_bearer_grant(fake_drive, no_leaks):
     assert header == {"alg": "RS256", "typ": "JWT", "kid": PRIVATE_KEY_ID}
     assert claims["iss"] == CLIENT_EMAIL
     assert claims["aud"] == "https://oauth2.googleapis.com/token"
-    assert claims["scope"] == "https://www.googleapis.com/auth/drive.file"
     assert claims["exp"] - claims["iat"] == 3600
     token_request = next(r for r in drive.requests if r.headers["Host"] == TOKEN_HOST)
     assert "Authorization" not in token_request.headers
+
+
+@pytest.mark.asyncio
+async def test_the_signed_jwt_asks_for_the_full_drive_scope(fake_drive):
+    """``drive.file`` covers only files the app created or opened, so it cannot
+    see a folder or shared drive an operator creates and shares with the
+    service account. The scope is the full ``drive`` scope, exactly."""
+    drive = fake_drive()
+
+    await drive.adapter().test_connection()
+
+    (_header, claims), = drive.assertions
+    assert claims["scope"] == "https://www.googleapis.com/auth/drive"
+    assert gdrive_adapter._SCOPE == "https://www.googleapis.com/auth/drive"
 
 
 @pytest.mark.asyncio

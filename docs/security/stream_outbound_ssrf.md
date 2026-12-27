@@ -196,6 +196,14 @@ The controls:
 - The Folder ID, and every file or folder ID Drive returns, must match
   `[A-Za-z0-9_-]{1,256}` before it reaches a URL path.
 
+**Scope.** The token asks for the full Drive scope,
+`https://www.googleapis.com/auth/drive`. The narrower `drive.file` scope
+covers only files the app created or opened, so it cannot see a folder or
+shared drive that the operator creates and shares with the service account,
+which is how a target is set up. A service account reaches only what is shared
+with it, so its reach is exactly what the operator shares. Share only the
+backup folder or the backup shared drive with it, nothing else.
+
 Failures show fixed category text. The log gets the folder ID, the file name,
 the byte count and the exception type. It never gets Google's error text, the
 access token, the signed assertion, the private key or the upload-session URL.

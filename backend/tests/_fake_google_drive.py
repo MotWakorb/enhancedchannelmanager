@@ -48,7 +48,7 @@ ACCESS_TOKEN = "synthetic-google-access-token-9buo8"
 CLIENT_EMAIL = "ecm-backup@ecm-test.iam.gserviceaccount.com"
 PRIVATE_KEY_ID = "synthetic-private-key-id-9buo8"
 FOLDER_MIME = "application/vnd.google-apps.folder"
-SCOPE = "https://www.googleapis.com/auth/drive.file"
+SCOPE = "https://www.googleapis.com/auth/drive"
 JWT_GRANT = "urn:ietf:params:oauth:grant-type:jwt-bearer"
 
 

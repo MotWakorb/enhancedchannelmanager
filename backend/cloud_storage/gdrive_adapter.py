@@ -59,8 +59,12 @@ _ALLOWED_HOSTS = frozenset({"oauth2.googleapis.com", "www.googleapis.com"})
 # The JWT's audience is Google's token endpoint, whatever the key file says.
 _TOKEN_AUDIENCE = "https://oauth2.googleapis.com/token"
 _JWT_GRANT = "urn:ietf:params:oauth:grant-type:jwt-bearer"
-# Files this app creates or opens, as the SDK-based adapter asked for.
-_SCOPE = "https://www.googleapis.com/auth/drive.file"
+# The full Drive scope. ``drive.file`` covers only files this app created or
+# opened, so it cannot see a folder or shared drive the operator creates and
+# shares with the service account, which is how a target is set up. A service
+# account reaches only what is shared with it, so the reach is whatever the
+# operator shares: the backup folder or shared drive, nothing more.
+_SCOPE = "https://www.googleapis.com/auth/drive"
 _ASSERTION_LIFETIME = 3600
 # A cached token is renewed this long before Google says it expires.
 _TOKEN_MARGIN = 60
