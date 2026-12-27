@@ -7,10 +7,15 @@ import logging
 import time
 from typing import Literal, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, model_validator
 
-from auth import ResolveIsMcpServicePrincipalIfEnabled, require_admin_for
+from auth import (
+    ResolveIsMcpServicePrincipalIfEnabled,
+    request_presents_mcp_service_credential,
+    require_admin_for,
+)
+from auth.mcp_capabilities import mcp_task_refusal_detail
 from database import get_session
 from dispatcharr_client import get_client
 from log_utils import redact_exception, redact_exception_text, validator_refusal_text
@@ -63,9 +68,20 @@ def is_privileged_task_id(task_id: str) -> bool:
     )
 
 
-def _reject_mcp_privileged_task(task_id: str, caller_is_mcp: bool) -> None:
-    """Keep destructive and credential-bearing tasks under human authority."""
-    if caller_is_mcp and is_privileged_task_id(task_id):
+def _reject_mcp_task(task_id: str, caller_is_mcp: bool, request: Request) -> None:
+    """Keep tasks whose direct routes refuse the MCP sidecar under human authority.
+
+    Privileged tasks (destructive and credential-bearing) keep their own
+    refusal. Every other task is refused when it does what a route off the
+    sidecar's allow-list does (``auth.mcp_capabilities.MCP_TASK_ROUTES``, bead
+    8mijk). The sidecar is recognised by its credential as well as by the
+    principal, so the refusal holds in every auth posture, as the middleware's
+    allow-list does.
+    """
+    is_mcp = caller_is_mcp or request_presents_mcp_service_credential(request)
+    if not is_mcp:
+        return
+    if is_privileged_task_id(task_id):
         raise HTTPException(
             status_code=403,
             detail=(
@@ -73,6 +89,10 @@ def _reject_mcp_privileged_task(task_id: str, caller_is_mcp: bool) -> None:
                 "privileged task; a human operator admin is required"
             ),
         )
+    detail = mcp_task_refusal_detail(task_id)
+    if detail is not None:
+        logger.warning("[TASKS] MCP service principal refused task %s", task_id)
+        raise HTTPException(status_code=403, detail=detail)
 
 
 # -------------------------------------------------------------------------
@@ -651,10 +671,11 @@ async def get_task(task_id: str):
 async def update_task(
     task_id: str,
     config: TaskConfigUpdate,
+    http_request: Request,
     caller_is_mcp: bool = ResolveIsMcpServicePrincipalIfEnabled,
 ):
     """Update task configuration."""
-    _reject_mcp_privileged_task(task_id, caller_is_mcp)
+    _reject_mcp_task(task_id, caller_is_mcp, http_request)
     logger.debug("[TASKS] PATCH /api/tasks/%s", task_id)
     try:
         if (
@@ -752,6 +773,7 @@ def _validate_run_parameters(task_id: str, parameters: Optional[dict]) -> None:
 @router.post("/api/tasks/{task_id}/run", tags=["Tasks"], dependencies=[_ADMIN_TASK_RUN])
 async def run_task(
     task_id: str,
+    http_request: Request,
     request: Optional[TaskRunRequest] = None,
     caller_is_mcp: bool = ResolveIsMcpServicePrincipalIfEnabled,
 ):
@@ -765,7 +787,7 @@ async def run_task(
     # DBAS backup is human-only as a whole. Its ad-hoc parameters can activate
     # outbound uploads, retention pruning, or credential export; filtering a
     # few truthy spellings would leave coercion and future-parameter bypasses.
-    _reject_mcp_privileged_task(task_id, caller_is_mcp)
+    _reject_mcp_task(task_id, caller_is_mcp, http_request)
     try:
         _validate_run_parameters(task_id, request.parameters if request else None)
         from task_engine import get_engine
@@ -788,16 +810,18 @@ async def run_task(
 @router.post("/api/tasks/{task_id}/cancel", tags=["Tasks"], dependencies=[_ADMIN_TASK_RUN])
 async def cancel_task(
     task_id: str,
+    http_request: Request,
     caller_is_mcp: bool = ResolveIsMcpServicePrincipalIfEnabled,
 ):
     """Cancel a running task.
 
     Admin-only at the route. Privileged tasks (:data:`PRIVILEGED_TASK_IDS`)
-    are also refused to the MCP principal, mirroring :func:`run_task`
-    (O8TBV-1), so it can neither start nor interfere with them.
+    and the tasks the MCP principal may not run (bead 8mijk) are also refused
+    to it, mirroring :func:`run_task` (O8TBV-1), so it can neither start nor
+    interfere with them.
     """
     logger.debug("[TASKS] POST /api/tasks/%s/cancel", task_id)
-    _reject_mcp_privileged_task(task_id, caller_is_mcp)
+    _reject_mcp_task(task_id, caller_is_mcp, http_request)
     try:
         from task_engine import get_engine
         engine = get_engine()
@@ -1182,10 +1206,11 @@ async def list_task_schedules(task_id: str):
 async def create_task_schedule(
     task_id: str,
     data: TaskScheduleCreate,
+    http_request: Request,
     caller_is_mcp: bool = ResolveIsMcpServicePrincipalIfEnabled,
 ):
     """Create a new schedule for a task."""
-    _reject_mcp_privileged_task(task_id, caller_is_mcp)
+    _reject_mcp_task(task_id, caller_is_mcp, http_request)
     logger.debug("[TASKS] POST /api/tasks/%s/schedules - type=%s", task_id, data.schedule_type)
     try:
         from models import TaskSchedule, ScheduledTask
@@ -1279,10 +1304,11 @@ async def update_task_schedule(
     task_id: str,
     schedule_id: int,
     data: TaskScheduleUpdate,
+    http_request: Request,
     caller_is_mcp: bool = ResolveIsMcpServicePrincipalIfEnabled,
 ):
     """Update a task schedule."""
-    _reject_mcp_privileged_task(task_id, caller_is_mcp)
+    _reject_mcp_task(task_id, caller_is_mcp, http_request)
     logger.debug("[TASKS] PATCH /api/tasks/%s/schedules/%s", task_id, schedule_id)
     try:
         from models import TaskSchedule, ScheduledTask
@@ -1410,10 +1436,11 @@ async def update_task_schedule(
 async def delete_task_schedule(
     task_id: str,
     schedule_id: int,
+    http_request: Request,
     caller_is_mcp: bool = ResolveIsMcpServicePrincipalIfEnabled,
 ):
     """Delete a task schedule."""
-    _reject_mcp_privileged_task(task_id, caller_is_mcp)
+    _reject_mcp_task(task_id, caller_is_mcp, http_request)
     logger.debug("[TASKS] DELETE /api/tasks/%s/schedules/%s", task_id, schedule_id)
     try:
         from models import TaskSchedule
