@@ -443,14 +443,13 @@ async def test_a_symlinked_artifact_is_uploaded_to_no_target(
     adapter.upload = AsyncMock(
         return_value=UploadResult(success=True, remote_url="x", file_size=1, duration_ms=1),
     )
-    real_verify = dbas_backup.verify_artifact_sha256
+    real_open = dbas_backup._open_artifact_files
 
-    def _verify_then_swap(zip_path, sidecar_path):
-        verified = real_verify(zip_path, sidecar_path)
-        _swap_for_link(Path(zip_path))
-        return verified
+    def _swap_then_open(artifact):
+        _swap_for_link(Path(artifact.zip_path))
+        return real_open(artifact)
 
-    with patch.object(dbas_backup, "verify_artifact_sha256", side_effect=_verify_then_swap):
+    with patch.object(dbas_backup, "_open_artifact_files", side_effect=_swap_then_open):
         result, _ = await _run(
             dbas_backup, DbasBackupTask, tmp_path / "backups",
             {"cloud_targets": [{"cloud_target_id": target.id, "cloud_credential_version": 1}]},

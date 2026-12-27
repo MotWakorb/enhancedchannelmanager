@@ -56,7 +56,7 @@ def _make_target(session, **overrides) -> CloudStorageTarget:
 def _fake_artifact_factory(dest_dir: Path) -> BackupArtifact:
     """A built artifact with the CANONICAL timestamped name (the builder now owns
     it directly — bead e0r3h; there is no post-build rename), plus a sidecar whose
-    hash matches the bytes so verify_artifact_sha256 passes."""
+    hash matches the bytes so the task's checksum check passes."""
     import hashlib
     from routers.backup import _get_backup_filename
 
@@ -188,8 +188,9 @@ async def test_local_retention_skips_when_checksum_fails(_wire_db, _reset_metric
     for ts in ("2020-01-01_000000", "2020-01-02_000000"):
         (backups / ("ecm-backup-%s.zip" % ts)).write_bytes(b"old")
 
-    # Force checksum verification to report failure.
-    with patch.object(dbas_backup, "verify_artifact_sha256", return_value=False):
+    # Force checksum verification to report failure. The check reads the
+    # open files (bead jf9m3); a real mismatch is in test_jf9m3_*.
+    with patch.object(dbas_backup, "_artifact_matches_checksum", return_value=False):
         await _run(
             dbas_backup, DbasBackupTask, backups,
             {"retention_enabled": True, "retention_last_n": 1, "retention_max_age_days": 30},

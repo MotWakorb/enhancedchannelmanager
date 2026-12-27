@@ -9,6 +9,7 @@ All adapters are mocked — NO live cloud calls.
 """
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -74,11 +75,15 @@ def _fake_artifact(dest_dir: Path) -> BackupArtifact:
     dest_dir.mkdir(parents=True, exist_ok=True)
     zip_path = dest_dir / "ecm-artifact-abc123.zip"
     sidecar_path = Path(str(zip_path) + ".sha256")
-    zip_path.write_bytes(b"PK\x03\x04fake")
-    sidecar_path.write_text("deadbeef  %s\n" % zip_path.name)
+    data = b"PK\x03\x04fake"
+    zip_path.write_bytes(data)
+    # A hash that matches the bytes: the task uploads only a file that
+    # passes its checksum check (bead jf9m3).
+    sha = hashlib.sha256(data).hexdigest()
+    sidecar_path.write_text("%s  %s\n" % (sha, zip_path.name))
     return BackupArtifact(
         zip_path=zip_path, sidecar_path=sidecar_path,
-        schema_version=1, sha256="deadbeef", file_count=7,
+        schema_version=1, sha256=sha, file_count=7,
     )
 
 
