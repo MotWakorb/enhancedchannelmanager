@@ -618,6 +618,10 @@ async def rollback_batch(client, batch_id: str, expected_count: int | None = Non
     ``expected_count`` is the number of changes the run saved. Those are
     the changes it confirmed, so the changes it left uncertain are not
     counted against it.
+
+    A ``cancelled`` change (its intent was written, its write never sent)
+    is skipped, listed nowhere and not counted (bead oydgj). A journal that
+    holds only cancelled changes has nothing to undo.
     """
     try:
         with _session() as session:
@@ -639,6 +643,11 @@ async def rollback_batch(client, batch_id: str, expected_count: int | None = Non
     except Exception:
         logger.exception("[EVENT-SYNC] Recovery history unavailable")
         return {"success": False, "error": "cleanup_history_unavailable"}
+    # A cancelled change was never sent (apply_change cancels only before
+    # its PATCH), so it has nothing to undo and is not among the saved
+    # changes (bead oydgj).
+    cancelled = [rid for rid, data in entries if data.get("state") == "cancelled"]
+    entries = [(rid, data) for rid, data in entries if data.get("state") != "cancelled"]
     def own_inverse(rid: int) -> list:
         return undos.get(_undo_batch(batch_id, rid), [])
 
@@ -656,7 +665,7 @@ async def rollback_batch(client, batch_id: str, expected_count: int | None = Non
     if expected_count is not None and saved != expected_count:
         return {"success": False, "error": "cleanup_history_incomplete_or_expired",
                 "journal_count": saved}
-    if not entries:
+    if not entries and not cancelled:
         return {"success": False, "error": "cleanup_history_missing_or_expired"}
     touched = 0
     reverted: set[int] = set()
