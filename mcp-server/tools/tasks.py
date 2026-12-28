@@ -89,6 +89,15 @@ def register(mcp: FastMCP):
     async def cancel_task(task_id: str) -> str:
         """Cancel a currently running task.
 
+        The server refuses to cancel some tasks for MCP with a 403, the same
+        tasks ``run_task`` refuses. A human operator cancels those from the
+        ECM UI.
+
+        Refused for MCP: auto_creation, cleanup, dbas_backup, dbas_restore,
+        journal_noise_purge, m3u_digest, popularity_calculation,
+        stats_v2_rollup, yaml_backup.
+        Every per-target sync task (dbas_sync_<sync target id>) is refused too.
+
         Args:
             task_id: The task ID to cancel
         """
@@ -256,6 +265,15 @@ def register(mcp: FastMCP):
     @mcp.tool()
     async def delete_task_schedule(task_id: str, schedule_id: int) -> str:
         """Delete a task schedule.
+
+        The server refuses to delete the schedules of some tasks for MCP with
+        a 403, the same tasks ``run_task`` refuses. A human operator deletes
+        those from the ECM UI.
+
+        Refused for MCP: auto_creation, cleanup, dbas_backup, dbas_restore,
+        journal_noise_purge, m3u_digest, popularity_calculation,
+        stats_v2_rollup, yaml_backup.
+        Every per-target sync task (dbas_sync_<sync target id>) is refused too.
 
         Args:
             task_id: The task ID the schedule belongs to
