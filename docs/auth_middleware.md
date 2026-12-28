@@ -11,6 +11,8 @@ ECM uses a global auth middleware in `main.py` that blocks unauthenticated reque
 - Method-independent public paths live in `AUTH_EXEMPT_PATHS` in `main.py`. The classifier also permits GET-only generated XMLTV feeds, described below.
 - The middleware respects `RequireAuthIfEnabled` semantics: skips enforcement when `auth.require_auth=False` or `auth.setup_complete=False`
 - Token validation uses `decode_token_safe()` from `auth/dependencies.py` (non-raising, returns payload or None)
+- Only an access token authenticates a request. `decode_token_safe()` and `get_current_user` both decode through `auth.tokens.decode_access_token`, which refuses any JWT whose `type` claim is not `"access"`. A refresh token is signed with the same key and lives for days, so before bead uwwtp it could be sent as a Bearer token or `access_token` cookie, and it kept working after logout. The bare `decode_token` is for the refresh route only; its callers are an allow-list in `backend/tests/unit/test_uwwtp_decode_token_call_sites.py`
+- Refresh tokens carry `auth_epoch`, and `/api/auth/refresh` refuses one whose epoch is not the account's current epoch. A token minted before the claim existed is read as epoch 0
 - Per-endpoint `RequireAuthIfEnabled` / `RequireAdminIfEnabled` DI dependencies still exist for role-based checks (e.g., admin-only routes in `backup.py`). A new write route also needs a role decision; see "Roles on write routes" below.
 
 **The exempt set is pinned by a test.** `AUTH_EXEMPT_PATHS` uses an exact

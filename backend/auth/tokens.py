@@ -154,9 +154,15 @@ def create_access_token(
     return jwt.encode(payload, _get_secret_key(), algorithm=ALGORITHM)
 
 
-def create_refresh_token(user_id: int) -> str:
+def create_refresh_token(user_id: int, auth_epoch: int = 0) -> str:
     """
     Create a JWT refresh token with longer expiration.
+
+    The token carries the user's ``auth_epoch`` so ``/api/auth/refresh`` can
+    refuse it once the account epoch moves, independently of the session row
+    (bead uwwtp). A token minted before the claim existed is read as epoch 0,
+    the same reading ``auth.dependencies.token_matches_user_auth_epoch`` gives
+    an access token without it.
 
     The lifetime comes from the configured ``jwt.refresh_token_expire_days``,
     which is the same value the login handlers write into
@@ -169,6 +175,7 @@ def create_refresh_token(user_id: int) -> str:
 
     Args:
         user_id: The user's ID.
+        auth_epoch: The user's current account-wide credential epoch.
 
     Returns:
         The encoded JWT refresh token string.
@@ -184,6 +191,7 @@ def create_refresh_token(user_id: int) -> str:
         "exp": expire,
         "iat": now,
         "jti": secrets.token_urlsafe(16),  # Unique token ID for revocation
+        "auth_epoch": auth_epoch,
     }
 
     return jwt.encode(payload, _get_secret_key(), algorithm=ALGORITHM)
@@ -258,6 +266,29 @@ def decode_token(token: str, ignore_revocation: bool = False) -> dict:
         raise TokenExpiredError("Token has expired")
     except PyJWTError as e:
         raise InvalidTokenError(f"Invalid token: {str(e)}")
+
+
+def decode_access_token(token: str) -> dict:
+    """Decode ``token`` and require it to be an access token.
+
+    Every path that authenticates a request from a JWT decodes through here,
+    never through :func:`decode_token` directly; the callers of the bare
+    decode are an allow-list in
+    ``tests/unit/test_uwwtp_decode_token_call_sites.py``. Refresh tokens are signed
+    with the same key, so a bare decode accepts one, and before bead uwwtp
+    that let a multi-day refresh token stand in for a 30-minute access token,
+    even after logout revoked its session row. Only an explicit
+    ``type: "access"`` passes; a missing claim is refused.
+
+    Raises:
+        TokenExpiredError, TokenRevokedError: as :func:`decode_token`.
+        InvalidTokenError: as :func:`decode_token`, or when the token is not
+            an access token.
+    """
+    payload = decode_token(token)
+    if payload.get("type") != "access":
+        raise InvalidTokenError("Not an access token")
+    return payload
 
 
 def refresh_access_token(refresh_token: str) -> str:
@@ -341,7 +372,7 @@ def rotate_refresh_token(
         username=username if username is not None else f"user_{user_id}",
         auth_epoch=auth_epoch,
     )
-    new_refresh_token = create_refresh_token(user_id=user_id)
+    new_refresh_token = create_refresh_token(user_id=user_id, auth_epoch=auth_epoch)
 
     return new_access_token, new_refresh_token
 

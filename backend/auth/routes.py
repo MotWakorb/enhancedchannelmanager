@@ -54,6 +54,7 @@ from .password import verify_password, hash_password, validate_password
 from .tokens import (
     create_access_token,
     create_refresh_token,
+    decode_access_token,
     decode_token,
     rotate_refresh_token,
     hash_token,
@@ -69,6 +70,7 @@ from .dependencies import (
     get_refresh_token_from_request,
     get_token_from_request,
     reject_mcp_service_principal_mutation,
+    token_matches_user_auth_epoch,
 )
 
 
@@ -511,7 +513,7 @@ def _access_token_seconds_remaining(request: Request) -> Optional[int]:
         token = get_token_from_request(request)
         if not token:
             return None
-        claims = decode_token(token)
+        claims = decode_access_token(token)
         exp = claims.get("exp")
         if exp is None:
             return None
@@ -1126,7 +1128,7 @@ async def login(
     access_token = create_access_token(
         user_id=user.id, username=user.username, auth_epoch=user.auth_epoch
     )
-    refresh_token = create_refresh_token(user_id=user.id)
+    refresh_token = create_refresh_token(user_id=user.id, auth_epoch=user.auth_epoch)
 
     # Create session record
     settings = get_auth_settings()
@@ -1509,7 +1511,7 @@ def _refresh_via_predecessor(
     disagree with the hashes, and it would cost a migration to say nothing
     new.
 
-    Acceptance conditions, in the order enforced below. All five must hold;
+    Acceptance conditions, in the order enforced below. All six must hold;
     this list is the authority on how many there are, because a pre-merge
     review of an earlier draft found a normative "four conditions and nothing
     else" phrasing that omitted the last one while a required test demanded
@@ -1519,7 +1521,13 @@ def _refresh_via_predecessor(
     2. the row belongs to the ``sub`` in the verified claims,
     3. the row is not revoked,
     4. the row's ``expires_at`` is still in the future,
-    5. the user the row belongs to still exists and is still active.
+    5. the user the row belongs to still exists and is still active,
+    6. the token's ``auth_epoch`` (0 when absent) is the user's current one.
+
+    (6) is defence in depth (bead uwwtp): every epoch bump shipped today also
+    revokes the rows, which (3) already refuses, so it only bites if a future
+    bump forgets the rows. Pinned on this path by
+    ``tests/integration/test_uwwtp_refresh_token_not_access.py``.
 
     (5) is not redundant with the others. Deactivating an account has to take
     effect on this path too, or a stranded client would keep collecting
@@ -1579,6 +1587,14 @@ def _refresh_via_predecessor(
             request,
             "predecessor_user_inactive",
             "User not found or disabled",
+            claims=claims,
+        )
+
+    if not token_matches_user_auth_epoch(claims, user):
+        raise _deny_refresh(
+            request,
+            "predecessor_epoch_superseded",
+            "Session has been invalidated",
             claims=claims,
         )
 
@@ -1696,6 +1712,13 @@ async def refresh_tokens(
         if not user or not user.is_active:
             raise _deny_refresh(
                 request, "user_inactive", "User not found or disabled", claims=claims
+            )
+
+        # Defence in depth (bead uwwtp): refuse a refresh token minted before
+        # the account's epoch last moved, whatever the session row says.
+        if not token_matches_user_auth_epoch(claims, user):
+            raise _deny_refresh(
+                request, "epoch_superseded", "Session has been invalidated", claims=claims
             )
 
         # Rotate tokens. Pass the real username so the refreshed access
@@ -2597,7 +2620,7 @@ async def dispatcharr_login(
     access_token = create_access_token(
         user_id=user.id, username=user.username, auth_epoch=user.auth_epoch
     )
-    refresh_token = create_refresh_token(user_id=user.id)
+    refresh_token = create_refresh_token(user_id=user.id, auth_epoch=user.auth_epoch)
 
     # Create session record
     user_session = UserSession(
