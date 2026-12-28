@@ -70,7 +70,10 @@ New cleanup-enabled writes commit a journal intent before PATCH and confirm its
 outcome afterward, on private SQLite connections. Prepared planning only records
 the operation; real replay writes the intent. A failed intent prevents the write.
 Uncertain HTTP outcomes block subsequent cleanup rather than being reported as
-success. Rollback uses surgical membership inverses, with or without a snapshot;
+success. A detach whose stream is already off the channel when ECM reads it
+(someone else removed it after the cleanup plan read the channel) sends nothing.
+It is shown `preserve` with `stream_already_detached`, it is not among the run's
+saved changes, and the run's remaining detaches go on. Rollback uses surgical membership inverses, with or without a snapshot;
 missing/expired recovery evidence or partial failures do not mark a run rolled
 back. A rollback attempt that fails part-way lists every change it left in
 `streams_not_restored` and flags the run `rollback_incomplete`, which keeps the

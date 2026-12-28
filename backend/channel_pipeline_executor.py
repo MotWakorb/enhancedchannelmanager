@@ -5650,6 +5650,13 @@ class ActionExecutor:
                     outcome = (await self.client.event_sync_change(operation) if self._plan_only
                                else await apply_change(self.client, operation, self._execution_id))
                     self._channel_by_id[operation["channel_id"]].update(outcome["channel"])
+                    if outcome.get("skipped"):
+                        # The stream was already off the channel when it was
+                        # read, before or after the intent: nothing was sent,
+                        # so nothing is saved and the cleanup goes on (beads
+                        # fxcxk, oydgj).
+                        row.update(decision="preserve", reason="stream_already_detached")
+                        continue
                     row["decision"] = "would_detach" if self._plan_only else "detached"
                     exec_ctx.modified_entities.append({"type": "channel", "id": operation["channel_id"],
                                                        "previous": {"streams": outcome["before"]}})
