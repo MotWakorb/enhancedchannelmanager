@@ -95,9 +95,10 @@ def register(mcp: FastMCP):
         ECM UI.
 
         Refused for MCP: auto_creation, cleanup, dbas_backup, dbas_restore,
-        journal_noise_purge, m3u_digest, popularity_calculation,
-        stats_v2_rollup, yaml_backup.
+        journal_noise_purge, m3u_digest, yaml_backup.
         Every per-target sync task (dbas_sync_<sync target id>) is refused too.
+        popularity_calculation and stats_v2_rollup may be cancelled; MCP runs
+        them with their stored configuration only.
 
         Args:
             task_id: The task ID to cancel
@@ -275,9 +276,10 @@ def register(mcp: FastMCP):
         those from the ECM UI.
 
         Refused for MCP: auto_creation, cleanup, dbas_backup, dbas_restore,
-        journal_noise_purge, m3u_digest, popularity_calculation,
-        stats_v2_rollup, yaml_backup.
+        journal_noise_purge, m3u_digest, yaml_backup.
         Every per-target sync task (dbas_sync_<sync target id>) is refused too.
+        The schedules of popularity_calculation and stats_v2_rollup may be
+        deleted; MCP schedules them with their stored configuration only.
 
         Args:
             task_id: The task ID the schedule belongs to

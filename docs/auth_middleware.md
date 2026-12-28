@@ -100,12 +100,13 @@ through prepare and commit), `yaml_backup`, `journal_noise_purge` and
 `m3u_digest`, besides the privileged cleanup and DBAS tasks (bead
 `enhancedchannelmanager-8mijk`).
 `backend/tests/routers/test_8mijk_mcp_task_scope.py` fails until a newly
-registered task is classified. The MCP `run_task` and `create_task_schedule`
-tool descriptions list the refused tasks, and
-`backend/tests/routers/test_oqda9_mcp_task_tool_refusals.py` fails when that
-list differs from the set the server refuses, computed from these tables (bead
-`enhancedchannelmanager-oqda9`). Allowing a task back therefore means updating
-both tool descriptions too.
+registered task is classified. The MCP `run_task`, `cancel_task`,
+`create_task_schedule` and `delete_task_schedule` tool descriptions list the
+refused tasks, and
+`backend/tests/routers/test_oqda9_mcp_task_tool_refusals.py` fails when a
+list differs from the set the server refuses, computed from these tables (beads
+`enhancedchannelmanager-oqda9` and `enhancedchannelmanager-jzy5y`). Allowing a
+task back therefore means updating all four tool descriptions too.
 
 A task's run and schedule parameters overlay its stored configuration for that
 run, so the sidecar may pass each task only the parameters
