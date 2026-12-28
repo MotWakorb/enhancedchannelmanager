@@ -94,9 +94,9 @@ task only when every one of those routes is on `MCP_ALLOWED_ROUTES`. A task
 with no entry, an unknown task id included, is refused. The refusal is a `403`
 naming the task and the route, before any work and in every mode. Today that
 refuses `auto_creation` (the one-shot pipeline run; MCP runs the pipeline
-through prepare and commit), `yaml_backup`, `journal_noise_purge`,
-`m3u_digest`, `popularity_calculation` and `stats_v2_rollup`, besides the
-privileged cleanup and DBAS tasks (bead `enhancedchannelmanager-8mijk`).
+through prepare and commit), `yaml_backup`, `journal_noise_purge` and
+`m3u_digest`, besides the privileged cleanup and DBAS tasks (bead
+`enhancedchannelmanager-8mijk`).
 `backend/tests/routers/test_8mijk_mcp_task_scope.py` fails until a newly
 registered task is classified. The MCP `run_task` and `create_task_schedule`
 tool descriptions list the refused tasks, and
@@ -104,6 +104,22 @@ tool descriptions list the refused tasks, and
 list differs from the set the server refuses, computed from these tables (bead
 `enhancedchannelmanager-oqda9`). Allowing a task back therefore means updating
 both tool descriptions too.
+
+A task's run and schedule parameters overlay its stored configuration for that
+run, so the sidecar may pass each task only the parameters
+`MCP_TASK_PARAMETERS` names for it (bead `enhancedchannelmanager-spdn1`). A task
+with no entry there is refused even when its routes are allowed, so allowing a
+task also takes a parameter decision, and
+`backend/tests/routers/test_spdn1_mcp_task_parameters.py` fails until it has
+one. `MCP_STORED_CONFIG_TASKS` (`popularity_calculation` and `stats_v2_rollup`)
+are allowed although no route the sidecar may call makes their change, and take
+no parameters: `stats_v2_rollup`'s `raw_retention_days`, `max_days_per_run` and
+`prune_batch_size` would let a caller prune raw telemetry. A run
+(`POST /api/tasks/{task_id}/run`) or a new schedule
+(`POST /api/tasks/{task_id}/schedules`) from the sidecar with any other
+parameter is refused whole with a `403` naming those parameters, before any
+work and in every mode. Running a stored schedule by `schedule_id` stays
+allowed, since a human wrote its parameters. Human callers are unaffected.
 
 `PUT /api/m3u/digest/settings` is allow-listed, but the sidecar may not send a
 digest (the `m3u_digest` task and `POST /api/m3u/digest/test` refuse it), and an

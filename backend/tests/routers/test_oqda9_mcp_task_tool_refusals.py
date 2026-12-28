@@ -99,6 +99,16 @@ class TestTheTaskToolsAdvertiseTheServersRefusals:
         for prefix in PRIVILEGED_TASK_ID_PREFIXES:
             assert f"{prefix}<" in docstring, prefix
 
+    @pytest.mark.parametrize("tool", TOOLS)
+    def test_the_tool_says_which_tasks_run_with_stored_config_only(self, tool):
+        """Bead spdn1: the sidecar may pass these tasks no parameters."""
+        from auth.mcp_capabilities import MCP_STORED_CONFIG_TASKS
+
+        docstring = _docstring(tool)
+        assert "stored configuration" in docstring
+        for task_id in MCP_STORED_CONFIG_TASKS:
+            assert task_id in docstring, task_id
+
     def test_the_refused_list_is_not_empty(self):
         """Instrument check: the computation sees the six 8mijk refusals and the
         privileged tasks, so an empty or broken registry cannot pass vacuously."""
@@ -112,9 +122,16 @@ class TestTheExpectationFollowsTheServerTable:
     back drops out of the expected list (and the tool must drop it too)."""
 
     def test_allowing_a_route_back_removes_its_task_from_the_expected_list(self):
+        from auth.mcp_capabilities import MCP_TASK_PARAMETERS
+
         assert "m3u_digest" in _server_refused_task_ids()
         widened = MCP_ALLOWED_ROUTES | {("POST", "/api/m3u/digest/test")}
-        with patch("auth.mcp_capabilities.MCP_ALLOWED_ROUTES", widened):
+        # Allowing a task back also takes a parameter decision (bead spdn1).
+        decided = {**MCP_TASK_PARAMETERS, "m3u_digest": frozenset()}
+        with (
+            patch("auth.mcp_capabilities.MCP_ALLOWED_ROUTES", widened),
+            patch("auth.mcp_capabilities.MCP_TASK_PARAMETERS", decided),
+        ):
             refused = _server_refused_task_ids()
         assert "m3u_digest" not in refused
         assert refused != _advertised_refused("run_task")

@@ -33,6 +33,10 @@ when every one of those routes is on ``MCP_ALLOWED_ROUTES``; a task with no
 entry is refused. The refusal names the task and the route, in every auth
 posture, before any work. Human callers are unaffected.
 
+Bead spdn1 later allowed ``popularity_calculation`` and ``stats_v2_rollup``
+back, with their stored configuration only (``MCP_STORED_CONFIG_TASKS``).
+``test_spdn1_mcp_task_parameters.py`` tests them and the parameter table.
+
 HOW THIS IS TESTED
 ------------------
 
@@ -98,8 +102,10 @@ EXPECTED = {
     ),
     "journal_noise_purge": ((("DELETE", "/api/journal/purge"),), "refused"),
     "m3u_digest": ((("POST", "/api/m3u/digest/test"),), "refused"),
-    "popularity_calculation": ((("POST", "/api/stats/popularity/calculate"),), "refused"),
-    "stats_v2_rollup": (None, "refused"),
+    # Allowed with their stored configuration only since bead spdn1, which
+    # tests them (test_spdn1_mcp_task_parameters.py).
+    "popularity_calculation": ((("POST", "/api/stats/popularity/calculate"),), "stored-config"),
+    "stats_v2_rollup": (None, "stored-config"),
     "cleanup": (None, "privileged"),
     "dbas_backup": (None, "privileged"),
     "dbas_restore": (None, "privileged"),
@@ -114,8 +120,6 @@ DAMAGING_PARAMETERS = {
     "yaml_backup": {"retention_count": 1},
     "journal_noise_purge": {"retention_days": 1},
     "m3u_digest": {"email_recipients": ["someone@example.invalid"]},
-    "popularity_calculation": {"evaluate_rules": True, "rules_dry_run": False},
-    "stats_v2_rollup": {"raw_retention_days": 0},
 }
 
 
