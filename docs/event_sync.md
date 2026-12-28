@@ -78,9 +78,38 @@ run's saved changes and journal rows (its own inverse rows included) past
 retention until a retry finishes. A retry resumes an inverse the earlier attempt
 started: the inverse removes or puts back one stream on a fresh read and is
 confirmed by reading the channel back, so it does not matter whether the earlier
-write landed. A change the run itself left uncertain is never inverted: the
-rollback stops there with HTTP 400, the execution lists it marked `uncertain`,
-and the run stays flagged rather than ageing out. Mixed non-stream rollback and overlapping
+write landed.
+
+A change the run itself left uncertain (its write's response was lost, so
+nobody knows whether it landed) blocks later cleanup on its channel until a
+rollback of that run resolves it. The rollback applies the same inverse to it:
+the inverse restores the stream's pre-run state whatever the run's write did,
+and the change is marked reverted, which lifts the block, only once a read of
+the channel shows that state. If the rollback cannot confirm it, the change
+stays uncertain and blocking, the execution lists it marked `uncertain` with an
+`uncertainReason`, and the run stays flagged rather than ageing out. A retry
+can still resolve it after `fresh_read_failed`, `verification_mismatch` or
+`write_failed`, so the route answers 200 with `retryable`. After
+`identity_changed` (the channel was recreated, or the stream is gone or on
+another account), `native_protected`, `change_pending` (another unconfirmed
+change on the channel) or `unresolvable`, a retry would stop at the same change,
+so the route answers HTTP 400 naming the change and the reason. The run's
+uncertain change is not among its saved changes (only confirmed writes are), so
+the journal count the rollback checks leaves it out. The prepared-plan replay
+compensation, which runs while the failed write may still land, does not
+resolve it. One risk remains: a write that Dispatcharr applies late, after the
+rollback confirmed the pre-run state, is not undone.
+
+The rollback undoes the run's journal rows, which hold everything an inverse
+needs. The run's saved changes only cross-check that the journal is complete
+and that the run changed nothing else. After `auto_creation_blob_days` clears
+them (and before `journal_days` removes the journal), the run record stands in:
+the rollback goes ahead when the run was a pure Event Sync run that created and
+updated nothing else, and its summary's attaches and detaches (attaches checked
+against the run's stream merges) match the journal. Otherwise it refuses with
+HTTP 400 and names what is missing; nothing is changed.
+
+Mixed non-stream rollback and overlapping
 generic prepared compensation are refused rather than restoring full preimages
 over unrelated current streams.
 

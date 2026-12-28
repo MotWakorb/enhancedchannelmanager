@@ -21,6 +21,7 @@ import type {
   NumberCollision,
   StreamListChange,
   StreamNotRestored,
+  UncertainReason,
   EntityNotReverted,
   RollbackResponse,
   RollbackNotReverted,
@@ -238,17 +239,81 @@ const describeFailedChannels = (items: FailedChannel[]): string => {
   );
 };
 
+/**
+ * Reasons after which a retry of the rollback would stop at the same
+ * uncertain change (bead dhjgy); after the others a retry can resolve it.
+ */
+const RETRY_STOPS_AGAIN: ReadonlySet<UncertainReason> = new Set<UncertainReason>([
+  'identity_changed', 'native_protected', 'change_pending', 'unresolvable',
+]);
+
+/** Why the rollback could not resolve an uncertain change (bead i98yv). */
+const UNCERTAIN_WHY: Record<UncertainReason, string> = {
+  fresh_read_failed: 'the channel or stream could not be read from Dispatcharr',
+  verification_mismatch:
+    'after the rollback wrote it, the channel did not read back as it was before the run',
+  write_failed: 'the write to Dispatcharr or to the journal failed',
+  identity_changed:
+    'it is no longer the channel the run changed, or the stream is gone or on another account',
+  native_protected: "taking the stream off would detach a stream Dispatcharr's auto-sync put there",
+  change_pending:
+    'another Event Sync change on that channel is still unconfirmed; roll back the run that made it first',
+  unresolvable: 'its journal record does not describe a change the rollback can undo',
+};
+
+const isAddedStream = (s: StreamNotRestored) =>
+  s.reason === 'remove_failed' || s.reason === 'remove_rejected';
+
+/** A listed uncertain change that a retry would stop at again (bead i98yv). */
+const stopsRetry = (s: StreamNotRestored) =>
+  !!s.uncertain && !!s.uncertainReason && RETRY_STOPS_AGAIN.has(s.uncertainReason);
+
+/**
+ * The sentence for one Event Sync change whose outcome the run could not
+ * confirm (beads hjtln.34 and i98yv): what it was, why the rollback has not
+ * resolved it, and whether a retry can.
+ */
+const describeUncertainChange = (s: StreamNotRestored): string => {
+  const name = s.channelName || `Channel ${s.channelId}`;
+  const what = isAddedStream(s)
+    ? `added stream ${s.streamId} to ${name}`
+    : `removed stream ${s.streamId} from ${name}`;
+  const head = `The run could not confirm whether it ${what}`;
+  const blocked = `Event Sync cleanup on ${name} stays blocked until it is resolved.`;
+  if (!s.uncertainReason) {
+    return (
+      `${head}. A retry restores the stream as it was before the run and ` +
+      `checks the channel. ${blocked}`
+    );
+  }
+  const why = UNCERTAIN_WHY[s.uncertainReason] ?? 'the rollback could not confirm it';
+  const next = RETRY_STOPS_AGAIN.has(s.uncertainReason)
+    ? 'A retry would stop at the same change.'
+    : 'It is still unconfirmed; a retry tries again.';
+  return `${head}: ${why}. ${next} ${blocked}`;
+};
+
+/** The sentences for every uncertain change a rollback listed (bead i98yv). */
+const describeUncertainChanges = (items: StreamNotRestored[]): string => {
+  const count = items.length;
+  return (
+    `${count} change${count === 1 ? '' : 's'} the run could not confirm: ` +
+    items.map(describeUncertainChange).join(' ')
+  );
+};
+
 /** One sentence group per kind of change a rollback did not revert. */
 const rollbackLeftoverParts = (
   streams: StreamNotRestored[],
   entities: EntityNotReverted[],
   failedChannels: FailedChannel[] = [],
 ): string[] => {
-  const isAdded = (s: StreamNotRestored) =>
-    s.reason === 'remove_failed' || s.reason === 'remove_rejected';
-  const notRemoved = streams.filter(isAdded);
-  const notRestored = streams.filter((s) => !isAdded(s));
+  const uncertain = streams.filter((s) => s.uncertain);
+  const settled = streams.filter((s) => !s.uncertain);
+  const notRemoved = settled.filter(isAddedStream);
+  const notRestored = settled.filter((s) => !isAddedStream(s));
   return [
+    uncertain.length > 0 ? describeUncertainChanges(uncertain) : null,
     notRestored.length > 0 ? describeStreamsNotRestored(notRestored) : null,
     notRemoved.length > 0 ? describeStreamsNotRemoved(notRemoved) : null,
     entities.length > 0 ? describeEntitiesNotReverted(entities) : null,
@@ -331,8 +396,11 @@ const describeIncompleteRollback = (
       ? `${count} change${count === 1 ? ' was' : 's were'} not reverted`
       : 'some changes were not reverted';
   const retry = rollbackRetry(execution);
-  const how =
-    retry.route === 'surgical'
+  // Bead i98yv: a retry would stop at the same uncertain change.
+  const stopped = left.streams_not_restored.some(stopsRetry);
+  const how = stopped
+    ? 'A retry would stop at the same change.'
+    : retry.route === 'surgical'
       ? 'Retry it with Retry rollback in the run details.'
       : `Run ${retry.label} again to retry.`;
   // Show the first MAX_SHOWN_LEFTOVERS, in list order, and count the rest.
@@ -350,7 +418,8 @@ const describeIncompleteRollback = (
   if (hidden > 0) parts.push(`And ${hidden} more not shown.`);
   return {
     headline:
-      `Rollback incomplete: ${what}, so the run was not marked rolled back. ${how}`,
+      `Rollback ${stopped ? 'stopped' : 'incomplete'}: ${what}, so the run was ` +
+      `not marked rolled back. ${how}`,
     parts,
   };
 };
@@ -1250,7 +1319,10 @@ export function ChannelPipelineTab({ userTimezone = '' }: ChannelPipelineTabProp
         if (leftovers) {
           notifications.warning(leftovers, 'Channel Pipeline');
         }
-        await fetchExecutions();
+        // A refused rollback (no response) was refreshed by the hook, which
+        // then set its error; refreshing again would clear that error before
+        // it is shown (bead i98yv).
+        if (response) await fetchExecutions();
       } catch (err) {
         notifications.error(err instanceof Error ? err.message : 'Failed to rollback', 'Channel Pipeline');
       }
@@ -2682,8 +2754,11 @@ export function ChannelPipelineTab({ userTimezone = '' }: ChannelPipelineTabProp
                 // retry opens the same confirmation as the list's button.
                 const { headline, parts } = describeIncompleteRollback(details);
                 const retry = rollbackRetry(details);
+                // Bead i98yv: no retry when it would stop at the same
+                // uncertain change.
                 const canRetry =
                   details.mode === 'execute' &&
+                  !(details.rollback_not_reverted?.streams_not_restored ?? []).some(stopsRetry) &&
                   (details.has_snapshot
                     ? REVERTIBLE_EXECUTION_STATUSES.includes(details.status) || details.status === 'failed'
                     : LEGACY_ROLLBACK_STATUSES.includes(details.status));

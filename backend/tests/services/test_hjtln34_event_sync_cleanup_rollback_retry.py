@@ -97,23 +97,29 @@ def db(tmp_path, monkeypatch):
     engine.dispose()
 
 
-async def _cleanup_run(factory, upstream, *, uncertain_attach=False) -> None:
+async def _cleanup_run(factory, upstream, *, uncertain_attach=False, refused=False) -> None:
     """Run 2 detaches stale stream 2 and attaches stream 3 to channel 100.
 
-    With ``uncertain_attach`` the attach's response is lost, so the run
-    itself left that change ``uncertain``.
+    With ``uncertain_attach`` the attach's response is lost (or, with
+    ``refused``, the write raised before it applied), so the run itself left
+    that change ``uncertain``. The executor records a change in the run's
+    saved changes only when its write is confirmed, so that attach is not
+    among them (bead dhjgy).
     """
     await attach(upstream)  # an earlier run attached stream 2
     upstream.channel["name"] = NEW
     plan = await cleanup.plan_cleanup(upstream, 7, CONFIG)
     await cleanup.apply_change(upstream, plan["operations"][0], str(EXECUTION))
     if uncertain_attach:
-        upstream.lose = 1
+        if refused:
+            upstream.refuse = 1
+        else:
+            upstream.lose = 1
         with pytest.raises(cleanup.UncertainMutationError):
             await attach(upstream, str(EXECUTION), 3)
     else:
         await attach(upstream, str(EXECUTION), 3)
-    assert upstream.channel["streams"] == [1, 3]
+    assert upstream.channel["streams"] == ([1] if refused else [1, 3])
     session = factory()
     execution = ChannelPipelineExecution(
         id=EXECUTION, mode="execute", triggered_by="api", status="completed",
@@ -121,7 +127,7 @@ async def _cleanup_run(factory, upstream, *, uncertain_attach=False) -> None:
     )
     execution.set_modified_entities([
         {"type": "channel", "id": 100, "previous": {"streams": [1, 2]}},
-        {"type": "channel", "id": 100, "previous": {"streams": [1]}},
+        *([] if uncertain_attach else [{"type": "channel", "id": 100, "previous": {"streams": [1]}}]),
     ])
     execution.set_event_sync_summary([{"cleanup": {"decisions": []}}])
     session.add(execution)
@@ -226,12 +232,14 @@ class TestAChangeTheRunLeftUncertain:
 
     @pytest.mark.asyncio
     async def test_it_stops_the_rollback_before_any_write_and_is_listed(self, db):
+        # Without resolve_uncertain (the replay compensation's call); the
+        # engine's rollback resolves it instead (bead dhjgy).
         factory, _ = db
         upstream = FlakyUpstream()
         await _cleanup_run(factory, upstream, uncertain_attach=True)
         writes = len(upstream.writes)
 
-        result = await cleanup.rollback_batch(upstream, str(EXECUTION), expected_count=2)
+        result = await cleanup.rollback_batch(upstream, str(EXECUTION), expected_count=1)
 
         assert result["success"] is False
         assert result["error"] == "uncertain_cleanup_outcome"
@@ -272,9 +280,13 @@ class TestTheEngineFlagsTheRun:
 
     @pytest.mark.asyncio
     async def test_a_run_left_uncertain_is_flagged_but_not_called_retryable(self, db):
+        # The rollback resolves a run-left uncertain change (bead dhjgy)
+        # unless a retry would stop at it again: here channel 100 was
+        # recreated, so it is no longer the channel the run changed.
         factory, _ = db
         upstream = FlakyUpstream()
         await _cleanup_run(factory, upstream, uncertain_attach=True)
+        upstream.channel["uuid"] = "00000000-0000-4000-8000-000000000000"
 
         result = await engine_module.ChannelPipelineEngine(upstream).rollback_execution(
             EXECUTION, confirm=True,
@@ -283,13 +295,14 @@ class TestTheEngineFlagsTheRun:
         assert result["success"] is False
         assert result["retryable"] is False
         assert result["rollback_incomplete"] is True
-        assert result["cleanup_error"] == "uncertain_cleanup_outcome"
+        assert result["cleanup_error"] == "uncertain_cleanup_unresolved"
         assert "could not confirm" in result["error"]
         execution = _execution(factory)
         assert execution.status == "completed"
         assert execution.rollback_incomplete is True
         assert execution.get_rollback_not_reverted()["streams_not_restored"] == [
-            {**LEFT_BY_RUN[0], "uncertain": True}, LEFT_BY_RUN[1],
+            {**LEFT_BY_RUN[0], "uncertain": True, "uncertainReason": "identity_changed"},
+            LEFT_BY_RUN[1],
         ]
 
 
@@ -365,6 +378,7 @@ class TestTheRoutes:
         factory, _ = db
         upstream = FlakyUpstream()
         await _cleanup_run(factory, upstream, uncertain_attach=True)
+        upstream.channel["uuid"] = "00000000-0000-4000-8000-000000000000"
         engine = engine_module.ChannelPipelineEngine(upstream)
 
         with patch("channel_pipeline_engine.get_channel_pipeline_engine", return_value=engine):

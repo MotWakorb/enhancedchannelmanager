@@ -976,7 +976,29 @@ export interface StreamNotRestored {
     | 'remove_rejected';
   /** The HTTP status Dispatcharr answered, for the permanent reasons. */
   statusCode?: number;
+  /**
+   * An Event Sync cleanup change whose outcome the run could not confirm
+   * (bead hjtln.34). It blocks later Event Sync cleanup on its channel until
+   * a rollback resolves it (bead dhjgy).
+   */
+  uncertain?: boolean;
+  /** Why the rollback could not resolve that change (bead dhjgy). */
+  uncertainReason?: UncertainReason;
 }
+
+/**
+ * Why an Event Sync cleanup rollback could not resolve a change the run left
+ * uncertain (bead dhjgy). A retry can still resolve it after the first three;
+ * after the others it would stop at the same change.
+ */
+export type UncertainReason =
+  | 'fresh_read_failed'
+  | 'verification_mismatch'
+  | 'write_failed'
+  | 'identity_changed'
+  | 'native_protected'
+  | 'change_pending'
+  | 'unresolvable';
 
 /**
  * One channel field a rollback put back (or, in a preview, would put back)
