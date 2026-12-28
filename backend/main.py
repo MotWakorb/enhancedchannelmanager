@@ -19,6 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 import asyncio
 import hmac
 from fastapi.exceptions import RequestValidationError
+from pydantic import TypeAdapter, ValidationError
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 import os
@@ -268,7 +269,7 @@ app.add_middleware(
 # ONLY, forward the profile-mutating route allowlist to the main process so
 # channel-profile writes + reconcile execute only there (the in-process lock is
 # authoritative). No-op in the main process. See tls/subprocess_proxy.py.
-from tls.subprocess_proxy import subprocess_proxy_middleware  # noqa: E402
+from tls.subprocess_proxy import MCP_SIDECAR_SCOPE_KEY, subprocess_proxy_middleware  # noqa: E402
 app.middleware("http")(subprocess_proxy_middleware)
 
 
@@ -553,13 +554,47 @@ _TIMEOUT_EXEMPT_ROUTES = (
     # at shutdown does, and before this exemption the budget did.
     ("POST", re.compile(r"^/api/(?:channel-pipeline|auto-creation)/run/commit$")),
 )
+# The normalization apply execute (bead sn3la): POST
+# /api/normalization/apply-to-channels with dry_run false renames and merges
+# channels in Dispatcharr one by one inside the request. Cut off by the budget,
+# it had renamed or merged some channels and not the rest, and never wrote its
+# audit summary. A dry run of the same route only reads, so it stays on the
+# budget. The HTTPS subprocess forwards this route to main (bead hjtln.28).
+_NORMALIZATION_APPLY_PATH = "/api/normalization/apply-to-channels"
+# FastAPI's own reading of a bool query parameter, so the exemption and the
+# handler always agree on which requests are executes.
+_QUERY_BOOL = TypeAdapter(bool)
 
 
-def _is_timeout_exempt(method: str, path: str) -> bool:
-    """True when the request-timeout middleware must not cut ``path`` off."""
+def _is_normalization_apply_execute(method: str, path: str, query_params) -> bool:
+    if method != "POST" or path != _NORMALIZATION_APPLY_PATH or query_params is None:
+        return False
+    # The handler's default is a dry run. With the parameter repeated, both
+    # Starlette's get() and FastAPI take the last value.
+    raw = query_params.get("dry_run")
+    if raw is None:
+        return False
+    try:
+        return _QUERY_BOOL.validate_python(raw) is False
+    except ValidationError:
+        # FastAPI answers 422 before the handler runs.
+        return False
+
+
+def _is_timeout_exempt(method: str, path: str, query_params=None) -> bool:
+    """True when the request-timeout middleware must not cut ``path`` off.
+
+    Args:
+        method: The request method.
+        path: The decoded request path.
+        query_params: The request's query parameters, for the one route whose
+            exemption depends on them. ``None`` treats the query as empty.
+    """
     if not path.startswith("/api/"):
         return True
     if any(path.startswith(p) for p in _TIMEOUT_EXEMPT_PREFIXES):
+        return True
+    if _is_normalization_apply_execute(method, path, query_params):
         return True
     return any(
         method == m and pattern.match(path) for m, pattern in _TIMEOUT_EXEMPT_ROUTES
@@ -571,7 +606,7 @@ async def request_timeout_middleware(request: Request, call_next):
     """Enforce a per-request timeout; return 504 on exceed."""
     path = request.url.path
     # Skip timeout for streaming / long-running endpoints + non-api requests
-    if _is_timeout_exempt(request.method, path):
+    if _is_timeout_exempt(request.method, path, request.query_params):
         return await call_next(request)
     try:
         return await asyncio.wait_for(
@@ -774,6 +809,10 @@ async def auth_middleware(request: Request, call_next):
                     status_code=403,
                     content={"detail": mcp_refusal_detail_for_route(route)},
                 )
+            # In the HTTPS subprocess the proxy middleware, which runs inside
+            # this one, forwards every sidecar request to main, so main's
+            # single-use claim ledger decides for both listeners (bead kx1z3).
+            request.scope[MCP_SIDECAR_SCOPE_KEY] = True
 
         # Skip auth when it's not required or setup isn't complete
         if auth_settings.require_auth and auth_settings.setup_complete:
