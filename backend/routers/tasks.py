@@ -15,7 +15,11 @@ from auth import (
     request_presents_mcp_service_credential,
     require_admin_for,
 )
-from auth.mcp_capabilities import mcp_task_refusal_detail
+from auth.mcp_capabilities import (
+    mcp_task_parameter_refusal_detail,
+    mcp_task_refusal_detail,
+    mcp_task_refused_parameters,
+)
 from database import get_session
 from dispatcharr_client import get_client
 from log_utils import redact_exception, redact_exception_text, validator_refusal_text
@@ -93,6 +97,28 @@ def _reject_mcp_task(task_id: str, caller_is_mcp: bool, request: Request) -> Non
     if detail is not None:
         logger.warning("[TASKS] MCP service principal refused task %s", task_id)
         raise HTTPException(status_code=403, detail=detail)
+
+
+def _reject_mcp_task_parameters(
+    task_id: str, parameters: Optional[dict], caller_is_mcp: bool, request: Request,
+) -> None:
+    """Refuse the MCP sidecar task parameters it may not pass.
+
+    ``auth.mcp_capabilities.MCP_TASK_PARAMETERS`` names, per task, the run and
+    schedule parameters the sidecar may pass (bead spdn1); the tasks in
+    ``MCP_STORED_CONFIG_TASKS`` take none. Runs before any work, so a refused
+    request runs and stores nothing. Recognises the sidecar the way
+    :func:`_reject_mcp_task` does.
+    """
+    if not (caller_is_mcp or request_presents_mcp_service_credential(request)):
+        return
+    refused = mcp_task_refused_parameters(task_id, parameters)
+    if refused:
+        logger.warning(
+            "[TASKS] MCP service principal refused %s task parameters: %s",
+            task_id, ", ".join(refused),
+        )
+        raise HTTPException(status_code=403, detail=mcp_task_parameter_refusal_detail(task_id, refused))
 
 
 # -------------------------------------------------------------------------
@@ -788,6 +814,9 @@ async def run_task(
     # outbound uploads, retention pruning, or credential export; filtering a
     # few truthy spellings would leave coercion and future-parameter bypasses.
     _reject_mcp_task(task_id, caller_is_mcp, http_request)
+    _reject_mcp_task_parameters(
+        task_id, request.parameters if request else None, caller_is_mcp, http_request,
+    )
     try:
         _validate_run_parameters(task_id, request.parameters if request else None)
         from task_engine import get_engine
@@ -1211,6 +1240,7 @@ async def create_task_schedule(
 ):
     """Create a new schedule for a task."""
     _reject_mcp_task(task_id, caller_is_mcp, http_request)
+    _reject_mcp_task_parameters(task_id, data.parameters, caller_is_mcp, http_request)
     logger.debug("[TASKS] POST /api/tasks/%s/schedules - type=%s", task_id, data.schedule_type)
     try:
         from models import TaskSchedule, ScheduledTask

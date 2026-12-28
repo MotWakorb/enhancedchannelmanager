@@ -183,7 +183,7 @@ Bulk variant of `/add-stream`: fetches the channel once, appends every requested
 | `restoreChannelGroup` | `groupId` (int, `> 0`) | Un-hides a group ECM is hiding. A group that is **not** hidden is a **warning**, not an error: the executor treats it as a no-op and says so rather than failing. |
 | `clearStreamStats` | `streamIds` (list[int], `min_length=1`, all `> 0`, no duplicates) | Duplicates are refused at schema level with the custom error `type` `duplicate_stream_ids`. Stream ids that no longer exist are **warnings** only, deliberately, so orphaned probe stats stay clearable. |
 
-**Over MCP** (bead `enhancedchannelmanager-dfq2g`). The MCP service key may apply only the operation types whose direct route it may call. `renameChannelGroup`, `setProfileMembership`, `restoreChannelGroup` and `clearStreamStats` mirror routes it may not call, so a request from the MCP key that contains any of them gets `403` naming the refused types, before validation or any write, with `validateOnly` true or false. Nothing in that request is applied. Human callers are unaffected. See `docs/auth_middleware.md`.
+**Over MCP** (bead `enhancedchannelmanager-dfq2g`). The MCP service key may apply only the operation types whose direct route it may call. `setProfileMembership`, `restoreChannelGroup` and `clearStreamStats` mirror routes it may not call, so a request from the MCP key that contains any of them gets `403` naming the refused types, before validation or any write, with `validateOnly` true or false. Nothing in that request is applied. Human callers are unaffected. See `docs/auth_middleware.md`.
 
 Request-level fields: `operations` (required list), `groupsToCreate` (opt list of `{name, ...}` dicts to create before processing), `validateOnly` (bool, default `false`: return `validationIssues` without applying), `continueOnError` (bool, default `false`), `consolidate` (bool, default `false`: collapse redundant ops first).
 
@@ -567,7 +567,7 @@ Two consequences for a caller:
 |-|-|
 | `GET /api/channel-groups` | List all groups |
 | `POST /api/channel-groups` | Create group |
-| `PATCH /api/channel-groups/{id}` | Update group |
+| `PATCH /api/channel-groups/{id}` | Update group. The MCP service key may send only `name`; any other field gets `403` naming it (bead `enhancedchannelmanager-spdn1`) |
 | `DELETE /api/channel-groups/{id}` | Delete group |
 | `GET /api/channel-groups/orphaned` | List orphaned groups (no streams, channels, or M3U association) |
 | `DELETE /api/channel-groups/orphaned` | Delete orphaned groups (optionally specify group IDs) |

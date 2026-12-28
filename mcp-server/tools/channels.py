@@ -1597,11 +1597,12 @@ def register(mcp: FastMCP):
 
         Supported operation types: createChannel, updateChannel, deleteChannel,
         addStreamToChannel, removeStreamFromChannel, reorderChannelStreams,
-        bulkAssignChannelNumbers, createGroup, deleteChannelGroup.
+        bulkAssignChannelNumbers, createGroup, deleteChannelGroup,
+        renameChannelGroup.
 
         ECM refuses this tool a batch containing any other operation type
-        (renameChannelGroup, setProfileMembership, restoreChannelGroup,
-        clearStreamStats): those are changes MCP may not make directly, so a
+        (setProfileMembership, restoreChannelGroup, clearStreamStats): those
+        are changes MCP may not make directly, so a
         human operator makes them in the ECM UI. Nothing in such a batch is
         applied.
 
