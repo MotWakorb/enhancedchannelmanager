@@ -17,7 +17,7 @@ from auth.mcp_service import load_mcp_service_credentials
 from database import get_session
 from models import User
 from route_resolution import resolve_route
-from .tokens import decode_token, TokenExpiredError, InvalidTokenError, TokenRevokedError
+from .tokens import decode_access_token, TokenExpiredError, InvalidTokenError, TokenRevokedError
 from .settings import get_auth_settings
 
 
@@ -249,19 +249,28 @@ def get_token_from_request(request: Request) -> Optional[str]:
 
 
 def decode_token_safe(token: str) -> Optional[dict]:
-    """Decode a JWT token without raising exceptions. Returns payload or None."""
+    """Decode an ACCESS token without raising. Returns its payload or None.
+
+    None for anything that is not a valid, unexpired, unrevoked access token,
+    a refresh token included (bead uwwtp): every caller treats a payload as
+    "this request carries the operator's access credential", whether to
+    authenticate it (``main.auth_middleware``) or to attribute it (journal
+    source, rate-limit bucket, deprecated-router log).
+    """
     try:
-        return decode_token(token)
+        return decode_access_token(token)
     except (TokenExpiredError, InvalidTokenError, TokenRevokedError):
         return None
 
 
 def token_matches_user_auth_epoch(payload: dict, user: User) -> bool:
-    """Return whether an access-token epoch is current for ``user``.
+    """Return whether a token's epoch is current for ``user``.
 
-    Tokens issued before the epoch claim was introduced are epoch zero. Using
-    one shared comparison keeps dependency-guarded and middleware-only routes
-    on the same invalidation policy.
+    Used for access tokens on every request and for refresh tokens at
+    ``/api/auth/refresh`` (bead uwwtp). Tokens issued before the epoch claim
+    was introduced are epoch zero. Using one shared comparison keeps
+    dependency-guarded routes, middleware-only routes and the refresh route on
+    the same invalidation policy.
     """
     token_epoch = payload.get("auth_epoch", 0)
     return type(token_epoch) is int and token_epoch == user.auth_epoch
@@ -329,7 +338,7 @@ async def get_current_user(
         return _build_mcp_service_principal()
 
     try:
-        payload = decode_token(token)
+        payload = decode_access_token(token)
     except TokenExpiredError:
         raise AuthenticationError("Token has expired")
     except TokenRevokedError:
