@@ -628,6 +628,66 @@ NON_ADMIN_LOGIN_NOTICE_SYNC_EXCLUSION_ROLLBACK_REFUSAL_AND_LOCKED_STREAM_PROFILE
 )
 
 
+CLEANUP_ALREADY_DETACHED_CANCELLED_ROLLBACK_AND_XC_ID_SEGMENT_TESTS_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/channel_pipeline_executor.py",
+        "backend/services/event_sync_cleanup.py",
+    }
+)
+
+
+def _before_cleanup_already_detached_cancelled_rollback_and_xc_id_segment_tests(
+    manifest,
+):
+    key = "cleanup_already_detached_cancelled_rollback_and_xc_id_segment_tests"
+    update = manifest[key]
+    assert update["base_commit"] == "abcb8f4ccd19b7c2a0cfa93e0a0bbfca9cf21047"
+    assert update["beads"] == [
+        "enhancedchannelmanager-hgypa",
+        "enhancedchannelmanager-fxcxk",
+        "enhancedchannelmanager-oydgj",
+    ]
+    assert update["version"] == "0.18.2-0295"
+    assert update["previous_manifest_sha256"] == (
+        "e32391226d89e824708430ec6f313e816d32c407f52a405fe1737a3f93d01068"
+    )
+    assert update["added_files"] == []
+    assert "changed_adaptation_reasons" not in update
+    assert (
+        set(update["changed_files"])
+        == CLEANUP_ALREADY_DETACHED_CANCELLED_ROLLBACK_AND_XC_ID_SEGMENT_TESTS_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1310
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_cleanup_already_detached_cancelled_rollback_and_xc_id_segment_tests_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_cleanup_already_detached_cancelled_rollback_and_xc_id_segment_tests(
+        manifest
+    )
+    result = verifier.verify(ROOT, manifest)
+    key = "cleanup_already_detached_cancelled_rollback_and_xc_id_segment_tests"
+    assert result[key] == manifest[key]
+
+
 CLEANUP_UNCERTAIN_RESOLVE_TLS_SIDECAR_JOB_FORWARDING_APPLY_TIMEOUT_SESSION_SCOPE_GROUP_RENAME_STORED_CONFIG_TASKS_AND_PIN_COMMENTS_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -663,6 +723,9 @@ CLEANUP_UNCERTAIN_RESOLVE_TLS_SIDECAR_JOB_FORWARDING_APPLY_TIMEOUT_SESSION_SCOPE
 def _before_cleanup_uncertain_resolve_tls_sidecar_job_forwarding_apply_timeout_session_scope_group_rename_stored_config_tasks_and_pin_comments(
     manifest,
 ):
+    manifest = _before_cleanup_already_detached_cancelled_rollback_and_xc_id_segment_tests(
+        manifest
+    )
     key = "cleanup_uncertain_resolve_tls_sidecar_job_forwarding_apply_timeout_session_scope_group_rename_stored_config_tasks_and_pin_comments"
     update = manifest[key]
     assert update["base_commit"] == "d096f3aafb3c227400c777a52a9d2e41bc0c65f7"

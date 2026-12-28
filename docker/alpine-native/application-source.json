@@ -735,7 +735,7 @@
     {
       "executable": false,
       "path": "backend/channel_pipeline_executor.py",
-      "sha256": "509b068e08219141192bb54e1f2c81f66776f666b2a36179c4a4230fef4574f8",
+      "sha256": "d8ef0cc7c32246c2ed2e38fa1bf2549439acd2972bf99db7baf18819ec73bd0c",
       "type": "file"
     },
     {
@@ -1200,7 +1200,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "1e928260e96055cfda9a94de83476ace40be25cb8dbffe625e78b8f51a26df0d",
+      "sha256": "bb9f26f653f24f7edd7984cb4b5fd92383e5e63be2582d5e9a9a7a63e5128eb1",
       "type": "file"
     },
     {
@@ -1374,7 +1374,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "6ec8a753db93a1f1ac918dbc832e1bb989b8c17dac79552f5a56d542987eb503",
+      "sha256": "736d15b671f1d461019e0d9c23cf23bd191650264cfedeb32b9910f0be29d8cc",
       "type": "file"
     },
     {
@@ -1662,7 +1662,7 @@
     {
       "executable": false,
       "path": "backend/services/event_sync_cleanup.py",
-      "sha256": "0e8ca6ef3018c6018aee9ebf789c2d43d243b013324267839139835c771ada32",
+      "sha256": "f367bf8f0a12b3dfedd9710d0300e56588f22f276cddb9891138701f40c63fc4",
       "type": "file"
     },
     {
@@ -2130,7 +2130,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "abd6b0f9c529b9b8bac8630b968208dd7cb40d35c856a620960f0557d6ca7f72",
+      "sha256": "ce6f9bb0f3d051a35a5beb76f6a110f277addc4dd0786eacec75e847496a6056",
       "type": "file"
     },
     {
@@ -13790,5 +13790,24 @@
     "previous_manifest_sha256": "de30bb88a8683db563ea04675845deaf6a4e67049557bb2124ac02ed2b7ea7a7",
     "scope": "Event Sync cleanup rollback resolving a change the run left uncertain and rebuilding after the blob retention, the execution list explaining an uncertain change, TLS-mode forwarding of MCP sidecar requests and the per-process job and lock routes to the main process, the normalization apply execute exempt from the request timeout, only access tokens authenticating requests with refresh tokens carrying the account epoch, the MCP channel group rename and stored-configuration tasks with per-task parameter scope, the MCP task tools listing the refused tasks on all four tools, and CI pin comments, docs-site actions and test registry isolation (beads dhjgy, zj4jf, i98yv, ffarr, dpn7r, 097r7, jzy5y, kx1z3, sn3la, uwwtp, spdn1, bof04, 8mijk; base d096f3aaf, the 0293 merge). backend/services/event_sync_cleanup.py applies the verified fresh-read inverse to a run-left uncertain change and marks it reverted only on a confirming read-back; backend/channel_pipeline_engine.py passes resolve_uncertain, leaves uncertain changes out of the expected journal count, and rebuilds the expected count from the run record when auto_creation_blob_days has cleared modified_entities. frontend/src/components/channelPipeline/ChannelPipelineTab.tsx, frontend/src/hooks/useChannelPipelineExecution.ts and frontend/src/types/channelPipeline.ts describe an uncertain stop, offer Retry rollback only when a retry can resolve it, and keep a refused rollback's message. frontend/src/components/settings/mcpToolCategories.ts lists rename_channel_group in the MCP Settings tool grid. backend/main.py marks sidecar-authenticated requests in the ASGI scope and exempts POST /api/normalization/apply-to-channels with dry_run false from the request timeout in both processes; backend/tls/subprocess_proxy.py forwards every marked request and the bulk-commit, guide migration apply, pipeline debug bundle, saved-backup DBAS restore, settings save and restart-services routes to the main process. backend/auth/tokens.py adds decode_access_token, which refuses any type other than access, and puts auth_epoch in refresh tokens; backend/auth/dependencies.py authenticates through it; backend/auth/routes.py mints refresh tokens with the user's epoch and refuses a refresh whose epoch is not current. backend/auth/mcp_capabilities.py allow-lists PATCH /api/channel-groups/{group_id} with MCP_CHANNEL_GROUP_UPDATE_FIELDS (name), adds MCP_STORED_CONFIG_TASKS (popularity_calculation, stats_v2_rollup) and MCP_TASK_PARAMETERS; backend/routers/channel_groups.py refuses other sidecar fields and backend/routers/tasks.py refuses undecided sidecar task parameters, each with a 403 naming them. mcp-server/tools/channel_groups.py adds rename_channel_group, mcp-server/_endpoint_contracts.py its endpoint, mcp-server/tools/_safety_policy.py its classification; mcp-server/tools/channels.py and mcp-server/tools/tasks.py change tool descriptions only. ffarr, dpn7r and 097r7 change only .github/workflows and backend/tests, none of which is inventoried. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). Two inventoried files are added, frontend/src/components/channelPipeline/ChannelPipelineTab.uncertainRollback.test.tsx (i98yv) and mcp-server/tests/test_spdn1_rename_channel_group.py (spdn1); none is removed, and no adaptation note changes. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
     "version": "0.18.2-0294"
+  },
+  "cleanup_already_detached_cancelled_rollback_and_xc_id_segment_tests": {
+    "added_files": [],
+    "base_commit": "abcb8f4ccd19b7c2a0cfa93e0a0bbfca9cf21047",
+    "beads": [
+      "enhancedchannelmanager-hgypa",
+      "enhancedchannelmanager-fxcxk",
+      "enhancedchannelmanager-oydgj"
+    ],
+    "changed_files": {
+      "backend/channel_pipeline_executor.py": "509b068e08219141192bb54e1f2c81f66776f666b2a36179c4a4230fef4574f8",
+      "backend/main.py": "1e928260e96055cfda9a94de83476ace40be25cb8dbffe625e78b8f51a26df0d",
+      "backend/routers/backup.py": "6ec8a753db93a1f1ac918dbc832e1bb989b8c17dac79552f5a56d542987eb503",
+      "backend/services/event_sync_cleanup.py": "0e8ca6ef3018c6018aee9ebf789c2d43d243b013324267839139835c771ada32",
+      "frontend/package.json": "abd6b0f9c529b9b8bac8630b968208dd7cb40d35c856a620960f0557d6ca7f72"
+    },
+    "previous_manifest_sha256": "e32391226d89e824708430ec6f313e816d32c407f52a405fe1737a3f93d01068",
+    "scope": "Event Sync cleanup continuing past a detach whose stream another writer already removed, the cleanup rollback skipping a change the run cancelled before sending it, and linear-time tests for the log redaction's Xtream Codes id-segment rule (beads hgypa, fxcxk, oydgj; base abcb8f4cc, the 0294 merge). backend/channel_pipeline_executor.py treats a skipped cleanup detach, before or after its journal intent, as preserve with stream_already_detached, saves nothing for it and goes on to the next detach. backend/services/event_sync_cleanup.py drops cancelled journal rows in rollback_batch before it counts or inverts, so they are not undone, not listed in streams_not_restored and not counted, and a journal holding only cancelled rows rolls back with nothing to undo. hgypa adds only backend/tests, and fxcxk and oydgj also change backend/tests and docs, none of which is inventoried. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). No inventoried file is added or removed, and no adaptation note changes. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
+    "version": "0.18.2-0295"
   }
 }

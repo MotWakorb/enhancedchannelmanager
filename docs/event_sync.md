@@ -70,7 +70,10 @@ New cleanup-enabled writes commit a journal intent before PATCH and confirm its
 outcome afterward, on private SQLite connections. Prepared planning only records
 the operation; real replay writes the intent. A failed intent prevents the write.
 Uncertain HTTP outcomes block subsequent cleanup rather than being reported as
-success. Rollback uses surgical membership inverses, with or without a snapshot;
+success. A detach whose stream is already off the channel when ECM reads it
+(someone else removed it after the cleanup plan read the channel) sends nothing.
+It is shown `preserve` with `stream_already_detached`, it is not among the run's
+saved changes, and the run's remaining detaches go on. Rollback uses surgical membership inverses, with or without a snapshot;
 missing/expired recovery evidence or partial failures do not mark a run rolled
 back. A rollback attempt that fails part-way lists every change it left in
 `streams_not_restored` and flags the run `rollback_incomplete`, which keeps the
@@ -79,6 +82,15 @@ retention until a retry finishes. A retry resumes an inverse the earlier attempt
 started: the inverse removes or puts back one stream on a fresh read and is
 confirmed by reading the channel back, so it does not matter whether the earlier
 write landed.
+
+A change whose intent was written but whose write was never sent is journaled
+`cancelled`. That happens when the re-read just before the write shows the
+change is no longer needed (the stream is already where it would put it) or no
+longer safe (the channel or stream changed). The rollback skips it: it is not
+undone, it is not listed in `streams_not_restored`, and neither the run's saved
+changes nor the journal count include it. A stream someone else put on or took
+off the channel is left as they left it. A run whose only changes were
+cancelled rolls back with nothing to undo.
 
 A change the run itself left uncertain (its write's response was lost, so
 nobody knows whether it landed) blocks later cleanup on its channel until a
