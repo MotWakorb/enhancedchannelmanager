@@ -82,7 +82,8 @@ EXPECTED = {
     "deleteChannel": (("DELETE", "/api/channels/{channel_id}"), "allowed"),
     "createGroup": (("POST", "/api/channel-groups"), "allowed"),
     "deleteChannelGroup": (("DELETE", "/api/channel-groups/{group_id}"), "allowed"),
-    "renameChannelGroup": (("PATCH", "/api/channel-groups/{group_id}"), "refused"),
+    # Allowed since bead spdn1 allow-listed the route for rename_channel_group.
+    "renameChannelGroup": (("PATCH", "/api/channel-groups/{group_id}"), "allowed"),
     "setProfileMembership": (
         ("PATCH", "/api/channel-profiles/{profile_id}/channels/{channel_id}"),
         "refused",

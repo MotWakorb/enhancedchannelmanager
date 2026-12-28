@@ -33,6 +33,10 @@ when every one of those routes is on ``MCP_ALLOWED_ROUTES``; a task with no
 entry is refused. The refusal names the task and the route, in every auth
 posture, before any work. Human callers are unaffected.
 
+Bead spdn1 later allowed ``popularity_calculation`` and ``stats_v2_rollup``
+back, with their stored configuration only (``MCP_STORED_CONFIG_TASKS``).
+``test_spdn1_mcp_task_parameters.py`` tests them and the parameter table.
+
 HOW THIS IS TESTED
 ------------------
 
@@ -98,8 +102,10 @@ EXPECTED = {
     ),
     "journal_noise_purge": ((("DELETE", "/api/journal/purge"),), "refused"),
     "m3u_digest": ((("POST", "/api/m3u/digest/test"),), "refused"),
-    "popularity_calculation": ((("POST", "/api/stats/popularity/calculate"),), "refused"),
-    "stats_v2_rollup": (None, "refused"),
+    # Allowed with their stored configuration only since bead spdn1, which
+    # tests them (test_spdn1_mcp_task_parameters.py).
+    "popularity_calculation": ((("POST", "/api/stats/popularity/calculate"),), "stored-config"),
+    "stats_v2_rollup": (None, "stored-config"),
     "cleanup": (None, "privileged"),
     "dbas_backup": (None, "privileged"),
     "dbas_restore": (None, "privileged"),
@@ -114,8 +120,6 @@ DAMAGING_PARAMETERS = {
     "yaml_backup": {"retention_count": 1},
     "journal_noise_purge": {"retention_days": 1},
     "m3u_digest": {"email_recipients": ["someone@example.invalid"]},
-    "popularity_calculation": {"evaluate_rules": True, "rules_dry_run": False},
-    "stats_v2_rollup": {"raw_retention_days": 0},
 }
 
 
@@ -127,22 +131,18 @@ def _is_per_target_sync_task_id(task_id: str) -> bool:
 
 
 def _registered_task_ids() -> set[str]:
-    """The task classes' ids, without the per-target sync tasks.
+    """Every registered task id.
 
-    A ``dbas_sync_<target_id>`` task is registered at runtime for each sync
-    target, so the shared registry holds one whenever an earlier test in the
-    same process created a target. Those ids are privileged by prefix
-    (``routers.tasks.PRIVILEGED_TASK_ID_PREFIXES``), which
-    ``test_per_target_sync_tasks_are_privileged`` pins.
+    A ``dbas_sync_<target_id>`` task registered by an earlier test's sync
+    target does not appear here: the ``_isolate_task_registry`` fixture in
+    tests/conftest.py removes it when that test ends (bead 097r7). Those ids
+    are privileged by prefix, which ``test_per_target_sync_tasks_are_privileged``
+    pins.
     """
     import tasks  # noqa: F401 - registers every task class
     from task_registry import get_registry
 
-    return {
-        task_id
-        for task_id in get_registry().list_task_ids()
-        if not _is_per_target_sync_task_id(task_id)
-    }
+    return set(get_registry().list_task_ids())
 
 
 @pytest.fixture

@@ -290,6 +290,10 @@ export function useChannelPipelineExecution(
       await fetchExecutions();
       return response;
     } catch (err) {
+      // A refused rollback can still have flagged the run (bead hjtln.34), so
+      // refresh first; setting the error after the refresh keeps it from
+      // being cleared by that refresh (bead i98yv).
+      await fetchExecutions();
       setError(err instanceof Error ? err.message : 'Failed to rollback execution');
       return undefined;
     }

@@ -26,8 +26,12 @@ a SEPARATE, PRE-EXISTING concern: they never participated in ``_group_locks``
 tracked in bead nq3ed, not addressed here.
 
 Security: hard-coded target (127.0.0.1 + the main HTTP port), an exact
-method+path allowlist (JSON routes only — no streaming, no websockets, no open
-proxy), and a plain header/body pass-through (auth headers preserved). No proxy
+method+path allowlist (bounded responses only: JSON, and the debug-bundle
+archive, which is read whole like any other; no streaming, no websockets, no
+open proxy), and a plain header/body pass-through (auth headers preserved).
+Requests the auth middleware authenticated as the MCP sidecar are forwarded
+whatever their route (bead kx1z3); the sidecar's allow-list limits those to
+the JSON routes its tools call. No proxy
 timeout ceiling is imposed — the MAIN process's own request-timeout middleware
 is authoritative (it 504s non-exempt routes and exempts long-running task runs),
 so the proxy must NOT cut a legitimately long task run to a 502.
@@ -115,7 +119,36 @@ _FORWARD_ALLOWLIST = [
     # Normalization apply: one route, a dry run with actions prepares and an
     # execute consumes, under the in-process _APPLY_TO_CHANNELS_EXECUTE_LOCK.
     ("POST", re.compile(r"^/api/normalization/apply-to-channels$")),
+    # Background jobs held in a per-process table (bead kx1z3), each POST
+    # forwarded with its poll, as for the Emby job above: a job started in
+    # main is unknown here. The guide migration also refuses a second apply
+    # through _GUIDE_MIGRATION_APPLY_LOCK and the active-job id, both
+    # in-process, so two applies (one per listener) did not exclude each other.
+    ("POST", re.compile(r"^/api/channels/bulk-commit$")),
+    ("GET", re.compile(r"^/api/channels/bulk-commit/[^/]+$")),
+    ("POST", re.compile(r"^/api/epg/migration/apply$")),
+    ("GET", re.compile(r"^/api/epg/migration/apply/[^/]+$")),
+    ("POST", re.compile(r"^/api/(?:channel-pipeline|auto-creation)/debug-bundle$")),
+    ("GET", re.compile(r"^/api/(?:channel-pipeline|auto-creation)/debug-bundle/[^/]+$")),
+    # A DBAS restore from a saved backup (bead kx1z3): the one-snapshot-at-a-
+    # time _SAVED_RESTORE_SNAPSHOT_LOCK is in-process, and the route starts
+    # the restore on this process's task engine, whose already-running check
+    # cannot see a restore running in main. The upload route,
+    # /restore-dbas, is not forwarded: its body is up to 2 GiB, which this
+    # proxy would hold in memory.
+    ("POST", re.compile(r"^/api/backup/restore-dbas-saved$")),
+    # The settings save and restart-services rebuild the bandwidth tracker
+    # and stream prober under the in-process _rebuild_lock (bead kx1z3).
+    # Those services run only in main. Served here, the rebuild started a
+    # second tracker and prober in this process and left main's on the old
+    # Dispatcharr client.
+    ("POST", re.compile(r"^/api/settings$")),
+    ("POST", re.compile(r"^/api/settings/restart-services$")),
 ]
+
+#: ASGI scope key ``main.auth_middleware`` sets on a request it authenticated
+#: as the MCP sidecar's private backend credential.
+MCP_SIDECAR_SCOPE_KEY = "ecm.mcp_sidecar"
 
 # Hop-by-hop / length headers that must NOT be copied verbatim (httpx / the
 # Starlette Response recompute them).
@@ -133,13 +166,21 @@ def _is_client_forwarding_header(name: str) -> bool:
     return name == "forwarded" or name.startswith("x-forwarded-")
 
 
-def _should_forward(method: str, path: str) -> bool:
+def _should_forward(method: str, path: str, *, mcp_sidecar: bool = False) -> bool:
     # A "." or ".." segment matches [^/]+, but httpx removes dot-segments
     # from the URL it sends, so /api/m3u/refresh/. would reach main as the
     # refresh-all route and rules/../run as the full /run. Serve those here,
     # where they fail as they always did (422/404).
     if any(segment in (".", "..") for segment in path.split("/")):
         return False
+    # Every MCP sidecar request, whatever its route (bead kx1z3). Its signed
+    # claim is single-use, and the ledger of consumed claims
+    # (auth.mcp_service._consumed_nonces) is in-process: checked only here, a
+    # claim main had accepted could be replayed once against this listener,
+    # and the reverse. Main checks every claim again when it serves the
+    # request, so its ledger decides for both listeners.
+    if mcp_sidecar:
+        return True
     for m, pattern in _FORWARD_ALLOWLIST:
         if method == m and pattern.match(path):
             return True
@@ -152,7 +193,10 @@ async def subprocess_proxy_middleware(request: Request, call_next):
     # Lazily import so the main process never pays for the check beyond the flag.
     from tls.https_server import is_https_subprocess
 
-    if not is_https_subprocess() or not _should_forward(request.method, request.url.path):
+    if not is_https_subprocess() or not _should_forward(
+        request.method, request.url.path,
+        mcp_sidecar=request.scope.get(MCP_SIDECAR_SCOPE_KEY) is True,
+    ):
         return await call_next(request)
 
     from config import get_http_port

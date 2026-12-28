@@ -8,10 +8,18 @@ import logging
 import time
 import uuid
 
-from fastapi import APIRouter, Body, HTTPException
+from fastapi import APIRouter, Body, HTTPException, Request
 from pydantic import BaseModel
 
+from auth import (
+    ResolveIsMcpServicePrincipalIfEnabled,
+    request_presents_mcp_service_credential,
+)
 from auth.dependencies import require_admin_for
+from auth.mcp_capabilities import (
+    mcp_channel_group_update_refusal_detail,
+    mcp_channel_group_update_refused_fields,
+)
 from channel_group_delete import (
     group_delete_failure_detail,
     hide_associated_group,
@@ -164,9 +172,35 @@ async def create_channel_group(request: CreateChannelGroupRequest):
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
+def _reject_mcp_fields_other_than_name(data: dict, caller_is_mcp: bool, http_request: Request) -> None:
+    """Refuse the MCP sidecar any channel group field but the name.
+
+    ``auth.mcp_capabilities.MCP_CHANNEL_GROUP_UPDATE_FIELDS`` says why (bead
+    spdn1). The sidecar is recognised by its credential as well as by the
+    principal, so the refusal holds in every auth posture, as the middleware's
+    allow-list does. Runs before Dispatcharr is called, so a refused request
+    changes nothing.
+    """
+    if not (caller_is_mcp or request_presents_mcp_service_credential(http_request)):
+        return
+    refused = mcp_channel_group_update_refused_fields(data)
+    if refused:
+        logger.warning(
+            "[GROUPS] MCP service principal refused channel group fields: %s",
+            ", ".join(refused),
+        )
+        raise HTTPException(status_code=403, detail=mcp_channel_group_update_refusal_detail(refused))
+
+
 @router.patch("/{group_id}", dependencies=[_ADMIN_GROUP_WRITE])
-async def update_channel_group(group_id: int, data: dict):
-    """Update a channel group."""
+async def update_channel_group(
+    group_id: int,
+    data: dict,
+    http_request: Request,
+    caller_is_mcp: bool = ResolveIsMcpServicePrincipalIfEnabled,
+):
+    """Update a channel group. The MCP sidecar may change only its name."""
+    _reject_mcp_fields_other_than_name(data, caller_is_mcp, http_request)
     logger.debug("[GROUPS] PATCH /channel-groups/%s - data=%s", group_id, data)
     client = get_client()
     try:

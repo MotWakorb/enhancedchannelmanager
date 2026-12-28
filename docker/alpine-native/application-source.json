@@ -615,13 +615,13 @@
     {
       "executable": false,
       "path": "backend/auth/dependencies.py",
-      "sha256": "8c0b7aaaca190a190d88fef0a607fc11693ada18d0c1fb76d63f5ac14acbba45",
+      "sha256": "ff83079022c2539c60747ec8a0b25fe60b6be6649c2180a7ed29cdf496748754",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/auth/mcp_capabilities.py",
-      "sha256": "0be53a967d82046444683d177cdb4d7bf63756057f6f8915dad187d929f87474",
+      "sha256": "fe056c7b577e7fddffd9f50debaeb14d4e0d6090d776a53b2f25ef3425351e6e",
       "type": "file"
     },
     {
@@ -651,7 +651,7 @@
     {
       "executable": false,
       "path": "backend/auth/routes.py",
-      "sha256": "34b80478d5df8b75a5fbe58dab11c634b2d6437ae5bd09dd5f246b54c86dcac5",
+      "sha256": "1613447a8a0b95d08065158b84b1d7968b7e3791354dc3673c9b9c37aac056d9",
       "type": "file"
     },
     {
@@ -663,7 +663,7 @@
     {
       "executable": false,
       "path": "backend/auth/tokens.py",
-      "sha256": "0de4c7cffaba3c14904a2f3b9f89cb9b8de7b9dbf446d2714c76f16a9b8b22ba",
+      "sha256": "d9ea9f8a4416f83444199c79715badb25074264973cd8fc044a41d1e4848666c",
       "type": "file"
     },
     {
@@ -723,7 +723,7 @@
     {
       "executable": false,
       "path": "backend/channel_pipeline_engine.py",
-      "sha256": "3623fd9c262aefdcd44906a4360878cdb6e5d788fa45f6cf7d1c31b7396d7863",
+      "sha256": "60feb90ef37ee58e6f2b49b6bf960d7f6dc2ce75964f526b9f5b56d50db1b6f3",
       "type": "file"
     },
     {
@@ -1200,7 +1200,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "664aa284f76ec9217dc90965a891729863c3d8a763f448a2d97e225e3d4b2e68",
+      "sha256": "1e928260e96055cfda9a94de83476ace40be25cb8dbffe625e78b8f51a26df0d",
       "type": "file"
     },
     {
@@ -1374,13 +1374,13 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "e98bb792d608832910444bc5163db2b95fe8e4f7a15ac2ea95e2c1ba169bb40b",
+      "sha256": "6ec8a753db93a1f1ac918dbc832e1bb989b8c17dac79552f5a56d542987eb503",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/channel_groups.py",
-      "sha256": "084fcad615dcd30c21f725198301cb60b3f4edbcf6dad9583ee3e65aaebda716",
+      "sha256": "aa160655244477e1888cbe160c017ffad24e4dcc9477adf140bba794a9f38f5c",
       "type": "file"
     },
     {
@@ -1548,7 +1548,7 @@
     {
       "executable": false,
       "path": "backend/routers/tasks.py",
-      "sha256": "87ee4535632d2ee2a52c871f3114a6bedd1c1b6ba2eaaa6790390dd8b7cf001a",
+      "sha256": "1142e94287e83ca42eb9b487bd183950ae65a57cb088a985aacfc021ba83655a",
       "type": "file"
     },
     {
@@ -1662,7 +1662,7 @@
     {
       "executable": false,
       "path": "backend/services/event_sync_cleanup.py",
-      "sha256": "a308f0553f76f4602b729bf0bc25e1e93e34b69e56d50b22413510218ffea8f1",
+      "sha256": "0e8ca6ef3018c6018aee9ebf789c2d43d243b013324267839139835c771ada32",
       "type": "file"
     },
     {
@@ -2082,7 +2082,7 @@
     {
       "executable": false,
       "path": "backend/tls/subprocess_proxy.py",
-      "sha256": "94df7dbb6a5255eb3c596aa610bbcf1f091db09e6f79b423ca2de64936365af7",
+      "sha256": "8fada9f6f9675f9933355b8b99b0e46057dfcda2d8ee10b0ad0a704b06d6e414",
       "type": "file"
     },
     {
@@ -2130,7 +2130,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "e6a513b6b73e7ed9d1291b881683b2827605c7b22780f344bd8bbd7b3601deb6",
+      "sha256": "abd6b0f9c529b9b8bac8630b968208dd7cb40d35c856a620960f0557d6ca7f72",
       "type": "file"
     },
     {
@@ -4242,7 +4242,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx",
-      "sha256": "91c5a4fc270edbc41c6604c8705cd223b810b7c2521711d3dcf2babc99f80bd2",
+      "sha256": "f6644c574c183e5e1bacede413fd99f0c2c2036909038418df8b471e3e8014c1",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/components/channelPipeline/ChannelPipelineTab.uncertainRollback.test.tsx",
+      "sha256": "176c2dcff4dce744958284e65900c1138d2ad8d8b8c0ff8bb3345cfb23da6697",
       "type": "file"
     },
     {
@@ -5166,7 +5172,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/mcpToolCategories.ts",
-      "sha256": "e41dff651a4a875431445149226ffd860f7151805a0ab82f73b5b43b7cdd2d61",
+      "sha256": "c5314615273c187d7af14351c7c5fbf0d172e9421bdd194274bd2cc541e0781c",
       "type": "file"
     },
     {
@@ -5934,7 +5940,7 @@
     {
       "executable": false,
       "path": "frontend/src/hooks/useChannelPipelineExecution.ts",
-      "sha256": "1b5359d15330159c795cfbb7829088202614aefe6a2b1b310a2d5cb910caa0ca",
+      "sha256": "921819ed10e17b73f67e90e1cbf57a44e4c26fa419a5249e7c9c5bc6bd85d35b",
       "type": "file"
     },
     {
@@ -6486,7 +6492,7 @@
     {
       "executable": false,
       "path": "frontend/src/types/channelPipeline.ts",
-      "sha256": "df4084563652c9fed7083dd21738bd55cc06e9fb6b2b2d97e582bd65f3589768",
+      "sha256": "9012e9a6fe35660b8753d25f7377f2f87fe5347ff4908e8a4e35e44746bde75c",
       "type": "file"
     },
     {
@@ -7094,7 +7100,7 @@
     {
       "executable": false,
       "path": "mcp-server/_endpoint_contracts.py",
-      "sha256": "41af4109f99eed9b578e57e5e5745f8cef2ed2a5f8ae6b6daa324bbfdfcd36b9",
+      "sha256": "a00eb8b2b44b596c82c023ba8680a83f1c7834aff27f94c84befb10d2ef05b55",
       "type": "file"
     },
     {
@@ -7705,6 +7711,12 @@
     },
     {
       "executable": false,
+      "path": "mcp-server/tests/test_spdn1_rename_channel_group.py",
+      "sha256": "e75e8195bc557f464b364d13a3c53299ce07d51427cac04d719ebee313b28786",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "mcp-server/tests/test_startup_warnings.py",
       "sha256": "668dec4233e828302bb6064aa0aef4c0b0dd05e3e39443572f64c635367ead24",
       "type": "file"
@@ -7820,13 +7832,13 @@
     {
       "executable": false,
       "path": "mcp-server/tools/_safety_policy.py",
-      "sha256": "792ec3236e499b5916c3e882f529cb92efbe22a5a2f3f964c8f1992b42e6d2d5",
+      "sha256": "5a33aefd09c0ba9fb54435888e3aed075d54d93d99b41e2cc2d19cf7c7bc3614",
       "type": "file"
     },
     {
       "executable": false,
       "path": "mcp-server/tools/channel_groups.py",
-      "sha256": "c8429c34e41b772e009049e5bafca7c0cb4841ebeca9f995d6c792d179b0ddd6",
+      "sha256": "c79b481b2f92b461ccb4adbc6b427dd3142d54ed116d756be3ea300108ad918c",
       "type": "file"
     },
     {
@@ -7838,7 +7850,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/channels.py",
-      "sha256": "02043509ee1830b44fea0ca8834dda8a1c1900ac3838e8ba5f0cb27b713c1dd4",
+      "sha256": "88e28dd889b124943202c53dd6d21efcaf6d6309cf87423beebe9a4fe42eee2a",
       "type": "file"
     },
     {
@@ -7946,7 +7958,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/tasks.py",
-      "sha256": "4b30386a1a1e56c4efe3356a1db3f5eb991d7579b5da07f6a45189b41ae71449",
+      "sha256": "f28320050de4cb23693a1f45c5ea41052109cd7f0f966b001fd8f5cc223d8f6c",
       "type": "file"
     }
   ],
@@ -13730,5 +13742,53 @@
     "previous_manifest_sha256": "761cec92c0697a48a57675bd3c0f273bd2be32114879e59678c62fefb097c487",
     "scope": "TLS-mode forwarding of the Emby clear-logos and normalization apply plan pairs to the main process, the Event Sync cleanup rollback listing what it left and resuming its own inverse, the MCP sidecar refused changes to the M3U digest delivery settings, MCP HTTP client log redaction covering the httpx and httpcore logger hierarchy, the MCP task tools listing the refused tasks, and CI action pins, canary alert wiring and gate worker options (beads hjtln.28, hjtln.34, oqda9, obyyh, 0wttx, 00u4b, 7dhkl, 5oe0y; base 8b5a1a582, the 0292 merge). backend/tls/subprocess_proxy.py forwards POST /api/emby/clear-logos/prepare, POST /api/emby/clear-logos, GET /api/emby/clear-logos/{job_id} and POST /api/normalization/apply-to-channels to the main process. backend/services/event_sync_cleanup.py returns streams_not_restored from a failed surgical rollback and resumes an inverse an earlier attempt left open from its undo journal row; backend/channel_pipeline_engine.py flags such a run rollback_incomplete with that list; backend/models.py keeps the rollback's undo journal rows of a held run out of the journal purge. backend/auth/mcp_capabilities.py names the refused digest delivery settings (MCP_REFUSED_M3U_DIGEST_SETTINGS_FIELDS: enabled, frequency, email_recipients, send_to_discord, send_to_webhook) and backend/routers/m3u_digest.py refuses a sidecar request that changes any of them with a 403 naming the fields, before any write. mcp-server/log_redaction.py filters every existing httpx and httpcore logger and hooks the record factory, with is_http_client_logger copied from backend/log_utils.py by scripts/sync_mcp_log_redaction.py. mcp-server/tools/m3u.py and mcp-server/tools/tasks.py change tool descriptions only. 00u4b, 7dhkl and 5oe0y change only .github/workflows, backend/tests, scripts and docs, none of which is inventoried. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). One inventoried file is added, mcp-server/tests/test_obyyh_http_client_logger_hierarchy.py (obyyh); none is removed, and no adaptation note changes. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
     "version": "0.18.2-0293"
+  },
+  "cleanup_uncertain_resolve_tls_sidecar_job_forwarding_apply_timeout_session_scope_group_rename_stored_config_tasks_and_pin_comments": {
+    "added_files": [
+      "frontend/src/components/channelPipeline/ChannelPipelineTab.uncertainRollback.test.tsx",
+      "mcp-server/tests/test_spdn1_rename_channel_group.py"
+    ],
+    "base_commit": "d096f3aafb3c227400c777a52a9d2e41bc0c65f7",
+    "beads": [
+      "enhancedchannelmanager-dhjgy",
+      "enhancedchannelmanager-zj4jf",
+      "enhancedchannelmanager-i98yv",
+      "enhancedchannelmanager-ffarr",
+      "enhancedchannelmanager-dpn7r",
+      "enhancedchannelmanager-097r7",
+      "enhancedchannelmanager-jzy5y",
+      "enhancedchannelmanager-kx1z3",
+      "enhancedchannelmanager-sn3la",
+      "enhancedchannelmanager-uwwtp",
+      "enhancedchannelmanager-spdn1",
+      "enhancedchannelmanager-bof04",
+      "enhancedchannelmanager-8mijk"
+    ],
+    "changed_files": {
+      "backend/auth/dependencies.py": "8c0b7aaaca190a190d88fef0a607fc11693ada18d0c1fb76d63f5ac14acbba45",
+      "backend/auth/mcp_capabilities.py": "0be53a967d82046444683d177cdb4d7bf63756057f6f8915dad187d929f87474",
+      "backend/auth/routes.py": "34b80478d5df8b75a5fbe58dab11c634b2d6437ae5bd09dd5f246b54c86dcac5",
+      "backend/auth/tokens.py": "0de4c7cffaba3c14904a2f3b9f89cb9b8de7b9dbf446d2714c76f16a9b8b22ba",
+      "backend/channel_pipeline_engine.py": "3623fd9c262aefdcd44906a4360878cdb6e5d788fa45f6cf7d1c31b7396d7863",
+      "backend/main.py": "664aa284f76ec9217dc90965a891729863c3d8a763f448a2d97e225e3d4b2e68",
+      "backend/routers/backup.py": "e98bb792d608832910444bc5163db2b95fe8e4f7a15ac2ea95e2c1ba169bb40b",
+      "backend/routers/channel_groups.py": "084fcad615dcd30c21f725198301cb60b3f4edbcf6dad9583ee3e65aaebda716",
+      "backend/routers/tasks.py": "87ee4535632d2ee2a52c871f3114a6bedd1c1b6ba2eaaa6790390dd8b7cf001a",
+      "backend/services/event_sync_cleanup.py": "a308f0553f76f4602b729bf0bc25e1e93e34b69e56d50b22413510218ffea8f1",
+      "backend/tls/subprocess_proxy.py": "94df7dbb6a5255eb3c596aa610bbcf1f091db09e6f79b423ca2de64936365af7",
+      "frontend/package.json": "e6a513b6b73e7ed9d1291b881683b2827605c7b22780f344bd8bbd7b3601deb6",
+      "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx": "91c5a4fc270edbc41c6604c8705cd223b810b7c2521711d3dcf2babc99f80bd2",
+      "frontend/src/components/settings/mcpToolCategories.ts": "e41dff651a4a875431445149226ffd860f7151805a0ab82f73b5b43b7cdd2d61",
+      "frontend/src/hooks/useChannelPipelineExecution.ts": "1b5359d15330159c795cfbb7829088202614aefe6a2b1b310a2d5cb910caa0ca",
+      "frontend/src/types/channelPipeline.ts": "df4084563652c9fed7083dd21738bd55cc06e9fb6b2b2d97e582bd65f3589768",
+      "mcp-server/_endpoint_contracts.py": "41af4109f99eed9b578e57e5e5745f8cef2ed2a5f8ae6b6daa324bbfdfcd36b9",
+      "mcp-server/tools/_safety_policy.py": "792ec3236e499b5916c3e882f529cb92efbe22a5a2f3f964c8f1992b42e6d2d5",
+      "mcp-server/tools/channel_groups.py": "c8429c34e41b772e009049e5bafca7c0cb4841ebeca9f995d6c792d179b0ddd6",
+      "mcp-server/tools/channels.py": "02043509ee1830b44fea0ca8834dda8a1c1900ac3838e8ba5f0cb27b713c1dd4",
+      "mcp-server/tools/tasks.py": "4b30386a1a1e56c4efe3356a1db3f5eb991d7579b5da07f6a45189b41ae71449"
+    },
+    "previous_manifest_sha256": "de30bb88a8683db563ea04675845deaf6a4e67049557bb2124ac02ed2b7ea7a7",
+    "scope": "Event Sync cleanup rollback resolving a change the run left uncertain and rebuilding after the blob retention, the execution list explaining an uncertain change, TLS-mode forwarding of MCP sidecar requests and the per-process job and lock routes to the main process, the normalization apply execute exempt from the request timeout, only access tokens authenticating requests with refresh tokens carrying the account epoch, the MCP channel group rename and stored-configuration tasks with per-task parameter scope, the MCP task tools listing the refused tasks on all four tools, and CI pin comments, docs-site actions and test registry isolation (beads dhjgy, zj4jf, i98yv, ffarr, dpn7r, 097r7, jzy5y, kx1z3, sn3la, uwwtp, spdn1, bof04, 8mijk; base d096f3aaf, the 0293 merge). backend/services/event_sync_cleanup.py applies the verified fresh-read inverse to a run-left uncertain change and marks it reverted only on a confirming read-back; backend/channel_pipeline_engine.py passes resolve_uncertain, leaves uncertain changes out of the expected journal count, and rebuilds the expected count from the run record when auto_creation_blob_days has cleared modified_entities. frontend/src/components/channelPipeline/ChannelPipelineTab.tsx, frontend/src/hooks/useChannelPipelineExecution.ts and frontend/src/types/channelPipeline.ts describe an uncertain stop, offer Retry rollback only when a retry can resolve it, and keep a refused rollback's message. frontend/src/components/settings/mcpToolCategories.ts lists rename_channel_group in the MCP Settings tool grid. backend/main.py marks sidecar-authenticated requests in the ASGI scope and exempts POST /api/normalization/apply-to-channels with dry_run false from the request timeout in both processes; backend/tls/subprocess_proxy.py forwards every marked request and the bulk-commit, guide migration apply, pipeline debug bundle, saved-backup DBAS restore, settings save and restart-services routes to the main process. backend/auth/tokens.py adds decode_access_token, which refuses any type other than access, and puts auth_epoch in refresh tokens; backend/auth/dependencies.py authenticates through it; backend/auth/routes.py mints refresh tokens with the user's epoch and refuses a refresh whose epoch is not current. backend/auth/mcp_capabilities.py allow-lists PATCH /api/channel-groups/{group_id} with MCP_CHANNEL_GROUP_UPDATE_FIELDS (name), adds MCP_STORED_CONFIG_TASKS (popularity_calculation, stats_v2_rollup) and MCP_TASK_PARAMETERS; backend/routers/channel_groups.py refuses other sidecar fields and backend/routers/tasks.py refuses undecided sidecar task parameters, each with a 403 naming them. mcp-server/tools/channel_groups.py adds rename_channel_group, mcp-server/_endpoint_contracts.py its endpoint, mcp-server/tools/_safety_policy.py its classification; mcp-server/tools/channels.py and mcp-server/tools/tasks.py change tool descriptions only. ffarr, dpn7r and 097r7 change only .github/workflows and backend/tests, none of which is inventoried. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). Two inventoried files are added, frontend/src/components/channelPipeline/ChannelPipelineTab.uncertainRollback.test.tsx (i98yv) and mcp-server/tests/test_spdn1_rename_channel_group.py (spdn1); none is removed, and no adaptation note changes. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
+    "version": "0.18.2-0294"
   }
 }

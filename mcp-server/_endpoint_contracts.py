@@ -519,6 +519,14 @@ ENDPOINTS: dict[str, Endpoint] = {
         path="/api/channel-groups",
         request_fields=frozenset({"name"}),  # CreateChannelGroupRequest
     ),
+    "groups_update": Endpoint(
+        name="groups_update",
+        method="PATCH",
+        path="/api/channel-groups/{group_id}",
+        # Free-form ``data: dict`` on the backend; the MCP sidecar may send
+        # only the name (bead spdn1).
+        request_fields=frozenset({"name"}),
+    ),
     "groups_delete": Endpoint(
         name="groups_delete",
         method="DELETE",

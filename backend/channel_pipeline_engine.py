@@ -697,6 +697,26 @@ def _revert_in_progress_result(execution_id: int) -> dict:
 #: still left 'pending' or 'running' to 'interrupted' or 'abandoned'.
 _UNFINISHED_RUN_STATUSES = frozenset({"pending", "running"})
 
+#: Why an Event Sync cleanup rollback could not resolve a change the run
+#: left uncertain (bead dhjgy), keyed by ``uncertainReason``
+#: (``services.event_sync_cleanup.UNCERTAIN_REASONS``).
+_UNCERTAIN_REASON_TEXT = {
+    "fresh_read_failed": "the channel or stream could not be read from Dispatcharr",
+    "verification_mismatch": (
+        "reading the channel back after the write did not show its pre-run streams"
+    ),
+    "write_failed": "the write to Dispatcharr or to the journal failed",
+    "identity_changed": (
+        "it is no longer the channel the run changed, or the stream is gone "
+        "or on another account"
+    ),
+    "native_protected": (
+        "taking the stream off would detach a stream Dispatcharr's auto-sync put there"
+    ),
+    "change_pending": "another Event Sync change on that channel is still unconfirmed",
+    "unresolvable": "its journal record does not describe a change the rollback can undo",
+}
+
 
 def _run_still_running_result(execution_id: int) -> dict:
     """The refusal a revert gets while the run it would revert is running."""
@@ -1560,9 +1580,29 @@ class ChannelPipelineEngine:
                     for entity in modified
                 ):
                     return {"success": False, "error": "Cleanup rollback cannot safely restore mixed non-stream mutations"}
+                expected = len(modified)
+                rebuilt = not modified
+                if rebuilt:
+                    # Bead zj4jf: auto_creation_blob_days nulled the saved
+                    # changes; the run record stands in for them, or says
+                    # what it cannot prove.
+                    expected, missing = self._cleanup_changes_from_record(execution)
+                    if missing:
+                        return self._cleanup_not_rebuilt(execution_id, missing)
                 # End the reader transaction before private intent writes or HTTP.
                 session.close()
-                result = await rollback_batch(self.client, str(execution_id), expected_count=len(modified))
+                result = await rollback_batch(
+                    self.client, str(execution_id), expected_count=expected,
+                    resolve_uncertain=True,
+                )
+                if rebuilt and result.get("error") == "cleanup_history_incomplete_or_expired":
+                    return self._cleanup_not_rebuilt(
+                        execution_id,
+                        f"the run summary records {expected} Event Sync change(s), "
+                        f"but the journal holds {result.get('journal_count', 0)} the "
+                        f"rollback can undo; journal_days retention, or a cleared "
+                        f"journal, removed the rest",
+                    )
                 if result["success"]:
                     execution = session.get(ChannelPipelineExecution, execution_id)
                     execution.status = "rolled_back"
@@ -9043,13 +9083,19 @@ class ChannelPipelineEngine:
         marks a run rolled back with changes left, so every change it lists
         holds the run open, and the flag keeps what the retry reads (the
         saved entities it counts the journal against, and the journal rows)
-        past retention (beads hjtln.19 and hjtln.35). A change the run
-        itself left uncertain is flagged too, so it is kept and shown in the
-        execution list, not aged out; the result does not call that one
-        retryable, because the rollback will not invert it, so the route
-        answers 400 with the error below. ``cleanup_error`` keeps the
-        rollback's own error code.
+        past retention (beads hjtln.19 and hjtln.35).
+
+        A change the run itself left uncertain is resolved by the rollback's
+        inverse (bead dhjgy). When that could not be confirmed the change
+        stays uncertain and is listed with ``uncertainReason``. If a retry
+        can still resolve it (the read or write failed, or the read-back did
+        not match) the result is retryable; otherwise, and for a change
+        whose journal describes no inverse, it is not, so the route answers
+        400 with the error below, which names the change and why.
+        ``cleanup_error`` keeps the rollback's own error code.
         """
+        from services.event_sync_cleanup import RETRYABLE_UNCERTAIN_REASONS
+
         left = result["streams_not_restored"]
         execution = session.get(ChannelPipelineExecution, execution_id)
         self._record_rollback_outcome(execution, True, streams_not_restored=left)
@@ -9058,19 +9104,40 @@ class ChannelPipelineEngine:
             "[AUTO-CREATE-ENGINE] Event Sync cleanup rollback of execution %s "
             "left %s change(s): %s", execution_id, len(left), result["error"],
         )
-        if result["error"] == "uncertain_cleanup_outcome":
+        error = result["error"]
+        reason = result.get("uncertain_reason")
+        stop = left[0]
+        change = (
+            f"stream {stop.get('streamId')} on "
+            f"{stop.get('channelName') or stop.get('channelId')}"
+        )
+        why = _UNCERTAIN_REASON_TEXT.get(reason)
+        if error == "uncertain_cleanup_outcome" or (
+            error == "uncertain_cleanup_unresolved" and reason not in RETRYABLE_UNCERTAIN_REASONS
+        ):
             fields = {
                 "retryable": False,
                 "error": (
                     f"Rollback of execution {execution_id} stopped at an Event "
                     f"Sync change whose outcome the run could not confirm "
-                    f"(stream {left[0].get('streamId')} on "
-                    f"{left[0].get('channelName') or left[0].get('channelId')}). "
-                    f"Newer changes were reverted; that change and the "
+                    f"({change})"
+                    + (f": {why}" if why else "")
+                    + f". Newer changes were reverted; that change and the "
                     f"{len(left) - 1} older one(s) listed on the execution were "
                     f"not. The run was not marked rolled back and is kept, so "
                     f"the record is not lost to retention; retrying stops at "
                     f"the same change."
+                ),
+            }
+        elif error == "uncertain_cleanup_unresolved":
+            fields = {
+                "retryable": True,
+                "error": (
+                    f"Rollback of execution {execution_id} is incomplete: the "
+                    f"Event Sync change whose outcome the run could not confirm "
+                    f"({change}) is still unconfirmed, because {why}. It still "
+                    f"blocks later Event Sync cleanup on that channel. The run "
+                    f"was not marked rolled back; retry the rollback."
                 ),
             }
         else:
@@ -9078,6 +9145,68 @@ class ChannelPipelineEngine:
         return {
             **result, **fields, "cleanup_error": result["error"],
             "rollback_incomplete": True, "execution_id": execution_id,
+        }
+
+    @staticmethod
+    def _cleanup_changes_from_record(execution) -> tuple[int, str | None]:
+        """How many changes an Event Sync cleanup run confirmed, from its run
+        record, once auto_creation_blob_days nulled its saved changes (bead
+        zj4jf); or what the record cannot prove.
+
+        Returns ``(count, None)`` or ``(0, missing)``. The rollback undoes
+        only the run's ``event_sync`` journal rows, and each row holds all it
+        needs (the channel, its uuid, the stream, its account, the action);
+        the saved changes were only the cross-check that the journal is
+        complete and that the run changed nothing else. These columns are
+        never purged and give the same proof: a pure Event Sync run
+        (``is_event_sync``) that created and updated nothing else, whose
+        summary counts every confirmed attach (``attached``, which the
+        executor counts with ``streams_merged``) and detach (a ``detached``
+        cleanup decision).
+        """
+        if not execution.is_event_sync:
+            return 0, (
+                "the run also ran standard rules, whose changes only that list recorded"
+            )
+        if execution.channels_created or execution.groups_created:
+            return 0, (
+                f"the run created {execution.channels_created} channel(s) and "
+                f"{execution.groups_created} group(s), which only that list recorded"
+            )
+        if execution.channels_updated:
+            return 0, (
+                f"the run changed {execution.channels_updated} channel setting(s) "
+                f"other than streams, which only that list recorded"
+            )
+        summaries = [s for s in execution.get_event_sync_summary() if isinstance(s, dict)]
+        attached = sum(s.get("attached") or 0 for s in summaries)
+        detached = sum(
+            1 for s in summaries
+            for decision in ((s.get("cleanup") or {}).get("decisions") or [])
+            if isinstance(decision, dict) and decision.get("decision") == "detached"
+        )
+        if attached != execution.streams_merged:
+            return 0, (
+                f"the run summary's {attached} attach(es) do not match the run's "
+                f"{execution.streams_merged} stream merge(s), so the summary "
+                f"cannot stand in for that list"
+            )
+        return attached + detached, None
+
+    @staticmethod
+    def _cleanup_not_rebuilt(execution_id: int, missing: str) -> dict:
+        """The refusal of an Event Sync cleanup rollback whose saved changes
+        are gone and whose run record cannot replace them (bead zj4jf)."""
+        return {
+            "success": False,
+            "cleanup_error": "cleanup_history_incomplete_or_expired",
+            "execution_id": execution_id,
+            "error": (
+                f"Rollback of execution {execution_id} cannot be rebuilt from "
+                f"its journal: the run's saved list of changes is empty, as "
+                f"auto_creation_blob_days retention leaves it, and {missing}. "
+                f"Nothing was changed."
+            ),
         }
 
     @staticmethod

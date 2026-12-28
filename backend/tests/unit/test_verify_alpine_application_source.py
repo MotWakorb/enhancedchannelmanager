@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1308
+    assert len(manifest["files"]) == 1310
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -628,6 +628,104 @@ NON_ADMIN_LOGIN_NOTICE_SYNC_EXCLUSION_ROLLBACK_REFUSAL_AND_LOCKED_STREAM_PROFILE
 )
 
 
+CLEANUP_UNCERTAIN_RESOLVE_TLS_SIDECAR_JOB_FORWARDING_APPLY_TIMEOUT_SESSION_SCOPE_GROUP_RENAME_STORED_CONFIG_TASKS_AND_PIN_COMMENTS_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/auth/dependencies.py",
+        "backend/auth/mcp_capabilities.py",
+        "backend/auth/routes.py",
+        "backend/auth/tokens.py",
+        "backend/channel_pipeline_engine.py",
+        "backend/routers/channel_groups.py",
+        "backend/routers/tasks.py",
+        "backend/services/event_sync_cleanup.py",
+        "backend/tls/subprocess_proxy.py",
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx",
+        "frontend/src/components/settings/mcpToolCategories.ts",
+        "frontend/src/hooks/useChannelPipelineExecution.ts",
+        "frontend/src/types/channelPipeline.ts",
+        "mcp-server/_endpoint_contracts.py",
+        "mcp-server/tools/_safety_policy.py",
+        "mcp-server/tools/channel_groups.py",
+        "mcp-server/tools/channels.py",
+        "mcp-server/tools/tasks.py",
+    }
+)
+
+CLEANUP_UNCERTAIN_RESOLVE_TLS_SIDECAR_JOB_FORWARDING_APPLY_TIMEOUT_SESSION_SCOPE_GROUP_RENAME_STORED_CONFIG_TASKS_AND_PIN_COMMENTS_ADDED_FILES = frozenset(
+    {
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.uncertainRollback.test.tsx",
+        "mcp-server/tests/test_spdn1_rename_channel_group.py",
+    }
+)
+
+
+def _before_cleanup_uncertain_resolve_tls_sidecar_job_forwarding_apply_timeout_session_scope_group_rename_stored_config_tasks_and_pin_comments(
+    manifest,
+):
+    key = "cleanup_uncertain_resolve_tls_sidecar_job_forwarding_apply_timeout_session_scope_group_rename_stored_config_tasks_and_pin_comments"
+    update = manifest[key]
+    assert update["base_commit"] == "d096f3aafb3c227400c777a52a9d2e41bc0c65f7"
+    assert update["beads"] == [
+        "enhancedchannelmanager-dhjgy",
+        "enhancedchannelmanager-zj4jf",
+        "enhancedchannelmanager-i98yv",
+        "enhancedchannelmanager-ffarr",
+        "enhancedchannelmanager-dpn7r",
+        "enhancedchannelmanager-097r7",
+        "enhancedchannelmanager-jzy5y",
+        "enhancedchannelmanager-kx1z3",
+        "enhancedchannelmanager-sn3la",
+        "enhancedchannelmanager-uwwtp",
+        "enhancedchannelmanager-spdn1",
+        "enhancedchannelmanager-bof04",
+        "enhancedchannelmanager-8mijk",
+    ]
+    assert update["version"] == "0.18.2-0294"
+    assert update["previous_manifest_sha256"] == (
+        "de30bb88a8683db563ea04675845deaf6a4e67049557bb2124ac02ed2b7ea7a7"
+    )
+    assert (
+        set(update["added_files"])
+        == CLEANUP_UNCERTAIN_RESOLVE_TLS_SIDECAR_JOB_FORWARDING_APPLY_TIMEOUT_SESSION_SCOPE_GROUP_RENAME_STORED_CONFIG_TASKS_AND_PIN_COMMENTS_ADDED_FILES
+    )
+    assert "changed_adaptation_reasons" not in update
+    assert (
+        set(update["changed_files"])
+        == CLEANUP_UNCERTAIN_RESOLVE_TLS_SIDECAR_JOB_FORWARDING_APPLY_TIMEOUT_SESSION_SCOPE_GROUP_RENAME_STORED_CONFIG_TASKS_AND_PIN_COMMENTS_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1308
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_cleanup_uncertain_resolve_tls_sidecar_job_forwarding_apply_timeout_session_scope_group_rename_stored_config_tasks_and_pin_comments_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_cleanup_uncertain_resolve_tls_sidecar_job_forwarding_apply_timeout_session_scope_group_rename_stored_config_tasks_and_pin_comments(
+        manifest
+    )
+    result = verifier.verify(ROOT, manifest)
+    key = "cleanup_uncertain_resolve_tls_sidecar_job_forwarding_apply_timeout_session_scope_group_rename_stored_config_tasks_and_pin_comments"
+    assert result[key] == manifest[key]
+
+
 TLS_PLAN_PAIR_FORWARDING_CLEANUP_ROLLBACK_RESUME_MCP_DIGEST_DELIVERY_SCOPE_AND_ACTION_PINS_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -651,6 +749,9 @@ TLS_PLAN_PAIR_FORWARDING_CLEANUP_ROLLBACK_RESUME_MCP_DIGEST_DELIVERY_SCOPE_AND_A
 def _before_tls_plan_pair_forwarding_cleanup_rollback_resume_mcp_digest_delivery_scope_and_action_pins(
     manifest,
 ):
+    manifest = _before_cleanup_uncertain_resolve_tls_sidecar_job_forwarding_apply_timeout_session_scope_group_rename_stored_config_tasks_and_pin_comments(
+        manifest
+    )
     key = "tls_plan_pair_forwarding_cleanup_rollback_resume_mcp_digest_delivery_scope_and_action_pins"
     update = manifest[key]
     assert update["base_commit"] == "8b5a1a58277e3ab119fcdba7f8c5e1b16e3bcd1a"

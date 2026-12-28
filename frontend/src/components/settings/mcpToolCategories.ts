@@ -68,6 +68,7 @@ export const MCP_TOOL_CATEGORIES: McpToolCategory[] = [
       { name: 'get_hidden_groups', desc: 'List channel groups that are hidden from the UI.' },
       { name: 'get_orphaned_groups', desc: 'List channel groups that exist in Dispatcharr but have no channels assigned in ECM.' },
       { name: 'list_channel_groups', desc: 'List all channel groups with their channel counts.' },
+      { name: 'rename_channel_group', desc: 'Rename a channel group. Only the name can change.' },
     ],
   },
   {

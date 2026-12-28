@@ -480,9 +480,10 @@ If running ECM locally, use `localhost` as your host. If the MCP container is on
 | `bulk_add_streams_to_channel` | Add multiple streams to a channel in one backend call (single Dispatcharr roundtrip) |
 | `bulk_assign_epg` | Assign EPG IDs (tvg_id) to multiple channels |
 | `set_logo_from_epg` | Set channel logos from their linked EPG entry's icon_url |
-| **Groups (8)** | |
+| **Groups (9)** | |
 | `list_channel_groups` | List all groups with channel counts |
 | `create_channel_group` | Create a new group |
+| `rename_channel_group` | Rename a group (only its name changes) |
 | `get_orphaned_groups` | Find groups with no channels |
 | `delete_channel_group` | Delete a group, optionally deleting its channels |
 | `delete_orphaned_groups` | Delete groups with no channels assigned |

@@ -38,6 +38,7 @@ MCP_ALLOWED_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("GET", "/api/channel-groups/orphaned"),
     ("GET", "/api/channel-groups/with-streams"),
     ("DELETE", "/api/channel-groups/{group_id}"),
+    ("PATCH", "/api/channel-groups/{group_id}"),
     ("GET", "/api/channel-merges"),
     ("POST", "/api/channel-merges"),
     ("POST", "/api/channel-merges/{merge_id}/accept"),
@@ -269,8 +270,8 @@ def is_mcp_route_allowed(method: str, route_template: str | None) -> bool:
 # no entry is refused, and ``tests/routers/test_dfq2g_*`` fails until a new
 # operation type is added here.
 #
-# Refused today: renameChannelGroup, setProfileMembership, restoreChannelGroup
-# and clearStreamStats.
+# Refused today: setProfileMembership, restoreChannelGroup and
+# clearStreamStats.
 MCP_BULK_COMMIT_OPERATION_ROUTES: dict[str, tuple[str, str]] = {
     "updateChannel": ("PATCH", "/api/channels/{channel_id}"),
     "addStreamToChannel": ("POST", "/api/channels/{channel_id}/add-stream"),
@@ -308,6 +309,29 @@ def mcp_bulk_commit_refusal_detail(refused: list[str]) -> str:
     )
 
 
+# ``PATCH /api/channel-groups/{group_id}`` is allow-listed so the MCP
+# ``rename_channel_group`` tool can rename a group (bead spdn1). The route
+# forwards its whole body to Dispatcharr's channel group PATCH, which can
+# change more than the name, so the sidecar may send only these fields. Bulk
+# commit's ``renameChannelGroup`` sends only the name too.
+MCP_CHANNEL_GROUP_UPDATE_FIELDS: frozenset[str] = frozenset({"name"})
+
+
+def mcp_channel_group_update_refused_fields(fields: Iterable[str]) -> list[str]:
+    """The channel group fields the sidecar may not send, sorted."""
+    return sorted(set(fields) - MCP_CHANNEL_GROUP_UPDATE_FIELDS)
+
+
+def mcp_channel_group_update_refusal_detail(refused: list[str]) -> str:
+    """The 403 body naming the channel group fields the sidecar tried to send."""
+    named = ", ".join(refused)
+    return (
+        f"The MCP service principal cannot change the channel group fields {named}: "
+        "MCP may only rename a channel group, so a human operator admin is "
+        "required. Nothing was changed."
+    )
+
+
 # ``POST /api/tasks/{task_id}/run`` and the task schedule routes are
 # allow-listed, and each task does what one or more direct routes do. Without a
 # check per task, a task run would let the sidecar make writes whose direct
@@ -317,16 +341,17 @@ def mcp_bulk_commit_refusal_detail(refused: list[str]) -> str:
 #
 # Each task maps to the direct routes it mirrors. The sidecar may run, cancel
 # or schedule a task only when every one of those routes is on
-# MCP_ALLOWED_ROUTES. A task with no entry is refused, and
+# MCP_ALLOWED_ROUTES, or the task is in MCP_STORED_CONFIG_TASKS, and the task
+# has an entry in MCP_TASK_PARAMETERS. A task with no entry is refused, and
 # ``tests/routers/test_8mijk_*`` fails until a new task is classified there.
-# Tasks that no route mirrors (``stats_v2_rollup`` prunes raw telemetry with any
-# retention) have no entry. The privileged tasks in ``routers.tasks`` (cleanup,
-# DBAS backup, restore and sync) are refused before this check.
+# Tasks that no route mirrors (``stats_v2_rollup``) have no entry. The
+# privileged tasks in ``routers.tasks`` (cleanup, DBAS backup, restore and
+# sync) are refused before this check.
 #
-# Refused today: auto_creation, yaml_backup, journal_noise_purge, m3u_digest,
-# popularity_calculation and stats_v2_rollup. The MCP ``run_task`` and
-# ``create_task_schedule`` tools list them with the privileged tasks, and
-# ``tests/routers/test_oqda9_*`` fails when that list drifts from this table.
+# Refused today: auto_creation, yaml_backup, journal_noise_purge and
+# m3u_digest. The MCP ``run_task`` and ``create_task_schedule`` tools list them
+# with the privileged tasks, and ``tests/routers/test_oqda9_*`` fails when that
+# list drifts from these tables.
 _PROBE_BULK = ("POST", "/api/stream-stats/probe/bulk")
 _M3U_REFRESH = ("POST", "/api/m3u/refresh")
 _REORDER_STREAMS = ("POST", "/api/channels/{channel_id}/reorder-streams")
@@ -358,18 +383,93 @@ MCP_TASK_ROUTES: dict[str, tuple[tuple[str, str], ...]] = {
 }
 
 
+# Tasks the sidecar may run, cancel and schedule although no route it may call
+# makes the same change, because it may pass them no parameters: each then
+# makes only the change its stored configuration describes (bead spdn1).
+#
+# * ``popularity_calculation`` rescores channel popularity over the stored
+#   period. ``POST /api/stats/popularity/calculate`` does the same for any
+#   period and stays off the allow-list.
+# * ``stats_v2_rollup`` rolls session telemetry up into the daily tables, then
+#   prunes raw rows past the stored retention. Its parameters prune data:
+#   ``raw_retention_days`` sets the prune age, ``max_days_per_run`` set to 0 or
+#   1 during a catch-up lets the prune delete days that were never rolled up,
+#   and ``prune_batch_size`` 0 or below never leaves the prune loop.
+#
+# A stored schedule that a human wrote still runs with its parameters when the
+# sidecar runs it by ``schedule_id``; those are stored configuration too.
+MCP_STORED_CONFIG_TASKS: frozenset[str] = frozenset({
+    "popularity_calculation",
+    "stats_v2_rollup",
+})
+
+# The run and schedule parameters the sidecar may pass, for each task it may
+# use; an empty set means none. A task's parameters overlay its stored
+# configuration for that run, so each one is a decision. A task the sidecar
+# could use by route or by MCP_STORED_CONFIG_TASKS but has no entry here is
+# refused, and ``tests/routers/test_spdn1_mcp_task_parameters.py`` fails until
+# it gets one. A request with any other parameter is refused whole.
+#
+# None of the parameters below prunes or deletes data. ``stream_probe``'s
+# ``requested_by_non_admin`` is a requester stamp, not an operator setting, so
+# it is left out.
+_PROBE_SCOPE = frozenset({"channel_groups", "auto_sync_groups"})
+MCP_TASK_PARAMETERS: dict[str, frozenset[str]] = {
+    "m3u_refresh": frozenset({"account_ids", "skip_inactive"}),
+    "m3u_change_monitor": frozenset({"account_ids", "skip_inactive"}),
+    "epg_refresh": frozenset({"source_ids"}),
+    "dummy_epg_refresh": frozenset(),
+    "stream_probe": _PROBE_SCOPE | {"allow_reorder_after_probe", "timeout", "max_concurrent"},
+    "failed_stream_reprobe": frozenset({"timeout", "max_concurrent"}),
+    "epg_event_probe": frozenset({"title_pattern", "allow_reorder_after_probe"}),
+    "black_screen_scan": _PROBE_SCOPE | {"sample_duration", "max_concurrent"},
+    "playback_probe": frozenset({
+        "top_channels", "sample_minutes", "playback_retest_days", "run_budget_minutes",
+    }),
+    "struck_stream_cleanup": frozenset(),
+    "popularity_calculation": frozenset(),
+    "stats_v2_rollup": frozenset(),
+}
+
+
 def mcp_task_refusal_detail(task_id: str) -> str | None:
     """The 403 body refusing the sidecar ``task_id``, or None when it may run it."""
     routes = MCP_TASK_ROUTES.get(task_id)
-    if routes is None:
-        reason = "no route MCP may call makes the same change"
-    else:
-        refused = [f"{method} {path}" for method, path in routes if (method, path) not in MCP_ALLOWED_ROUTES]
-        if not refused:
-            return None
-        reason = f"it does what {' and '.join(refused)} does, and MCP may not call that route"
+    reason = None
+    if task_id not in MCP_STORED_CONFIG_TASKS:
+        if routes is None:
+            reason = "no route MCP may call makes the same change"
+        else:
+            refused = [f"{method} {path}" for method, path in routes if (method, path) not in MCP_ALLOWED_ROUTES]
+            if refused:
+                reason = f"it does what {' and '.join(refused)} does, and MCP may not call that route"
+    if reason is None and task_id not in MCP_TASK_PARAMETERS:
+        reason = "no decision names the parameters MCP may pass it"
+    if reason is None:
+        return None
     return (
         f"The MCP service principal cannot run, cancel or schedule the {task_id} task: "
+        f"{reason}, so a human operator admin is required. Nothing was changed."
+    )
+
+
+def mcp_task_refused_parameters(task_id: str, parameters: Iterable[str] | None) -> list[str]:
+    """The parameters the sidecar may not pass ``task_id``, sorted."""
+    if not parameters:
+        return []
+    return sorted(set(parameters) - MCP_TASK_PARAMETERS.get(task_id, frozenset()))
+
+
+def mcp_task_parameter_refusal_detail(task_id: str, refused: list[str]) -> str:
+    """The 403 body naming the task parameters the sidecar tried to pass."""
+    named = ", ".join(refused)
+    allowed = sorted(MCP_TASK_PARAMETERS.get(task_id, frozenset()))
+    if allowed:
+        reason = f"MCP may pass it only {', '.join(allowed)}"
+    else:
+        reason = "MCP runs it with its stored configuration only"
+    return (
+        f"The MCP service principal cannot pass the {task_id} task the parameters {named}: "
         f"{reason}, so a human operator admin is required. Nothing was changed."
     )
 

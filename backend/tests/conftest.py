@@ -81,6 +81,39 @@ def _isolate_pipeline_revert_run_mutex():
         engine._REVERTS_IN_PROGRESS.clear()
 
 
+def _live_task_registry():
+    """The process's task registry, if a test has created it; never creates one."""
+    module = sys.modules.get("task_registry")
+    if module is None:
+        return None
+    registry = getattr(module, "_registry", None)
+    return registry if isinstance(registry, module.TaskRegistry) else None
+
+
+@pytest.fixture(autouse=True)
+def _isolate_task_registry():
+    """Leave the task registry as each test found it (bead 097r7).
+
+    Creating a sync target registers a ``dbas_sync_<id>`` task in the
+    process-wide registry, so a later test that enumerated registered tasks
+    passed or failed by test order. Task classes a test registered by first
+    importing their module are kept; see tests/_task_registry_isolation.py.
+    Only touches the registry when a test already created it.
+    """
+    from tests._task_registry_isolation import (
+        RegistrySnapshot,
+        restore_registry,
+        snapshot_registry,
+    )
+
+    registry = _live_task_registry()
+    saved = snapshot_registry(registry) if registry is not None else None
+    yield
+    registry = _live_task_registry()
+    if registry is not None:
+        restore_registry(registry, saved or RegistrySnapshot({}, {}, False))
+
+
 @pytest.fixture(autouse=True)
 def _no_replaced_pipeline_engine_accessor(request):
     """Fail any test that leaves ``get_channel_pipeline_engine`` replaced.
