@@ -73,9 +73,18 @@ operation. `MCP_BULK_COMMIT_OPERATION_ROUTES` maps each operation type to that
 route, and the sidecar may apply an operation type only when the route is on
 `MCP_ALLOWED_ROUTES`. A batch with any other operation type, or a type with no
 entry, is refused whole with a `403` that names the refused types, before any
-work and in every mode. Today that refuses `renameChannelGroup`,
-`setProfileMembership`, `restoreChannelGroup` and `clearStreamStats` (bead
+work and in every mode. Today that refuses `setProfileMembership`,
+`restoreChannelGroup` and `clearStreamStats` (bead
 `enhancedchannelmanager-dfq2g`). Human callers are unaffected.
+
+`PATCH /api/channel-groups/{group_id}` is allow-listed for the MCP
+`rename_channel_group` tool, which also allows bulk commit's
+`renameChannelGroup` (bead `enhancedchannelmanager-spdn1`). The route forwards
+its whole body to Dispatcharr's channel group PATCH, which can change more than
+the name, so the sidecar may send only the fields in
+`MCP_CHANNEL_GROUP_UPDATE_FIELDS` (`name`). A request from it with any other
+field is refused whole with a `403` naming those fields, before Dispatcharr is
+called and in every mode. Human callers are unaffected.
 
 The task routes get the same check per task: running, cancelling and
 scheduling (`POST /api/tasks/{task_id}/run`, `/cancel`, `/schedules`, and

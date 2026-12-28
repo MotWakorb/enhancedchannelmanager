@@ -104,6 +104,28 @@ def register(mcp: FastMCP):
             return f"Error creating channel group: {e}"
 
     @mcp.tool()
+    async def rename_channel_group(group_id: int, name: str) -> str:
+        """Rename a channel group. Its channels stay in it.
+
+        Only the name changes: ECM refuses MCP any other channel group field.
+
+        Args:
+            group_id: The channel group ID to rename
+            name: The new name for the group
+        """
+        try:
+            client = get_ecm_client()
+            result = await client.call_endpoint(
+                ENDPOINTS["groups_update"], path_args={"group_id": group_id}, body={"name": name},
+            )
+            # Report the name the backend stored, not the one requested.
+            rname = result.get("name", name) if isinstance(result, dict) else name
+            return f"Channel group {group_id} renamed to {rname}."
+        except Exception as e:
+            logger.error("[MCP] rename_channel_group failed: %s", e)
+            return f"Error renaming channel group {group_id}: {e}"
+
+    @mcp.tool()
     async def get_orphaned_groups() -> str:
         """List channel groups that exist in Dispatcharr but have no channels assigned in ECM."""
         try:

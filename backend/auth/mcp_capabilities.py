@@ -38,6 +38,7 @@ MCP_ALLOWED_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("GET", "/api/channel-groups/orphaned"),
     ("GET", "/api/channel-groups/with-streams"),
     ("DELETE", "/api/channel-groups/{group_id}"),
+    ("PATCH", "/api/channel-groups/{group_id}"),
     ("GET", "/api/channel-merges"),
     ("POST", "/api/channel-merges"),
     ("POST", "/api/channel-merges/{merge_id}/accept"),
@@ -269,8 +270,8 @@ def is_mcp_route_allowed(method: str, route_template: str | None) -> bool:
 # no entry is refused, and ``tests/routers/test_dfq2g_*`` fails until a new
 # operation type is added here.
 #
-# Refused today: renameChannelGroup, setProfileMembership, restoreChannelGroup
-# and clearStreamStats.
+# Refused today: setProfileMembership, restoreChannelGroup and
+# clearStreamStats.
 MCP_BULK_COMMIT_OPERATION_ROUTES: dict[str, tuple[str, str]] = {
     "updateChannel": ("PATCH", "/api/channels/{channel_id}"),
     "addStreamToChannel": ("POST", "/api/channels/{channel_id}/add-stream"),
@@ -305,6 +306,29 @@ def mcp_bulk_commit_refusal_detail(refused: list[str]) -> str:
         f"The MCP service principal cannot apply {named} through bulk commit: "
         "MCP may not make the same change through its own route, so a human "
         "operator admin is required. Nothing was applied."
+    )
+
+
+# ``PATCH /api/channel-groups/{group_id}`` is allow-listed so the MCP
+# ``rename_channel_group`` tool can rename a group (bead spdn1). The route
+# forwards its whole body to Dispatcharr's channel group PATCH, which can
+# change more than the name, so the sidecar may send only these fields. Bulk
+# commit's ``renameChannelGroup`` sends only the name too.
+MCP_CHANNEL_GROUP_UPDATE_FIELDS: frozenset[str] = frozenset({"name"})
+
+
+def mcp_channel_group_update_refused_fields(fields: Iterable[str]) -> list[str]:
+    """The channel group fields the sidecar may not send, sorted."""
+    return sorted(set(fields) - MCP_CHANNEL_GROUP_UPDATE_FIELDS)
+
+
+def mcp_channel_group_update_refusal_detail(refused: list[str]) -> str:
+    """The 403 body naming the channel group fields the sidecar tried to send."""
+    named = ", ".join(refused)
+    return (
+        f"The MCP service principal cannot change the channel group fields {named}: "
+        "MCP may only rename a channel group, so a human operator admin is "
+        "required. Nothing was changed."
     )
 
 
