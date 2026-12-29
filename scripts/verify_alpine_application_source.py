@@ -12,7 +12,7 @@ import subprocess
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFEST_SHA256 = "29a0370bb3074f179e2362bc1d375b88b8d1ad4b0cb542536e6cd2843b57cbc0"
+MANIFEST_SHA256 = "1773ccacbce66298f66f25be9b5bcc67f67bec8fcd2fdc3274cc3aca83b79439"
 IGNORED_DIRECTORIES = frozenset(
     {
         "node_modules",
@@ -559,6 +559,12 @@ def verify(root: Path, manifest: dict) -> dict:
         ),
         "release_gate_quality_alert_severity": manifest.get(
             "release_gate_quality_alert_severity"
+        ),
+        "release_0_18_2_version_touchpoints": manifest.get(
+            "release_0_18_2_version_touchpoints"
+        ),
+        "post_release_0_18_2_build_counter_reopen": manifest.get(
+            "post_release_0_18_2_build_counter_reopen"
         ),
         "legacy_full_restore_round_trip": manifest.get(
             "legacy_full_restore_round_trip"
