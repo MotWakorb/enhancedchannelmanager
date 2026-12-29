@@ -1200,7 +1200,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "75661d5dcf3f10ab8e3ac023fcb214bf1381a168a718d29a62e4cae74de44006",
+      "sha256": "b36dd66d4169f65e3113ed593a47b584278b203b6b14e369aa0bbe415801c627",
       "type": "file"
     },
     {
@@ -1374,7 +1374,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "2d777c78675fbaefae3461b84066d69b121bd27d2390ca8543480d3ebef6f907",
+      "sha256": "0a083dd3761731d850dba4cc2f549c9619df732f2d02e4334e97da5b329ae121",
       "type": "file"
     },
     {
@@ -2130,7 +2130,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "e4d1821cc6c3b9c5d63779401d13dfb00f84236373cf7c03c2a22069343e02e2",
+      "sha256": "940ea4f1162d5373ecf6f953f62c81214a50056259ac49af4a59330bec6a87ba",
       "type": "file"
     },
     {
@@ -13847,5 +13847,20 @@
     "previous_manifest_sha256": "4cc36343226ee9e193d77ccda6de4c78524d0334bb6b23829a771fb017b4b64f",
     "scope": "Contributor guidance on test data and sample values (bead vc9zj; base 8b807344e, the 0296 merge). The root CLAUDE.md gains a section that limits drills, fixtures and tests to made-up values, keeps values read from real or seeded systems out of notes, fixtures, logs and reports, and refuses hashes of short or low-entropy secrets as guards. The root CLAUDE.md is not under backend, frontend or mcp-server, so it is not inventoried. Inventoried source changes are the version touchpoints listed in changed_files (backend/main.py, backend/routers/backup.py and frontend/package.json). No inventoried file is added or removed, and no adaptation note changes. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
     "version": "0.18.2-0297"
+  },
+  "release_gate_quality_alert_severity": {
+    "added_files": [],
+    "base_commit": "480d8198765df252200dfdbc1f460e13cdb6e451",
+    "beads": [
+      "enhancedchannelmanager-n0ifn"
+    ],
+    "changed_files": {
+      "backend/main.py": "75661d5dcf3f10ab8e3ac023fcb214bf1381a168a718d29a62e4cae74de44006",
+      "backend/routers/backup.py": "2d777c78675fbaefae3461b84066d69b121bd27d2390ca8543480d3ebef6f907",
+      "frontend/package.json": "e4d1821cc6c3b9c5d63779401d13dfb00f84236373cf7c03c2a22069343e02e2"
+    },
+    "previous_manifest_sha256": "4ecce24ec3e82e15a4f6feaa1b4b7c2589735a1703b032401046c519a6d4ac04",
+    "scope": "Release Cut Gate G1b accepting open CodeQL quality alerts that GitHub sends without a security severity field (bead n0ifn; base 480d81987, the 0297 merge). The G1b step in .github/workflows/release-cut-gate.yml now accepts an alert whose rule omits security_severity_level only when the rule's tags are an array of strings without the security tag, and treats it as non-gating; every other shape still fails closed. The workflow and docs/testing.md are not under backend, frontend or mcp-server, and the new tests are under backend/tests, so none of them is inventoried. Inventoried source changes are the version touchpoints listed in changed_files (backend/main.py, backend/routers/backup.py and frontend/package.json). No inventoried file is added or removed, and no adaptation note changes. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
+    "version": "0.18.2-0298"
   }
 }

@@ -628,10 +628,57 @@ NON_ADMIN_LOGIN_NOTICE_SYNC_EXCLUSION_ROLLBACK_REFUSAL_AND_LOCKED_STREAM_PROFILE
 )
 
 
+RELEASE_GATE_QUALITY_ALERT_SEVERITY_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
+
+
+def _before_release_gate_quality_alert_severity(manifest):
+    key = "release_gate_quality_alert_severity"
+    update = manifest[key]
+    assert update["base_commit"] == "480d8198765df252200dfdbc1f460e13cdb6e451"
+    assert update["beads"] == ["enhancedchannelmanager-n0ifn"]
+    assert update["version"] == "0.18.2-0298"
+    assert update["previous_manifest_sha256"] == (
+        "4ecce24ec3e82e15a4f6feaa1b4b7c2589735a1703b032401046c519a6d4ac04"
+    )
+    assert update["added_files"] == []
+    assert "changed_adaptation_reasons" not in update
+    assert (
+        set(update["changed_files"])
+        == RELEASE_GATE_QUALITY_ALERT_SEVERITY_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1311
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_release_gate_quality_alert_severity_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_release_gate_quality_alert_severity(manifest)
+    result = verifier.verify(ROOT, manifest)
+    key = "release_gate_quality_alert_severity"
+    assert result[key] == manifest[key]
+
+
 CONTRIBUTOR_GUIDANCE_TEST_DATA_RULE_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
 
 
 def _before_contributor_guidance_test_data_rule(manifest):
+    manifest = _before_release_gate_quality_alert_severity(manifest)
     key = "contributor_guidance_test_data_rule"
     update = manifest[key]
     assert update["base_commit"] == "8b807344eb776f524e664445658b4a54f8f042d4"
