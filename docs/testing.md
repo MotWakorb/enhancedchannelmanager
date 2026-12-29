@@ -13,11 +13,15 @@ HIGH/CRITICAL on any page, inert shell metacharacters, and injected failures at
 aggregation, validation/filtering, and counting. It does not query live alerts.
 
 The gate's required projection is an alert object with a positive integer
-`number`, nonempty string `html_url`, and an object `rule` containing both `id`
+`number`, nonempty string `html_url`, and an object `rule` containing `id`
 (nonempty string or explicit null) and `security_severity_level` (explicit null,
-`low`, `medium`, `high`, or `critical`). Missing fields and other types/values
-fail before PASS; unrelated response fields are allowed. Explicit null/low/medium
-do not gate; high/critical do. The nullable fields and severity vocabulary follow
+`low`, `medium`, `high`, or `critical`). GitHub leaves `security_severity_level`
+out entirely for non-security quality rules, so the key may be absent only when
+`rule.tags` is an array of strings that does not contain `security`; such an
+alert does not gate. An absent key with missing, null, non-array or non-string
+tags, or with a `security` tag, fails. Other missing fields and other
+types/values fail before PASS; unrelated response fields are allowed. Explicit
+null/low/medium do not gate; high/critical do. The nullable fields and severity vocabulary follow
 GitHub's [repository alert schema](https://docs.github.com/en/rest/code-scanning/code-scanning#list-code-scanning-alerts-for-a-repository).
 This validates the fields consumed by G1b, not every field in GitHub's schema.
 

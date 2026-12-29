@@ -340,3 +340,90 @@ def test_g1b_accepts_explicit_null_rule_id_without_bypassing_severity(tmp_path, 
     gating = severity in {"high", "critical"}
     assert result.returncode == (1 if gating else 0), result.stderr
     assert ("G1b PASS" in result.stdout) is not gating
+
+
+# GitHub omits rule.security_severity_level entirely for non-security quality
+# rules (bead n0ifn): those rules carry a rule.tags array without "security".
+# Only that shape may stand in for an explicit null; anything else still fails
+# closed.
+_MISSING = object()
+
+
+def _quality_alert(number=7, tags=_MISSING):
+    rule = {"id": "py/unused-import", "severity": "note"}
+    rule["tags"] = ["maintainability", "quality"] if tags is _MISSING else tags
+    return {
+        "number": number,
+        "rule": rule,
+        "html_url": f"https://example.invalid/alerts/{number}",
+    }
+
+
+@pytest.mark.parametrize("multipage", [False, True])
+def test_g1b_accepts_quality_alert_without_severity_key(tmp_path, multipage):
+    quality = _quality_alert()
+    assert "security_severity_level" not in quality["rule"]
+    medium = _alert("medium") | {"number": 1}
+    pages = [[medium], [quality]] if multipage else [[medium, quality]]
+    result = _run_g1b(tmp_path, pages)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "G1b PASS: 0 open HIGH/CRITICAL CodeQL alerts" in result.stdout
+
+
+def test_g1b_accepts_realistic_two_page_quality_alert_listing(tmp_path):
+    tag_sets = [
+        ["maintainability", "quality", "useless-code"],
+        ["quality", "reliability", "correctness"],
+        ["maintainability", "quality"],
+    ]
+    first = [_quality_alert(n, tag_sets[n % 3]) for n in range(1, 101)]
+    first[10] = _alert("medium") | {"number": 11}
+    second = [_quality_alert(n, tag_sets[n % 3]) for n in range(101, 148)]
+    second[5] = _alert("low") | {"number": 106}
+    second[6] = _alert(None) | {"number": 107}
+    result = _run_g1b(tmp_path, [first, second])
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "G1b PASS: 0 open HIGH/CRITICAL CodeQL alerts" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        _quality_alert(tags=["security", "external/cwe/cwe-079"]),
+        _quality_alert(tags=["quality", "security"]),
+        {
+            "number": 7,
+            "rule": {"id": "py/unused-import", "severity": "note"},
+            "html_url": "https://example.invalid/alerts/7",
+        },
+        _quality_alert(tags=None),
+        _quality_alert(tags="quality"),
+        _quality_alert(tags=[1]),
+        _quality_alert(tags=["quality", None]),
+        _quality_alert(tags={"quality": True}),
+    ],
+)
+def test_g1b_rejects_absent_severity_unless_rule_is_tagged_non_security(
+    tmp_path, entry
+):
+    result = _run_g1b(tmp_path, [[_alert("low")], [entry]])
+    assert result.returncode != 0, result.stdout
+    assert "G1b PASS" not in result.stdout
+    assert "malformed CodeQL alert" in result.stderr
+
+
+@pytest.mark.parametrize("severity", ["high", "critical"])
+def test_g1b_blocks_gating_alert_on_later_page_among_quality_alerts(
+    tmp_path, severity
+):
+    gating = _alert(severity) | {"number": 205}
+    gating["rule"] = gating["rule"] | {"tags": ["security"]}
+    pages = [
+        [_quality_alert(n) for n in range(1, 101)],
+        [_quality_alert(n) for n in range(101, 105)] + [gating],
+    ]
+    result = _run_g1b(tmp_path, pages)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "G1b FAIL: 1 open HIGH/CRITICAL CodeQL alert" in result.stdout
+    assert f"Alert #205 ({severity}, py/example)" in result.stdout
+    assert "G1b PASS" not in result.stdout
