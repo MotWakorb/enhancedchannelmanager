@@ -51,6 +51,17 @@ Four rules from a 2026-08-13 error retro (`~/retros/2026-08-13-19_(project-d-pro
 
 **4. Your own verification is not exempt from verification.** The rules above about agent-reported gates and shared-resource control apply to your own greps and closures too. The asymmetry is invisible from the inside: you cannot feel the difference between "I checked" and "I checked something adjacent". Two demonstrations from the retro session itself, both caught only by looking at the thing: an audit-closure count quoted from a same-day close total (46) when the real figure was 44, and a "TLS route with no auth dependency" that was an artifact of a 4-line `awk` window with the dependency on line 5. Prefer external adversarial review (Codex, a `persona-reviewer` agent) on your own judgment (closures, "verified" claims, recommendations), not only on the code. Hand the reviewer the repository, not a curated file list: curating backend routers only once produced a confident, wrong conclusion that the MCP tools did not exist. A mitigation phrased as an intention ("avoid biasing by omission") is not a mitigation.
 
+## No Real Credentials, Anywhere We Write
+
+This repository is public. Its history, pull refs, CHANGELOG, bead board and every published image are permanent once pushed, and a history rewrite does not reach forks, pull refs or caches.
+
+- **Drills, fixtures and tests use made-up credentials only.** Use obviously fake values (`example-user`, `fake-test-password`, `00000000`, hosts under `.example`, `.invalid` or `example.com`).
+- **Never copy a value read from a real or seeded system** into bead notes, fixtures, tests, logs, commit messages, PR bodies or reports. That includes values decrypted from a backup, read from a live container, or seen in a provider URL. Record a fingerprint instead (the first 8 hex characters of its SHA-256) and whether it is present or absent.
+- **Never store a hash of a short or low-entropy secret** (a PIN, an 8-digit password) as a guard. Anyone can reverse it by trying every candidate, so publishing the hash publishes the secret.
+- **Report any real-looking credential by location only** (file, line, commit, ref), never by value, and tell the PO.
+
+Why: in 2026 an M3U provider password decrypted during a backup/restore drill went from a bead note into two test fixtures, and a second provider's full Xtream Codes URL was used as CHANGELOG and test sample data. Both reached the public history and every image built for months (beads `9naez`, `9w61z`).
+
 ## Invoking Personas (project-engineer, qa-engineer, sre, etc.)
 
 Personas are skills at `~/.claude/skills/<persona>/SKILL.md`, NOT subagent types. To spawn them — especially in parallel — use the Agent tool with `subagent_type: "general-purpose"` and load the persona identity in the prompt:
