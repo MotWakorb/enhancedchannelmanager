@@ -628,6 +628,52 @@ NON_ADMIN_LOGIN_NOTICE_SYNC_EXCLUSION_ROLLBACK_REFUSAL_AND_LOCKED_STREAM_PROFILE
 )
 
 
+CONTRIBUTOR_GUIDANCE_TEST_DATA_RULE_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
+
+
+def _before_contributor_guidance_test_data_rule(manifest):
+    key = "contributor_guidance_test_data_rule"
+    update = manifest[key]
+    assert update["base_commit"] == "8b807344eb776f524e664445658b4a54f8f042d4"
+    assert update["beads"] == ["enhancedchannelmanager-vc9zj"]
+    assert update["version"] == "0.18.2-0297"
+    assert update["previous_manifest_sha256"] == (
+        "4cc36343226ee9e193d77ccda6de4c78524d0334bb6b23829a771fb017b4b64f"
+    )
+    assert update["added_files"] == []
+    assert "changed_adaptation_reasons" not in update
+    assert (
+        set(update["changed_files"])
+        == CONTRIBUTOR_GUIDANCE_TEST_DATA_RULE_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1311
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_contributor_guidance_test_data_rule_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_contributor_guidance_test_data_rule(manifest)
+    result = verifier.verify(ROOT, manifest)
+    key = "contributor_guidance_test_data_rule"
+    assert result[key] == manifest[key]
+
+
 IMAGE_TEST_EXCLUSION_AND_FIXTURE_SCRUB_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
 
 IMAGE_TEST_EXCLUSION_AND_FIXTURE_SCRUB_ADDED_FILES = frozenset(
@@ -638,6 +684,7 @@ IMAGE_TEST_EXCLUSION_AND_FIXTURE_SCRUB_ADDED_FILES = frozenset(
 
 
 def _before_image_test_exclusion_and_fixture_scrub(manifest):
+    manifest = _before_contributor_guidance_test_data_rule(manifest)
     key = "image_test_exclusion_and_fixture_scrub"
     update = manifest[key]
     assert update["base_commit"] == "3b640d4632a18def1d35e18c744b623bdbd1696b"
