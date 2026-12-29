@@ -1200,7 +1200,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "bb9f26f653f24f7edd7984cb4b5fd92383e5e63be2582d5e9a9a7a63e5128eb1",
+      "sha256": "cb01566538dab2f3a0ef95f9408af840c194478cf516057b85f78b100884f790",
       "type": "file"
     },
     {
@@ -1374,7 +1374,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "736d15b671f1d461019e0d9c23cf23bd191650264cfedeb32b9910f0be29d8cc",
+      "sha256": "5e7ed99fb65350a732f7b99d6d72d6ae3a5a863b4ec6ba786d93669de46d798d",
       "type": "file"
     },
     {
@@ -2130,7 +2130,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "ce6f9bb0f3d051a35a5beb76f6a110f277addc4dd0786eacec75e847496a6056",
+      "sha256": "550348221c92fce57e27d10f119c349aa4a9a20611eb28606392da057252e59e",
       "type": "file"
     },
     {
@@ -7087,6 +7087,12 @@
       "executable": false,
       "path": "mcp-server/.coveragerc",
       "sha256": "f21fdc4575c994fe1334d3d7eba4b7459d3c5e560a7552ca38330d3e17801bf0",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "mcp-server/.dockerignore",
+      "sha256": "d5c3e0efaab39dea70f9f31a220f24142f16e5c0cf4a5de35c28fc0c19bb70cf",
       "type": "file"
     },
     {
@@ -13809,5 +13815,22 @@
     "previous_manifest_sha256": "e32391226d89e824708430ec6f313e816d32c407f52a405fe1737a3f93d01068",
     "scope": "Event Sync cleanup continuing past a detach whose stream another writer already removed, the cleanup rollback skipping a change the run cancelled before sending it, and linear-time tests for the log redaction's Xtream Codes id-segment rule (beads hgypa, fxcxk, oydgj; base abcb8f4cc, the 0294 merge). backend/channel_pipeline_executor.py treats a skipped cleanup detach, before or after its journal intent, as preserve with stream_already_detached, saves nothing for it and goes on to the next detach. backend/services/event_sync_cleanup.py drops cancelled journal rows in rollback_batch before it counts or inverts, so they are not undone, not listed in streams_not_restored and not counted, and a journal holding only cancelled rows rolls back with nothing to undo. hgypa adds only backend/tests, and fxcxk and oydgj also change backend/tests and docs, none of which is inventoried. Inventoried source changes are the files listed in changed_files (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json). No inventoried file is added or removed, and no adaptation note changes. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
     "version": "0.18.2-0295"
+  },
+  "image_test_exclusion_and_fixture_scrub": {
+    "added_files": [
+      "mcp-server/.dockerignore"
+    ],
+    "base_commit": "3b640d4632a18def1d35e18c744b623bdbd1696b",
+    "beads": [
+      "enhancedchannelmanager-9naez"
+    ],
+    "changed_files": {
+      "backend/main.py": "bb9f26f653f24f7edd7984cb4b5fd92383e5e63be2582d5e9a9a7a63e5128eb1",
+      "backend/routers/backup.py": "736d15b671f1d461019e0d9c23cf23bd191650264cfedeb32b9910f0be29d8cc",
+      "frontend/package.json": "ce6f9bb0f3d051a35a5beb76f6a110f277addc4dd0786eacec75e847496a6056"
+    },
+    "previous_manifest_sha256": "ee187b5e5060984c448230b099ac7a1dac2436187736b6cbe62e003a9503ab07",
+    "scope": "The ECM and MCP images leaving out their test suites, and backend test fixtures carrying obviously fake M3U sample values with a guard test (bead 9naez; base 3b640d463, the 0295 merge). mcp-server/.dockerignore is added and keeps mcp-server/tests, .coveragerc and local caches out of the MCP image build context. The root .dockerignore now leaves out backend/tests, and docker/alpine-native/Dockerfile.backend-test.dockerignore keeps them for the Alpine backend test image; neither file is under backend, frontend or mcp-server, so neither is inventoried. The fixture, guard and contract test changes are under backend/tests, and the other changes are docs/testing.md and backend/tests/unit/bench_sort_key_safe_regex.py, none of which is inventoried. Inventoried source changes are the version touchpoints listed in changed_files (backend/main.py, backend/routers/backup.py and frontend/package.json). One inventoried file is added, mcp-server/.dockerignore; none is removed, and no adaptation note changes. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
+    "version": "0.18.2-0296"
   }
 }

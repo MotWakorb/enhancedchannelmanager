@@ -16,9 +16,13 @@ compiled variant. The raw-string variant is expected to be slower (that's
 why we added the compile-once mitigation) but should still be within an
 order of magnitude.
 
-Run with::
+Run from a checkout, in ``backend/``, with the project interpreter::
 
-    docker exec ecm-ecm-1 python -m tests.unit.bench_sort_key_safe_regex
+    cd backend && "${ECM_PYTHON:-../.venv/bin/python}" -m tests.unit.bench_sort_key_safe_regex
+
+The published image no longer contains ``tests/`` (bead
+enhancedchannelmanager-9naez), so ``docker exec`` into the container cannot
+run it.
 
 This file is NOT a pytest test — it's a standalone benchmark. Keeping it
 under ``tests/unit/`` with a ``bench_`` prefix ensures pytest does not

@@ -1134,7 +1134,7 @@ async def test_resolver_url_fallback_when_stream_id_missing(
     the same batched lookup, and writes the resulting provider_id.
 
     This is the dev-observed Infinity case: TNT active, ``stream_id``
-    missing, URL ``https://infinity.gives/live/mot/16118141/85796.ts``.
+    missing, URL ``https://provider.example.invalid/live/example-user/00000000/85796.ts``.
     """
     stream_id = 85796
     provider_id = 9
@@ -1144,12 +1144,12 @@ async def test_resolver_url_fallback_when_stream_id_missing(
     first = _channel_payload(
         total_bytes=1_000_000,
         client_user_ids={"10.0.0.1": seed_synthetic_user},
-        url=f"https://infinity.gives/live/mot/16118141/{stream_id}.ts",
+        url=f"https://provider.example.invalid/live/example-user/00000000/{stream_id}.ts",
     )
     second = _channel_payload(
         total_bytes=2_000_000,
         client_user_ids={"10.0.0.1": seed_synthetic_user},
-        url=f"https://infinity.gives/live/mot/16118141/{stream_id}.ts",
+        url=f"https://provider.example.invalid/live/example-user/00000000/{stream_id}.ts",
     )
 
     await _drive_two_polls(tracker, mock_client, first, second)
@@ -1233,12 +1233,12 @@ async def test_resolver_url_fallback_with_query_string(
     first = _channel_payload(
         total_bytes=1_000_000,
         client_user_ids={"10.0.0.1": seed_synthetic_user},
-        url=f"https://infinity.gives/live/mot/16118141/{stream_id}.ts?session=abc123",
+        url=f"https://provider.example.invalid/live/example-user/00000000/{stream_id}.ts?session=abc123",
     )
     second = _channel_payload(
         total_bytes=2_000_000,
         client_user_ids={"10.0.0.1": seed_synthetic_user},
-        url=f"https://infinity.gives/live/mot/16118141/{stream_id}.ts?session=abc123",
+        url=f"https://provider.example.invalid/live/example-user/00000000/{stream_id}.ts?session=abc123",
     )
 
     await _drive_two_polls(tracker, mock_client, first, second)
@@ -1282,7 +1282,7 @@ async def test_resolver_mixed_batch_url_and_stream_id_share_one_lookup(
         channel_number=102,
         total_bytes=1_000_000,
         client_ips=["10.0.0.2"],
-        url="https://infinity.gives/live/mot/16118141/85796.ts",
+        url="https://provider.example.invalid/live/example-user/00000000/85796.ts",
     )
     ch_a_second = _channel_payload(
         channel_uuid="ch-direct",
@@ -1297,7 +1297,7 @@ async def test_resolver_mixed_batch_url_and_stream_id_share_one_lookup(
         channel_number=102,
         total_bytes=2_000_000,
         client_ips=["10.0.0.2"],
-        url="https://infinity.gives/live/mot/16118141/85796.ts",
+        url="https://provider.example.invalid/live/example-user/00000000/85796.ts",
     )
 
     mock_client.get_channel_stats.return_value = {
@@ -1364,18 +1364,18 @@ async def test_resolver_url_derived_stream_not_found_falls_back_to_url_hostname_
     # URL-hostname match resolves to the M3U account id + name.
     mock_client.get_m3u_accounts = AsyncMock(
         return_value=[
-            {"id": 17, "name": "Infinity TV", "server_url": "https://infinity.gives/list.m3u"},
+            {"id": 17, "name": "Infinity TV", "server_url": "https://provider.example.invalid/list.m3u"},
         ]
     )
     first = _channel_payload(
         total_bytes=1_000_000,
         client_user_ids={"10.0.0.1": seed_synthetic_user},
-        url="https://infinity.gives/live/mot/16118141/85796.ts",
+        url="https://provider.example.invalid/live/example-user/00000000/85796.ts",
     )
     second = _channel_payload(
         total_bytes=2_000_000,
         client_user_ids={"10.0.0.1": seed_synthetic_user},
-        url="https://infinity.gives/live/mot/16118141/85796.ts",
+        url="https://provider.example.invalid/live/example-user/00000000/85796.ts",
     )
 
     caplog.clear()
@@ -1523,7 +1523,7 @@ async def test_resolver_url_hostname_match_when_url_derived_id_misses(
     upstream-provider id (85796), ``get_streams_by_ids([85796])``
     returns nothing because 85796 is Infinity's id, not Dispatcharr's.
     The bd-gy5nd URL-hostname-match fallback parses the URL's
-    ``infinity.gives`` hostname and matches it to the configured M3U
+    ``provider.example.invalid`` hostname and matches it to the configured M3U
     account's ``server_url`` hostname, writing the matched account's
     id as ``provider_id`` and its name as ``provider_name``.
 
@@ -1532,13 +1532,13 @@ async def test_resolver_url_hostname_match_when_url_derived_id_misses(
     proxy-session UUID, which never resolved correctly.
     """
     channel_uuid = "0b433f49-channel"
-    active_url = "https://infinity.gives/live/mot/16118141/85796.ts"
+    active_url = "https://provider.example.invalid/live/example-user/00000000/85796.ts"
     provider_id = 17
 
     mock_client.get_streams_by_ids = AsyncMock(return_value=[])
     mock_client.get_m3u_accounts = AsyncMock(
         return_value=[
-            {"id": provider_id, "name": "Infinity TV", "server_url": "https://infinity.gives/list.m3u"},
+            {"id": provider_id, "name": "Infinity TV", "server_url": "https://provider.example.invalid/list.m3u"},
             # A second M3U account whose hostname doesn't match — the
             # resolver must NOT pick it.
             {"id": 99, "name": "Other Provider", "server_url": "https://other.example/list.m3u"},
@@ -1597,13 +1597,13 @@ async def test_resolver_url_hostname_match_zero_per_channel_http_calls(
     """
     channel_uuid_a = "uuid-a"
     channel_uuid_b = "uuid-b"
-    active_url = "https://infinity.gives/live/mot/16118141/85796.ts"
+    active_url = "https://provider.example.invalid/live/example-user/00000000/85796.ts"
 
     mock_client.get_streams_by_ids = AsyncMock(return_value=[])
     mock_client.get_channel_streams = AsyncMock(return_value=[])
     mock_client.get_m3u_accounts = AsyncMock(
         return_value=[
-            {"id": 17, "name": "Infinity TV", "server_url": "https://infinity.gives/list.m3u"},
+            {"id": 17, "name": "Infinity TV", "server_url": "https://provider.example.invalid/list.m3u"},
         ]
     )
 
@@ -1681,13 +1681,13 @@ async def test_resolver_url_hostname_match_uses_ttl_cached_accounts(
     contract to eliminate the ~734KB-per-poll fetch.)
     """
     channel_uuid = "stable-channel"
-    active_url = "https://infinity.gives/live/mot/16118141/85796.ts"
+    active_url = "https://provider.example.invalid/live/example-user/00000000/85796.ts"
     provider_id = 17
 
     mock_client.get_streams_by_ids = AsyncMock(return_value=[])
     mock_client.get_m3u_accounts = AsyncMock(
         return_value=[
-            {"id": provider_id, "name": "Infinity TV", "server_url": "https://infinity.gives/list.m3u"},
+            {"id": provider_id, "name": "Infinity TV", "server_url": "https://provider.example.invalid/list.m3u"},
         ]
     )
 
@@ -1730,7 +1730,7 @@ async def test_resolver_url_hostname_no_match_returns_bare_hostname(
     """No M3U account hostname matches the active URL's hostname (the
     operator hasn't configured an M3U source for the upstream
     provider). bd-gy5nd contract: the resolver still surfaces the bare
-    hostname as ``provider_name`` so the operator sees ``infinity.gives``
+    hostname as ``provider_name`` so the operator sees ``provider.example.invalid``
     instead of "Unknown". ``provider_id`` stays NULL (no M3U id to
     write); ``session_telemetry.provider_id`` lands NULL — analytics
     consumers continue to treat that as the Unknown bucket.
@@ -1742,10 +1742,10 @@ async def test_resolver_url_hostname_no_match_returns_bare_hostname(
     import logging as _logging
 
     channel_uuid = "no-m3u-match"
-    active_url = "https://infinity.gives/live/mot/16118141/85796.ts"
+    active_url = "https://provider.example.invalid/live/example-user/00000000/85796.ts"
 
     mock_client.get_streams_by_ids = AsyncMock(return_value=[])
-    # No M3U account configured for ``infinity.gives``.
+    # No M3U account configured for ``provider.example.invalid``.
     mock_client.get_m3u_accounts = AsyncMock(
         return_value=[
             {"id": 1, "name": "Other Provider", "server_url": "https://other.example/list.m3u"},
@@ -1802,7 +1802,7 @@ async def test_resolver_url_hostname_match_m3u_accounts_fetch_raises(
     import logging as _logging
 
     channel_uuid = "fetch-raises"
-    active_url = "https://infinity.gives/live/mot/16118141/85796.ts"
+    active_url = "https://provider.example.invalid/live/example-user/00000000/85796.ts"
 
     mock_client.get_streams_by_ids = AsyncMock(return_value=[])
     mock_client.get_m3u_accounts = AsyncMock(
@@ -1855,13 +1855,13 @@ async def test_resolver_url_hostname_match_with_query_string(
     still load-bearing.
     """
     channel_uuid = "qs-channel"
-    active_url = "https://infinity.gives/live/mot/16118141/85796.ts?session=tok123&transcode=h264"
+    active_url = "https://provider.example.invalid/live/example-user/00000000/85796.ts?session=tok123&transcode=h264"
     provider_id = 17
 
     mock_client.get_streams_by_ids = AsyncMock(return_value=[])
     mock_client.get_m3u_accounts = AsyncMock(
         return_value=[
-            {"id": provider_id, "name": "Infinity TV", "server_url": "https://infinity.gives/list.m3u"},
+            {"id": provider_id, "name": "Infinity TV", "server_url": "https://provider.example.invalid/list.m3u"},
         ]
     )
 
@@ -1912,7 +1912,7 @@ async def test_resolver_three_paths_resolve_in_one_poll(
     url_derived_stream_id = 200
     fallback_upstream_id = 85796  # Infinity's id, NOT in Dispatcharr.
     fallback_active_url = (
-        "https://infinity.gives/live/mot/16118141/85796.ts"
+        "https://provider.example.invalid/live/example-user/00000000/85796.ts"
     )
 
     mock_client.get_streams_by_ids = AsyncMock(
@@ -1929,7 +1929,7 @@ async def test_resolver_three_paths_resolve_in_one_poll(
     # proxy-session UUIDs).
     mock_client.get_m3u_accounts = AsyncMock(
         return_value=[
-            {"id": 3, "name": "Infinity TV", "server_url": "https://infinity.gives/list.m3u"},
+            {"id": 3, "name": "Infinity TV", "server_url": "https://provider.example.invalid/list.m3u"},
         ]
     )
 

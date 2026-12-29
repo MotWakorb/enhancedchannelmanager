@@ -935,7 +935,7 @@ class TestStatsReconciliationBdMlcla:
             "channel_number": 494,
             "stream_name": "CA: TSN 5 FHD",
             # Upstream XC provider URL — the operator's account, NOT the
-            # client's identity. Mirrors the live infinity.gives URL.
+            # client's identity. Mirrors the live provider.example.invalid URL.
             "url": "http://provider.tv/live/motuser/motpass/85796.ts",
             # The viewer is a NAT'd browser-direct media-server session, not a
             # direct-IPTV client (Dispatcharr proxy connection, no per-client
@@ -1079,7 +1079,7 @@ class TestStatsReconciliationBdMlcla:
 # (``https://provider/live/<user>/<pass>/<id>.ts``). The old code fed that
 # URL to the URL-identity discriminator and EXCLUDED every XC-sourced
 # channel from media-server reconciliation, so a Jellyfin viewer watching a
-# TSN5 channel sourced from infinity.gives was silently dropped to User #0.
+# TSN5 channel sourced from provider.example.invalid was silently dropped to User #0.
 # These tests drive the realistic XC upstream URL through the FULL
 # multi-source enrich path and assert the match survives.
 # ---------------------------------------------------------------------------
@@ -1122,7 +1122,7 @@ class TestStatsBd4w9w6XcUpstreamUrl:
             "channel_number": None,
             "stream_name": "CA: TSN 5 FHD",
             # The actual live upstream URL shape (XC creds in the path).
-            "url": "https://infinity.gives/live/mot/16118141/108495.ts",
+            "url": "https://provider.example.invalid/live/example-user/00000000/108495.ts",
             "clients": [{
                 "ip_address": "172.18.0.1",
                 "client_id": "client_1779297136349_7273",
@@ -1174,7 +1174,7 @@ class TestStatsBd4w9w6XcUpstreamUrl:
             "channel_name": "494 | TSN 5",
             "channel_number": None,
             "stream_name": "CA: TSN 5 FHD",
-            "url": "https://infinity.gives/live/mot/16118141/108495.ts",
+            "url": "https://provider.example.invalid/live/example-user/00000000/108495.ts",
             "clients": [{"ip_address": "172.18.0.1", "client_id": "c-log"}],
         }]
         jf = [JellyfinAttribution(user_id="uid", user_name="MotWakorb")]

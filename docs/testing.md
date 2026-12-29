@@ -703,9 +703,11 @@ a small regression buffer. Crossing below those numbers fails the CI job.
 | Frontend (vitest + v8) | functions | 15.28% | 13% | 2 pts | `frontend/vitest.config.ts` `thresholds.functions` |
 | Frontend (vitest + v8) | lines | 15.46% | 13% | 2 pts | `frontend/vitest.config.ts` `thresholds.lines` |
 
-Backend measurement: `docker exec ecm-ecm-1 sh -c 'cd /app && python -m pytest
---ignore=tests/e2e -m "not slow" --cov-config=/tmp/.coveragerc --cov=.
---cov-report=term'` with the three known-drift deselects from the flake
+Backend measurement: `cd backend && "${ECM_PYTHON:-../.venv/bin/python}" -m pytest
+--ignore=tests/e2e -m "not slow" --cov-config=.coveragerc --cov=.
+--cov-report=term`, from a checkout (the image no longer ships `tests/`, so
+the original `docker exec ecm-ecm-1` form of this command no longer runs),
+with the three known-drift deselects from the flake
 section above. 2427 tests, 3 deselected.
 
 Frontend measurement: `cd frontend && npm run test:coverage`. 1118 tests across

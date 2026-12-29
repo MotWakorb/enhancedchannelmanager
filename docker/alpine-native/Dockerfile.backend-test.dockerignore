@@ -1,0 +1,26 @@
+# Build-context exclusions for Dockerfile.backend-test only.
+#
+# BuildKit uses this file in place of the repository's root .dockerignore when
+# it builds this Dockerfile. The root file excludes backend/tests so that the
+# published image ships no test suite (bead enhancedchannelmanager-9naez), but
+# this test-only image runs scripts/backend-gate.sh over the copied checkout
+# and needs that suite. Every other line repeats the root file exactly;
+# backend/tests/unit/test_9naez_image_excludes_tests.py fails on any drift.
+.git
+.gitignore
+**/node_modules
+**/.venv
+**/venv
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/.hypothesis
+**/.mypy_cache
+**/.ruff_cache
+frontend/dist
+frontend/coverage
+frontend/playwright-report
+frontend/test-results
+.beads
+.vite-temp
+.native-ci-inputs.*
