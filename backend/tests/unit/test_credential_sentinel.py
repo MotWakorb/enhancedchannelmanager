@@ -45,7 +45,7 @@ class TestSentinelIdentity:
 
 class TestCredentialPresence:
     def test_a_real_credential_is_present(self):
-        assert credential_is_present("63832936") is True
+        assert credential_is_present("not-a-real-password") is True
 
     def test_the_products_own_placeholder_is_not_present(self):
         # THE regression this whole bead exists for: a truthiness check reports
@@ -61,15 +61,15 @@ class TestCredentialPresence:
 class TestStripRedactionSentinels:
     def test_sentinel_valued_key_is_removed_not_forwarded(self):
         cleaned, removed = strip_redaction_sentinels(
-            {"name": "Infinity", "username": "mot2", "password": REDACTION_SENTINEL}
+            {"name": "Example Provider", "username": "example-user", "password": REDACTION_SENTINEL}
         )
 
         assert "password" not in cleaned
-        assert cleaned == {"name": "Infinity", "username": "mot2"}
+        assert cleaned == {"name": "Example Provider", "username": "example-user"}
         assert removed == ["password"]
 
     def test_real_credentials_survive_untouched(self):
-        payload = {"name": "Infinity", "username": "mot2", "password": "63832936"}
+        payload = {"name": "Example Provider", "username": "example-user", "password": "not-a-real-password"}
 
         cleaned, removed = strip_redaction_sentinels(payload)
 
@@ -79,7 +79,7 @@ class TestStripRedactionSentinels:
     def test_nested_sentinels_are_removed_and_reported_by_path(self):
         cleaned, removed = strip_redaction_sentinels(
             {
-                "name": "Infinity",
+                "name": "Example Provider",
                 "custom_properties": {
                     "keep": 1,
                     "access_token": REDACTION_SENTINEL,
@@ -89,14 +89,14 @@ class TestStripRedactionSentinels:
         )
 
         assert cleaned == {
-            "name": "Infinity",
+            "name": "Example Provider",
             "custom_properties": {"keep": 1},
             "profiles": [{"id": 4}],
         }
         assert removed == ["custom_properties.access_token", "profiles[0].secret"]
 
     def test_input_payload_is_not_mutated(self):
-        payload = {"password": REDACTION_SENTINEL, "name": "Infinity"}
+        payload = {"password": REDACTION_SENTINEL, "name": "Example Provider"}
 
         strip_redaction_sentinels(payload)
 

@@ -9,7 +9,13 @@
 #
 # Everything listed here is either regenerated inside the image (node_modules,
 # dist, virtualenvs) or is not part of the application (VCS metadata, caches,
-# test artifacts). Nothing the Dockerfile copies is excluded.
+# test artifacts).
+#
+# backend/tests is the one exclusion inside a directory the Dockerfile copies
+# (`COPY backend/ ./`). The application never imports it at runtime, and no CI
+# job runs tests inside the image, so shipping it only shipped fixture data
+# (enhancedchannelmanager-9naez).
+backend/tests
 .git
 .gitignore
 **/node_modules

@@ -783,9 +783,9 @@ async def test_redacted_password_is_never_written_to_the_destination():
     await import_m3u_accounts(
         archive_accounts=[{
             "id": 5,
-            "name": "Infinity",
+            "name": "Example Provider",
             "account_type": "XC",
-            "username": "mot2",
+            "username": "example-user",
             "password": REDACTION_SENTINEL,
         }],
         client=client,
@@ -801,8 +801,8 @@ async def test_redacted_password_is_never_written_to_the_destination():
     # incomplete in the Dispatcharr UI and reads as absent to every check.
     assert "password" not in payload
     # Non-credential fields are untouched.
-    assert payload["name"] == "Infinity"
-    assert payload["username"] == "mot2"
+    assert payload["name"] == "Example Provider"
+    assert payload["username"] == "example-user"
 
 
 @pytest.mark.asyncio
@@ -813,9 +813,9 @@ async def test_redacted_credential_is_a_counted_post_restore_action_item():
     await import_m3u_accounts(
         archive_accounts=[{
             "id": 5,
-            "name": "Infinity",
+            "name": "Example Provider",
             "account_type": "XC",
-            "username": "mot2",
+            "username": "example-user",
             "password": REDACTION_SENTINEL,
         }],
         client=client,
@@ -829,7 +829,7 @@ async def test_redacted_credential_is_a_counted_post_restore_action_item():
     assert len(report.credential_reentry_details) == 1
     detail = report.credential_reentry_details[0]
     assert detail.entity_type == EntityType.M3U_ACCOUNT
-    assert detail.label == "Infinity"
+    assert detail.label == "Example Provider"
     assert detail.fields == ["password"]
     assert detail.source_export_id == 5
     assert detail.destination_id == 901
@@ -842,7 +842,7 @@ async def test_credential_reentry_detail_carries_no_secret_material():
     await import_m3u_accounts(
         archive_accounts=[{
             "id": 5,
-            "name": "Infinity",
+            "name": "Example Provider",
             "server_url": "http://secret-provider/playlist.m3u",
             "username": "secret-user",
             "password": REDACTION_SENTINEL,
@@ -877,10 +877,10 @@ async def test_credential_bearing_artifact_still_restores_the_real_password():
     await import_m3u_accounts(
         archive_accounts=[{
             "id": 5,
-            "name": "Infinity",
+            "name": "Example Provider",
             "account_type": "XC",
-            "username": "mot2",
-            "password": "63832936",
+            "username": "example-user",
+            "password": "not-a-real-password",
         }],
         client=client,
         selected=True,
@@ -889,7 +889,7 @@ async def test_credential_bearing_artifact_still_restores_the_real_password():
         remap=_remap(),
     )
 
-    assert captured["payload"]["password"] == "63832936"
+    assert captured["payload"]["password"] == "not-a-real-password"
     assert report.credentials_needing_reentry == 0
     assert report.credential_reentry_details == []
 
@@ -906,8 +906,8 @@ async def test_dry_run_preview_names_the_accounts_that_will_need_credentials():
     await import_m3u_accounts(
         archive_accounts=[{
             "id": 5,
-            "name": "Infinity",
-            "username": "mot2",
+            "name": "Example Provider",
+            "username": "example-user",
             "password": REDACTION_SENTINEL,
         }],
         client=client,
@@ -941,11 +941,11 @@ async def test_an_already_existing_account_that_has_its_credential_is_not_an_act
     await import_m3u_accounts(
         archive_accounts=[{
             "id": 5,
-            "name": "Infinity",
+            "name": "Example Provider",
             "password": REDACTION_SENTINEL,
         }],
         client=_client(existing_accounts=[
-            {"id": 77, "name": "Infinity", "password": "<destination-own-secret>"},
+            {"id": 77, "name": "Example Provider", "password": "<destination-own-secret>"},
         ]),
         selected=True,
         report=report,
@@ -970,10 +970,10 @@ async def test_an_already_existing_account_still_missing_its_credential_is_repor
     await import_m3u_accounts(
         archive_accounts=[{
             "id": 5,
-            "name": "Infinity",
+            "name": "Example Provider",
             "password": REDACTION_SENTINEL,
         }],
-        client=_client(existing_accounts=[{"id": 77, "name": "Infinity"}]),
+        client=_client(existing_accounts=[{"id": 77, "name": "Example Provider"}]),
         selected=True,
         report=report,
         ledger=_ledger(),
@@ -1004,11 +1004,11 @@ async def test_a_destination_still_holding_ecms_own_placeholder_is_still_reporte
     await import_m3u_accounts(
         archive_accounts=[{
             "id": 5,
-            "name": "Infinity",
+            "name": "Example Provider",
             "password": REDACTION_SENTINEL,
         }],
         client=_client(existing_accounts=[
-            {"id": 77, "name": "Infinity", "password": REDACTION_SENTINEL},
+            {"id": 77, "name": "Example Provider", "password": REDACTION_SENTINEL},
         ]),
         selected=True,
         report=report,
@@ -1031,8 +1031,8 @@ async def test_a_skipped_account_the_source_never_had_a_credential_for_is_silent
     report = _report()
 
     await import_m3u_accounts(
-        archive_accounts=[{"id": 5, "name": "Infinity", "password": ""}],
-        client=_client(existing_accounts=[{"id": 77, "name": "Infinity"}]),
+        archive_accounts=[{"id": 5, "name": "Example Provider", "password": ""}],
+        client=_client(existing_accounts=[{"id": 77, "name": "Example Provider"}]),
         selected=True,
         report=report,
         ledger=_ledger(),
