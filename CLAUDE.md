@@ -56,8 +56,8 @@ Four rules from a 2026-08-13 error retro (`~/retros/2026-08-13-19_(project-d-pro
 This repository is public. Its history, pull refs, CHANGELOG, bead board and every published image are permanent once pushed, and a history rewrite does not reach forks, pull refs or caches.
 
 - **Drills, fixtures and tests use made-up credentials only.** Use obviously fake values (`example-user`, `fake-test-password`, `00000000`, hosts under `.example`, `.invalid` or `example.com`).
-- **Never copy a value read from a real or seeded system** into bead notes, fixtures, tests, logs, commit messages, PR bodies or reports. That includes values decrypted from a backup, read from a live container, or seen in a provider URL. Record a fingerprint instead (the first 8 hex characters of its SHA-256) and whether it is present or absent.
-- **Never store a hash of a short or low-entropy secret** (a PIN, an 8-digit password) as a guard. Anyone can reverse it by trying every candidate, so publishing the hash publishes the secret.
+- **Never copy a value read from a real or seeded system** into bead notes, fixtures, tests, logs, commit messages, PR bodies or reports. That includes values decrypted from a backup, read from a live container, or seen in a provider URL. Record where it is and whether it is present or absent. For a long random value only (an API key, a token), you may also record a fingerprint: the first 8 hex characters of its SHA-256.
+- **Never write any hash or fingerprint of a short or low-entropy secret** (a PIN, an 8-digit password, a short username), not even 8 hex characters. Anyone can reverse it by trying every candidate, so publishing it publishes the secret. That holds for guard tests, bead notes, commit messages and reports alike.
 - **Report any real-looking credential by location only** (file, line, commit, ref), never by value, and tell the PO.
 
 Why: in 2026 an M3U provider password decrypted during a backup/restore drill went from a bead note into two test fixtures, and a second provider's full Xtream Codes URL was used as CHANGELOG and test sample data. Both reached the public history and every image built for months (beads `9naez`, `9w61z`).
