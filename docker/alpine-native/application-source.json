@@ -1200,7 +1200,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "aadc05c33f4d7fc8c284429a3290f9bf1d6958174bab9cac1e8346055041ce04",
+      "sha256": "bedb49d523801458da8591e3244635a35526edc73ff2317554f45ad0a9439fd7",
       "type": "file"
     },
     {
@@ -1374,7 +1374,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "404f01ad4aada7d4c986c18d67e9f4a9a1ea13aba4d60c051323b755359f34f2",
+      "sha256": "9dcba7a47f703a932ad40d5e57fefcecd0fc1cbf6b3ae375c4f246be8301511f",
       "type": "file"
     },
     {
@@ -2130,7 +2130,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "f52a820ad7a97f74c7b725d4ff94a945538ed4b8efa0e40ff2eef18d3c4b3224",
+      "sha256": "b25bf3ad22581d7ec57620d12e5a9ab622703cbe47aec22ab80c2a9d4b789c35",
       "type": "file"
     },
     {
@@ -13877,5 +13877,20 @@
     "previous_manifest_sha256": "29a0370bb3074f179e2362bc1d375b88b8d1ad4b0cb542536e6cd2843b57cbc0",
     "scope": "Release cut of 0.18.2 from the 0.18.2-0298 dev build (bead mbeah; base dc7f48377, the 0298 merge). The only inventoried change is the version: backend/main.py, backend/routers/backup.py and frontend/package.json move from 0.18.2-0298 to 0.18.2, which drops the build suffix. No application code changes. The other release changes are the changelog promotion and the sbom/v0.18.2 release record, neither of which is inventoried. No inventoried file is added or removed, and no adaptation note changes. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
     "version": "0.18.2"
+  },
+  "post_release_0_18_2_build_counter_reopen": {
+    "added_files": [],
+    "base_commit": "4f00536ed0c1a02787da969a3a1c9c5a872a7ca1",
+    "beads": [
+      "enhancedchannelmanager-mbeah"
+    ],
+    "changed_files": {
+      "backend/main.py": "aadc05c33f4d7fc8c284429a3290f9bf1d6958174bab9cac1e8346055041ce04",
+      "backend/routers/backup.py": "404f01ad4aada7d4c986c18d67e9f4a9a1ea13aba4d60c051323b755359f34f2",
+      "frontend/package.json": "f52a820ad7a97f74c7b725d4ff94a945538ed4b8efa0e40ff2eef18d3c4b3224"
+    },
+    "previous_manifest_sha256": "e50868594639659a99935682d51b263c0940c7f351d3801d479eee17a53ee291",
+    "scope": "Post-release back-sync of dev after the 0.18.2 cut (bead mbeah; base 4f00536ed, the v0.18.2 merge on main, which dev fast-forwards to). The only inventoried change is the version: backend/main.py, backend/routers/backup.py and frontend/package.json move from 0.18.2 to 0.19.0-0000, which reopens the dev build counter for the next planned minor. No application code changes. The other changes in this back-sync are the v0.18.2 Discord announcement record in docs/discord_release_notes.md and the sbom/dev snapshot refresh, neither of which is inventoried. No inventoried file is added or removed, and no adaptation note changes. Changed and added files are listed explicitly; backend/tests, docs, scripts, e2e, README.md and the changelog are not inventoried.",
+    "version": "0.19.0-0000"
   }
 }
