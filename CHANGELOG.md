@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.18.2] — 2026-12-29
+
+### Known issues
+
+- **The shipped Alpine images still carry upstream advisories in coreutils, tar, cairo and libxml2.** Stable Alpine (v3.24) has not yet published fixed packages for coreutils (CVE-2026-56391, CVE-2026-56392), GNU tar (CVE-2025-45582, CVE-2026-18477, CVE-2026-18508), cairo (CVE-2025-50422) or libxml2 (CVE-2025-8732). ECM uses Alpine's packaged builds rather than building and maintaining its own patched copies of these libraries, so each advisory stays tracked until Alpine ships a fix, and a later build adopts it then. ECM itself extracts archives with Python's `tarfile` module, not GNU tar. The tracked list is in `scripts/alpine_tracked_advisories.json`.
+
 ### Security
 
 - **Contributor guidance: no real credentials in test data, notes or reports (build 0.18.2-0297).** The repository's agent and contributor instructions (`CLAUDE.md`) now require made-up values in drills, fixtures and tests, and forbid copying any value read from a real or seeded system into notes, fixtures, logs, commit messages or reports; a real-looking credential is reported by its location, never its value. They also forbid writing any hash or fingerprint of a short or low-entropy secret, such as a PIN or an 8-digit password, in a guard test, a note or a report, because trying every candidate reverses it. This follows the two provider logins removed from test sample data in build 0.18.2-0296. There is no change to the application.
@@ -2615,7 +2621,8 @@ Full notes: [GitHub Release v0.13.0](https://github.com/MotWakorb/enhancedchanne
 
 Entries for `0.12.x` and earlier have not been backfilled into this file. See the [GitHub Releases page](https://github.com/MotWakorb/enhancedchannelmanager/releases) for the original release notes. Future releases will be recorded here under the appropriate Keep-a-Changelog sections.
 
-[Unreleased]: https://github.com/MotWakorb/enhancedchannelmanager/compare/v0.18.1...HEAD
+[Unreleased]: https://github.com/MotWakorb/enhancedchannelmanager/compare/v0.18.2...HEAD
+[0.18.2]: https://github.com/MotWakorb/enhancedchannelmanager/releases/tag/v0.18.2
 [0.18.1]: https://github.com/MotWakorb/enhancedchannelmanager/releases/tag/v0.18.1
 [0.15.2]: https://github.com/MotWakorb/enhancedchannelmanager/releases/tag/v0.15.2
 [0.15.1]: https://github.com/MotWakorb/enhancedchannelmanager/releases/tag/v0.15.1

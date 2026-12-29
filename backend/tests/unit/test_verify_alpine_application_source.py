@@ -628,10 +628,52 @@ NON_ADMIN_LOGIN_NOTICE_SYNC_EXCLUSION_ROLLBACK_REFUSAL_AND_LOCKED_STREAM_PROFILE
 )
 
 
+RELEASE_0_18_2_VERSION_TOUCHPOINTS_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
+
+
+def _before_release_0_18_2_version_touchpoints(manifest):
+    key = "release_0_18_2_version_touchpoints"
+    update = manifest[key]
+    assert update["base_commit"] == "dc7f483779d9fa18ac7d61f4b84618618051f82d"
+    assert update["beads"] == ["enhancedchannelmanager-mbeah"]
+    assert update["version"] == "0.18.2"
+    assert update["previous_manifest_sha256"] == (
+        "29a0370bb3074f179e2362bc1d375b88b8d1ad4b0cb542536e6cd2843b57cbc0"
+    )
+    assert update["added_files"] == []
+    assert "changed_adaptation_reasons" not in update
+    assert set(update["changed_files"]) == RELEASE_0_18_2_VERSION_TOUCHPOINTS_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1311
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_release_0_18_2_version_touchpoints_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_release_0_18_2_version_touchpoints(manifest)
+    result = verifier.verify(ROOT, manifest)
+    key = "release_0_18_2_version_touchpoints"
+    assert result[key] == manifest[key]
+
+
 RELEASE_GATE_QUALITY_ALERT_SEVERITY_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
 
 
 def _before_release_gate_quality_alert_severity(manifest):
+    manifest = _before_release_0_18_2_version_touchpoints(manifest)
     key = "release_gate_quality_alert_severity"
     update = manifest[key]
     assert update["base_commit"] == "480d8198765df252200dfdbc1f460e13cdb6e451"
